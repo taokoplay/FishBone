@@ -134,49 +134,38 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     onFocusConsumed?.()
   }, [focusPath, onFocusConsumed])
 
-  /* 媒体放大层与右键菜单：Esc 关闭、点击外部收起 */
+  /* 所有浮层统一行为：点击外部收起、Esc 关闭 */
   useEffect(() => {
-    if (!lightbox && !mediaMenu) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setLightbox(null); setMediaMenu(null); setNodeMenu(null) }
-    }
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('.kb-media-menu') || target?.closest('.kb-node-menu')) return
+    const anyOpen = addMenuOpen || moreOpen || switcherOpen || !!mediaMenu || !!nodeMenu || !!lightbox
+    if (!anyOpen) return
+
+    const closeAll = () => {
+      setAddMenuOpen(false)
+      setMoreOpen(false)
+      setSwitcherOpen(false)
       setMediaMenu(null)
       setNodeMenu(null)
+      setLightbox(null)
     }
+
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') closeAll() }
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.kb-add-menu') || target?.closest('.kb-add-wrap')) { /* keep */ } else setAddMenuOpen(false)
+      if (target?.closest('.kb-more-menu') || target?.closest('.kb-more-wrap')) { /* keep */ } else setMoreOpen(false)
+      if (target?.closest('.kb-vault-menu') || target?.closest('.kb-vault-switch')) { /* keep */ } else setSwitcherOpen(false)
+      if (target?.closest('.kb-media-menu')) { /* keep */ } else setMediaMenu(null)
+      if (target?.closest('.kb-node-menu')) { /* keep */ } else setNodeMenu(null)
+      if (target?.closest('.kb-lightbox')) { /* keep */ } else setLightbox(null)
+    }
+
     window.addEventListener('keydown', onKey)
     window.addEventListener('mousedown', onDown)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('mousedown', onDown)
     }
-  }, [lightbox, mediaMenu, nodeMenu])
-
-  /* 更多菜单点击外部收起 */
-  useEffect(() => {
-    if (!moreOpen) return
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('.kb-more-menu') || target?.closest('.kb-more-wrap')) return
-      setMoreOpen(false)
-    }
-    window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
-  }, [moreOpen])
-
-  /* 点击切换菜单外部时收起 */
-  useEffect(() => {
-    if (!switcherOpen) return
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest('.kb-vault-menu') || target?.closest('.kb-vault-switch')) return
-      setSwitcherOpen(false)
-    }
-    window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
-  }, [switcherOpen])
+  }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox])
 
   const load = useCallback(() => {
     if (!api || !vaultRoot) { setEntries([]); return }
