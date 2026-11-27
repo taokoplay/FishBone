@@ -92,6 +92,17 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
   return <div className="empty"><p>{title}</p>{hint && <span>{hint}</span>}</div>
 }
 
+/** 严重程度英文枚举 → 中文徽标文案（历史数据兼容） */
+const SEVERITY_LABEL: Record<string, string> = {
+  blocker: '致命', critical: '严重', major: '一般', minor: '轻微',
+}
+
+const badgeText = (kind: 'requirements' | 'bugs', row: WorkRow): string => {
+  const raw = kind === 'requirements' ? row.priority : row.severity
+  if (!raw) return ''
+  return SEVERITY_LABEL[raw] ?? raw
+}
+
 /** 中文日期：2025年9月27日 */
 const cnDate = (iso?: string | null) => {
   if (!iso) return '—'
@@ -188,7 +199,7 @@ export function WorkList({
           onKeyDown={(event) => { if (onEdit && event.key === 'Enter') onEdit(row) }}
         >
           <div className="task-col-title">
-            <Badge text={kind === 'requirements' ? row.priority : row.severity} />
+            <Badge text={badgeText(kind, row)} />
             <div className="task-title-main">
               <div className="task-title-line">
                 <span className="task-title" title={row.title}>{row.title}</span>
