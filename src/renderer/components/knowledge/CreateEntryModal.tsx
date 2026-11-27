@@ -1,4 +1,3 @@
-import React from 'react'
 import { Modal } from '../Modal'
 import { FolderOption } from './TreeView'
 import type { TreeDir } from './tree'

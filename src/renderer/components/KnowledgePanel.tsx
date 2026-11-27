@@ -1,12 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Project, VaultDocEntry, VaultDocument } from '../../shared/models'
 import { Modal } from './Modal'
 import { day, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
-import { TreeView, FolderOption } from './knowledge/TreeView'
+import { TreeView } from './knowledge/TreeView'
 import {
-  vaultGlyph, docSmall, folderSmall, imageGlyph, videoGlyph,
-  fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
+  vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { MediaLightbox } from './knowledge/MediaLightbox'
@@ -32,7 +31,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const [folders, setFolders] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
+  const [query] = useState('')
   const [activePath, setActivePath] = useState<string | null>(null)
   const [doc, setDoc] = useState<VaultDocument | null>(null)
   const [docLoading, setDocLoading] = useState(false)

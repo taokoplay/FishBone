@@ -1,4 +1,3 @@
-import React from 'react'
 
 /** 知识库相关的 SVG 图标（保持与既有视觉一致，统一在此维护） */
 export const vaultGlyph = (

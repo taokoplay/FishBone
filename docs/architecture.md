@@ -18,6 +18,9 @@
 │  renderer/               React 应用                                     │
 │    main.tsx              外壳、项目栏、任务/版本页面、弹窗编排            │
 │    components/           Modal、Splitter、KnowledgePanel、GlobalSearch  │
+│      common/ui.tsx       通用展示组件（图标、徽标、列表、两步删除）        │
+│      knowledge/          知识库子模块：TreeView / Onboard / Lightbox /   │
+│                          CreateEntryModal / icons / format / tree       │
 │    styles.css            CSS 变量令牌（浅色/深色）与全部样式             │
 └───────────────────────────────────────────────────────────────────────┘
 ```

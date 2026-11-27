@@ -314,7 +314,7 @@ export class VaultService {
 
     // HEIC/HEIF：浏览器无法解码，先转成 JPEG 再入库
     if (HEIC_EXT.has(ext)) {
-      const converted = await this.convertHeicBuffer(buffer, safeName)
+      const converted = await this.convertHeicBuffer(buffer)
       if (converted) {
         const base = safeName.slice(0, -ext.length)
         safeName = `${base}.jpg`
@@ -356,7 +356,7 @@ export class VaultService {
   }
 
   /** 用系统 sips 把 HEIC/HEIF 内容转成 JPEG；不支持的平台返回 null */
-  async convertHeicBuffer(buffer: Buffer, fileName: string): Promise<Buffer | null> {
+  async convertHeicBuffer(buffer: Buffer): Promise<Buffer | null> {
     if (process.platform !== 'darwin') return null
     const tmpDir = path.join(app.getPath('temp'), 'fishbone-heic')
     await fs.mkdir(tmpDir, { recursive: true })
@@ -538,36 +538,7 @@ export class VaultService {
     return true
   }
 
-  /** 判断某个目录是否已在 Obsidian 中登记为库 */
-  private async isRegisteredVault(root: string): Promise<boolean> {
-    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
-    const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
-    if (!raw) return false
-    try {
-      const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: string }> }
-      return Object.values(parsed.vaults ?? {}).some((value) => value?.path === root)
-    } catch {
-      return false
-    }
-  }
 
-  /** 取库中第一篇 Markdown 文档的绝对路径 */
-  private async firstDocument(root: string): Promise<string | null> {
-    const walk = async (dir: string): Promise<string | null> => {
-      const items = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
-      for (const item of items) {
-        if (item.isDirectory()) {
-          if (SKIP_DIRS.has(item.name) || item.name.startsWith('.')) continue
-          const found = await walk(path.join(dir, item.name))
-          if (found) return found
-        } else if (item.name.toLowerCase().endsWith('.md')) {
-          return path.join(dir, item.name)
-        }
-      }
-      return null
-    }
-    return walk(root)
-  }
 
   /** 把相对路径限制在 Vault 根目录内，防止越界 */
   private resolveInside(root: string, relativePath: string): string {
