@@ -828,17 +828,40 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-item .v { font-size: 13px; font-weight: 600; white-space: nowrap; }
 
 .set-select {
-  height: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 32px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 0 10px;
+  /* 右侧留出箭头与呼吸空间，文字与箭头不贴着边缘 */
+  padding: 0 38px 0 12px;
   font: inherit;
   font-size: 13px;
   color: var(--ink-2);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 13px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-.set-select:disabled { color: var(--muted); }
+.set-select:hover:not(:disabled) { border-color: var(--line-strong, var(--line)); }
+
+.set-select:disabled {
+  color: var(--muted);
+  cursor: default;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b9b9bd' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-theme='dark'] .set-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8a8d' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+:root[data-theme='dark'] .set-select:disabled {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235a5a5e' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
 
 .set-path {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
