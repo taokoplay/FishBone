@@ -913,18 +913,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-select > svg { flex: none; color: var(--muted); }
 .set-select:disabled > svg { color: var(--muted); opacity: 0.6; }
 
-/* 下拉弹层：复用 .menu 外观 */
-.set-select-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  left: auto;
-  min-width: 100%;
-  z-index: 40;
+/* 下拉弹层：portal 浮层，复用 .menu 外观 */
+.set-select-popover {
+  padding: 4px;
 }
+
 .set-select-option { flex: 1; }
-.set-select-menu .menu-item.selected { color: var(--ink); font-weight: 600; }
-.set-select-menu .menu-item > svg { color: var(--accent, #2f6feb); }
+.set-select-popover .menu-item.selected { color: var(--ink); font-weight: 600; }
+.set-select-popover .menu-item > svg { color: var(--accent, #2f6feb); }
 
 .set-path {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;

@@ -35,13 +35,14 @@ interface Props {
 export function Select({ value, options, onChange, disabled, title, menuWidth = 140 }: Props) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
-  const flipUp = useFlipUp(open, wrapRef)
   const current = options.find((option) => option.value === value) ?? options[0]
 
   useEffect(() => {
     if (!open) return
     const onDown = (event: MouseEvent) => {
-      if (wrapRef.current?.contains(event.target as Node)) return
+      const target = event.target as HTMLElement
+      if (wrapRef.current?.contains(target)) return
+      if (target.closest?.('[data-popover]')) return
       setOpen(false)
     }
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
@@ -67,25 +68,35 @@ export function Select({ value, options, onChange, disabled, title, menuWidth = 
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
-      {open && (
-        <div className={`menu set-select-menu${flipUp ? ' drop-up' : ''}`} style={{ minWidth: menuWidth }}>
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className={`menu-item${option.value === value ? ' selected' : ''}`}
-              onClick={() => { setOpen(false); onChange?.(option.value) }}
-            >
-              <span className="set-select-option">{option.label}</span>
-              {option.value === value && (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m5 12.5 4.5 4.5L19 7" />
-                </svg>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      <Popover
+        open={open}
+        anchor={wrapRef.current}
+        minWidth={menuWidth}
+        align="right"
+        estimatedHeight={Math.min(300, 40 + options.length * 30)}
+        maxHeight={300}
+        className="set-select-popover"
+      >
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={`menu-item${option.value === value ? ' selected' : ''}`}
+            onClick={() => {
+              // 单选：选中后立即关闭菜单
+              setOpen(false)
+              onChange?.(option.value)
+            }}
+          >
+            <span className="set-select-option">{option.label}</span>
+            {option.value === value && (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m5 12.5 4.5 4.5L19 7" />
+              </svg>
+            )}
+          </button>
+        ))}
+      </Popover>
     </div>
   )
 }
