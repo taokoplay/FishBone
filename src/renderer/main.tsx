@@ -42,6 +42,10 @@ function App(): React.JSX.Element {
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
   const [taskBusy, setTaskBusy] = useState(false)
+  const [taskDrawerWidth, setTaskDrawerWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('fb.taskDrawerWidth'))
+    return Number.isFinite(saved) && saved >= 360 && saved <= 900 ? saved : 520
+  })
   const [taskMeta, setTaskMeta] = useState<TaskMeta>(() => loadTaskMeta('default'))
 
   useEffect(() => {
@@ -558,12 +562,12 @@ function App(): React.JSX.Element {
         >
             <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
               <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
-              <image x="50" y="50" width="900" height="900" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
+              <image x="75" y="75" width="850" height="850" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
             </svg>
         </button>
       </div>
-      <button className={`avatar${module === 'settings' ? ' active' : ''}`} title="设置" onClick={() => setModule('settings')}>
-        <Icon name="user" size={17} />
+      <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label="设置" aria-current={module === 'settings' ? 'page' : undefined} title="设置" onClick={() => setModule('settings')}>
+        <span className="fn-settings-icon" aria-hidden="true" />
       </button>
     </aside>
 
@@ -728,7 +732,10 @@ function App(): React.JSX.Element {
 
     {/* ── 模块内容 ── */}
     <main className="content-area">
-      <div className="module-body">
+      <div
+        className={`module-body${taskEditor && module === 'tasks' ? ' body-pushed' : ''}`}
+        style={taskEditor && module === 'tasks' ? { paddingRight: taskDrawerWidth + 30 } : undefined}
+      >
         {module === 'settings' ? (
             <div className="settings-content">
               {setSection === 'general' && (
@@ -1087,6 +1094,9 @@ function App(): React.JSX.Element {
                 versions={vers.map((v) => v.version).filter((v): v is string => Boolean(v))}
                 projectTypes={active?.types ?? []}
                 busy={taskBusy}
+                width={taskDrawerWidth}
+                onWidthChange={setTaskDrawerWidth}
+                onWidthCommit={(w) => localStorage.setItem('fb.taskDrawerWidth', String(w))}
                 onClose={() => setTaskEditor(null)}
                 onSubmit={(input) => saveTask(taskEditor.kind, taskEditor.row, input)}
                 onDelete={taskEditor.row ? () => removeTask(taskEditor.kind, taskEditor.row!) : undefined}

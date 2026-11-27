@@ -78,9 +78,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .app-shell {
+  --function-rail-width: 60px;
   height: 100%;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: var(--function-rail-width) minmax(0, 1fr);
   grid-template-rows: 40px minmax(0, 1fr);
   grid-template-areas:
     "topbar topbar"
@@ -122,7 +123,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 与内容区左沿对齐的淡分割线，上下各留 10 */
 .topbar-divider {
   position: absolute;
-  left: calc(64px + var(--rail-w, 220px));
+  left: calc(var(--function-rail-width) + var(--rail-w, 220px));
   transition: left 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
   top: 10px;
   height: 20px;
@@ -131,8 +132,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .topbar-project {
-  /* 位置 = 64 + 栏宽 + 12；减去按钮区 84+26+10 后即为边距 */
-  margin-left: calc(var(--rail-w, 220px) - 44px);
+  /* 标题与内容区左沿相隔 12px，扣除顶栏按钮区占用的 120px。 */
+  margin-left: calc(var(--function-rail-width) + var(--rail-w, 220px) - 108px);
   transition: margin-left 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
   font-size: 13px;
   font-weight: 600;
@@ -304,25 +305,25 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .fn-btn.active { background: var(--rail-active); color: var(--rail-icon-active); }
 
 /* 首页的底色由主题提供，底板轮廓使用画板的连续圆弧。 */
-.fn-btn.fn-home { padding: 0; background: transparent; }
+.fn-btn.fn-home { width: 37.5px; height: 37.5px; padding: 0; background: transparent; }
+.fn-home > svg { width: 100%; height: 100%; pointer-events: none; }
 .fn-home-surface { fill: transparent; }
 .fn-home:hover .fn-home-surface { fill: var(--rail-hover); }
 .fn-home.active .fn-home-surface { fill: var(--rail-active); }
 :root[data-theme='dark'] .fn-home.active image { filter: invert(1); }
 
-.avatar {
-  margin-top: auto;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--surface);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.fn-btn.fn-settings {
+  width: 37.5px;
+  height: 37.5px;
+  padding: 0;
 }
 
-.avatar.active { outline: 2px solid #c9c9cb; outline-offset: 2px; }
+.fn-settings-icon {
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  mask: url('/branding/settings.svg') center / contain no-repeat;
+}
 
 /* ── 项目栏：玻璃质感左列（圆角由 work-area 统一裁切） ── */
 .project-rail {
@@ -2224,15 +2225,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-chip.version { color: #2f6feb; background: rgba(47, 111, 235, 0.1); }
 .task-chip.tag { color: var(--ink-2); }
 
-/* ── 任务编辑：可展开侧边抽屉 ── */
-.task-drawer-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(1px);
-}
-
+/* ── 任务编辑：挤压式侧边面板（可拖拽宽度） ── */
 .task-drawer {
   position: fixed;
   top: 0;
@@ -2241,14 +2234,38 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   z-index: 61;
   display: flex;
   flex-direction: column;
-  width: min(520px, 46vw);
   background: var(--surface);
   border-left: 1px solid var(--line);
-  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.12);
-  transition: width 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.08);
+  transition: width 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-.task-drawer.expanded { width: min(880px, 72vw); }
+/* 左边缘拖拽热区 */
+.task-drawer-grip {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 62;
+  width: 8px;
+  margin-right: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.task-drawer-grip::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.task-drawer-grip:hover::after,
+.task-drawer-grip.dragging::after { background: var(--ink-2); }
 
 .task-drawer-head {
   display: flex;
@@ -2388,3 +2405,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   line-height: 1;
 }
 .chip-suggest-del:hover { background: var(--fill-hover); color: #d9463b; }
+
+/* 抽屉挤压内容时，任务表格收成「标题 + 操作」两列 */
+.body-pushed .task-head,
+.body-pushed .task-row {
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+
+.body-pushed .task-head .task-col-owner,
+.body-pushed .task-head .task-col-created,
+.body-pushed .task-head .task-col-access,
+.body-pushed .task-row .task-col-owner,
+.body-pushed .task-row .task-col-created,
+.body-pushed .task-row .task-col-access { display: none; }
+
+.body-pushed .task-bar { flex-wrap: wrap; gap: 10px; }

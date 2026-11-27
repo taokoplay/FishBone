@@ -55,6 +55,9 @@ interface Props {
   versions: string[]
   projectTypes?: string[]
   busy: boolean
+  width: number
+  onWidthChange: (width: number) => void
+  onWidthCommit: (width: number) => void
   onClose: () => void
   onSubmit: (input: TaskInput) => void
   onDelete?: () => void
@@ -62,7 +65,8 @@ interface Props {
 
 /** 需求 / BUG 的新建与编辑弹窗 */
 export function TaskEditor({
-  open, kind, meta, onMetaChange, row, versions, projectTypes, busy, onClose, onSubmit, onDelete,
+  open, kind, meta, onMetaChange, row, versions, projectTypes, busy,
+  width, onWidthChange, onWidthCommit, onClose, onSubmit, onDelete,
 }: Props) {
   const isBug = kind === 'bugs'
   const bug = row as Bug | null
@@ -96,7 +100,7 @@ export function TaskEditor({
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
-  const [expanded, setExpanded] = useState(false)
+  const dragRef = useRef<{ startX: number; startWidth: number; latest: number } | null>(null)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
 
@@ -178,10 +182,39 @@ export function TaskEditor({
 
   if (!open) return null
 
+  const startDrag = (event: React.PointerEvent) => {
+    event.preventDefault()
+    dragRef.current = { startX: event.clientX, startWidth: width, latest: width }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    const move = (moveEvent: PointerEvent) => {
+      if (!dragRef.current) return
+      const next = Math.round(Math.min(900, Math.max(360, dragRef.current.startWidth - (moveEvent.clientX - dragRef.current.startX))))
+      dragRef.current.latest = next
+      onWidthChange(next)
+    }
+    const up = () => {
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      if (dragRef.current) onWidthCommit(dragRef.current.latest)
+      dragRef.current = null
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   return (
     <>
-      <div className="task-drawer-mask" onClick={onClose} />
-      <aside className={`task-drawer${expanded ? ' expanded' : ''}`}>
+      <div
+        className={`task-drawer-grip${dragRef.current ? ' dragging' : ''}`}
+        style={{ right: width }}
+        onPointerDown={startDrag}
+        role="separator"
+        aria-orientation="vertical"
+      />
+      <aside className="task-drawer" style={{ width }}>
         <header className="task-drawer-head">
           <div className="task-drawer-title">
             <h3>{row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}</h3>
@@ -191,10 +224,14 @@ export function TaskEditor({
             <button
               type="button"
               className="task-drawer-btn"
-              title={expanded ? '收起' : '展开'}
-              onClick={() => setExpanded((v) => !v)}
+              title={width > 640 ? '收起' : '展开'}
+              onClick={() => {
+                const next = width > 640 ? 520 : 760
+                onWidthChange(next)
+                onWidthCommit(next)
+              }}
             >
-              {expanded
+              {width > 640
                 ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4v16" /><path d="m15 9-3 3 3 3" /></svg>
                 : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4v16" /><path d="m9 9 3 3-3 3" /></svg>}
             </button>
