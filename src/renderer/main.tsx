@@ -6,6 +6,7 @@ import { Modal } from './components/Modal'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
+import { Select } from './components/common/Select'
 import {
   Icon, Logo, Badge, Empty, WorkList, day,
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
@@ -23,6 +24,9 @@ function App(): React.JSX.Element {
   const [activeProject, setActiveProject] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [module, setModule] = useState<ModuleId>(
+    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
+  )
+  const [startModule, setStartModule] = useState<'home' | 'knowledge'>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
   )
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
@@ -651,18 +655,22 @@ function App(): React.JSX.Element {
                   <div className="set-group">
                     <div className="set-item">
                       <div><div className="t">启动时打开</div><div className="d">应用启动后默认进入的模块</div></div>
-                      <select
-                        className="set-select"
-                        value={localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'}
-                        onChange={(e) => { localStorage.setItem('fb.startModule', e.target.value) }}
-                      >
-                        <option value="home">项目首页</option>
-                        <option value="knowledge">知识库</option>
-                      </select>
+                      <Select
+                        value={startModule}
+                        options={[
+                          { value: 'home', label: '项目首页' },
+                          { value: 'knowledge', label: '知识库' },
+                        ]}
+                        onChange={(next) => {
+                          const value = next === 'knowledge' ? 'knowledge' : 'home'
+                          setStartModule(value)
+                          localStorage.setItem('fb.startModule', value)
+                        }}
+                      />
                     </div>
                     <div className="set-item">
                       <div><div className="t">应用语言</div><div className="d">应用界面语言</div></div>
-                      <select className="set-select" disabled title="更多语言后续支持"><option>简体中文</option></select>
+                      <Select value="zh-CN" options={[{ value: 'zh-CN', label: '简体中文' }]} disabled title="更多语言后续支持" />
                     </div>
                   </div>
                 </>
@@ -696,7 +704,7 @@ function App(): React.JSX.Element {
                   <div className="set-group">
                     <div className="set-item">
                       <div><div className="t">主题</div></div>
-                      <select className="set-select" disabled><option>内置（默认）</option></select>
+                      <Select value="builtin" options={[{ value: 'builtin', label: '内置（默认）' }]} disabled />
                     </div>
                     <div className="set-item">
                       <div><div className="t">强调色</div></div>
@@ -718,7 +726,7 @@ function App(): React.JSX.Element {
                     </div>
                     <div className="set-item">
                       <div><div className="t">字体</div></div>
-                      <select className="set-select" disabled><option>系统</option></select>
+                      <Select value="system" options={[{ value: 'system', label: '系统' }]} disabled />
                     </div>
                   </div>
                 </>

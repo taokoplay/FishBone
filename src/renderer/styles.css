@@ -827,41 +827,58 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-item .d { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.65; }
 .set-item .v { font-size: 13px; font-weight: 600; white-space: nowrap; }
 
+.set-select-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+/* 统一下拉按钮：自绘箭头，不随点击/聚焦改变边框 */
 .set-select {
-  appearance: none;
-  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   height: 28px;
+  min-width: 90px;
+  padding: 0 8px 0 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  /* 右侧留出箭头与呼吸空间，文字与箭头不贴着边缘 */
-  padding: 0 30px 0 10px;
+  background: var(--surface);
   font: inherit;
   font-size: 12px;
   color: var(--ink-2);
-  background-color: var(--surface);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-  background-size: 11px 11px;
   cursor: pointer;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  outline: none;
+  transition: background-color 0.14s ease;
 }
 
-.set-select:hover:not(:disabled) { border-color: var(--line-strong, var(--line)); }
-
-.set-select:disabled {
-  color: var(--muted);
-  cursor: default;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b9b9bd' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+.set-select:hover:not(:disabled),
+.set-select.open { background: var(--fill); }
+.set-select:focus,
+.set-select:focus-visible,
+.set-select:active { border-color: var(--line); outline: none; }
+.set-select:disabled { color: var(--muted); cursor: default; background: var(--surface); }
+.set-select-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+.set-select > svg { flex: none; color: var(--muted); }
+.set-select:disabled > svg { color: var(--muted); opacity: 0.6; }
 
-:root[data-theme='dark'] .set-select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8a8d' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+/* 下拉弹层：复用 .menu 外观 */
+.set-select-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  min-width: 100%;
+  z-index: 40;
 }
-
-:root[data-theme='dark'] .set-select:disabled {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235a5a5e' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
+.set-select-option { flex: 1; }
+.set-select-menu .menu-item.selected { color: var(--ink); font-weight: 600; }
+.set-select-menu .menu-item > svg { color: var(--accent, #2f6feb); }
 
 .set-path {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
