@@ -299,7 +299,7 @@ export function TaskEditor({
     <>
       <div
         className={`task-drawer-grip${dragging ? ' dragging' : ''}`}
-        style={{ right: width }}
+        style={{ right: `calc(var(--task-drawer-gap, 5px) + ${width}px)` }}
         onPointerDown={startDrag}
         role="separator"
         aria-orientation="vertical"

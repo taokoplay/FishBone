@@ -16,6 +16,8 @@
   --ink-2: #454545;
   --muted: #8c8c8c;
   --line: #ebebeb;
+  /* 详情面板与工作区右侧的间隙（面板与分割线对齐用） */
+  --task-drawer-gap: 5px;
   --rail-icon: #5f5f63;          /* 左侧功能图标：浅色模式 */
   --rail-icon-active: #1a1c1f;
   --divider: rgba(0, 0, 0, 0.14); /* 顶栏分割线：浅色模式 */
@@ -2279,8 +2281,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   position: fixed;
   /* 位于右侧内容模块内部：与工作区的外边距、圆角保持一致 */
   top: var(--topbar-h, 40px);
-  right: 5px;
-  bottom: 5px;
+  right: var(--task-drawer-gap);
+  bottom: var(--task-drawer-gap);
   z-index: 61;
   display: flex;
   flex-direction: column;
@@ -2296,28 +2298,28 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-drawer-grip {
   position: fixed;
   top: var(--topbar-h, 40px);
-  bottom: 5px;
+  bottom: var(--task-drawer-gap);
   z-index: 62;
   width: 8px;
-  margin-right: -4px;
   cursor: col-resize;
   touch-action: none;
 }
 
+/* 高亮线与抽屉左边框严格重合（1px），不再向左溢出 */
 .task-drawer-grip::after {
   content: '';
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
-  width: 2px;
-  border-radius: 1px;
+  left: 8px;
+  width: 1px;
   background: transparent;
   transition: background 0.12s ease;
 }
 
+/* 悬停颜色与左侧二级菜单分割条一致 */
 .task-drawer-grip:hover::after,
-.task-drawer-grip.dragging::after { background: var(--ink-2); }
+.task-drawer-grip.dragging::after { background: var(--divider); }
 
 .task-drawer-body {
   flex: 1;
@@ -2498,7 +2500,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(100% - var(--task-drawer-w, 0px));
+  left: calc(100% - var(--task-drawer-w, 0px) - var(--task-drawer-gap, 5px));
   display: flex;
   align-items: center;
   gap: 10px;
