@@ -2283,12 +2283,15 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   padding: 1px 7px;
   border-radius: 5px;
   background: var(--fill);
-  color: var(--muted);
+  color: var(--ink-2);
   font-size: 11px;
+  line-height: 1.6;
 }
-.task-chip.category { color: var(--ink-2); background: var(--fill-hover); }
-.task-chip.version { color: #2f6feb; background: rgba(47, 111, 235, 0.1); }
-.task-chip.tag { color: var(--ink-2); }
+/* 所有 chip 统一字号与颜色，仅附件计数保留图标差异 */
+.task-chip.category,
+.task-chip.version,
+.task-chip.tag,
+.task-chip.attach { color: var(--ink-2); font-size: 11px; }
 
 /* ── 任务编辑：挤压式侧边面板（可拖拽宽度） ── */
 .task-drawer.dragging,
@@ -2781,6 +2784,3 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
   white-space: nowrap;
 }
-
-/* 标签 chip：与其它 chip 字体颜色一致 */
-.task-chip.tag { color: var(--ink-2); }
