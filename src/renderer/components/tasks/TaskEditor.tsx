@@ -3,7 +3,7 @@ import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { PROJECT_TYPES } from '../../../shared/models'
-import { ComboBox, Select } from '../common/Select'
+import { ComboBox, Select, useFlipUp } from '../common/Select'
 
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
@@ -93,6 +93,7 @@ export function TaskEditor({
   const [tagDraft, setTagDraft] = useState('')
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   const tagPickerRef = useRef<HTMLDivElement>(null)
+  const tagPickerUp = useFlipUp(tagPickerOpen, tagPickerRef, 260)
   const [version, setVersion] = useState(row?.version ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
@@ -133,6 +134,7 @@ export function TaskEditor({
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
+  const categoryUp = useFlipUp(categoryOpen, categoryRef, 260)
 
   useEffect(() => {
     if (!preview) return
@@ -391,7 +393,7 @@ export function TaskEditor({
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
               </button>
               {categoryOpen && (
-                <div className="menu meta-select-panel">
+                <div className={`menu meta-select-panel${categoryUp ? ' drop-up' : ''}`}>
                   {categories.map((item) => (
                     <div key={item} className={`meta-option${item === category ? ' active' : ''}`}>
                       <button
@@ -519,7 +521,7 @@ export function TaskEditor({
               onClick={() => { setTagPickerOpen((v) => !v); setTagDraft('') }}
             >+ 添加</button>
             {tagPickerOpen && (
-              <div className="menu tag-picker-menu">
+              <div className={`menu tag-picker-menu${tagPickerUp ? ' drop-up' : ''}`}>
                 <input
                   className="tag-picker-search"
                   autoFocus

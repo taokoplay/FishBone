@@ -2659,3 +2659,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
   color: var(--muted);
 }
+
+/* 弹层向上翻转（空间不足时） */
+.menu.drop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}

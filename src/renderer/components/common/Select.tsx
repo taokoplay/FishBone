@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
+/** 弹层空间不足时向上展开：返回 true 表示应改为向上 */
+export function useFlipUp(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, menuHeight = 240) {
+  const [up, setUp] = useState(false)
+
+  useEffect(() => {
+    if (!open || !anchorRef.current) { setUp(false); return }
+    const rect = anchorRef.current.getBoundingClientRect()
+    const below = window.innerHeight - rect.bottom
+    const above = rect.top
+    setUp(below < menuHeight + 12 && above > below)
+  }, [open, anchorRef, menuHeight])
+
+  return up
+}
+
 export interface SelectOption {
   value: string
   label: string
@@ -19,6 +34,7 @@ interface Props {
 export function Select({ value, options, onChange, disabled, title, menuWidth = 140 }: Props) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const flipUp = useFlipUp(open, wrapRef)
   const current = options.find((option) => option.value === value) ?? options[0]
 
   useEffect(() => {
@@ -51,7 +67,7 @@ export function Select({ value, options, onChange, disabled, title, menuWidth = 
         </svg>
       </button>
       {open && (
-        <div className="menu set-select-menu" style={{ minWidth: menuWidth }}>
+        <div className={`menu set-select-menu${flipUp ? ' drop-up' : ''}`} style={{ minWidth: menuWidth }}>
           {options.map((option) => (
             <button
               key={option.value}
@@ -91,6 +107,7 @@ export function ComboBox({ value, options, onChange, placeholder, freeText = tru
   const [typed, setTyped] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const flipUp = useFlipUp(open, wrapRef)
 
   useEffect(() => { setDraft(value) }, [value])
 
@@ -162,7 +179,7 @@ export function ComboBox({ value, options, onChange, placeholder, freeText = tru
         <path d="m6 9 6 6 6-6" />
       </svg>
       {open && (
-        <div className="menu set-select-menu" style={{ minWidth: menuWidth, left: 0, right: 'auto' }}>
+        <div className={`menu set-select-menu${flipUp ? ' drop-up' : ''}`} style={{ minWidth: menuWidth, left: 0, right: 'auto' }}>
           {filtered.map((option, index) => (
             <button
               key={option}
