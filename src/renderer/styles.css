@@ -1248,8 +1248,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
-  margin-left: 6px;       /* 引导线落在上一级箭头图标的中线（箭头 12px 的一半） */
-  padding-left: 18px;     /* 子级每级缩进 24px */
+  margin-left: 5px;       /* 引导线落在上一级箭头图标的中线附近 */
+  padding-left: 9px;      /* 子级每级缩进 14px */
   border-left: 1px solid var(--line);
 }
 
