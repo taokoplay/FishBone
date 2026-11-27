@@ -33,6 +33,7 @@ interface Storage {
 export interface RequirementInput {
   title: string
   source?: string
+  contact?: string
   description?: string
   priority?: string
   status?: string
@@ -117,6 +118,7 @@ const SCHEMA = `
     projectId TEXT NOT NULL,
     title TEXT NOT NULL,
     source TEXT,
+    contact TEXT,
     description TEXT,
     priority TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -135,6 +137,7 @@ const SCHEMA = `
     projectId TEXT NOT NULL,
     title TEXT NOT NULL,
     source TEXT,
+    contact TEXT,
     description TEXT,
     severity TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -195,6 +198,7 @@ class SqliteStorage implements Storage {
     if (!names.has('types')) this.db.exec('ALTER TABLE db_projects ADD COLUMN types TEXT')
     if (!names.has('vaultRoot')) this.db.exec('ALTER TABLE db_projects ADD COLUMN vaultRoot TEXT')
     // 任务清单扩展字段（需求）
+    this.addColumnIfMissing('db_requirements', 'contact', 'TEXT')
     this.addColumnIfMissing('db_requirements', 'category', 'TEXT')
     this.addColumnIfMissing('db_requirements', 'tags', 'TEXT')
     this.addColumnIfMissing('db_requirements', 'version', 'TEXT')
@@ -202,6 +206,7 @@ class SqliteStorage implements Storage {
     this.addColumnIfMissing('db_requirements', 'acceptance', 'TEXT')
     this.addColumnIfMissing('db_requirements', 'attachments', 'TEXT')
     // 任务清单扩展字段（BUG）
+    this.addColumnIfMissing('db_bugs', 'contact', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'category', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'tags', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'version', 'TEXT')
@@ -399,9 +404,9 @@ class SqliteStorage implements Storage {
     const now = new Date().toISOString()
     const id = randomUUID()
     this.db.prepare(`INSERT INTO db_requirements
-      (id, projectId, title, source, description, priority, status, category, tags, version, projectTypes, acceptance, attachments, createTime, updateTime)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, projectId, input.title, input.source ?? null, input.description ?? null,
+      (id, projectId, title, source, contact, description, priority, status, category, tags, version, projectTypes, acceptance, attachments, createTime, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, now,
@@ -412,10 +417,10 @@ class SqliteStorage implements Storage {
   updateRequirement(id: string, input: RequirementInput): Requirement | null {
     const now = new Date().toISOString()
     this.db.prepare(`UPDATE db_requirements SET
-      title = ?, source = ?, description = ?, priority = ?, status = ?, category = ?,
+      title = ?, source = ?, contact = ?, description = ?, priority = ?, status = ?, category = ?,
       tags = ?, version = ?, projectTypes = ?, acceptance = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
-      input.title, input.source ?? null, input.description ?? null,
+      input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, id,
@@ -442,10 +447,10 @@ class SqliteStorage implements Storage {
     const now = new Date().toISOString()
     const id = randomUUID()
     this.db.prepare(`INSERT INTO db_bugs
-      (id, projectId, title, source, description, severity, status, category, tags, version, fixVersion,
+      (id, projectId, title, source, contact, description, severity, status, category, tags, version, fixVersion,
        reproRate, environment, reproSteps, expected, actual, closeReason, projectTypes, attachments, createTime, updateTime)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, projectId, input.title, input.source ?? null, input.description ?? null,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
@@ -458,11 +463,11 @@ class SqliteStorage implements Storage {
   updateBug(id: string, input: BugInput): Bug | null {
     const now = new Date().toISOString()
     this.db.prepare(`UPDATE db_bugs SET
-      title = ?, source = ?, description = ?, severity = ?, status = ?, category = ?,
+      title = ?, source = ?, contact = ?, description = ?, severity = ?, status = ?, category = ?,
       tags = ?, version = ?, fixVersion = ?, reproRate = ?, environment = ?, reproSteps = ?,
       expected = ?, actual = ?, closeReason = ?, projectTypes = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
-      input.title, input.source ?? null, input.description ?? null,
+      input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
@@ -571,6 +576,7 @@ class MemoryStorage implements Storage {
       projectId,
       title: input.title,
       source: input.source,
+      contact: input.contact,
       description: input.description,
       priority: (input.priority ?? 'P2') as Requirement['priority'],
       status: (input.status ?? 'backlog') as Requirement['status'],
@@ -594,6 +600,7 @@ class MemoryStorage implements Storage {
       ...this.reqs[index],
       title: input.title,
       source: input.source,
+      contact: input.contact,
       description: input.description,
       priority: (input.priority ?? this.reqs[index].priority) as Requirement['priority'],
       status: (input.status ?? this.reqs[index].status) as Requirement['status'],
@@ -625,6 +632,7 @@ class MemoryStorage implements Storage {
       projectId,
       title: input.title,
       source: input.source,
+      contact: input.contact,
       description: input.description,
       severity: (input.severity ?? 'major') as Bug['severity'],
       status: (input.status ?? 'open') as Bug['status'],
@@ -654,6 +662,7 @@ class MemoryStorage implements Storage {
       ...this.bugs[index],
       title: input.title,
       source: input.source,
+      contact: input.contact,
       description: input.description,
       severity: (input.severity ?? this.bugs[index].severity) as Bug['severity'],
       status: (input.status ?? this.bugs[index].status) as Bug['status'],

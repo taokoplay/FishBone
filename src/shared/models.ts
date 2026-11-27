@@ -39,6 +39,8 @@ export interface Requirement {
   projectId: string
   title: string
   source?: string
+  /** 联系方式（对应来源平台的账号/邮箱等） */
+  contact?: string
   /** 详细描述（Markdown） */
   description?: string
   priority: 'P0' | 'P1' | 'P2' | 'P3'
@@ -64,6 +66,8 @@ export interface Bug {
   projectId: string
   title: string
   source?: string
+  /** 联系方式（对应来源平台的账号/邮箱等） */
+  contact?: string
   /** 详细描述（Markdown，可含复现步骤模板） */
   description?: string
   severity: 'blocker' | 'critical' | 'major' | 'minor'

@@ -27,6 +27,12 @@ const BUG_STATUS = [
   ['wontfix', '不修复'],
 ] as const
 
+/** 常见需求/BUG 来源平台，可直接点选，也可自行输入 */
+const SOURCE_OPTIONS = [
+  '小红书', '抖音', 'B站', '微博', '微信公众号', '微信群',
+  'App Store 评论', '邮件', '用户访谈', '自测', '竞品观察', '自己想到',
+]
+
 const LEGACY_REQ: Record<string, string> = {
   feature: '新功能', improvement: '体验优化', tech: '技术/基建', content: '内容与文案', other: '其他',
 }
@@ -75,6 +81,9 @@ export function TaskEditor({
     return map[legacy] ?? (legacy || 'P2')
   })
   const [severity, setSeverity] = useState<string>(bug?.severity ?? 'major')
+  const [source, setSource] = useState(row?.source ?? '')
+  const [contact, setContact] = useState(row?.contact ?? '')
+
   const [category, setCategory] = useState(() => {
     const legacy = row?.category ?? ''
     const mapped = (isBug ? LEGACY_BUG : LEGACY_REQ)[legacy] ?? legacy
@@ -199,6 +208,8 @@ export function TaskEditor({
     if (!title.trim()) { setError('请填写标题'); return }
     const input: TaskInput = {
       title: title.trim(),
+      source: source.trim() || undefined,
+      contact: contact.trim() || undefined,
       description,
       status,
       category,
@@ -450,6 +461,40 @@ export function TaskEditor({
               onChange={setVersion}
             />
           </label>
+        </div>
+
+        <div className="task-form-row task-form-row-auto">
+          <label className="field">
+            <span>来源</span>
+            <input
+              list="task-source-options"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              placeholder="点选下方平台，或直接输入"
+            />
+            <datalist id="task-source-options">
+              {SOURCE_OPTIONS.map((item) => <option key={item} value={item} />)}
+            </datalist>
+          </label>
+          <label className="field">
+            <span>联系方式</span>
+            <input
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              placeholder="平台账号 / 邮箱 / 微信等"
+            />
+          </label>
+        </div>
+
+        <div className="chip-row">
+          {SOURCE_OPTIONS.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`chip${source === item ? ' active' : ''}`}
+              onClick={() => setSource(source === item ? '' : item)}
+            >{item}</button>
+          ))}
         </div>
 
         <div className="field">

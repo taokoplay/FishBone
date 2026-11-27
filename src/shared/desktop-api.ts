@@ -14,6 +14,7 @@ import type {
 export interface TaskInput {
   title: string
   source?: string
+  contact?: string
   description?: string
   priority?: string
   severity?: string
