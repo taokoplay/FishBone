@@ -11,7 +11,11 @@ export interface WorkRow {
   title: string
   category?: string
   tags?: string[]
+  /** 所属版本容器 id（为空即在未分配池） */
+  versionId?: string
+  /** 版本文本快照 */
   version?: string
+  fixBuildId?: string
   fixVersion?: string
   projectTypes?: string[]
   attachments?: Array<{ id: string; name: string; kind: string; size: number; path: string }>
