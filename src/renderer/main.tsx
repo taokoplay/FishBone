@@ -786,6 +786,30 @@ function App(): React.JSX.Element {
                       <button className="set-btn" onClick={() => { setModule('knowledge') }}>前往</button>
                     </div>
                   </div>
+
+                  <div className="set-caption">开源信息</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div>
+                        <div className="t">开源协议</div>
+                        <div className="d">FishBone Non-Commercial License v1.0 · 禁止商用，商用请联系作者授权</div>
+                      </div>
+                      <button
+                        className="set-btn"
+                        onClick={() => window.desktopApi?.app.openUrl('https://github.com/taokoplay/FishBone/blob/main/LICENSE').catch(() => undefined)}
+                      >查看协议</button>
+                    </div>
+                    <div className="set-item">
+                      <div>
+                        <div className="t">仓库地址</div>
+                        <div className="d">github.com/taokoplay/FishBone</div>
+                      </div>
+                      <button
+                        className="set-btn"
+                        onClick={() => window.desktopApi?.app.openUrl('https://github.com/taokoplay/FishBone').catch(() => undefined)}
+                      >打开仓库</button>
+                    </div>
+                  </div>
                 </>
               )}
             </div>
