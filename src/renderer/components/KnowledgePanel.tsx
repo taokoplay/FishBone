@@ -65,6 +65,24 @@ const folderSmall = (
   </svg>
 )
 
+const imageGlyph = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.4" /><path d="m4 17 5-5 4 4 3-3 4 4" />
+  </svg>
+)
+
+const videoGlyph = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <rect x="3" y="5.5" width="13" height="13" rx="2.5" /><path d="m16 10 5-3v10l-5-3z" />
+  </svg>
+)
+
+const fileGlyph = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />
+  </svg>
+)
+
 const trashGlyph = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
     <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" />
@@ -354,6 +372,18 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     load()
   }
 
+  /** 按文件类型打开：md 预览、图片/视频放大、其他用系统应用 */
+  function openFileEntry(entry: VaultDocEntry) {
+    const kind = entry.kind ?? 'doc'
+    if (kind === 'doc') { setActivePath(entry.path); return }
+    if (kind === 'image' || kind === 'video') {
+      setLightbox({ path: entry.path, kind })
+      return
+    }
+    const abs = `${(vaultRoot ?? '').replace(/\/+$/, '')}/${entry.path}`
+    api?.fs.openPath(abs).catch(() => undefined)
+  }
+
   function trashNode(target: string, kind: 'file' | 'dir') {
     if (!api) return
     setNodeMenu(null)
@@ -575,7 +605,12 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
 
         <div className="kb-meta-line" title={vaultRoot}>
           <span className="kb-vault-name">{vaultRoot.split('/').pop()}</span>
-          <span>{entries.length} 篇</span>
+          <span>
+            {entries.filter((entry) => (entry.kind ?? 'doc') === 'doc').length} 篇
+            {entries.some((entry) => (entry.kind ?? 'doc') !== 'doc')
+              ? ` · ${entries.filter((entry) => (entry.kind ?? 'doc') !== 'doc').length} 个文件`
+              : ''}
+          </span>
         </div>
 
         <div className="kb-tree">
@@ -594,6 +629,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               return next
             })}
             onPick={setActivePath}
+            onPickFile={openFileEntry}
             onContextMenu={(path, kind, event) => {
               event.preventDefault()
               setMediaMenu(null)
@@ -843,7 +879,21 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             {folderGlyph}
             <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
           </button>
-          {nodeMenu.kind === 'file' && (
+          {nodeMenu.kind === 'file' && !/\.md$/i.test(nodeMenu.path) && (
+            <button
+              className="menu-item"
+              onClick={() => {
+                const target = nodeMenu.path
+                setNodeMenu(null)
+                const abs = `${(vaultRoot ?? '').replace(/\/+$/, '')}/${target}`
+                api?.fs.openPath(abs).catch(() => undefined)
+              }}
+            >
+              {fileGlyph}
+              <span>用默认应用打开</span>
+            </button>
+          )}
+          {nodeMenu.kind === 'file' && /\.md$/i.test(nodeMenu.path) && (
             <button
               className="menu-item"
               onClick={() => {
@@ -868,7 +918,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             onClick={() => { const target = nodeMenu.path; setNodeMenu(null); navigator.clipboard?.writeText(target).catch(() => undefined) }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
-            <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : '文件'}路径</span>
+            <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : /\.md$/i.test(nodeMenu.path) ? '文件' : '文件'}路径</span>
           </button>
           <div className="menu-sep" />
           <button
@@ -882,7 +932,13 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             }}
           >
             {trashGlyph}
-            <span>{nodeMenu.arming ? '确认删除' : (nodeMenu.kind === 'dir' ? '删除文件夹' : '删除文档')}</span>
+            <span>
+              {nodeMenu.arming
+                ? '确认删除'
+                : nodeMenu.kind === 'dir'
+                  ? '删除文件夹'
+                  : /\.md$/i.test(nodeMenu.path) ? '删除文档' : '删除文件'}
+            </span>
           </button>
         </div>
       )}
@@ -1040,7 +1096,7 @@ function FolderOption({
 }
 
 function TreeView({
-  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onContextMenu,
+  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu,
 }: {
   node: TreeDir
   depth: number
@@ -1049,6 +1105,7 @@ function TreeView({
   forceOpen: boolean
   onToggle: (path: string) => void
   onPick: (path: string) => void
+  onPickFile: (file: VaultDocEntry) => void
   onContextMenu: (path: string, kind: 'file' | 'dir', event: React.MouseEvent) => void
 }) {
   return (
@@ -1083,6 +1140,7 @@ function TreeView({
                   forceOpen={forceOpen}
                   onToggle={onToggle}
                   onPick={onPick}
+                  onPickFile={onPickFile}
                   onContextMenu={onContextMenu}
                 />
               </div>
@@ -1090,19 +1148,24 @@ function TreeView({
           </div>
         )
       })}
-      {node.files.map((file) => (
-        <button
-          key={file.path}
-          className={`kb-file${activePath === file.path ? ' active' : ''}`}
-          style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 29, width: `calc(100% + ${depth * 16}px)` }}
-          title={file.path}
-          onClick={() => onPick(file.path)}
-          onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
-        >
-          <span className="kb-node-icon doc">{docSmall}</span>
-          <span className="kb-file-name">{file.title}</span>
-        </button>
-      ))}
+      {node.files.map((file) => {
+        const kind = file.kind ?? 'doc'
+        const icon = kind === 'image' ? imageGlyph : kind === 'video' ? videoGlyph : kind === 'other' ? fileGlyph : docSmall
+        return (
+          <button
+            key={file.path}
+            className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
+            style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 29, width: `calc(100% + ${depth * 16}px)` }}
+            title={file.ext ? `${file.path}（${file.ext}）` : file.path}
+            onClick={() => onPickFile(file)}
+            onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
+          >
+            <span className="kb-node-icon doc">{icon}</span>
+            <span className="kb-file-name">{file.title}</span>
+            {file.ext && kind !== 'doc' && <span className="kb-file-ext">{file.ext.replace('.', '').toUpperCase()}</span>}
+          </button>
+        )
+      })}
     </>
   )
 }

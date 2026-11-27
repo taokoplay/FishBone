@@ -202,7 +202,15 @@ export class VaultService {
           await walk(path.join(dir, item.name))
           continue
         }
-        if (!item.isFile() || !item.name.toLowerCase().endsWith('.md')) continue
+        if (!item.isFile() || item.name.startsWith('.')) continue
+        const ext = path.extname(item.name).toLowerCase()
+        const kind = ext === '.md'
+          ? 'doc' as const
+          : IMAGE_EXT.has(ext) || HEIC_EXT.has(ext)
+            ? 'image' as const
+            : VIDEO_EXT.has(ext)
+              ? 'video' as const
+              : 'other' as const
         const full = path.join(dir, item.name)
         const stat = await fs.stat(full)
         const relative = path.relative(root, full).split(path.sep).join('/')
@@ -212,6 +220,8 @@ export class VaultService {
           dir: path.dirname(relative) === '.' ? '' : path.dirname(relative),
           size: stat.size,
           updatedAt: stat.mtime.toISOString(),
+          kind,
+          ext,
         })
       }
     }

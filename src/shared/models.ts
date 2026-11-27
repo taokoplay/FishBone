@@ -68,6 +68,9 @@ export interface VaultDocument {
   updatedAt: string
 }
 
+/** 树节点类型：Markdown 文档 / 图片 / 视频 / 其他文件 */
+export type VaultFileKind = 'doc' | 'image' | 'video' | 'other'
+
 /** 文档列表项（不含正文，避免整库读文件） */
 export interface VaultDocEntry {
   path: string
@@ -76,6 +79,10 @@ export interface VaultDocEntry {
   dir: string
   size: number
   updatedAt: string
+  /** 文件类型（旧数据可能缺失，按 .md 处理） */
+  kind?: VaultFileKind
+  /** 小写扩展名，含点 */
+  ext?: string
 }
 
 export interface AgentChangePreview {

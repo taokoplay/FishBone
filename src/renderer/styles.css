@@ -1759,3 +1759,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 树节点菜单：删除项确认态 */
 .menu-item.danger.arming { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+
+/* 非 Markdown 文件的类型角标 */
+.kb-file-ext {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 9.5px;
+  letter-spacing: 0.3px;
+  line-height: 15px;
+}
+.kb-file-image .kb-node-icon,
+.kb-file-video .kb-node-icon { color: var(--muted); }

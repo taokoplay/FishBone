@@ -86,7 +86,7 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
   const items = useMemo<ResultItem[]>(() => {
     if (!project) return []
     const list: ResultItem[] = []
-    for (const doc of docs) {
+    for (const doc of docs.filter((entry) => entry.path.toLowerCase().endsWith('.md'))) {
       list.push({ id: doc.path, scope: 'knowledge', title: doc.title, meta: `${doc.path} · ${new Date(doc.updatedAt).toLocaleDateString('zh-CN')}`, icon: docIcon })
     }
     for (const req of reqs) {
