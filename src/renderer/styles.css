@@ -2229,16 +2229,31 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .attachment-file { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 11px; color: var(--muted); padding: 6px; text-align: center; }
 .attachment-remove {
   position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 18px;
-  height: 18px;
+  top: -6px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
+
+.attachment-remove:hover {
+  background: #d9463b;
+  border-color: #d9463b;
+  color: #fff;
+}
+
+:root[data-theme='dark'] .attachment-remove { background: var(--fill); }
+:root[data-theme='dark'] .attachment-remove:hover { background: #e5544a; border-color: #e5544a; }
 .attachment-add {
   display: flex;
   align-items: center;

@@ -406,7 +406,16 @@ export function TaskEditor({
                         ? <img src={url} alt={item.name} />
                         : <span className="attachment-file">{item.name}</span>}
                   </button>
-                  <button type="button" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((a) => a.id !== item.id))}>×</button>
+                  <button
+                    type="button"
+                    className="attachment-remove"
+                    title="移除附件"
+                    onClick={() => setAttachments((current) => current.filter((a) => a.id !== item.id))}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                      <path d="m6 6 12 12M18 6 6 18" />
+                    </svg>
+                  </button>
                 </div>
               )
             })}
