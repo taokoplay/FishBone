@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -13,6 +13,7 @@ const execFileAsync = promisify(execFile)
 /** 不做文档扫描的目录（Obsidian 元数据、Git、依赖等） */
 const SKIP_DIRS = new Set(['.obsidian', '.trash', '.git', '.fishbone', 'node_modules', '.DS_Store'])
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'])
+const HEIC_EXT = new Set(['.heic', '.heif'])
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
 
 /** 去掉路径分隔符与非法字符，保留原文件名 */
@@ -294,11 +295,24 @@ export class VaultService {
     const dir = this.resolveInside(root, subdir)
     await fs.mkdir(dir, { recursive: true })
 
-    const safeName = sanitizeFileName(input.fileName || 'file')
-    const ext = path.extname(safeName).toLowerCase()
+    let safeName = sanitizeFileName(input.fileName || 'file')
+    let ext = path.extname(safeName).toLowerCase()
     const buffer = Buffer.from(input.dataBase64, 'base64')
     const kind: 'image' | 'video' | 'other' =
-      IMAGE_EXT.has(ext) ? 'image' : VIDEO_EXT.has(ext) ? 'video' : 'other'
+      IMAGE_EXT.has(ext) || HEIC_EXT.has(ext) ? 'image' : VIDEO_EXT.has(ext) ? 'video' : 'other'
+
+    // HEIC/HEIF：浏览器无法解码，先转成 JPEG 再入库
+    if (HEIC_EXT.has(ext)) {
+      const converted = await this.convertHeicBuffer(buffer, safeName)
+      if (converted) {
+        const base = safeName.slice(0, -ext.length)
+        safeName = `${base}.jpg`
+        ext = '.jpg'
+        const jpeg = converted
+        return this.writeAssetFile(dir, safeName, ext, jpeg, 'image', root)
+      }
+      throw new Error('HEIC 转换失败，请确认系统可用 sips 命令')
+    }
 
     // 同名文件自动加序号，避免覆盖
     let target = path.join(dir, safeName)
@@ -311,6 +325,64 @@ export class VaultService {
     await fs.writeFile(target, buffer)
     const relative = path.relative(root, target).split(path.sep).join('/')
     return { path: relative, kind }
+  }
+
+  /** 写入附件文件并返回相对路径（自动处理重名） */
+  private async writeAssetFile(
+    dir: string, safeName: string, ext: string, buffer: Buffer,
+    kind: 'image' | 'video' | 'other', root: string,
+  ): Promise<{ path: string; kind: 'image' | 'video' | 'other' }> {
+    let target = path.join(dir, safeName)
+    let index = 1
+    while (await fs.stat(target).then(() => true).catch(() => false)) {
+      const base = path.basename(safeName, ext)
+      target = path.join(dir, `${base}-${index}${ext}`)
+      index += 1
+    }
+    await fs.writeFile(target, buffer)
+    const relative = path.relative(root, target).split(path.sep).join('/')
+    return { path: relative, kind }
+  }
+
+  /** 用系统 sips 把 HEIC/HEIF 内容转成 JPEG；不支持的平台返回 null */
+  async convertHeicBuffer(buffer: Buffer, fileName: string): Promise<Buffer | null> {
+    if (process.platform !== 'darwin') return null
+    const tmpDir = path.join(app.getPath('temp'), 'fishbone-heic')
+    await fs.mkdir(tmpDir, { recursive: true })
+    const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+    const input = path.join(tmpDir, `${stamp}-in.heic`)
+    const output = path.join(tmpDir, `${stamp}-out.jpg`)
+    try {
+      await fs.writeFile(input, buffer)
+      await execFileAsync('sips', ['-s', 'format', 'jpeg', input, '--out', output])
+      return await fs.readFile(output)
+    } catch (error) {
+      console.warn('[vault] HEIC 转换失败:', (error as Error).message)
+      return null
+    } finally {
+      await fs.rm(input, { force: true }).catch(() => undefined)
+      await fs.rm(output, { force: true }).catch(() => undefined)
+    }
+  }
+
+  /** 把已存在的 HEIC 文件转成 JPEG，缓存到临时目录，返回缓存路径 */
+  async ensureJpegPreview(absPath: string): Promise<string | null> {
+    if (process.platform !== 'darwin') return null
+    const stat = await fs.stat(absPath).catch(() => null)
+    if (!stat) return null
+    const key = createHash('sha1').update(`${absPath}:${stat.mtimeMs}:${stat.size}`).digest('hex')
+    const cacheDir = path.join(app.getPath('temp'), 'fishbone-heic-cache')
+    await fs.mkdir(cacheDir, { recursive: true })
+    const cached = path.join(cacheDir, `${key}.jpg`)
+    const hit = await fs.stat(cached).then((s) => s.size > 0).catch(() => false)
+    if (hit) return cached
+    try {
+      await execFileAsync('sips', ['-s', 'format', 'jpeg', absPath, '--out', cached])
+      return cached
+    } catch (error) {
+      console.warn('[vault] HEIC 预览转码失败:', (error as Error).message)
+      return null
+    }
   }
 
   /** 允许通过自定义协议读取的目录（所有项目的 Vault 与项目文件夹） */

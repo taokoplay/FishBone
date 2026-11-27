@@ -281,10 +281,20 @@ function registerMediaProtocol(): void {
       const decoded = decodeURIComponent(target)
       if (!vault.isMediaAllowed(decoded)) return new Response('Forbidden', { status: 403 })
 
-      const stat = await fsp.stat(decoded).catch(() => null)
+      let servePath = decoded
+      let ext = path.extname(decoded).toLowerCase()
+
+      // HEIC/HEIF：浏览器无法解码，用 sips 转成 JPEG 后返回（按文件修改时间缓存）
+      if (ext === '.heic' || ext === '.heif') {
+        const jpeg = await vault.ensureJpegPreview(decoded)
+        if (!jpeg) return new Response('HEIC 转码失败', { status: 415 })
+        servePath = jpeg
+        ext = '.jpg'
+      }
+
+      const stat = await fsp.stat(servePath).catch(() => null)
       if (!stat || !stat.isFile()) return new Response('Not found', { status: 404 })
 
-      const ext = path.extname(decoded).toLowerCase()
       const mime = MIME[ext] ?? 'application/octet-stream'
       const range = request.headers.get('Range')
       const match = range?.match(/bytes=(\d*)-(\d*)/)
@@ -294,7 +304,7 @@ function registerMediaProtocol(): void {
         let end = match[2] ? Number(match[2]) : stat.size - 1
         if (start >= stat.size) return new Response('Range not satisfiable', { status: 416 })
         end = Math.min(end, stat.size - 1)
-        const stream = vault.createMediaStream(decoded, start, end)
+        const stream = vault.createMediaStream(servePath, start, end)
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 206,
           headers: {
@@ -306,7 +316,7 @@ function registerMediaProtocol(): void {
         })
       }
 
-      const stream = vault.createMediaStream(decoded)
+      const stream = vault.createMediaStream(servePath)
       return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
         status: 200,
         headers: {

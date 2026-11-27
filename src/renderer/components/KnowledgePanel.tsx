@@ -311,7 +311,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   /** 把拖入/粘贴的文件导入 Vault 并在光标处插入 Markdown */
   async function insertFiles(files: File[]) {
     if (!api || !doc || files.length === 0) return
-    const accepted = files.filter((file) => /^(image|video)\//.test(file.type) || /\.(png|jpe?g|gif|webp|svg|avif|mp4|m4v|mov|webm|mkv)$/i.test(file.name))
+    const accepted = files.filter((file) => /^(image|video)\//.test(file.type) || /\.(png|jpe?g|gif|webp|svg|avif|heic|heif|mp4|m4v|mov|webm|mkv)$/i.test(file.name))
     if (accepted.length === 0) { setError('只支持图片或视频文件'); return }
 
     let snippet = ''
