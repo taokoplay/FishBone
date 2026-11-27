@@ -69,7 +69,11 @@ export function TaskEditor({
   const [status, setStatus] = useState(
     row?.status ?? (isBug ? 'open' : 'inbox'),
   )
-  const [priority, setPriority] = useState<string>(req?.priority ?? 'P2')
+  const [priority, setPriority] = useState<string>(() => {
+    const legacy = req?.priority ?? ''
+    const map: Record<string, string> = { 紧急: 'P0', 高: 'P1', 中: 'P2', 低: 'P3' }
+    return map[legacy] ?? (legacy || 'P2')
+  })
   const [severity, setSeverity] = useState<string>(bug?.severity ?? 'major')
   const [category, setCategory] = useState(() => {
     const legacy = row?.category ?? ''
@@ -432,7 +436,7 @@ export function TaskEditor({
             <Select
               value={isBug ? severity : priority}
               options={isBug
-                ? [['blocker', '致命'], ['critical', '严重'], ['major', '一般'], ['minor', '轻微']].map(([value, label]) => ({ value, label }))
+                ? [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({ value, label }))
                 : [['P0', 'P0 立即做'], ['P1', 'P1 本版本'], ['P2', 'P2 常规'], ['P3', 'P3 以后再说']].map(([value, label]) => ({ value, label }))}
               onChange={(value) => (isBug ? setSeverity(value) : setPriority(value))}
             />

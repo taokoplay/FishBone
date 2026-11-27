@@ -77,9 +77,10 @@ export function Logo() {
 /* ── 徽标（灰阶） ─────────────────────────────── */
 export function badgeLevel(text?: string): '' | 'b-high' | 'b-mid' | 'b-ok' {
   if (!text) return ''
-  if (/高|严重|blocker|critical|P0|P1/.test(text)) return 'b-high'
+  if (/P0|高|严重|blocker|critical/.test(text)) return 'b-high'
   if (/已解决|已发布|已完成|done|resolved|verified|released/.test(text)) return 'b-ok'
-  if (/中|处理中|测试中|in_progress|testing|major|P2/.test(text)) return 'b-mid'
+  if (/P1|P2|中|处理中|测试中|in_progress|testing|major/.test(text)) return 'b-mid'
+  if (/P3|低|minor/.test(text)) return ''
   return ''
 }
 
@@ -92,15 +93,18 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
   return <div className="empty"><p>{title}</p>{hint && <span>{hint}</span>}</div>
 }
 
-/** 严重程度英文枚举 → 中文徽标文案（历史数据兼容） */
+/** 统一成 P0–P3 徽标：严重程度与历史中文优先级都映射过来 */
 const SEVERITY_LABEL: Record<string, string> = {
-  blocker: '致命', critical: '严重', major: '一般', minor: '轻微',
+  blocker: 'P0', critical: 'P1', major: 'P2', minor: 'P3',
+}
+const PRIORITY_LABEL: Record<string, string> = {
+  紧急: 'P0', 高: 'P1', 中: 'P2', 低: 'P3',
 }
 
 const badgeText = (kind: 'requirements' | 'bugs', row: WorkRow): string => {
   const raw = kind === 'requirements' ? row.priority : row.severity
   if (!raw) return ''
-  return SEVERITY_LABEL[raw] ?? raw
+  return (kind === 'requirements' ? PRIORITY_LABEL[raw] : SEVERITY_LABEL[raw]) ?? raw
 }
 
 /** 中文日期：2025年9月27日 */
