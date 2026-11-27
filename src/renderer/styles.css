@@ -550,13 +550,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .tree-row.active { background: var(--chrome-active); color: var(--ink); font-weight: 600; }
 
 /* 任务清单页内页签（需求 / BUG） */
+/* 任务页顶部：左侧分段切换，右侧新建按钮 */
+.task-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
 .task-tabs {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
   border-radius: 9px;
   background: var(--chrome-active);
-  margin-bottom: 18px;
 }
 
 .task-tabs button {
@@ -2105,7 +2113,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* ── 任务表单与标签 ── */
 .task-create {
-  margin-left: auto;
+  flex: none;
   height: 30px;
   padding: 0 12px;
   border-radius: 8px;

@@ -488,14 +488,6 @@ function App(): React.JSX.Element {
     }).catch(() => undefined)
   }
 
-  const fnItems: Array<{ id: ModuleId; icon: string; title: string }> = [
-    { id: 'home', icon: 'house', title: '项目首页' },
-    { id: 'knowledge', icon: 'compass', title: '知识库' },
-    { id: 'tasks', icon: 'check', title: '任务清单' },
-    { id: 'versions', icon: 'tag', title: '版本迭代' },
-    { id: 'activity', icon: 'clock', title: '活动' },
-  ]
-
   const dirBase = (form.directory || defaultDir).replace(/[\\/]+$/, '')
   const dirName = form.name.trim().replace(/[\\/:*?"<>|]/g, '-').trim()
   const dirPreview = !dirBase
@@ -558,25 +550,17 @@ function App(): React.JSX.Element {
     <aside className="function-rail">
       <button className="fn-logo" onClick={goHome} title="FishBone"><Logo /></button>
       <div className="fn-group">
-        {fnItems.map((it) => (
-          <button
-            key={it.id}
-            className={`fn-btn${it.id === 'home' ? ' fn-home' : ''}${module === it.id ? ' active' : ''}`}
-            aria-current={module === it.id ? 'page' : undefined}
-            title={it.title}
-            onClick={() => {
-              if (!active && it.id !== 'activity') return
-              setModule(it.id)
-            }}
-          >
-            {it.id === 'home' ? (
-              <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
-                <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
-                <image width="1000" height="1000" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
-              </svg>
-            ) : <Icon name={it.icon} />}
-          </button>
-        ))}
+        <button
+          className={`fn-btn fn-home${module === 'home' ? ' active' : ''}`}
+          aria-current={module === 'home' ? 'page' : undefined}
+          title="项目首页"
+          onClick={() => { if (active) setModule('home') }}
+        >
+            <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
+              <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
+              <image x="50" y="50" width="900" height="900" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
+            </svg>
+        </button>
       </div>
       <button className={`avatar${module === 'settings' ? ' active' : ''}`} title="设置" onClick={() => setModule('settings')}>
         <Icon name="user" size={17} />
@@ -1064,15 +1048,17 @@ function App(): React.JSX.Element {
           ) : <Empty title="请先选择项目" hint="知识库按项目绑定 Vault" />
         ) : module === 'tasks' ? (
           <>
-            <div className="task-tabs">
-              <button
-                className={taskTab === 'requirements' ? 'active' : ''}
-                onClick={() => setTaskTab('requirements')}
-              >需求<span className="tab-count">{reqs.length}</span></button>
-              <button
-                className={taskTab === 'bugs' ? 'active' : ''}
-                onClick={() => setTaskTab('bugs')}
-              >BUG<span className="tab-count">{bugs.length}</span></button>
+            <div className="task-bar">
+              <div className="task-tabs">
+                <button
+                  className={taskTab === 'requirements' ? 'active' : ''}
+                  onClick={() => setTaskTab('requirements')}
+                >需求<span className="tab-count">{reqs.length}</span></button>
+                <button
+                  className={taskTab === 'bugs' ? 'active' : ''}
+                  onClick={() => setTaskTab('bugs')}
+                >BUG<span className="tab-count">{bugs.length}</span></button>
+              </div>
               <button
                 className="task-create"
                 onClick={() => setTaskEditor({ kind: taskTab, row: null })}
