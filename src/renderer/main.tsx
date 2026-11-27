@@ -507,7 +507,8 @@ function App(): React.JSX.Element {
         : (folderIssue.project.directory ?? ''))
     : ''
 
-  const needProject = active == null && module !== 'settings'
+  const isProjectWorkspace = module !== 'settings'
+  const needProject = active == null && isProjectWorkspace
 
   return <div
     className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
@@ -528,6 +529,23 @@ function App(): React.JSX.Element {
           <span className="topbar-divider" aria-hidden="true" />
           <span className="topbar-project">{active?.name ?? 'FishBone'}</span>
         </>
+      )}
+      {taskEditor && module === 'tasks' && (
+        <button
+          className="topbar-task"
+          title={`${taskEditor.kind === 'bugs' ? 'BUG' : '需求'} · ${taskEditor.row?.title ?? '未命名'}`}
+          onClick={() => setTaskEditor(null)}
+        >
+          <span className={`topbar-task-kind ${taskEditor.kind}`}>
+            {taskEditor.kind === 'bugs' ? 'BUG' : '需求'}
+          </span>
+          <span className="topbar-task-title">
+            {taskEditor.row?.title ?? (taskEditor.kind === 'bugs' ? '新建 BUG' : '新建需求')}
+          </span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
       )}
       {sidebarCollapsed && active && module !== 'settings' && (
         <nav className="topbar-tabs">
@@ -555,14 +573,14 @@ function App(): React.JSX.Element {
       <button className="fn-logo" onClick={goHome} title="FishBone"><Logo /></button>
       <div className="fn-group">
         <button
-          className={`fn-btn fn-home${module === 'home' ? ' active' : ''}`}
-          aria-current={module === 'home' ? 'page' : undefined}
+          className={`fn-btn fn-home${isProjectWorkspace ? ' active' : ''}`}
+          aria-current={isProjectWorkspace ? 'page' : undefined}
           title="项目首页"
           onClick={() => { if (active) setModule('home') }}
         >
             <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
               <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
-              <image x="75" y="75" width="850" height="850" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
+              <image x="75" y="75" width="850" height="850" href={`./branding/project-home-${isProjectWorkspace ? 'active' : 'idle'}.svg`} />
             </svg>
         </button>
       </div>

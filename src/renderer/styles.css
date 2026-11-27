@@ -2470,3 +2470,45 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
 }
 .task-attachment-bar button:hover { background: rgba(255, 255, 255, 0.3); }
+
+/* ── 顶栏：当前编辑的任务标题 ── */
+.topbar-task {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  margin-right: 14px;
+  max-width: min(360px, 40vw);
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  transition: background-color 0.14s ease;
+}
+
+.topbar-task:hover { background: var(--fill-hover); color: var(--ink); }
+
+.topbar-task-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(47, 111, 235, 0.14);
+  color: #2f6feb;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.topbar-task-kind.bugs {
+  background: rgba(217, 70, 59, 0.14);
+  color: #d9463b;
+}
+
+.topbar-task-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-task > svg { flex: none; color: var(--muted); }
