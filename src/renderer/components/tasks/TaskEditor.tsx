@@ -259,31 +259,27 @@ export function TaskEditor({
         aria-orientation="vertical"
       />
       <aside className={`task-drawer${dragging ? ' dragging' : ''}`} style={{ width }}>
-        <header className="task-drawer-head">
-          <div className="task-drawer-title">
-            <h3>{row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}</h3>
-          </div>
-          <div className="task-drawer-btns">
-            <button
-              type="button"
-              className="task-drawer-btn"
-              title={width > 640 ? '收起' : '展开'}
-              onClick={() => {
-                const target = width > 640 ? 520 : 760
-                const next = Math.max(400, Math.min(target, widthBounds().max))
-                onWidthChange(next)
-                onWidthCommit(next)
-              }}
-            >
-              {width > 640
-                ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4v16" /><path d="m15 9-3 3 3 3" /></svg>
-                : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4v16" /><path d="m9 9 3 3-3 3" /></svg>}
-            </button>
-            <button type="button" className="task-drawer-btn task-drawer-close" title="收起详情" onClick={onClose}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
-            </button>
-          </div>
-        </header>
+        {/* 悬浮操作：展开/收起与关闭，不再占用独立标题栏 */}
+        <div className="task-drawer-float">
+          <button
+            type="button"
+            className="task-drawer-btn"
+            title={width > 640 ? '收起宽度' : '展开宽度'}
+            onClick={() => {
+              const target = width > 640 ? 520 : 760
+              const next = Math.max(400, Math.min(target, widthBounds().max))
+              onWidthChange(next)
+              onWidthCommit(next)
+            }}
+          >
+            {width > 640
+              ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4v16" /><path d="m15 9-3 3 3 3" /></svg>
+              : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4v16" /><path d="m9 9 3 3-3 3" /></svg>}
+          </button>
+          <button type="button" className="task-drawer-btn task-drawer-close" title="收起详情" onClick={onClose}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
         <div className="task-drawer-body">
           <div className="task-form">
         <label className="field">
