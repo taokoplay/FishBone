@@ -2032,6 +2032,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   min-width: 0;
 }
 
+/* 优先级/严重程度固定在行首（原图标位置） */
+.task-col-title > .badge {
+  flex: none;
+  min-width: 32px;
+  text-align: center;
+}
+
 .task-type {
   display: inline-flex;
   align-items: center;

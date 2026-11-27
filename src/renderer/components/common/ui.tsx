@@ -188,21 +188,10 @@ export function WorkList({
           onKeyDown={(event) => { if (onEdit && event.key === 'Enter') onEdit(row) }}
         >
           <div className="task-col-title">
-            <span className={`task-type ${kind}`}>
-              {kind === 'requirements' ? (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="4" y="3.5" width="16" height="17" rx="3" /><path d="M8 9h8M8 13h8M8 17h4" />
-                </svg>
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 3.5 21 20H3z" /><path d="M12 10v4.5M12 17.5v.01" />
-                </svg>
-              )}
-            </span>
+            <Badge text={kind === 'requirements' ? row.priority : row.severity} />
             <div className="task-title-main">
               <div className="task-title-line">
                 <span className="task-title" title={row.title}>{row.title}</span>
-                <Badge text={kind === 'requirements' ? row.priority : row.severity} />
               </div>
               <div className="task-chips">
                 {row.category && <span className="task-chip category">{row.category}</span>}
