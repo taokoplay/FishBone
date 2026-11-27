@@ -104,6 +104,8 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [dropActive, setDropActive] = useState(false)
+  const [lightbox, setLightbox] = useState<{ path: string; kind: 'image' | 'video' } | null>(null)
+  const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number } | null>(null)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
@@ -124,6 +126,25 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     setActivePath(focusPath)
     onFocusConsumed?.()
   }, [focusPath, onFocusConsumed])
+
+  /* 媒体放大层与右键菜单：Esc 关闭、点击外部收起 */
+  useEffect(() => {
+    if (!lightbox && !mediaMenu) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setLightbox(null); setMediaMenu(null) }
+    }
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.kb-media-menu')) return
+      setMediaMenu(null)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mousedown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mousedown', onDown)
+    }
+  }, [lightbox, mediaMenu])
 
   /* 更多菜单点击外部收起 */
   useEffect(() => {
@@ -652,7 +673,20 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                   void insertFiles([...event.dataTransfer.files])
                 }}
               >
-                {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, { resolveMedia: mediaUrl })}
+                {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, {
+                  resolveMedia: mediaUrl,
+                  onMediaClick: (path, kind) => setLightbox({ path, kind }),
+                  onMediaContextMenu: (path, _kind, event) => {
+                    event.preventDefault()
+                    const width = 200
+                    const height = 150
+                    setMediaMenu({
+                      path,
+                      x: Math.min(event.clientX, window.innerWidth - width - 12),
+                      y: Math.min(event.clientY, window.innerHeight - height - 12),
+                    })
+                  },
+                })}
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </article>
             )}
@@ -665,6 +699,77 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
         )}
         {error && <p className="form-error kb-error">{error}</p>}
       </section>
+
+      {lightbox && (
+        <div className="kb-lightbox" onMouseDown={() => setLightbox(null)}>
+          {lightbox.kind === 'video' ? (
+            <video
+              className="kb-lightbox-media"
+              src={mediaUrl(lightbox.path)}
+              controls
+              autoPlay
+              onMouseDown={(event) => event.stopPropagation()}
+            />
+          ) : (
+            <img
+              className="kb-lightbox-media"
+              src={mediaUrl(lightbox.path)}
+              alt={lightbox.path}
+              onMouseDown={(event) => event.stopPropagation()}
+            />
+          )}
+          <div className="kb-lightbox-bar">
+            <span className="kb-lightbox-path">{lightbox.path}</span>
+            <button
+              className="kb-lightbox-btn"
+              onMouseDown={(event) => event.stopPropagation()}
+              onClick={() => api?.vault.reveal(project.id, lightbox.path).catch(() => undefined)}
+            >打开文件位置</button>
+          </div>
+        </div>
+      )}
+
+      {mediaMenu && (
+        <div
+          className="menu kb-media-menu"
+          style={{ left: mediaMenu.x, top: mediaMenu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <button
+            className="menu-item"
+            onClick={() => { setMediaMenu(null); api?.vault.reveal(project.id, mediaMenu.path).catch(() => undefined) }}
+          >
+            {folderGlyph}
+            <span>打开文件位置</span>
+          </button>
+          <button
+            className="menu-item"
+            onClick={() => {
+              const target = mediaMenu.path
+              setMediaMenu(null)
+              api?.vault.openInObsidian(project.id, target)
+                .then((res) => {
+                  if (res?.needsInstall) { setInstallTip(true); return }
+                  if (res?.needsRestart) {
+                    window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+                  }
+                })
+                .catch((err: Error) => setError(err.message))
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
+            <span>在 Obsidian 打开</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            className="menu-item"
+            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); navigator.clipboard?.writeText(target).catch(() => undefined) }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
+            <span>复制相对路径</span>
+          </button>
+        </div>
+      )}
 
       <Modal
         open={installTip}

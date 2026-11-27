@@ -3,6 +3,10 @@ import React from 'react'
 interface RenderOptions {
   /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
   resolveMedia?: (relativePath: string) => string
+  /** 点击媒体：用于放大预览 */
+  onMediaClick?: (relativePath: string, kind: 'image' | 'video') => void
+  /** 右键媒体：用于弹出上下文菜单 */
+  onMediaContextMenu?: (relativePath: string, kind: 'image' | 'video', event: React.MouseEvent) => void
 }
 
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i
@@ -123,14 +127,25 @@ function inline(text: string, depth = 0, options: RenderOptions = {}): React.Rea
         const url = /^(https?:|data:)/i.test(raw) ? raw : (options.resolveMedia?.(raw) ?? raw)
         if (VIDEO_EXT.test(raw)) {
           nodes.push(
-            <span key={`v${key++}`} className="md-media">
-              <video src={url} controls preload="metadata" className="md-video" />
+            <span
+              key={`v${key++}`}
+              className="md-media md-media-video"
+              onClick={() => options.onMediaClick?.(raw, 'video')}
+              onContextMenu={(event) => options.onMediaContextMenu?.(raw, 'video', event)}
+            >
+              <video src={url} controls preload="metadata" className="md-video" onClick={(event) => event.stopPropagation()} />
               {alt && <span className="md-media-caption">{alt}</span>}
             </span>,
           )
         } else {
           nodes.push(
-            <span key={`m${key++}`} className="md-media">
+            <span
+              key={`m${key++}`}
+              className="md-media md-media-image"
+              title="点击放大"
+              onClick={() => options.onMediaClick?.(raw, 'image')}
+              onContextMenu={(event) => options.onMediaContextMenu?.(raw, 'image', event)}
+            >
               <img src={url} alt={alt} className="md-image" loading="lazy" />
               {alt && <span className="md-media-caption">{alt}</span>}
             </span>,
