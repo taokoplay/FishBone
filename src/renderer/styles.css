@@ -82,7 +82,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   height: 100%;
   display: grid;
   grid-template-columns: var(--function-rail-width) minmax(0, 1fr);
-  grid-template-rows: 40px minmax(0, 1fr);
+  --topbar-h: 40px;
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
   grid-template-areas:
     "topbar topbar"
     "fn work";
@@ -313,6 +314,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 :root[data-theme='dark'] .fn-home.active image { filter: invert(1); }
 
 .fn-btn.fn-settings {
+  margin-top: auto;
   width: 37.5px;
   height: 37.5px;
   padding: 0;
@@ -323,6 +325,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   height: 22px;
   background: currentColor;
   mask: url('/branding/settings.svg') center / contain no-repeat;
+}
+
+.fn-settings.active .fn-settings-icon {
+  mask-image: url('/branding/settings-active.svg');
 }
 
 /* ── 项目栏：玻璃质感左列（圆角由 work-area 统一裁切） ── */
@@ -2228,7 +2234,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* ── 任务编辑：挤压式侧边面板（可拖拽宽度） ── */
 .task-drawer {
   position: fixed;
-  top: 0;
+  /* 从顶栏下方开始，不覆盖顶部状态栏 */
+  top: var(--topbar-h, 40px);
   right: 0;
   bottom: 0;
   z-index: 61;
@@ -2243,7 +2250,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 左边缘拖拽热区 */
 .task-drawer-grip {
   position: fixed;
-  top: 0;
+  top: var(--topbar-h, 40px);
   bottom: 0;
   z-index: 62;
   width: 8px;
