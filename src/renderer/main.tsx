@@ -1103,6 +1103,7 @@ function App(): React.JSX.Element {
               owner={localUser?.name}
               ownerInitial={localUser?.initial}
               onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
+              onDelete={(row) => removeTask(taskTab, row as TaskRow)}
             />
             {taskEditor && activeProject && (
               <TaskEditor
@@ -1123,7 +1124,6 @@ function App(): React.JSX.Element {
                 onWidthCommit={(w) => localStorage.setItem('fb.taskDrawerWidth', String(w))}
                 onClose={() => setTaskEditor(null)}
                 onSubmit={(input) => saveTask(taskEditor.kind, taskEditor.row, input)}
-                onDelete={taskEditor.row ? () => removeTask(taskEditor.kind, taskEditor.row!) : undefined}
               />
             )}
           </>

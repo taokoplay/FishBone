@@ -116,8 +116,13 @@ const cnDate = (iso?: string | null) => {
 }
 
 /** 行尾「⋯」菜单：复制标题 / 来源 / ID */
-function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' }) {
+function RowMenu({ row, kind, onDelete }: {
+  row: WorkRow
+  kind: 'requirements' | 'bugs'
+  onDelete?: (row: WorkRow) => void
+}) {
   const [open, setOpen] = useState(false)
+  const [arming, setArming] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -139,9 +144,11 @@ function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' })
     if (value) navigator.clipboard?.writeText(value).catch(() => undefined)
   }
 
+  const closeMenu = () => { setOpen(false); setArming(false) }
+
   return (
     <div className="task-row-menu" ref={wrapRef}>
-      <button className="task-more" title="更多" onClick={(event) => { event.stopPropagation(); setOpen((v) => !v) }}>
+      <button className="task-more" title="更多" onClick={(event) => { event.stopPropagation(); setOpen((v) => { if (v) setArming(false); return !v }) }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
           <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
         </svg>
@@ -151,6 +158,18 @@ function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' })
           <button className="menu-item" onClick={() => copy(row.title)}>复制标题</button>
           <button className="menu-item" onClick={() => copy(row.source)}>复制来源</button>
           <button className="menu-item" onClick={() => copy(row.id)}>复制 ID</button>
+          {onDelete && (
+            <button
+              className={`menu-item danger${arming ? ' arming' : ''}`}
+              onClick={() => {
+                if (!arming) { setArming(true); return }
+                closeMenu()
+                onDelete(row)
+              }}
+            >
+              <Icon name="trash" size={15} />{arming ? '确认删除' : '删除'}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -159,13 +178,14 @@ function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' })
 
 /** 任务清单表格：标题 / 所有者 / 创建时间 / 最近访问 */
 export function WorkList({
-  rows, kind, owner, ownerInitial, onEdit,
+  rows, kind, owner, ownerInitial, onEdit, onDelete,
 }: {
   rows: WorkRow[]
   kind: 'requirements' | 'bugs'
   owner?: string
   ownerInitial?: string
   onEdit?: (row: WorkRow) => void
+  onDelete?: (row: WorkRow) => void
 }) {
   const [newestFirst, setNewestFirst] = useState(true)
 
@@ -231,7 +251,7 @@ export function WorkList({
           <div className="task-col-created">{cnDate(row.createTime)}</div>
           <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
           <div className="task-col-actions">
-            <RowMenu row={row} kind={kind} />
+            <RowMenu row={row} kind={kind} onDelete={onDelete} />
           </div>
         </div>
       ))}

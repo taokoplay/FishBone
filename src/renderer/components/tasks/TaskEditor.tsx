@@ -58,13 +58,12 @@ interface Props {
   onWidthCommit: (width: number) => void
   onClose: () => void
   onSubmit: (input: TaskInput) => void
-  onDelete?: () => void
 }
 
 /** 需求 / BUG 的新建与编辑弹窗 */
 export function TaskEditor({
   open, kind, meta, onMetaChange, row, versions, projectTypes, busy,
-  width, onWidthChange, onWidthCommit, onClose, onSubmit, onDelete,
+  width, onWidthChange, onWidthCommit, onClose, onSubmit,
 }: Props) {
   const isBug = kind === 'bugs'
   const bug = row as Bug | null
@@ -555,7 +554,6 @@ export function TaskEditor({
           </div>
         </div>
         <footer className="task-drawer-foot">
-          {row && onDelete && <button className="btn-danger" onClick={onDelete} style={{ marginRight: 'auto' }}>删除</button>}
           <button className="btn-ghost" onClick={onClose}>取消</button>
           <button className="btn-primary" onClick={submit} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
         </footer>
