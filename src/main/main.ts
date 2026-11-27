@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { ProjectDatabase } from './db/project-database'
 import { VaultService } from './vault/vault-service'
 import { McpService } from './mcp/mcp-service'
+import { MCP_TOOLS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -51,10 +52,13 @@ function migrateLegacyDatabase(): void {
 
 migrateLegacyDatabase()
 
+// MCP stdio 模式由 Agent 客户端拉起：不开窗口、不抢单实例锁
+const isMcpStdioMode = process.argv.includes('--mcp-stdio')
+
 // 单实例：重复启动时聚焦已有窗口（Windows 上较常见）
-if (!app.requestSingleInstanceLock()) {
+if (!isMcpStdioMode && !app.requestSingleInstanceLock()) {
   app.quit()
-} else {
+} else if (!isMcpStdioMode) {
   app.on('second-instance', () => {
     const win = BrowserWindow.getAllWindows()[0]
     if (win) {
@@ -124,6 +128,21 @@ function registerIpc(): void {
     else void shell.openPath(userDataDir)
   })
   ipcMain.handle('app:reset-data', () => database.resetAll())
+
+  /* ── MCP 开放能力 ── */
+  ipcMain.handle('mcp:status', async () => {
+    const config = await readMcpConfig()
+    return {
+      ...config,
+      configPath: mcpConfigPath(),
+      tools: MCP_TOOLS,
+      cli: mcpClientConfig(),
+    }
+  })
+  ipcMain.handle('mcp:set-config', async (_event, patch: { enabled?: boolean; allowWrite?: boolean }) => {
+    return writeMcpConfig(patch)
+  })
+  ipcMain.handle('mcp:copy-client-config', () => mcpClientConfig())
   ipcMain.handle('fs:default-dir', () => app.getPath('documents'))
 
   ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string) => {
@@ -319,6 +338,18 @@ function createWindow(): void {
   else window.loadURL('app://bundle/index.html')
 }
 
+/**
+ * 生成 Agent 客户端（Claude Desktop / Cursor 等）可直接粘贴的配置。
+ * 开发模式下需要先指向本机 electron 与项目目录。
+ */
+function mcpClientConfig() {
+  const exe = app.getPath('exe')
+  const packaged = app.isPackaged
+  return packaged
+    ? { command: exe, args: ['--mcp-stdio'] }
+    : { command: exe, args: [path.join(app.getAppPath()), '--mcp-stdio'] }
+}
+
 function registerAppProtocol(): void {
   protocol.handle('app', (request) => {
     const { pathname } = new URL(request.url)
@@ -399,7 +430,11 @@ function registerMediaProtocol(): void {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (isMcpStdioMode) {
+    await startMcpStdioServer(database, vault)
+    return
+  }
   app.dock?.setIcon(APP_ICON)
   registerAppProtocol()
   registerMediaProtocol()

@@ -34,6 +34,9 @@ const api: DesktopApi = {
   mcp: {
     preview: (change) => ipcRenderer.invoke('mcp:preview', change),
     approve: (changeId) => ipcRenderer.invoke('mcp:approve', changeId),
+    status: () => ipcRenderer.invoke('mcp:status'),
+    setConfig: (patch) => ipcRenderer.invoke('mcp:set-config', patch),
+    copyClientConfig: () => ipcRenderer.invoke('mcp:copy-client-config'),
   },
   storageMode: () => ipcRenderer.invoke('app:storage'),
   fs: {

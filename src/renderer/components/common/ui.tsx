@@ -93,6 +93,24 @@ export function WorkList({ rows, kind }: { rows: WorkRow[]; kind: 'requirements'
   ))}</div>
 }
 
+/** 通用开关：受控组件，禁用态不可点 */
+export function Switch({
+  checked, onChange, disabled,
+}: { checked: boolean; onChange: (next: boolean) => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      className={`switch${checked ? ' on' : ''}`}
+      onClick={() => { if (!disabled) onChange(!checked) }}
+    >
+      <span className="switch-knob" />
+    </button>
+  )
+}
+
 /* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
 export function ConfirmDeleteButton({ resetKey, onConfirm }: { resetKey: string; onConfirm: () => void }) {
   const [arming, setArming] = useState(false)

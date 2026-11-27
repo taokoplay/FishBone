@@ -170,6 +170,40 @@ pnpm run pack:dir
 - 图标由 `scripts/make-icons.js`（Electron 离屏渲染 SVG）+ `scripts/make-icns.py`（生成 icns/ico）产出，
   重新生成：`pnpm run icons`
 
+### MCP：把知识库开放给 Agent
+
+设置 → **MCP** 中可开启 MCP 服务（默认关闭，stdio 传输，不监听端口、不联网）。
+开启后，Claude Desktop / Cursor 等支持 MCP 的客户端即可读写本机知识库。
+
+| 工具 | 类型 | 说明 |
+|---|---|---|
+| `list_projects` | 只读 | 列出项目及其知识库路径 |
+| `list_documents` | 只读 | 列出知识库的目录与文件 |
+| `read_document` | 只读 | 读取某篇 Markdown 正文 |
+| `search_documents` | 只读 | 全文关键词搜索（最多返回 30 条） |
+| `create_document` | 写入 | 新建文档（可带初始内容） |
+| `write_document` | 写入 | 覆盖写入正文 |
+| `append_to_document` | 写入 | 追加到文末 |
+
+写入类工具需要额外打开「允许写入」开关，否则一律拒绝。
+
+客户端配置（`~/Library/Application Support/FishBone/mcp.json` 保存开关状态），
+把设置页「复制 JSON」得到的内容粘贴到客户端即可：
+
+```json
+{
+  "mcpServers": {
+    "fishbone": {
+      "command": "/Applications/FishBone.app/Contents/MacOS/FishBone",
+      "args": ["--mcp-stdio"]
+    }
+  }
+}
+```
+
+开发环境下的命令会自动指向本机 Electron 与项目目录。日志输出在 stderr，
+`--mcp-stdio` 模式不打开窗口、也不抢占单实例锁。
+
 ### 数据目录（跨平台）
 
 | 平台 | 路径 |

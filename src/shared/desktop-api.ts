@@ -58,6 +58,15 @@ export interface DesktopApi {
   mcp: {
     preview(change: AgentChangePreview): Promise<AgentChangePreview>
     approve(changeId: string): Promise<void>
+    status(): Promise<{
+      enabled: boolean
+      allowWrite: boolean
+      configPath: string
+      tools: ReadonlyArray<{ name: string; description: string; write: boolean }>
+      cli: { command: string; args: string[] }
+    }>
+    setConfig(patch: { enabled?: boolean; allowWrite?: boolean }): Promise<{ enabled: boolean; allowWrite: boolean }>
+    copyClientConfig(): Promise<{ command: string; args: string[] }>
   }
   storageMode(): Promise<'sqlite' | 'memory'>
   fs: {

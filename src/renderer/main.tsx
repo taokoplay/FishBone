@@ -8,7 +8,7 @@ import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import {
-  Icon, Logo, Badge, Empty, WorkList, day,
+  Icon, Logo, Badge, Empty, WorkList, day, Switch,
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
   type WorkRow,
 } from './components/common/ui'
@@ -53,7 +53,31 @@ function App(): React.JSX.Element {
   const dismissedFolders = useRef<Set<string>>(new Set())
   const [formError, setFormError] = useState('')
   const [info, setInfo] = useState<AppInfo | null>(null)
-  const [setSection, setSetSection] = useState<'general' | 'appearance' | 'storage' | 'about'>('general')
+  const [setSection, setSetSection] = useState<'general' | 'appearance' | 'storage' | 'mcp' | 'about'>('general')
+  const [mcpInfo, setMcpInfo] = useState<{
+    enabled: boolean
+    allowWrite: boolean
+    configPath: string
+    tools: ReadonlyArray<{ name: string; description: string; write: boolean }>
+    cli: { command: string; args: string[] }
+  } | null>(null)
+
+  const loadMcp = () => {
+    window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
+  }
+  const mcpCommandText = mcpInfo
+    ? [mcpInfo.cli.command, ...mcpInfo.cli.args].join(' ')
+    : ''
+  const mcpConfigJson = mcpInfo
+    ? JSON.stringify({ mcpServers: { fishbone: mcpInfo.cli } }, null, 2)
+    : ''
+
+  useEffect(() => { loadMcp() }, [])
+
+  useEffect(() => {
+    if (module === 'settings' && setSection === 'mcp') loadMcp()
+  }, [module, setSection])
+
   const [setSearch, setSetSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
@@ -520,7 +544,7 @@ function App(): React.JSX.Element {
             <input placeholder="搜索" value={setSearch} onChange={(e) => setSetSearch(e.target.value)} />
           </div>
           <div className="set-nav-label">个人</div>
-          {([['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database'], ['about', '关于', 'info']] as const).map(([id, label, icon]) => (
+          {([['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database'], ['mcp', 'MCP', 'plug'], ['about', '关于', 'info']] as const).map(([id, label, icon]) => (
             setSearch && !label.includes(setSearch) ? null : (
               <button
                 key={id}
@@ -768,6 +792,81 @@ function App(): React.JSX.Element {
                   </div>
                 </>
               )}
+              {setSection === 'mcp' && (
+                <>
+                  <h4>MCP 开放</h4>
+                  <p className="set-hint">
+                    开启后，Agent（Claude Desktop、Cursor 等）可以通过 MCP 协议读取与编辑本机知识库。
+                    服务以 stdio 方式由客户端拉起，不监听任何端口，数据不出本机。
+                  </p>
+
+                  <div className="set-caption">开关</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div>
+                        <div className="t">启用 MCP 服务</div>
+                        <div className="d">关闭后客户端启动 MCP 会被直接拒绝</div>
+                      </div>
+                      <Switch
+                        checked={mcpInfo?.enabled ?? false}
+                        onChange={(next) => {
+                          window.desktopApi?.mcp.setConfig({ enabled: next }).then(loadMcp)
+                        }}
+                      />
+                    </div>
+                    <div className="set-item">
+                      <div>
+                        <div className="t">允许写入</div>
+                        <div className="d">开启后 Agent 可新建文档、覆盖写入与追加内容；关闭时仅只读</div>
+                      </div>
+                      <Switch
+                        checked={mcpInfo?.allowWrite ?? false}
+                        disabled={!mcpInfo?.enabled}
+                        onChange={(next) => {
+                          window.desktopApi?.mcp.setConfig({ allowWrite: next }).then(loadMcp)
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="set-caption">客户端配置</div>
+                  <div className="set-group">
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
+                        <div className="t">启动命令</div>
+                        <code className="set-path set-path-inline" title={mcpCommandText}>
+                          {mcpCommandText || '—'}
+                        </code>
+                      </div>
+                      <button
+                        className="set-btn"
+                        onClick={() => { navigator.clipboard?.writeText(mcpConfigJson).catch(() => undefined) }}
+                      >复制 JSON</button>
+                    </div>
+                    <div className="set-item">
+                      <div>
+                        <div className="t">配置文件</div>
+                        <div className="d">开关状态保存在此处，Agent 启动时读取</div>
+                      </div>
+                      <code className="set-path" title={mcpInfo?.configPath}>{mcpInfo?.configPath ?? '—'}</code>
+                    </div>
+                  </div>
+
+                  <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
+                  <div className="set-group">
+                    {mcpInfo?.tools.map((tool) => (
+                      <div key={tool.name} className="set-item">
+                        <div>
+                          <div className="t">{tool.name}</div>
+                          <div className="d">{tool.description}</div>
+                        </div>
+                        <span className={`mcp-tag${tool.write ? ' write' : ''}`}>{tool.write ? '写入' : '只读'}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
               {setSection === 'about' && (
                 <>
                   <h4>关于</h4>
