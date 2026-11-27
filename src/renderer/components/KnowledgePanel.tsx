@@ -1,6 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Project, VaultDocEntry, VaultDocument } from '../../shared/models'
 import { Modal } from './Modal'
+import { day, formatSize } from './knowledge/format'
+import { buildTree, type TreeDir } from './knowledge/tree'
+import { TreeView, FolderOption } from './knowledge/TreeView'
+import {
+  vaultGlyph, docSmall, folderSmall, imageGlyph, videoGlyph,
+  fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
+} from './knowledge/icons'
+import { KnowledgeOnboard } from './knowledge/Onboard'
+import { MediaLightbox } from './knowledge/MediaLightbox'
+import { CreateEntryModal } from './knowledge/CreateEntryModal'
 import { Splitter } from './Splitter'
 import { renderMarkdown } from './markdown'
 
@@ -15,104 +25,6 @@ interface Props {
   /** 消费掉 focusPath 后通知上层清空 */
   onFocusConsumed?: () => void
 }
-
-interface TreeDir {
-  name: string
-  path: string
-  dirs: TreeDir[]
-  files: VaultDocEntry[]
-}
-
-/** 把扁平文档列表构建成目录树 */
-function buildTree(entries: VaultDocEntry[], folders: string[] = []): TreeDir {
-  const root: TreeDir = { name: '', path: '', dirs: [], files: [] }
-  const dirMap = new Map<string, TreeDir>([['', root]])
-
-  const ensureDir = (dirPath: string): TreeDir => {
-    const cached = dirMap.get(dirPath)
-    if (cached) return cached
-    const parentPath = dirPath.includes('/') ? dirPath.slice(0, dirPath.lastIndexOf('/')) : ''
-    const parent = ensureDir(parentPath)
-    const node: TreeDir = { name: dirPath.split('/').pop() ?? dirPath, path: dirPath, dirs: [], files: [] }
-    parent.dirs.push(node)
-    dirMap.set(dirPath, node)
-    return node
-  }
-
-  for (const folder of folders) ensureDir(folder)
-  for (const entry of entries) ensureDir(entry.dir).files.push(entry)
-  return root
-}
-
-const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '—')
-
-const formatSize = (bytes?: number): string => {
-  if (!bytes || bytes <= 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
-}
-
-const vaultGlyph = (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" />
-    <path d="M12 3.2 12 12m0 0 7.5-5M12 12 4.5 7" />
-  </svg>
-)
-
-const docSmall = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />
-  </svg>
-)
-
-const folderSmall = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
-  </svg>
-)
-
-const imageGlyph = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.4" /><path d="m4 17 5-5 4 4 3-3 4 4" />
-  </svg>
-)
-
-const videoGlyph = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <rect x="3" y="5.5" width="13" height="13" rx="2.5" /><path d="m16 10 5-3v10l-5-3z" />
-  </svg>
-)
-
-const fileGlyph = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />
-  </svg>
-)
-
-const trashGlyph = (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" />
-  </svg>
-)
-
-const plusGlyph = (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-    <path d="M12 5.5v13M5.5 12h13" />
-  </svg>
-)
-
-const folderGlyph = (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
-  </svg>
-)
-
-const chevronGlyph = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d="m8 9 4-4 4 4M8 15l4 4 4-4" />
-  </svg>
-)
 
 export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed }: Props) {
   const api = window.desktopApi
@@ -391,6 +303,28 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     api?.fs.openPath(abs).catch(() => undefined)
   }
 
+  /** 用 Obsidian 打开（含未安装 / 需重启提示），target 为空表示整个库 */
+  function openInObsidian(target?: string) {
+    api?.vault.openInObsidian(project.id, target)
+      .then((res) => {
+        if (res?.needsInstall) { setInstallTip(true); return }
+        if (res?.needsRestart) {
+          window.alert(`已把「${(vaultRoot ?? '').split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+        }
+      })
+      .catch((err: Error) => setError(err.message))
+  }
+
+  /** 在访达中定位，target 为空表示库根目录 */
+  function reveal(target?: string) {
+    api?.vault.reveal(project.id, target).catch(() => undefined)
+  }
+
+  /** 用系统默认应用打开非 Markdown 文件 */
+  function openWithDefaultApp(relativePath: string) {
+    api?.fs.openPath(`${(vaultRoot ?? '').replace(/\/+$/, '')}/${relativePath}`).catch(() => undefined)
+  }
+
   function trashNode(target: string, kind: 'file' | 'dir') {
     if (!api) return
     setNodeMenu(null)
@@ -459,64 +393,17 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       .finally(() => setBusy(false))
   }
 
-  /* ── 未绑定：两个并排入口 ── */
+  /* ── 未绑定：引导页 ── */
   if (!vaultRoot) {
     return (
-      <div className="kb-onboard">
-        <div className="kb-onboard-inner">
-          <h4 className="kb-onboard-title">连接知识库</h4>
-          <p className="kb-onboard-sub">FishBone 直接读取磁盘上的 Markdown，不复制、不上传。</p>
-
-          <div className="kb-choices">
-            <section className="kb-choice">
-              <span className="kb-choice-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
-                </svg>
-              </span>
-              <h5>选择已有 Vault 目录</h5>
-              <p>已经用 Obsidian 写好的库，绑定后立刻可浏览、搜索与预览。</p>
-              <button className="btn-primary kb-choice-btn" onClick={pickVault} disabled={busy}>
-                {busy ? '处理中…' : '选择目录'}
-              </button>
-            </section>
-
-            <section className="kb-choice">
-              <span className="kb-choice-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
-                  <path d="M12 11.5v5M9.5 14h5" />
-                </svg>
-              </span>
-              <h5>新建 Vault</h5>
-              <p>在当前项目目录下自动建好知识库文件夹与初始文档，随点随用。</p>
-              <button
-                className="kb-choice-btn outline"
-                onClick={createVaultInProject}
-                disabled={busy || !project.directory}
-                title={project.directory ? `将创建 ${project.directory}/知识库` : '请先为项目设置文件夹'}
-              >
-                {busy ? '创建中…' : '新建 Vault'}
-              </button>
-            </section>
-          </div>
-
-          {project.directory ? (
-            <p className="kb-onboard-note">
-              新建位置：<code>{project.directory}/知识库</code>　（含欢迎文档、项目总览与 Obsidian 配置）
-            </p>
-          ) : (
-            <p className="kb-onboard-note warn">
-              当前项目还没有文件夹，暂时无法新建 Vault。
-              {onSetupFolder && (
-                <button className="kb-inline-link" onClick={() => onSetupFolder(project)}>先设置项目文件夹</button>
-              )}
-            </p>
-          )}
-
-          {error && <p className="form-error">{error}</p>}
-        </div>
-      </div>
+      <KnowledgeOnboard
+        project={project}
+        busy={busy}
+        error={error}
+        onPickVault={pickVault}
+        onCreateVault={createVaultInProject}
+        onSetupFolder={onSetupFolder}
+      />
     )
   }
 
@@ -577,14 +464,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                   className="menu-item"
                   onClick={() => {
                     setMoreOpen(false)
-                    api?.vault.openInObsidian(project.id, activePath ?? undefined)
-                      .then((res) => {
-                        if (res?.needsInstall) { setInstallTip(true); return }
-                        if (res?.needsRestart) {
-                          window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
-                        }
-                      })
-                      .catch((e: Error) => setError(e.message))
+                    openInObsidian(activePath ?? undefined)
                   }}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
@@ -592,7 +472,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                 </button>
                 <button
                   className="menu-item"
-                  onClick={() => { setMoreOpen(false); api?.vault.reveal(project.id, activePath ?? undefined).catch(() => undefined) }}
+                  onClick={() => { setMoreOpen(false); reveal(activePath ?? undefined) }}
                 >
                   {folderGlyph}
                   <span>在访达显示</span>
@@ -812,32 +692,13 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       </section>
 
       {lightbox && (
-        <div className="kb-lightbox" onMouseDown={() => setLightbox(null)}>
-          {lightbox.kind === 'video' ? (
-            <video
-              className="kb-lightbox-media"
-              src={mediaUrl(lightbox.path)}
-              controls
-              autoPlay
-              onMouseDown={(event) => event.stopPropagation()}
-            />
-          ) : (
-            <img
-              className="kb-lightbox-media"
-              src={mediaUrl(lightbox.path)}
-              alt={lightbox.path}
-              onMouseDown={(event) => event.stopPropagation()}
-            />
-          )}
-          <div className="kb-lightbox-bar">
-            <span className="kb-lightbox-path">{lightbox.path}</span>
-            <button
-              className="kb-lightbox-btn"
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={() => api?.vault.reveal(project.id, lightbox.path).catch(() => undefined)}
-            >打开文件位置</button>
-          </div>
-        </div>
+        <MediaLightbox
+          path={lightbox.path}
+          kind={lightbox.kind}
+          mediaUrl={mediaUrl}
+          onClose={() => setLightbox(null)}
+          onReveal={() => reveal(lightbox.path)}
+        />
       )}
 
       {nodeMenu && (
@@ -877,11 +738,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           )}
           <button
             className="menu-item"
-            onClick={() => {
-              const target = nodeMenu.path
-              setNodeMenu(null)
-              api?.vault.reveal(project.id, target).catch(() => undefined)
-            }}
+            onClick={() => { const target = nodeMenu.path; setNodeMenu(null); reveal(target) }}
           >
             {folderGlyph}
             <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
@@ -889,12 +746,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           {nodeMenu.kind === 'file' && !/\.md$/i.test(nodeMenu.path) && (
             <button
               className="menu-item"
-              onClick={() => {
-                const target = nodeMenu.path
-                setNodeMenu(null)
-                const abs = `${(vaultRoot ?? '').replace(/\/+$/, '')}/${target}`
-                api?.fs.openPath(abs).catch(() => undefined)
-              }}
+              onClick={() => { const target = nodeMenu.path; setNodeMenu(null); openWithDefaultApp(target) }}
             >
               {fileGlyph}
               <span>用默认应用打开</span>
@@ -903,18 +755,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           {nodeMenu.kind === 'file' && /\.md$/i.test(nodeMenu.path) && (
             <button
               className="menu-item"
-              onClick={() => {
-                const target = nodeMenu.path
-                setNodeMenu(null)
-                api?.vault.openInObsidian(project.id, target)
-                  .then((res) => {
-                    if (res?.needsInstall) { setInstallTip(true); return }
-                    if (res?.needsRestart) {
-                      window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
-                    }
-                  })
-                  .catch((err: Error) => setError(err.message))
-              }}
+              onClick={() => { const target = nodeMenu.path; setNodeMenu(null); openInObsidian(target) }}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
               <span>在 Obsidian 打开</span>
@@ -958,25 +799,14 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
         >
           <button
             className="menu-item"
-            onClick={() => { setMediaMenu(null); api?.vault.reveal(project.id, mediaMenu.path).catch(() => undefined) }}
+            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); reveal(target) }}
           >
             {folderGlyph}
             <span>打开文件位置</span>
           </button>
           <button
             className="menu-item"
-            onClick={() => {
-              const target = mediaMenu.path
-              setMediaMenu(null)
-              api?.vault.openInObsidian(project.id, target)
-                .then((res) => {
-                  if (res?.needsInstall) { setInstallTip(true); return }
-                  if (res?.needsRestart) {
-                    window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
-                  }
-                })
-                .catch((err: Error) => setError(err.message))
-            }}
+            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); openInObsidian(target) }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
             <span>在 Obsidian 打开</span>
@@ -1027,152 +857,18 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
         </p>
       </Modal>
 
-      <Modal
+      <CreateEntryModal
         open={creating}
-        title={creatingKind === 'folder' ? '新建文件夹' : '新建 Markdown'}
+        kind={creatingKind}
+        name={newDoc.name}
+        dir={newDoc.dir}
+        busy={busy}
+        folderTree={folderTree}
         onClose={() => setCreating(false)}
-        width={460}
-        footer={<>
-          <button className="btn-ghost" onClick={() => setCreating(false)}>取消</button>
-          <button className="btn-primary" onClick={createEntry} disabled={busy || !newDoc.name.trim()}>创建</button>
-        </>}
-      >
-        <label className="field">
-          <span>{creatingKind === 'folder' ? '文件夹名称' : '文档名称'}</span>
-          <input
-            autoFocus
-            value={newDoc.name}
-            placeholder={creatingKind === 'folder' ? '例如 03 记录' : '例如 需求梳理'}
-            onChange={(event) => setNewDoc((current) => ({ ...current, name: event.target.value }))}
-          />
-        </label>
-        <div className="field">
-          <span>所在目录</span>
-          <div className="kb-dir-picker">
-            <button
-              type="button"
-              className={`kb-dir-option${newDoc.dir === '' ? ' active' : ''}`}
-              onClick={() => setNewDoc((current) => ({ ...current, dir: '' }))}
-            >
-              <span className="kb-dir-option-icon">{folderSmall}</span>
-              根目录
-            </button>
-            {folderTree.dirs.map((dir) => (
-              <FolderOption
-                key={dir.path}
-                node={dir}
-                depth={1}
-                selected={newDoc.dir}
-                onSelect={(path) => setNewDoc((current) => ({ ...current, dir: path }))}
-              />
-            ))}
-          </div>
-          <p className="kb-dir-picked">
-            创建位置：<code>{newDoc.dir ? `${newDoc.dir}/${newDoc.name.trim() || '…'}` : (newDoc.name.trim() || '…')}</code>
-          </p>
-        </div>
-      </Modal>
+        onNameChange={(value) => setNewDoc((current) => ({ ...current, name: value }))}
+        onDirChange={(value) => setNewDoc((current) => ({ ...current, dir: value }))}
+        onCreate={createEntry}
+      />
     </div>
-  )
-}
-
-function FolderOption({
-  node, depth, selected, onSelect,
-}: {
-  node: TreeDir
-  depth: number
-  selected: string
-  onSelect: (path: string) => void
-}) {
-  return (
-    <>
-      <button
-        type="button"
-        className={`kb-dir-option${selected === node.path ? ' active' : ''}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => onSelect(node.path)}
-      >
-        <span className="kb-dir-option-icon">{folderSmall}</span>
-        {node.name}
-      </button>
-      {node.dirs.map((child) => (
-        <FolderOption key={child.path} node={child} depth={depth + 1} selected={selected} onSelect={onSelect} />
-      ))}
-    </>
-  )
-}
-
-function TreeView({
-  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu,
-}: {
-  node: TreeDir
-  depth: number
-  activePath: string | null
-  collapsed: Set<string>
-  forceOpen: boolean
-  onToggle: (path: string) => void
-  onPick: (path: string) => void
-  onPickFile: (file: VaultDocEntry) => void
-  onContextMenu: (path: string, kind: 'file' | 'dir', event: React.MouseEvent) => void
-}) {
-  return (
-    <>
-      {node.dirs.map((dir) => {
-        const isCollapsed = !forceOpen && collapsed.has(dir.path)
-        return (
-          <div key={dir.path} className="kb-dir-group">
-            <button
-              className="kb-dir"
-              style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 10, width: `calc(100% + ${depth * 16}px)` }}
-              onClick={() => onToggle(dir.path)}
-              onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
-            >
-              <svg
-                className={`kb-caret-svg${isCollapsed ? '' : ' open'}`}
-                width="12" height="12" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-              >
-                <path d="m9 6 6 6-6 6" />
-              </svg>
-              <span className="kb-node-icon folder">{folderSmall}</span>
-              <span className="kb-dir-name">{dir.name}</span>
-            </button>
-            {!isCollapsed && (
-              <div className="kb-children">
-                <TreeView
-                  node={dir}
-                  depth={depth + 1}
-                  activePath={activePath}
-                  collapsed={collapsed}
-                  forceOpen={forceOpen}
-                  onToggle={onToggle}
-                  onPick={onPick}
-                  onPickFile={onPickFile}
-                  onContextMenu={onContextMenu}
-                />
-              </div>
-            )}
-          </div>
-        )
-      })}
-      {node.files.map((file) => {
-        const kind = file.kind ?? 'doc'
-        const icon = kind === 'image' ? imageGlyph : kind === 'video' ? videoGlyph : kind === 'other' ? fileGlyph : docSmall
-        return (
-          <button
-            key={file.path}
-            className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
-            style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 29, width: `calc(100% + ${depth * 16}px)` }}
-            title={file.ext ? `${file.path}（${file.ext}）` : file.path}
-            onClick={() => onPickFile(file)}
-            onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
-          >
-            <span className="kb-node-icon doc">{icon}</span>
-            <span className="kb-file-name">{file.title}</span>
-            {file.ext && kind !== 'doc' && <span className="kb-file-ext">{file.ext.replace('.', '').toUpperCase()}</span>}
-          </button>
-        )
-      })}
-    </>
   )
 }
