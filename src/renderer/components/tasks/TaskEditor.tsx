@@ -156,7 +156,9 @@ export function TaskEditor({
   useEffect(() => {
     if (!tagPickerOpen) return
     const onDown = (event: MouseEvent) => {
-      if (tagPickerRef.current?.contains(event.target as Node)) return
+      const target = event.target as HTMLElement
+      if (tagPickerRef.current?.contains(target)) return
+      if (target.closest?.('[data-popover]')) return
       setTagPickerOpen(false)
     }
     window.addEventListener('mousedown', onDown)
@@ -167,7 +169,9 @@ export function TaskEditor({
   useEffect(() => {
     if (!categoryOpen) return
     const onDown = (event: MouseEvent) => {
-      if (categoryRef.current?.contains(event.target as Node)) return
+      const target = event.target as HTMLElement
+      if (categoryRef.current?.contains(target)) return
+      if (target.closest?.('[data-popover]')) return
       setCategoryOpen(false)
     }
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setCategoryOpen(false) }
@@ -381,59 +385,76 @@ export function TaskEditor({
                 {category}
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
               </button>
-              {categoryOpen && (
-                <div className="menu meta-select-panel">
-                  {categories.map((item) => (
-                    <div key={item} className={`meta-option${item === category ? ' active' : ''}`}>
+              <Popover
+                open={categoryOpen}
+                anchor={categoryRef.current}
+                width={210}
+                estimatedHeight={260}
+                maxHeight={280}
+                boundaryRef={drawerBodyRef}
+                className="meta-select-popover"
+              >
+                <input
+                  className="tag-picker-search"
+                  autoFocus
+                  value={newCategory}
+                  placeholder="搜索或输入新分类后回车"
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') { setCategoryOpen(false); return }
+                    if (e.key !== 'Enter') return
+                    e.preventDefault()
+                    const name = newCategory.trim()
+                    if (!name) return
+                    const matched = categories.find((c) => c.toLowerCase() === name.toLowerCase())
+                    if (matched) {
+                      setCategory(matched)
+                      setNewCategory('')
+                      setCategoryOpen(false)
+                      return
+                    }
+                    if (!categories.includes(name)) {
+                      setCategories([...categories, name])
+                      onMetaChange({
+                        ...meta,
+                        ...(isBug ? { bugCategories: [...categories, name] } : { reqCategories: [...categories, name] }),
+                      })
+                    }
+                    setCategory(name)
+                    setNewCategory('')
+                    setCategoryOpen(false)
+                  }}
+                />
+                <div className="tag-picker-list">
+                  {categories
+                    .filter((item) => !newCategory.trim() || item.toLowerCase().includes(newCategory.trim().toLowerCase()))
+                    .map((item) => (
                       <button
+                        key={item}
                         type="button"
-                        className="meta-option-label"
+                        className={`tag-picker-item${item === category ? ' selected' : ''}`}
                         onClick={() => { setCategory(item); setCategoryOpen(false) }}
-                      >{item}</button>
-                      <button
-                        type="button"
-                        className="meta-option-del"
-                        title="删除该分类"
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          const next = categories.filter((c) => c !== item)
-                          setCategories(next)
-                          if (category === item) setCategory(next[0] ?? '其他')
-                        }}
-                      >×</button>
-                    </div>
-                  ))}
-                  <div className="menu-sep" />
-                  <div className="meta-add">
-                    <input
-                      value={newCategory}
-                      placeholder="新增分类"
-                      onClick={(event) => event.stopPropagation()}
-                      onChange={(e) => setNewCategory(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Enter') return
-                        e.preventDefault()
-                        const name = newCategory.trim()
-                        if (!name || categories.includes(name)) return
-                        setCategories([...categories, name])
-                        setCategory(name)
-                        setNewCategory('')
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="meta-add-btn"
-                      onClick={() => {
-                        const name = newCategory.trim()
-                        if (!name || categories.includes(name)) return
-                        setCategories([...categories, name])
-                        setCategory(name)
-                        setNewCategory('')
-                      }}
-                    >添加</button>
-                  </div>
+                      >
+                        <span className={`meta-dot${isBug ? ' bug' : ''}`} />
+                        {item}
+                        <span
+                          className="tag-picker-del"
+                          role="button"
+                          title="删除该分类"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            const next = categories.filter((c) => c !== item)
+                            setCategories(next)
+                            if (category === item) setCategory(next[0] ?? '其他')
+                          }}
+                        >×</span>
+                      </button>
+                    ))}
+                  {categories.filter((item) => !newCategory.trim() || item.toLowerCase().includes(newCategory.trim().toLowerCase())).length === 0 && (
+                    <div className="tag-picker-empty">回车创建「{newCategory.trim()}」</div>
+                  )}
                 </div>
-              )}
+              </Popover>
             </div>
           </div>
           <label className="field">

@@ -130,7 +130,9 @@ export function ComboBox({ value, options, onChange, placeholder, freeText = tru
   useEffect(() => {
     if (!open) return
     const onDown = (event: MouseEvent) => {
-      if (wrapRef.current?.contains(event.target as Node)) return
+      const target = event.target as HTMLElement
+      if (wrapRef.current?.contains(target)) return
+      if (target.closest?.('[data-popover]')) return
       // 点击外部：保留手工输入
       if (freeText) onChange(draft.trim())
       setOpen(false)

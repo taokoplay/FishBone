@@ -119,7 +119,7 @@ export function Popover({
   if (!open || !style) return null
 
   return createPortal(
-    <div className={`popover-layer ${className}`} style={style}>
+    <div className={`popover-layer ${className}`} style={style} data-popover="true">
       {children}
     </div>,
     document.body,
