@@ -2298,20 +2298,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-drawer-grip:hover::after,
 .task-drawer-grip.dragging::after { background: var(--ink-2); }
 
-/* 悬浮操作按钮（原标题栏位置） */
-.task-drawer-float {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 3;
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
-  backdrop-filter: blur(6px);
-}
-
 .task-drawer-body {
   flex: 1;
   overflow-y: auto;
@@ -2484,8 +2470,3 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
 }
 .task-attachment-bar button:hover { background: rgba(255, 255, 255, 0.3); }
-
-/* 顶栏右侧的收起按钮（面板关闭按钮）
-   位于状态栏右上角，与顶栏分割线同一视觉层级 */
-.task-drawer-close { margin-left: 2px; }
-.task-drawer-close:hover { background: var(--fill); color: var(--danger, #d9463b); }
