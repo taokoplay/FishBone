@@ -327,6 +327,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   mask: url('/branding/settings.svg') center / contain no-repeat;
 }
 
+.fn-settings:not(.active) .fn-settings-icon {
+  /* 与首页未选中的 SVG 填色一致。 */
+  background: #808080;
+}
+
 .fn-settings.active .fn-settings-icon {
   mask-image: url('/branding/settings-active.svg');
 }
@@ -2134,7 +2139,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-form { display: flex; flex-direction: column; gap: 14px; }
 .task-form-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
-.task-form-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.task-form-row-auto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.task-form-row-auto > .field { flex: 0 0 auto; }
 .task-form-row:has(> :nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
 .task-form .field > span { display: block; margin-bottom: 6px; font-size: 12.5px; color: var(--muted); }
 .task-form input[type='text'],
@@ -2182,12 +2193,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .attachment-grid { display: flex; flex-wrap: wrap; gap: 10px; }
 .attachment-item {
   position: relative;
-  width: 92px;
-  height: 68px;
+  width: 88px;
+  height: 88px;
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--line);
   background: var(--fill);
+}
+.attachment-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  cursor: zoom-in;
 }
 .attachment-item img,
 .attachment-item video { width: 100%; height: 100%; object-fit: cover; }
@@ -2208,8 +2226,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 92px;
-  height: 68px;
+  width: 88px;
+  height: 88px;
   border: 1px dashed var(--line);
   border-radius: 8px;
   color: var(--muted);
@@ -2433,3 +2451,47 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .body-pushed .task-row .task-col-access { display: none; }
 
 .body-pushed .task-bar { flex-wrap: wrap; gap: 10px; }
+
+/* ── 任务附件放大预览 ── */
+.task-attachment-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+.task-attachment-media {
+  max-width: 82vw;
+  max-height: 82vh;
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  background: #000;
+}
+
+.task-attachment-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(30, 30, 30, 0.85);
+  color: #fff;
+  font-size: 12.5px;
+}
+
+.task-attachment-bar button {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 12px;
+}
+.task-attachment-bar button:hover { background: rgba(255, 255, 255, 0.3); }

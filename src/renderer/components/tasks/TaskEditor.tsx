@@ -99,6 +99,7 @@ export function TaskEditor({
   const [closeReason, setCloseReason] = useState(bug?.closeReason ?? '')
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
+  const [preview, setPreview] = useState<TaskAttachment | null>(null)
   const [error, setError] = useState('')
   const dragRef = useRef<{
     startX: number
@@ -110,6 +111,13 @@ export function TaskEditor({
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!preview) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setPreview(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [preview])
 
   // 点击空白处或按 Esc 收起分类菜单
   useEffect(() => {
@@ -295,11 +303,18 @@ export function TaskEditor({
               const url = `fishbone-media://file?path=${encodeURIComponent(item.path)}`
               return (
                 <div className="attachment-item" key={item.id}>
-                  {item.kind === 'video'
-                    ? <video src={url} muted preload="metadata" />
-                    : item.kind === 'image'
-                      ? <img src={url} alt={item.name} />
-                      : <span className="attachment-file">{item.name}</span>}
+                  <button
+                    type="button"
+                    className="attachment-preview"
+                    title="点击查看大图"
+                    onClick={() => setPreview(item)}
+                  >
+                    {item.kind === 'video'
+                      ? <video src={url} muted preload="metadata" />
+                      : item.kind === 'image'
+                        ? <img src={url} alt={item.name} />
+                        : <span className="attachment-file">{item.name}</span>}
+                  </button>
                   <button type="button" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((a) => a.id !== item.id))}>×</button>
                 </div>
               )
@@ -320,7 +335,7 @@ export function TaskEditor({
         </div>
 
 
-        <div className="task-form-row task-form-row-4">
+        <div className="task-form-row task-form-row-4 task-form-row-auto">
           <div className="field">
             <span>分类</span>
             <div className="meta-select" ref={categoryRef}>
@@ -458,7 +473,7 @@ export function TaskEditor({
 
         {isBug && (
           <>
-            <div className="task-form-row">
+            <div className="task-form-row task-form-row-auto">
               <label className="field">
                 <span>修复版本</span>
                 <Select
@@ -517,6 +532,28 @@ export function TaskEditor({
           <button className="btn-primary" onClick={submit} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
         </footer>
       </aside>
+      {preview && (
+        <div className="task-attachment-lightbox" onClick={() => setPreview(null)}>
+          {preview.kind === 'video'
+            ? <video
+                className="task-attachment-media"
+                src={`fishbone-media://file?path=${encodeURIComponent(preview.path)}`}
+                controls
+                autoPlay
+                onClick={(event) => event.stopPropagation()}
+              />
+            : <img
+                className="task-attachment-media"
+                src={`fishbone-media://file?path=${encodeURIComponent(preview.path)}`}
+                alt={preview.name}
+                onClick={(event) => event.stopPropagation()}
+              />}
+          <div className="task-attachment-bar">
+            <span>{preview.name}</span>
+            <button type="button" onClick={() => setPreview(null)}>关闭</button>
+          </div>
+        </div>
+      )}
     </>
   )
 }
