@@ -2258,8 +2258,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-drawer {
   position: fixed;
-  /* 从窗口顶端开始：头部与状态栏同高，标题与项目名对齐 */
-  top: 0;
+  /* 位于右侧内容模块内部：从状态栏下方开始 */
+  top: var(--topbar-h, 40px);
   right: 0;
   bottom: 0;
   z-index: 61;
@@ -2274,7 +2274,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 左边缘拖拽热区 */
 .task-drawer-grip {
   position: fixed;
-  top: 0;
+  top: var(--topbar-h, 40px);
   bottom: 0;
   z-index: 62;
   width: 8px;
@@ -2303,7 +2303,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: var(--topbar-h, 40px);
+  height: 44px;
   padding: 0 12px 0 18px;
   border-bottom: 1px solid var(--line);
   flex: none;
