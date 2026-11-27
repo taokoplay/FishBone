@@ -107,8 +107,11 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const [installTip, setInstallTip] = useState(false)
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
   const [draft, setDraft] = useState('')
-  const [dirty, setDirty] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
+  const draftRef = useRef('')
+  const historyRef = useRef<string[]>([])
+  const docPathRef = useRef<string | null>(null)
+  draftRef.current = draft
   const [dropActive, setDropActive] = useState(false)
   const [lightbox, setLightbox] = useState<{ path: string; kind: 'image' | 'video' } | null>(null)
   const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number; arming?: boolean } | null>(null)
@@ -191,12 +194,17 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
 
   useEffect(() => { load() }, [load])
 
-  /* 切换文档/模式时同步草稿 */
+  /* 切换文档时初始化草稿与撤销栈 */
   useEffect(() => {
     if (!doc) return
+    if (docPathRef.current === doc.path) return
+    docPathRef.current = doc.path
     setDraft(doc.content)
-    setDirty(false)
+    historyRef.current = []
+    setSaveState('idle')
   }, [doc])
+
+  const dirty = Boolean(doc) && draft !== doc?.content
 
   /* 文档内相对路径 → 自定义协议 URL */
   const mediaUrl = useCallback((relativePath: string) => {
@@ -262,16 +270,42 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       .finally(() => setBusy(false))
   }
 
-  function saveDoc() {
-    if (!api || !doc || !dirty) return
-    setSaving(true)
-    api.vault.writeDoc(project.id, doc.path, draft)
+  /* 立即写入磁盘 */
+  function flushSave(targetPath?: string) {
+    const current = doc
+    if (!api || !current) return
+    const pathToSave = targetPath ?? current.path
+    const content = draftRef.current
+    if (content === current.content) return
+    setSaveState('saving')
+    api.vault.writeDoc(project.id, pathToSave, content)
       .then((entry) => {
-        setDoc({ ...doc, content: draft, updatedAt: entry.updatedAt })
-        setDirty(false)
+        setDoc((prev) => (prev && prev.path === pathToSave ? { ...prev, content, updatedAt: entry.updatedAt } : prev))
+        setSaveState('saved')
       })
-      .catch((err: Error) => setError(err.message || '保存失败'))
-      .finally(() => setSaving(false))
+      .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
+  }
+
+  /* 编辑时防抖自动保存 */
+  useEffect(() => {
+    if (mode !== 'edit' || !doc || !api) return
+    if (draft === doc.content) return
+    setSaveState('saving')
+    const timer = window.setTimeout(() => {
+      api.vault.writeDoc(project.id, doc.path, draft)
+        .then((entry) => {
+          setDoc((prev) => (prev && prev.path === doc.path ? { ...prev, content: draft, updatedAt: entry.updatedAt } : prev))
+          setSaveState('saved')
+        })
+        .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [draft, mode, doc, api, project.id])
+
+  /* 离开编辑态时保存未写入的改动 */
+  function exitEditMode() {
+    flushSave()
+    setMode('preview')
   }
 
   /** 把拖入/粘贴的文件导入 Vault 并在光标处插入 Markdown */
@@ -304,8 +338,8 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       const start = editor.selectionStart ?? text.length
       const end = editor.selectionEnd ?? text.length
       const next = `${text.slice(0, start)}${text.slice(start, start) === '\n' ? '' : '\n'}${snippet}\n${text.slice(end)}`
+      historyRef.current.push(text)
       setDraft(next)
-      setDirty(true)
       requestAnimationFrame(() => {
         const pos = start + snippet.length + 2
         editor.focus()
@@ -313,8 +347,8 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       })
     } else {
       // 预览模式：追加到文末并切到编辑态，方便继续调整
+      historyRef.current.push(text)
       setDraft(`${text.replace(/\s*$/, '')}\n\n${snippet}\n`)
-      setDirty(true)
       setMode('edit')
     }
     load()
@@ -627,9 +661,10 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               <div className="kb-doc-actions">
                 {mode === 'edit' ? (
                   <>
-                    <button className="btn-ghost" onClick={() => { setDraft(doc.content); setDirty(false) }} disabled={!dirty || saving}>还原</button>
-                    <button className="btn-primary" onClick={saveDoc} disabled={!dirty || saving}>{saving ? '保存中…' : '保存'}</button>
-                    <button className="btn-ghost" onClick={() => setMode('preview')}>预览</button>
+                    <span className="kb-save-state">
+                      {saveState === 'saving' ? '保存中…' : dirty ? '未保存' : saveState === 'saved' ? '已保存' : ''}
+                    </span>
+                    <button className="btn-primary" onClick={exitEditMode}>预览</button>
                   </>
                 ) : (
                   <button
@@ -669,11 +704,22 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                   className="kb-editor-input"
                   value={draft}
                   spellCheck={false}
-                  onChange={(event) => { setDraft(event.target.value); setDirty(true) }}
+                  onChange={(event) => {
+                    historyRef.current.push(draft)
+                    if (historyRef.current.length > 100) historyRef.current.shift()
+                    setDraft(event.target.value)
+                  }}
                   onKeyDown={(event) => {
-                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+                    const meta = event.metaKey || event.ctrlKey
+                    if (meta && event.key.toLowerCase() === 's') {
                       event.preventDefault()
-                      saveDoc()
+                      flushSave()
+                      return
+                    }
+                    if (meta && event.key.toLowerCase() === 'z' && !event.shiftKey) {
+                      event.preventDefault()
+                      const previous = historyRef.current.pop()
+                      if (previous !== undefined) setDraft(previous)
                     }
                   }}
                 />
