@@ -1,32 +1,12 @@
 import { useState } from 'react'
 import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
+import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { PROJECT_TYPES } from '../../../shared/models'
-import { Modal } from '../Modal'
 import { Select } from '../common/Select'
 
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
-
-const REQUIREMENT_CATEGORIES = [
-  ['feature', '新功能'],
-  ['improvement', '体验优化'],
-  ['tech', '技术/基建'],
-  ['content', '内容与文案'],
-  ['other', '其他'],
-] as const
-
-const BUG_CATEGORIES = [
-  ['functional', '功能缺陷'],
-  ['crash', '崩溃/闪退'],
-  ['logic', '逻辑/数据错误'],
-  ['ui', 'UI/视觉问题'],
-  ['performance', '性能问题'],
-  ['compatibility', '兼容性问题'],
-  ['network', '网络/接口问题'],
-  ['security', '安全/隐私问题'],
-  ['other', '其他'],
-] as const
 
 const REQUIREMENT_STATUS = [
   ['inbox', '收集箱'],
@@ -47,6 +27,14 @@ const BUG_STATUS = [
   ['wontfix', '不修复'],
 ] as const
 
+const LEGACY_REQ: Record<string, string> = {
+  feature: '新功能', improvement: '体验优化', tech: '技术/基建', content: '内容与文案', other: '其他',
+}
+const LEGACY_BUG: Record<string, string> = {
+  functional: '功能缺陷', crash: '崩溃/闪退', logic: '逻辑/数据错误', ui: 'UI/视觉问题',
+  performance: '性能问题', compatibility: '兼容性问题', network: '网络/接口问题', security: '安全/隐私问题', other: '其他',
+}
+
 const REPRO_RATES = [['always', '必现 100%'], ['high', '高频 >50%'], ['low', '偶现 <50%'], ['once', '仅出现一次']] as const
 const CLOSE_REASONS = [
   ['fixed', '已修复并验证'],
@@ -57,11 +45,11 @@ const CLOSE_REASONS = [
   ['external', '外部原因'],
 ] as const
 
-const TAGS = ['登录', '支付', '崩溃', '性能', '引导', '空状态', '深色模式', '推送', '离线', '分享', '数据统计', '回归缺陷', '用户反馈']
-
 interface Props {
   open: boolean
   kind: TaskKind
+  meta: TaskMeta
+  onMetaChange: (meta: TaskMeta) => void
   /** 传入时为编辑，null 为新建 */
   row: TaskRow | null
   versions: string[]
@@ -73,7 +61,9 @@ interface Props {
 }
 
 /** 需求 / BUG 的新建与编辑弹窗 */
-export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onClose, onSubmit, onDelete }: Props) {
+export function TaskEditor({
+  open, kind, meta, onMetaChange, row, versions, projectTypes, busy, onClose, onSubmit, onDelete,
+}: Props) {
   const isBug = kind === 'bugs'
   const bug = row as Bug | null
   const req = row as Requirement | null
@@ -85,7 +75,12 @@ export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onCl
   )
   const [priority, setPriority] = useState<string>(req?.priority ?? 'P2')
   const [severity, setSeverity] = useState<string>(bug?.severity ?? 'major')
-  const [category, setCategory] = useState(row?.category ?? (isBug ? 'functional' : 'feature'))
+  const [category, setCategory] = useState(() => {
+    const legacy = row?.category ?? ''
+    const mapped = (isBug ? LEGACY_BUG : LEGACY_REQ)[legacy] ?? legacy
+    if (mapped) return mapped
+    return isBug ? meta.bugCategories[0] : meta.reqCategories[0]
+  })
   const [tags, setTags] = useState<string[]>(row?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
   const [version, setVersion] = useState(row?.version ?? '')
@@ -101,9 +96,14 @@ export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onCl
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [categoryOpen, setCategoryOpen] = useState(false)
+  const [newCategory, setNewCategory] = useState('')
 
   const statusOptions = isBug ? BUG_STATUS : REQUIREMENT_STATUS
-  const categoryOptions = isBug ? BUG_CATEGORIES : REQUIREMENT_CATEGORIES
+  const categories = isBug ? meta.bugCategories : meta.reqCategories
+  const setCategories = (next: string[]) =>
+    onMetaChange(isBug ? { ...meta, bugCategories: next } : { ...meta, reqCategories: next })
 
   const toggle = (list: string[], value: string) =>
     list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
@@ -159,29 +159,104 @@ export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onCl
     onSubmit(input)
   }
 
+  if (!open) return null
+
   return (
-    <Modal
-      open={open}
-      title={row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}
-      onClose={onClose}
-      width={760}
-      footer={<>
-        {row && onDelete && <button className="btn-danger" onClick={onDelete} style={{ marginRight: 'auto' }}>删除</button>}
-        <button className="btn-ghost" onClick={onClose}>取消</button>
-        <button className="btn-primary" onClick={submit} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
-      </>}
-    >
-      <div className="task-form">
+    <>
+      <div className="task-drawer-mask" onClick={onClose} />
+      <aside className={`task-drawer${expanded ? ' expanded' : ''}`}>
+        <header className="task-drawer-head">
+          <div className="task-drawer-title">
+            <h3>{row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}</h3>
+            <span>{row ? '点击「删除」可移除这条记录' : '保存后可在列表继续编辑'}</span>
+          </div>
+          <div className="task-drawer-btns">
+            <button
+              type="button"
+              className="task-drawer-btn"
+              title={expanded ? '收起' : '展开'}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded
+                ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4v16" /><path d="m15 9-3 3 3 3" /></svg>
+                : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4v16" /><path d="m9 9 3 3-3 3" /></svg>}
+            </button>
+            <button type="button" className="task-drawer-btn" title="关闭" onClick={onClose}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        </header>
+        <div className="task-drawer-body">
+          <div className="task-form">
         <label className="field">
           <span>标题</span>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="动词 + 对象，例如：支持微信登录自动续期" />
         </label>
 
         <div className="task-form-row">
-          <label className="field">
+          <div className="field">
             <span>分类</span>
-            <Select value={category} options={categoryOptions.map(([value, label]) => ({ value, label }))} onChange={setCategory} />
-          </label>
+            <div className="meta-select">
+              <button type="button" className="meta-select-btn" onClick={() => setCategoryOpen((v) => !v)}>
+                <span className={`meta-dot${isBug ? ' bug' : ''}`} />
+                {category}
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+              </button>
+              {categoryOpen && (
+                <div className="menu meta-select-panel">
+                  {categories.map((item) => (
+                    <div key={item} className={`meta-option${item === category ? ' active' : ''}`}>
+                      <button
+                        type="button"
+                        className="meta-option-label"
+                        onClick={() => { setCategory(item); setCategoryOpen(false) }}
+                      >{item}</button>
+                      <button
+                        type="button"
+                        className="meta-option-del"
+                        title="删除该分类"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          const next = categories.filter((c) => c !== item)
+                          setCategories(next)
+                          if (category === item) setCategory(next[0] ?? '其他')
+                        }}
+                      >×</button>
+                    </div>
+                  ))}
+                  <div className="menu-sep" />
+                  <div className="meta-add">
+                    <input
+                      value={newCategory}
+                      placeholder="新增分类"
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={(e) => setNewCategory(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return
+                        e.preventDefault()
+                        const name = newCategory.trim()
+                        if (!name || categories.includes(name)) return
+                        setCategories([...categories, name])
+                        setCategory(name)
+                        setNewCategory('')
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="meta-add-btn"
+                      onClick={() => {
+                        const name = newCategory.trim()
+                        if (!name || categories.includes(name)) return
+                        setCategories([...categories, name])
+                        setCategory(name)
+                        setNewCategory('')
+                      }}
+                    >添加</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
           <label className="field">
             <span>状态</span>
             <Select value={status} options={statusOptions.map(([value, label]) => ({ value, label }))} onChange={setStatus} />
@@ -252,8 +327,16 @@ export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onCl
             />
           </div>
           <div className="chip-suggest">
-            {TAGS.filter((tag) => !tags.includes(tag)).slice(0, 8).map((tag) => (
-              <button key={tag} type="button" className="chip ghost" onClick={() => addTag(tag)}>+ {tag}</button>
+            {meta.tags.filter((tag) => !tags.includes(tag)).slice(0, 12).map((tag) => (
+              <span key={tag} className="chip-suggest-item">
+                <button type="button" className="chip ghost" onClick={() => addTag(tag)}>+ {tag}</button>
+                <button
+                  type="button"
+                  className="chip-suggest-del"
+                  title="从建议中删除"
+                  onClick={() => onMetaChange({ ...meta, tags: meta.tags.filter((t) => t !== tag) })}
+                >×</button>
+              </span>
             ))}
           </div>
         </div>
@@ -339,7 +422,14 @@ export function TaskEditor({ open, kind, row, versions, projectTypes, busy, onCl
         </div>
 
         {error && <p className="form-error">{error}</p>}
-      </div>
-    </Modal>
+          </div>
+        </div>
+        <footer className="task-drawer-foot">
+          {row && onDelete && <button className="btn-danger" onClick={onDelete} style={{ marginRight: 'auto' }}>删除</button>}
+          <button className="btn-ghost" onClick={onClose}>取消</button>
+          <button className="btn-primary" onClick={submit} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
+        </footer>
+      </aside>
+    </>
   )
 }

@@ -303,6 +303,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .fn-btn:hover { background: var(--rail-hover); color: var(--rail-icon-active); }
 .fn-btn.active { background: var(--rail-active); color: var(--rail-icon-active); }
 
+/* 首页的底色由主题提供，底板轮廓使用画板的连续圆弧。 */
+.fn-btn.fn-home { padding: 0; background: transparent; }
+.fn-home-surface { fill: transparent; }
+.fn-home:hover .fn-home-surface { fill: var(--rail-hover); }
+.fn-home.active .fn-home-surface { fill: var(--rail-active); }
+:root[data-theme='dark'] .fn-home.active image { filter: invert(1); }
+
 .avatar {
   margin-top: auto;
   width: 36px;
@@ -2205,5 +2212,171 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   color: var(--muted);
   font-size: 11px;
 }
+.task-chip.category { color: var(--ink-2); background: var(--fill-hover); }
 .task-chip.version { color: #2f6feb; background: rgba(47, 111, 235, 0.1); }
 .task-chip.tag { color: var(--ink-2); }
+
+/* ── 任务编辑：可展开侧边抽屉 ── */
+.task-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(1px);
+}
+
+.task-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 46vw);
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.12);
+  transition: width 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.task-drawer.expanded { width: min(880px, 72vw); }
+
+.task-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.task-drawer-title h3 { margin: 0 0 4px; font-size: 16px; font-weight: 700; color: var(--ink); }
+.task-drawer-title span { font-size: 12px; color: var(--muted); }
+
+.task-drawer-btns { display: flex; gap: 6px; }
+
+.task-drawer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+.task-drawer-btn:hover { background: var(--fill); color: var(--ink); }
+
+.task-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 24px 24px;
+}
+
+.task-drawer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+/* 分类下拉：可删除默认项、可新增 */
+.meta-select { position: relative; }
+
+.meta-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.meta-select-btn:hover { background: var(--fill); }
+
+.meta-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2f6feb;
+}
+.meta-dot.bug { background: #d9463b; }
+
+.meta-select-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: auto;
+  min-width: 210px;
+  max-height: 320px;
+  overflow-y: auto;
+  z-index: 70;
+}
+
+.meta-option { display: flex; align-items: center; gap: 4px; }
+
+.meta-option-label {
+  flex: 1;
+  text-align: left;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.meta-option-label:hover { background: var(--fill); color: var(--ink); }
+.meta-option.active .meta-option-label { color: var(--ink); font-weight: 600; }
+
+.meta-option-del {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+.meta-option-del:hover { background: var(--fill-hover); color: #d9463b; }
+
+.meta-add { display: flex; gap: 6px; padding: 6px 4px 2px; }
+.meta-add input {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.meta-add-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.meta-add-btn:hover { background: var(--fill-hover); color: var(--ink); }
+
+/* 标签建议项：可单独删除 */
+.chip-suggest-item { display: inline-flex; align-items: center; gap: 2px; }
+.chip-suggest-del {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+.chip-suggest-del:hover { background: var(--fill-hover); color: #d9463b; }

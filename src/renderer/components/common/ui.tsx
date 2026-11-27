@@ -205,6 +205,7 @@ export function WorkList({
                 <Badge text={kind === 'requirements' ? row.priority : row.severity} />
               </div>
               <div className="task-chips">
+                {row.category && <span className="task-chip category">{row.category}</span>}
                 {row.version && <span className="task-chip version">{row.version}</span>}
                 {row.fixVersion && <span className="task-chip version">修复 {row.fixVersion}</span>}
                 {(row.projectTypes ?? []).slice(0, 3).map((type) => (

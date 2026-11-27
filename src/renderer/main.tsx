@@ -8,6 +8,7 @@ import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { TaskEditor, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
+import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Badge, Empty, WorkList, day, Switch,
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
@@ -41,6 +42,12 @@ function App(): React.JSX.Element {
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
   const [taskBusy, setTaskBusy] = useState(false)
+  const [taskMeta, setTaskMeta] = useState<TaskMeta>(() => loadTaskMeta('default'))
+
+  useEffect(() => {
+    if (!activeProject) return
+    setTaskMeta(loadTaskMeta(activeProject))
+  }, [activeProject])
   const [reqs, setReqs] = useState<WorkRow[]>([])
   const [bugs, setBugs] = useState<WorkRow[]>([])
   const [vers, setVers] = useState<WorkRow[]>([])
@@ -554,13 +561,21 @@ function App(): React.JSX.Element {
         {fnItems.map((it) => (
           <button
             key={it.id}
-            className={`fn-btn${it.id === 'home' ? ' active' : ''}`}
+            className={`fn-btn${it.id === 'home' ? ' fn-home' : ''}${module === it.id ? ' active' : ''}`}
+            aria-current={module === it.id ? 'page' : undefined}
             title={it.title}
             onClick={() => {
               if (!active && it.id !== 'activity') return
               setModule(it.id)
             }}
-          ><Icon name={it.icon} /></button>
+          >
+            {it.id === 'home' ? (
+              <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
+                <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
+                <image width="1000" height="1000" href={`./branding/project-home-${module === 'home' ? 'active' : 'idle'}.svg`} />
+              </svg>
+            ) : <Icon name={it.icon} />}
+          </button>
         ))}
       </div>
       <button className={`avatar${module === 'settings' ? ' active' : ''}`} title="设置" onClick={() => setModule('settings')}>
@@ -1077,6 +1092,11 @@ function App(): React.JSX.Element {
                 key={`${taskEditor.kind}-${taskEditor.row?.id ?? 'new'}`}
                 open
                 kind={taskEditor.kind}
+                meta={taskMeta}
+                onMetaChange={(next) => {
+                  setTaskMeta(next)
+                  if (activeProject) saveTaskMeta(activeProject, next)
+                }}
                 row={taskEditor.row}
                 versions={vers.map((v) => v.version).filter((v): v is string => Boolean(v))}
                 projectTypes={active?.types ?? []}
