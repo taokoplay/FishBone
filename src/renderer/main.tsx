@@ -744,15 +744,15 @@ function App(): React.JSX.Element {
                       <div><div className="t">存储引擎</div><div className="d">项目与任务数据的持久化方式</div></div>
                       <strong className="v">{info?.storage === 'memory' ? '内存（临时）' : 'SQLite（本地持久化）'}</strong>
                     </div>
-                    <div className="set-item set-item-stack">
-                      <div className="set-item-head">
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
                         <div className="t">数据库路径</div>
-                        <button
-                          className="set-btn"
-                          onClick={() => window.desktopApi?.app.revealDataFile().catch(() => undefined)}
-                        >打开文件位置</button>
+                        <code className="set-path set-path-inline" title={info?.dbPath}>{info?.dbPath ?? '—'}</code>
                       </div>
-                      <code className="set-path set-path-block" title={info?.dbPath}>{info?.dbPath ?? '—'}</code>
+                      <button
+                        className="set-btn"
+                        onClick={() => window.desktopApi?.app.revealDataFile().catch(() => undefined)}
+                      >打开文件位置</button>
                     </div>
                     <div className="set-item">
                       <div><div className="t">数据文件夹</div><div className="d">在访达中打开数据所在目录</div></div>
