@@ -36,14 +36,6 @@ const LEGACY_BUG: Record<string, string> = {
 }
 
 const REPRO_RATES = [['always', '必现 100%'], ['high', '高频 >50%'], ['low', '偶现 <50%'], ['once', '仅出现一次']] as const
-const CLOSE_REASONS = [
-  ['fixed', '已修复并验证'],
-  ['wontfix', '不修复'],
-  ['by-design', '设计如此'],
-  ['cannot-repro', '无法复现'],
-  ['duplicate', '重复'],
-  ['external', '外部原因'],
-] as const
 
 interface Props {
   open: boolean
@@ -88,15 +80,26 @@ export function TaskEditor({
   const [tags, setTags] = useState<string[]>(row?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
   const [version, setVersion] = useState(row?.version ?? '')
-  const [fixVersion, setFixVersion] = useState(bug?.fixVersion ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? '')
-  const [reproRate, setReproRate] = useState(bug?.reproRate ?? 'always')
-  const [environment, setEnvironment] = useState(bug?.environment ?? '')
+  const [environment, setEnvironment] = useState(() => {
+    const REPRO_LABEL: Record<string, string> = {
+      always: '必现 100%', high: '高频 >50%', low: '偶现 <50%', once: '仅出现一次',
+    }
+    const CLOSE_LABEL: Record<string, string> = {
+      fixed: '已修复并验证', wontfix: '不修复', 'by-design': '设计如此',
+      'cannot-repro': '无法复现', duplicate: '重复', external: '外部原因',
+    }
+    const legacy = [
+      bug?.reproRate ? `复现概率：${REPRO_LABEL[bug.reproRate] ?? bug.reproRate}` : '',
+      bug?.fixVersion ? `修复版本：${bug.fixVersion}` : '',
+      bug?.closeReason ? `关闭原因：${CLOSE_LABEL[bug.closeReason] ?? bug.closeReason}` : '',
+    ].filter(Boolean).join('\n')
+    return [bug?.environment ?? '', legacy].filter(Boolean).join('\n')
+  })
   const [reproSteps, setReproSteps] = useState(bug?.reproSteps ?? '')
   const [expected, setExpected] = useState(bug?.expected ?? '')
   const [actual, setActual] = useState(bug?.actual ?? '')
-  const [closeReason, setCloseReason] = useState(bug?.closeReason ?? '')
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState<TaskAttachment | null>(null)
@@ -200,7 +203,7 @@ export function TaskEditor({
       projectTypes: types,
       attachments,
       ...(isBug
-        ? { severity, fixVersion: fixVersion || undefined, reproRate, environment, reproSteps, expected, actual, closeReason: closeReason || undefined }
+        ? { severity, environment, reproSteps, expected, actual }
         : { priority, acceptance }),
     }
     onSubmit(input)
@@ -281,6 +284,41 @@ export function TaskEditor({
           <span>详细描述（Markdown）</span>
           <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 补充说明' : '## 背景\n## 方案\n## 验收标准'} />
         </label>
+
+        {isBug && (
+          <>
+            <label className="field">
+              <span>环境 / 复现信息</span>
+              <textarea
+                rows={2}
+                value={environment}
+                onChange={(e) => setEnvironment(e.target.value)}
+                placeholder={'设备 / 机型：\n系统版本：\n浏览器 / 运行时：\n网络：\n复现概率：必现 100% / 偶现\n修复版本：'}
+              />
+            </label>
+            <label className="field">
+              <span>复现步骤</span>
+              <textarea
+                rows={4}
+                value={reproSteps}
+                onChange={(e) => setReproSteps(e.target.value)}
+                placeholder={'1. 打开项目\n2. 点击保存\n3. 返回列表\n\n期望结果：\n实际结果：\n关闭原因（不修复时填写）：'}
+              />
+            </label>
+            <div className="task-form-row">
+              <label className="field">
+                <span>期望结果</span>
+                <textarea rows={2} value={expected} onChange={(e) => setExpected(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>实际结果</span>
+                <textarea rows={2} value={actual} onChange={(e) => setActual(e.target.value)} />
+              </label>
+            </div>
+          </>
+        )}
+
+
 
         <div className="field">
           <span>附件（截图 / 录屏）</span>
@@ -456,51 +494,6 @@ export function TaskEditor({
             ))}
           </div>
         </div>
-
-        {isBug && (
-          <>
-            <div className="task-form-row task-form-row-auto">
-              <label className="field">
-                <span>修复版本</span>
-                <Select
-                  value={fixVersion}
-                  options={[{ value: '', label: '未修复' }, ...versions.map((v) => ({ value: v, label: v }))]}
-                  onChange={setFixVersion}
-                />
-              </label>
-              <label className="field">
-                <span>复现概率</span>
-                <Select value={reproRate} options={REPRO_RATES.map(([value, label]) => ({ value, label }))} onChange={setReproRate} />
-              </label>
-              <label className="field">
-                <span>关闭原因</span>
-                <Select
-                  value={closeReason}
-                  options={[{ value: '', label: '未关闭' }, ...CLOSE_REASONS.map(([value, label]) => ({ value, label }))]}
-                  onChange={setCloseReason}
-                />
-              </label>
-            </div>
-            <label className="field">
-              <span>环境信息</span>
-              <textarea rows={2} value={environment} onChange={(e) => setEnvironment(e.target.value)} placeholder="设备 / 系统 / 浏览器 / 网络" />
-            </label>
-            <label className="field">
-              <span>复现步骤</span>
-              <textarea rows={3} value={reproSteps} onChange={(e) => setReproSteps(e.target.value)} placeholder={'1. 打开项目\n2. 点击保存\n3. 返回列表'} />
-            </label>
-            <div className="task-form-row">
-              <label className="field">
-                <span>期望结果</span>
-                <textarea rows={2} value={expected} onChange={(e) => setExpected(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>实际结果</span>
-                <textarea rows={2} value={actual} onChange={(e) => setActual(e.target.value)} />
-              </label>
-            </div>
-          </>
-        )}
 
         {!isBug && (
           <label className="field">
