@@ -95,22 +95,77 @@ export interface Bug {
   closeReason?: string
   projectTypes?: string[]
   attachments?: TaskAttachment[]
+  /** 所属版本容器（db_versions.id）；为空即在未分配池 */
   versionId?: string
+  /** 修复所在发布记录（db_version_builds.id）；resolved=待验证，verified=已验证 */
+  fixBuildId?: string
   createdAt: string
   updatedAt: string
 }
 
+/* ── 版本迭代：两层模型（容器 + 发布记录），契约见 04-development/版本迭代-数据字典.md ── */
+
+export type ReleaseVersionStatus = 'planning' | 'testing' | 'released' | 'deprecated'
+
+/** 版本容器：一个正式版本号一条记录，承载范围（需求/BUG）与生命周期 */
 export interface ReleaseVersion {
   id: string
   projectId: string
+  /** 正式版本号，三段数字（0.2.0），存库不带 v 前缀 */
   version: string
-  channel: 'test' | 'production'
-  status: 'draft' | 'testing' | 'released'
+  status: ReleaseVersionStatus
+  /** 计划发布日期（ISO 8601，可空） */
+  plannedAt?: string
+  /** 实际发布时间：首个面向真实用户的发布记录产生时写入 */
   releaseAt?: string
+  /** 汇总更新内容（面向用户 changelog，自动生成后可手动修改） */
   notes?: string
   createdAt: string
   updatedAt: string
 }
+
+export type VersionBuildKind = 'internal' | 'beta' | 'production'
+
+/** 发布记录：版本容器下的每一次出包，记录存在即已发布 */
+export interface VersionBuild {
+  id: string
+  projectId: string
+  /** 所属版本容器（db_versions.id） */
+  versionId: string
+  kind: VersionBuildKind
+  /** 容器内自 1 递增；展示为 0.2.0-b3（正式包展示纯版本号） */
+  buildNumber: number
+  /** 下载地址：App Store 链接 / 直装包 URL / 本地文件路径 */
+  downloadUrl?: string
+  /** 该包发布时间 */
+  releasedAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 版本容器 + 内嵌发布记录与范围统计（列表接口返回） */
+export interface ReleaseVersionWithBuilds extends ReleaseVersion {
+  builds: VersionBuild[]
+  requirementCount: number
+  bugCount: number
+}
+
+export const VERSION_STATUS_LABELS: Record<ReleaseVersionStatus, string> = {
+  planning: '规划中',
+  testing: '测试中',
+  released: '已发布',
+  deprecated: '已废弃',
+}
+
+export const VERSION_BUILD_KIND_LABELS: Record<VersionBuildKind, string> = {
+  internal: '内测',
+  beta: '公测',
+  production: '正式',
+}
+
+/** 发布记录展示名：内测/公测带 build 号（0.2.0-b3），正式展示纯版本号 */
+export const buildDisplayName = (version: string, kind: VersionBuildKind, buildNumber: number): string =>
+  kind === 'production' ? version : `${version}-b${buildNumber}`
 
 export interface VaultDocument {
   path: string

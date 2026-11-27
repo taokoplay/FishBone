@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import { PROJECT_TYPES, type Project } from '../shared/models'
+import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds } from '../shared/models'
 import { Modal } from './components/Modal'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { TaskEditor, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
+import { VersionPanel } from './components/versions/VersionPanel'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Badge, Empty, WorkList, day, Switch,
@@ -58,7 +59,8 @@ function App(): React.JSX.Element {
   }, [activeProject])
   const [reqs, setReqs] = useState<WorkRow[]>([])
   const [bugs, setBugs] = useState<WorkRow[]>([])
-  const [vers, setVers] = useState<WorkRow[]>([])
+  const [vers, setVers] = useState<ReleaseVersionWithBuilds[]>([])
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -221,7 +223,7 @@ function App(): React.JSX.Element {
       api.bugs.list(activeProject).catch(() => []),
       api.versions.list(activeProject).catch(() => []),
     ]).then(([r, b, v]) => {
-      setReqs(r as WorkRow[]); setBugs(b as WorkRow[]); setVers(v as WorkRow[])
+      setReqs(r as WorkRow[]); setBugs(b as WorkRow[]); setVers(v)
     })
   }, [activeProject])
 
@@ -237,6 +239,13 @@ function App(): React.JSX.Element {
     if (!api) return
     api.requirements.list(projectId).then((rows) => setReqs(rows as unknown as WorkRow[])).catch(() => undefined)
     api.bugs.list(projectId).then((rows) => setBugs(rows as unknown as WorkRow[])).catch(() => undefined)
+  }
+
+  /** 版本/范围变化后：版本、需求、BUG 三者一起刷新（范围计数与未分配池联动） */
+  function reloadAll(projectId: string) {
+    loadTasks(projectId)
+    const api = window.desktopApi
+    api?.versions.list(projectId).then((list) => setVers(list)).catch(() => undefined)
   }
 
   function saveTask(kind: TaskKind, row: TaskRow | null, input: Parameters<NonNullable<React.ComponentProps<typeof TaskEditor>['onSubmit']>>[0]) {
@@ -767,7 +776,7 @@ function App(): React.JSX.Element {
     {/* ── 模块内容 ── */}
     <main className="content-area">
       <div
-        className={`module-body${taskEditor && module === 'tasks' ? ' body-pushed' : ''}`}
+        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) ? ' body-pushed' : ''}`}
         style={taskEditor && module === 'tasks' ? { paddingRight: taskDrawerWidth + 30 } : undefined}
         onClick={(event) => {
           // 点击内容区空白处关闭右侧详情面板
@@ -1073,7 +1082,7 @@ function App(): React.JSX.Element {
               </button>
               <button className="stat-card" onClick={() => setModule('versions')}>
                 <strong>{vers.length}</strong><span>版本</span>
-                <em>{vers[0]?.version ? `最新 ${vers[0].version}` : '尚未发布'}</em>
+                <em>{vers[0] ? `最新 v${vers[0].version}` : '尚未创建'}</em>
               </button>
             </div>
             <div className="home-quick">
@@ -1134,7 +1143,7 @@ function App(): React.JSX.Element {
                   if (activeProject) saveTaskMeta(activeProject, next)
                 }}
                 row={taskEditor.row}
-                versions={vers.map((v) => v.version).filter((v): v is string => Boolean(v))}
+                versions={vers.map((v) => ({ id: v.id, version: v.version, statusLabel: VERSION_STATUS_LABELS[v.status] }))}
                 projectTypes={active?.types ?? []}
                 busy={taskBusy}
                 width={taskDrawerWidth}
@@ -1146,20 +1155,23 @@ function App(): React.JSX.Element {
             )}
           </>
         ) : module === 'versions' ? (
-          vers.length === 0
-            ? <Empty title="暂无版本" hint="创建测试版 / 生产版，关联需求与 BUG" />
-            : <div className="row-list">{vers.map((v) => (
-              <article key={v.id} className="work-row">
-                <div className="work-top"><span className="work-title">{v.version}</span><Badge text={v.channel === 'production' ? '生产版' : v.channel === 'test' ? '测试版' : v.channel} /></div>
-                <div className="meta"><span>状态：{v.status ?? '—'}</span><span>发布：{day(v.releaseAt)}</span></div>
-              </article>
-            ))}</div>
+          activeProject && (
+            <VersionPanel
+              projectId={activeProject}
+              containers={vers}
+              reqs={reqs}
+              bugs={bugs}
+              selectedId={selectedVersionId}
+              onSelect={setSelectedVersionId}
+              onChanged={() => reloadAll(activeProject)}
+            />
+          )
         ) : (
           (() => {
             const items: Array<{ type: string; title?: string; date?: string; status?: string }> = [
               ...reqs.map((r) => ({ type: '需求', title: r.title, date: r.updateTime ?? r.createTime, status: r.status })),
               ...bugs.map((b) => ({ type: 'BUG', title: b.title, date: b.updateTime ?? b.createTime, status: b.status })),
-              ...vers.map((v) => ({ type: '版本', title: v.version, date: v.updateTime ?? v.createTime, status: v.status })),
+              ...vers.map((v) => ({ type: '版本', title: `v${v.version}`, date: v.updatedAt ?? v.createdAt, status: VERSION_STATUS_LABELS[v.status] })),
             ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
             return items.length === 0
               ? <Empty title="暂无动态" hint="需求、BUG 与版本的变动会汇总在这里" />
@@ -1235,7 +1247,7 @@ function App(): React.JSX.Element {
           setModule('knowledge')
           return
         }
-        if (target.scope === 'versions') { setModule('versions'); return }
+        if (target.scope === 'versions') { setSelectedVersionId(target.id); setModule('versions'); return }
         setTaskTab(target.scope === 'bugs' ? 'bugs' : 'requirements')
         setModule('tasks')
       }}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
+import type { VersionOption } from '../versions/VersionPanel'
 import { PROJECT_TYPES } from '../../../shared/models'
 import { ComboBox, Select } from '../common/Select'
 import { Popover } from '../common/Popover'
@@ -51,7 +52,8 @@ interface Props {
   onMetaChange: (meta: TaskMeta) => void
   /** 传入时为编辑，null 为新建 */
   row: TaskRow | null
-  versions: string[]
+  /** 版本容器选项（含状态标签，选择器里展示） */
+  versions: VersionOption[]
   projectTypes?: string[]
   busy: boolean
   width: number
@@ -101,7 +103,7 @@ export function TaskEditor({
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   const tagPickerRef = useRef<HTMLDivElement>(null)
   const drawerBodyRef = useRef<HTMLDivElement>(null)
-  const [version, setVersion] = useState(row?.version ?? '')
+  const [versionId, setVersionId] = useState(row?.versionId ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
   const [environment, setEnvironment] = useState(() => {
@@ -267,7 +269,7 @@ export function TaskEditor({
       status,
       category,
       tags,
-      version: version || undefined,
+      versionId: versionId || undefined,
       projectTypes: types,
       attachments,
       ...(isBug
@@ -540,9 +542,9 @@ export function TaskEditor({
           <label className="field">
             <span>{isBug ? '发现版本' : '目标版本'}</span>
             <Select
-              value={version}
-              options={[{ value: '', label: '未绑定' }, ...versions.map((v) => ({ value: v, label: v }))]}
-              onChange={setVersion}
+              value={versionId}
+              options={[{ value: '', label: '未分配' }, ...versions.map((v) => ({ value: v.id, label: `v${v.version} · ${v.statusLabel}` }))]}
+              onChange={setVersionId}
             />
           </label>
         </div>

@@ -9,6 +9,8 @@ import { ProjectDatabase } from './db/project-database'
 import { VaultService } from './vault/vault-service'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
+import type { VersionBuildInput, VersionContainerInput } from '../shared/desktop-api'
+import type { ReleaseVersionStatus } from '../shared/models'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -133,6 +135,14 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
+  ipcMain.handle('versions:create-container', (_event, projectId: string, input: VersionContainerInput) => database.createVersionContainer(projectId, input))
+  ipcMain.handle('versions:update-container', (_event, id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }) => database.updateVersionContainer(id, input))
+  ipcMain.handle('versions:remove-container', (_event, id: string) => database.removeVersionContainer(id))
+  ipcMain.handle('versions:add-build', (_event, input: VersionBuildInput) => database.addVersionBuild(input))
+  ipcMain.handle('versions:update-build', (_event, id: string, input: Partial<VersionBuildInput & { buildNumber: number }>) => database.updateVersionBuild(id, input))
+  ipcMain.handle('versions:remove-build', (_event, id: string) => database.removeVersionBuild(id))
+  ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
+  ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))
   ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
   ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
   ipcMain.handle('vault:obsidian-status', () => vault.obsidianStatus())

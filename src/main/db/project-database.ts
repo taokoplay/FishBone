@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { Project, Requirement, Bug, ReleaseVersion, TaskAttachment } from '../../shared/models'
+import { copyFileSync } from 'node:fs'
+import path from 'node:path'
+import type {
+  Project, Requirement, Bug,
+  ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
+  VersionBuild, VersionBuildKind, TaskAttachment,
+} from '../../shared/models'
+import type { VersionBuildInput, VersionContainerInput } from '../../shared/desktop-api'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -21,7 +28,17 @@ interface Storage {
   createBug(projectId: string, input: BugInput): Bug
   updateBug(id: string, input: BugInput): Bug | null
   deleteBug(id: string): void
-  listVersions(projectId: string): ReleaseVersion[]
+  /** 版本容器列表（内嵌发布记录与范围统计） */
+  listVersions(projectId: string): ReleaseVersionWithBuilds[]
+  getReleaseVersion(id: string): ReleaseVersion | null
+  createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion
+  updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }): ReleaseVersion | null
+  removeVersionContainer(id: string): void
+  addVersionBuild(input: VersionBuildInput): VersionBuild
+  updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: number }>): VersionBuild | null
+  removeVersionBuild(id: string): void
+  transferVersionItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): void
+  generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] }
   updateProject(id: string, input: ProjectInput): Project | null
   deleteProject(id: string): void
   findProjectByDirectory(directory: string, excludeId?: string): Project | null
@@ -39,6 +56,9 @@ export interface RequirementInput {
   status?: string
   category?: string
   tags?: string[]
+  /** 所属版本容器 id；为空即未分配 */
+  versionId?: string
+  /** 版本文本快照（主进程按容器回填，忽略外部传入） */
   version?: string
   projectTypes?: string[]
   acceptance?: string
@@ -80,9 +100,26 @@ function parseAttachments(value: unknown): TaskAttachment[] | undefined {
 const jsonOrNull = (value?: unknown[] | string[] | null) =>
   value && value.length > 0 ? JSON.stringify(value) : null
 
+/** 旧状态值（中英并存）映射到容器状态枚举 */
+function mapLegacyVersionStatus(raw: string): ReleaseVersionStatus {
+  const value = (raw ?? '').trim().toLowerCase()
+  if (value === 'released' || raw === '已发布') return 'released'
+  if (value === 'testing' || raw === '测试中') return 'testing'
+  return 'planning'
+}
+
+/** 归一化版本号：去掉 v 前缀，校验三段数字；非法时抛可读错误 */
+function normalizeVersionInput(raw: string): string {
+  const version = (raw ?? '').trim().replace(/^v/i, '')
+  if (!version) throw new Error('请填写版本号，例如 0.2.0')
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('版本号格式应为三段数字，例如 0.2.0（可带 v 前缀）')
+  return version
+}
+
 type SqliteModule = {
   default: new (path: string) => {
     exec(sql: string): void
+    pragma(source: string): unknown
     prepare(sql: string): {
       all(...args: unknown[]): unknown[]
       get(...args: unknown[]): unknown
@@ -146,6 +183,7 @@ const SCHEMA = `
     tags TEXT,
     version TEXT,
     fixVersion TEXT,
+    fixBuildId TEXT,
     reproRate TEXT,
     environment TEXT,
     reproSteps TEXT,
@@ -162,13 +200,25 @@ const SCHEMA = `
     id TEXT PRIMARY KEY,
     projectId TEXT NOT NULL,
     version TEXT NOT NULL,
-    channel TEXT NOT NULL,
-    status TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'planning',
+    plannedAt TEXT,
     releaseAt TEXT,
     notes TEXT,
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS db_version_builds (
+    id TEXT PRIMARY KEY,
+    projectId TEXT NOT NULL,
+    versionId TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    buildNumber INTEGER NOT NULL,
+    downloadUrl TEXT,
+    releasedAt TEXT NOT NULL,
+    createTime TEXT NOT NULL,
+    updateTime TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_builds_version ON db_version_builds(versionId, buildNumber);
 `
 
 class SqliteStorage implements Storage {
@@ -179,8 +229,15 @@ class SqliteStorage implements Storage {
     this.db = new DatabaseCtor(databasePath)
     this.db.exec(SCHEMA)
     this.ensureColumns()
+    this.migrateVersionsV2(databasePath)
+    this.trimBuildColumns()
+    this.createVersionIndexes()
     this.dedupeDirectories()
     this.backfillSampleData()
+    // MCP stdio 是独立进程，与 GUI 主进程共写同一数据库文件。
+    // WAL 让读写不再互斥（配合 better-sqlite3 默认 5s busy timeout）。
+    // 放在迁移之后：migrateVersionsV2 的 copyFileSync 备份仍工作在原有的回滚日志模式下。
+    this.db.pragma('journal_mode = WAL')
   }
 
 
@@ -219,8 +276,169 @@ class SqliteStorage implements Storage {
     this.addColumnIfMissing('db_bugs', 'expected', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'actual', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'closeReason', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'fixBuildId', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'projectTypes', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'attachments', 'TEXT')
+  }
+
+  /** v2.0 → v2.1：发布记录裁剪 notes/knownIssues/packageSize/fileHash（幂等） */
+  private trimBuildColumns(): void {
+    const cols = this.db.prepare('PRAGMA table_info(db_version_builds)').all() as Array<{ name: string }>
+    const names = new Set(cols.map((col) => col.name))
+    for (const col of ['packageSize', 'fileHash', 'notes', 'knownIssues']) {
+      if (names.has(col)) this.db.exec(`ALTER TABLE db_version_builds DROP COLUMN ${col}`)
+    }
+  }
+
+  /** 唯一索引在迁移合并之后建立，避免旧数据同名版本冲突 */
+  private createVersionIndexes(): void {
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_project_version ON db_versions(projectId, version)')
+  }
+
+  /**
+   * v1 → v2 迁移：把单层 test/production 版本行合并为「版本容器 + 发布记录」两层模型。
+   * 幂等：db_versions 仍存在 channel 列时才执行；事务包裹；迁移前复制数据库文件备份。
+   * 规则见 04-development/版本迭代-数据字典.md §7。
+   */
+  private migrateVersionsV2(databasePath: string): void {
+    const cols = this.db.prepare('PRAGMA table_info(db_versions)').all() as Array<{ name: string }>
+    if (!cols.some((col) => col.name === 'channel')) return
+    try {
+      copyFileSync(databasePath, `${databasePath}.bak-migrate-v2`)
+    } catch (error) {
+      console.warn('[db] 迁移前备份失败（继续迁移，事务仍可回滚）:', (error as Error).message)
+    }
+
+    interface LegacyRow {
+      id: string; projectId: string; version: string; channel: string
+      status: string; releaseAt: string | null; notes: string | null
+      createTime: string; updateTime: string
+    }
+    const legacy = this.db
+      .prepare('SELECT id, projectId, version, channel, status, releaseAt, notes, createTime, updateTime FROM db_versions')
+      .all() as LegacyRow[]
+
+    const normalize = (raw: string) => raw.trim().replace(/^v/i, '')
+    const rank = (status: string): number => {
+      const mapped = mapLegacyVersionStatus(status)
+      return mapped === 'released' ? 3 : mapped === 'testing' ? 2 : 1
+    }
+
+    // 分组：同项目同（归一化）版本号的旧行合并为一个容器
+    const groups = new Map<string, LegacyRow[]>()
+    for (const row of legacy) {
+      const key = `${row.projectId}|${normalize(row.version).toLowerCase()}`
+      const list = groups.get(key)
+      if (list) list.push(row)
+      else groups.set(key, [row])
+    }
+
+    const oldToContainer = new Map<string, string>()
+    const containers: Array<Required<Pick<ReleaseVersion, 'id' | 'projectId' | 'version' | 'status'>> & {
+      plannedAt: null; releaseAt: string | null; notes: string | null; createTime: string; updateTime: string;
+    }> = []
+    const builds: Array<{
+      id: string; projectId: string; versionId: string; kind: VersionBuildKind; buildNumber: number
+      downloadUrl: null; releasedAt: string
+      createTime: string; updateTime: string
+    }> = []
+
+    for (const rows of groups.values()) {
+      rows.sort((a, b) => rank(b.status) - rank(a.status) || a.createTime.localeCompare(b.createTime) || a.id.localeCompare(b.id))
+      const head = rows[0]
+      const version = normalize(head.version)
+      const status = mapLegacyVersionStatus(head.status)
+      const releaseAt = rows
+        .map((row) => (rank(row.status) === 3 ? row.releaseAt ?? row.updateTime : null))
+        .filter((value): value is string => Boolean(value))
+        .sort()[0] ?? null
+      const productionNotes = rows.find((row) => row.channel === 'production' && row.notes)?.notes
+      const notes = productionNotes ?? rows.find((row) => row.notes)?.notes ?? null
+      const containerId = head.id
+      containers.push({
+        id: containerId, projectId: head.projectId, version, status,
+        plannedAt: null, releaseAt, notes,
+        createTime: rows.map((row) => row.createTime).sort()[0],
+        updateTime: rows.map((row) => row.updateTime).sort().at(-1) as string,
+      })
+      for (const row of rows) oldToContainer.set(row.id, containerId)
+      // 有发布痕迹的旧行生成发布记录；草稿行只并入容器
+      const published = rows
+        .filter((row) => rank(row.status) === 3 || row.releaseAt)
+      published.forEach((row, index) => {
+        builds.push({
+          id: randomUUID(), projectId: row.projectId, versionId: containerId,
+          kind: row.channel === 'production' ? 'production' : 'internal',
+          buildNumber: index + 1, downloadUrl: null,
+          releasedAt: row.releaseAt ?? row.updateTime,
+          createTime: row.createTime, updateTime: row.updateTime,
+        })
+      })
+    }
+
+    this.db.exec('BEGIN')
+    try {
+      // 重建 db_versions（移除 channel，新增 plannedAt）
+      this.db.exec(`CREATE TABLE db_versions_v2 (
+        id TEXT PRIMARY KEY,
+        projectId TEXT NOT NULL,
+        version TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'planning',
+        plannedAt TEXT,
+        releaseAt TEXT,
+        notes TEXT,
+        createTime TEXT NOT NULL,
+        updateTime TEXT NOT NULL
+      );`)
+      const insertContainer = this.db.prepare(
+        'INSERT INTO db_versions_v2 (id, projectId, version, status, plannedAt, releaseAt, notes, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      for (const item of containers) {
+        insertContainer.run(item.id, item.projectId, item.version, item.status, item.plannedAt, item.releaseAt, item.notes, item.createTime, item.updateTime)
+      }
+      this.db.exec('DROP TABLE db_versions;')
+      this.db.exec('ALTER TABLE db_versions_v2 RENAME TO db_versions;')
+
+      const insertBuild = this.db.prepare(
+        `INSERT INTO db_version_builds
+          (id, projectId, versionId, kind, buildNumber, downloadUrl, releasedAt, createTime, updateTime)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      for (const item of builds) {
+        insertBuild.run(item.id, item.projectId, item.versionId, item.kind, item.buildNumber, item.downloadUrl, item.releasedAt, item.createTime, item.updateTime)
+      }
+
+      // 需求/BUG 的 versionId 重映射：旧 id → 容器 id，失配时按 version 文本回退匹配
+      const versionIdColumn = (table: string) => this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+      const remap = (table: 'db_requirements' | 'db_bugs') => {
+        if (!versionIdColumn(table).some((col) => col.name === 'versionId')) return
+        const rows = this.db.prepare(`SELECT id, projectId, versionId, version FROM ${table}`).all() as Array<{ id: string; projectId: string; versionId: string | null; version: string | null }>
+        const update = this.db.prepare(`UPDATE ${table} SET versionId = ?, version = ? WHERE id = ?`)
+        for (const row of rows) {
+          let targetId: string | null = null
+          let targetVersion: string | null = null
+          if (row.versionId) {
+            const mapped = oldToContainer.get(row.versionId)
+            if (mapped) {
+              targetId = mapped
+            } else {
+              const normalized = normalize(row.version ?? '')
+              const fallback = containers.find((item) => item.projectId === row.projectId && item.version.toLowerCase() === normalized.toLowerCase())
+              if (fallback) targetId = fallback.id
+            }
+          }
+          if (targetId) targetVersion = containers.find((item) => item.id === targetId)?.version ?? null
+          update.run(targetId, targetVersion, row.id)
+        }
+      }
+      remap('db_requirements')
+      remap('db_bugs')
+      this.db.exec('COMMIT')
+      console.log(`[db] 版本两层模型迁移完成：${legacy.length} 行 → ${containers.length} 个容器 / ${builds.length} 条发布记录`)
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
 
   /** 同一目录只保留最近更新的项目，其余清空目录记录 */
@@ -353,7 +571,7 @@ class SqliteStorage implements Storage {
   }
 
   deleteProject(id: string): void {
-    for (const table of ['db_requirements', 'db_bugs', 'db_versions']) {
+    for (const table of ['db_requirements', 'db_bugs', 'db_version_builds', 'db_versions']) {
       this.db.prepare(`DELETE FROM ${table} WHERE projectId = ?`).run(id)
     }
     this.db.prepare('DELETE FROM db_projects WHERE id = ?').run(id)
@@ -385,11 +603,16 @@ class SqliteStorage implements Storage {
     }
 
     const verStmt = this.db.prepare(
-      'INSERT INTO db_versions (id, projectId, version, channel, status, releaseAt, notes, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-    verStmt.run(randomUUID(), projectId, 'v0.1.0', 'test', '已发布', weekAgo, '首个内部测试版：项目创建与知识库索引。', weekAgo, weekAgo)
-    verStmt.run(randomUUID(), projectId, 'v0.2.0', 'production', '规划中', null, '计划包含需求溯源与版本发布清单。', now, now)
+    const v1Id = randomUUID()
+    verStmt.run(v1Id, projectId, '0.1.0', 'released', null, weekAgo, '首个版本：项目创建与知识库索引。', weekAgo, weekAgo)
+    this.db.prepare(
+      `INSERT INTO db_version_builds
+        (id, projectId, versionId, kind, buildNumber, downloadUrl, releasedAt, createTime, updateTime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(randomUUID(), projectId, v1Id, 'internal', 1, null, weekAgo, weekAgo, weekAgo)
   }
 
   listRequirements(projectId: string): Requirement[] {
@@ -402,15 +625,24 @@ class SqliteStorage implements Storage {
     }))
   }
 
+  /** 版本容器版本号文本（快照用） */
+  private containerVersionText(versionId: string | null | undefined): string | null {
+    if (!versionId) return null
+    const row = this.db.prepare('SELECT version FROM db_versions WHERE id = ?').get(versionId) as { version: string } | undefined
+    return row?.version ?? null
+  }
+
   createRequirement(projectId: string, input: RequirementInput): Requirement {
     const now = new Date().toISOString()
     const id = randomUUID()
+    const snapshot = this.containerVersionText(input.versionId)
     this.db.prepare(`INSERT INTO db_requirements
-      (id, projectId, title, source, contact, description, priority, status, category, tags, version, projectTypes, acceptance, attachments, createTime, updateTime)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      (id, projectId, title, source, contact, description, priority, status, versionId, version, category, tags, projectTypes, acceptance, attachments, createTime, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
-      jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
+      input.priority ?? 'P2', input.status ?? 'backlog', input.versionId ?? null, snapshot,
+      input.category ?? null,
+      jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, now,
     )
     return this.listRequirements(projectId).find((item) => item.id === id) as Requirement
@@ -418,13 +650,15 @@ class SqliteStorage implements Storage {
 
   updateRequirement(id: string, input: RequirementInput): Requirement | null {
     const now = new Date().toISOString()
+    const snapshot = this.containerVersionText(input.versionId)
     this.db.prepare(`UPDATE db_requirements SET
-      title = ?, source = ?, contact = ?, description = ?, priority = ?, status = ?, category = ?,
-      tags = ?, version = ?, projectTypes = ?, acceptance = ?, attachments = ?, updateTime = ?
+      title = ?, source = ?, contact = ?, description = ?, priority = ?, status = ?, versionId = ?, version = ?, category = ?,
+      tags = ?, projectTypes = ?, acceptance = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
       input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
-      jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
+      input.priority ?? 'P2', input.status ?? 'backlog', input.versionId ?? null, snapshot,
+      input.category ?? null,
+      jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, id,
     )
     const row = this.db.prepare('SELECT projectId FROM db_requirements WHERE id = ?').get(id) as { projectId: string } | undefined
@@ -448,13 +682,14 @@ class SqliteStorage implements Storage {
   createBug(projectId: string, input: BugInput): Bug {
     const now = new Date().toISOString()
     const id = randomUUID()
+    const snapshot = this.containerVersionText(input.versionId)
     this.db.prepare(`INSERT INTO db_bugs
-      (id, projectId, title, source, contact, description, severity, status, category, tags, version, fixVersion,
+      (id, projectId, title, source, contact, description, severity, status, versionId, version, category, tags, fixVersion,
        reproRate, environment, reproSteps, expected, actual, closeReason, acceptance, projectTypes, attachments, createTime, updateTime)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
-      jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
+      input.severity ?? 'major', input.status ?? 'open', input.versionId ?? null, snapshot,
+      input.category ?? null, jsonOrNull(input.tags), input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
       input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, now,
@@ -464,14 +699,15 @@ class SqliteStorage implements Storage {
 
   updateBug(id: string, input: BugInput): Bug | null {
     const now = new Date().toISOString()
+    const snapshot = this.containerVersionText(input.versionId)
     this.db.prepare(`UPDATE db_bugs SET
-      title = ?, source = ?, contact = ?, description = ?, severity = ?, status = ?, category = ?,
-      tags = ?, version = ?, fixVersion = ?, reproRate = ?, environment = ?, reproSteps = ?,
+      title = ?, source = ?, contact = ?, description = ?, severity = ?, status = ?, versionId = ?, version = ?, category = ?, tags = ?, fixVersion = ?,
+      reproRate = ?, environment = ?, reproSteps = ?,
       expected = ?, actual = ?, closeReason = ?, acceptance = ?, projectTypes = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
       input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
-      jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
+      input.severity ?? 'major', input.status ?? 'open', input.versionId ?? null, snapshot,
+      input.category ?? null, jsonOrNull(input.tags), input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
       input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, id,
@@ -484,12 +720,197 @@ class SqliteStorage implements Storage {
     this.db.prepare('DELETE FROM db_bugs WHERE id = ?').run(id)
   }
 
-  listVersions(projectId: string): ReleaseVersion[] {
-    return this.db.prepare('SELECT * FROM db_versions WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as ReleaseVersion[]
+  /* ── 版本迭代：两层模型（容器 + 发布记录） ── */
+
+  listVersions(projectId: string): ReleaseVersionWithBuilds[] {
+    const rows = this.db
+      .prepare(`SELECT v.*,
+          (SELECT COUNT(*) FROM db_requirements r WHERE r.versionId = v.id) AS requirementCount,
+          (SELECT COUNT(*) FROM db_bugs b WHERE b.versionId = v.id) AS bugCount
+        FROM db_versions v WHERE v.projectId = ? ORDER BY v.updateTime DESC`)
+      .all(projectId) as Array<Record<string, unknown>>
+    const buildRows = this.db
+      .prepare('SELECT * FROM db_version_builds WHERE projectId = ? ORDER BY buildNumber DESC')
+      .all(projectId) as Array<Record<string, unknown>>
+    // 列名 createTime/updateTime → 模型字段 createdAt/updatedAt（显式映射，不做盲转型）
+    const builds: VersionBuild[] = buildRows.map((row) => ({
+      ...(row as unknown as VersionBuild),
+      createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
+      updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
+    }))
+    return rows.map((row) => ({
+      ...(row as unknown as ReleaseVersionWithBuilds),
+      createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
+      updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
+      builds: builds.filter((build) => build.versionId === row.id),
+    }))
+  }
+
+  getReleaseVersion(id: string): ReleaseVersion | null {
+    const row = this.db.prepare('SELECT * FROM db_versions WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    if (!row) return null
+    return {
+      ...(row as unknown as ReleaseVersion),
+      createdAt: (row.createTime as string) ?? '',
+      updatedAt: (row.updateTime as string) ?? '',
+    }
+  }
+
+  private assertVersionUniqueness(projectId: string, version: string, excludeId?: string): void {
+    const row = this.db
+      .prepare('SELECT id FROM db_versions WHERE projectId = ? AND version = ? COLLATE NOCASE AND id <> ?')
+      .get(projectId, version, excludeId ?? '') as { id: string } | undefined
+    if (row) throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+  }
+
+  createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion {
+    const version = normalizeVersionInput(input.version)
+    this.assertVersionUniqueness(projectId, version)
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.db
+      .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, now, now)
+    return this.getReleaseVersion(id) as ReleaseVersion
+  }
+
+  updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }): ReleaseVersion | null {
+    const current = this.getReleaseVersion(id)
+    if (!current) return null
+    const version = input.version !== undefined ? normalizeVersionInput(input.version) : current.version
+    if (version !== current.version) this.assertVersionUniqueness(current.projectId, version, id)
+    const now = new Date().toISOString()
+    this.db
+      .prepare(`UPDATE db_versions SET
+        version = ?, status = ?, plannedAt = ?, releaseAt = ?, notes = ?, updateTime = ? WHERE id = ?`)
+      .run(
+        version,
+        input.status ?? current.status,
+        input.plannedAt !== undefined ? input.plannedAt ?? null : current.plannedAt ?? null,
+        input.releaseAt !== undefined ? input.releaseAt ?? null : current.releaseAt ?? null,
+        input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
+        now, id,
+      )
+    // 版本号变化时同步需求/BUG 的文本快照
+    if (version !== current.version) {
+      this.db.prepare('UPDATE db_requirements SET version = ? WHERE versionId = ?').run(version, id)
+      this.db.prepare('UPDATE db_bugs SET version = ? WHERE versionId = ?').run(version, id)
+    }
+    return this.getReleaseVersion(id)
+  }
+
+  removeVersionContainer(id: string): void {
+    const current = this.getReleaseVersion(id)
+    if (!current) return
+    // 关联项退回未分配池，再级联删除发布记录与容器
+    this.db.prepare('UPDATE db_requirements SET versionId = NULL, version = NULL WHERE versionId = ?').run(id)
+    this.db.prepare('UPDATE db_bugs SET versionId = NULL, version = NULL WHERE versionId = ?').run(id)
+    this.db.prepare('DELETE FROM db_version_builds WHERE versionId = ?').run(id)
+    this.db.prepare('DELETE FROM db_versions WHERE id = ?').run(id)
+  }
+
+  addVersionBuild(input: VersionBuildInput): VersionBuild {
+    const container = this.getReleaseVersion(input.versionId)
+    if (!container) throw new Error('版本不存在或已被删除')
+    const now = new Date().toISOString()
+    const row = this.db
+      .prepare('SELECT COALESCE(MAX(buildNumber), 0) AS max FROM db_version_builds WHERE versionId = ?')
+      .get(container.id) as { max: number }
+    const buildNumber = (row.max ?? 0) + 1
+    const id = randomUUID()
+    this.db.prepare(
+      `INSERT INTO db_version_builds
+        (id, projectId, versionId, kind, buildNumber, downloadUrl, releasedAt, createTime, updateTime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id, container.projectId, container.id, input.kind, buildNumber,
+      input.downloadUrl ?? null, input.releasedAt ?? now, now, now,
+    )
+    // 状态自动推进：首条内测/公测 → testing；正式包 → released（releaseAt 取该包发布时间）
+    if (input.kind === 'production') {
+      this.db
+        .prepare('UPDATE db_versions SET status = ?, releaseAt = COALESCE(releaseAt, ?), updateTime = ? WHERE id = ?')
+        .run('released', input.releasedAt ?? now, now, container.id)
+    } else if (container.status === 'planning') {
+      this.db.prepare('UPDATE db_versions SET status = ?, updateTime = ? WHERE id = ?').run('testing', now, container.id)
+    }
+    const created = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild | undefined
+    if (!created) throw new Error('发布记录写入失败')
+    return created
+  }
+
+  updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: number }>): VersionBuild | null {
+    const current = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild | undefined
+    if (!current) return null
+    if (input.buildNumber !== undefined && input.buildNumber !== current.buildNumber) {
+      if (!Number.isInteger(input.buildNumber) || input.buildNumber < 1) throw new Error('Build 号必须为正整数')
+      const clash = this.db
+        .prepare('SELECT id FROM db_version_builds WHERE versionId = ? AND buildNumber = ? AND id <> ?')
+        .get(current.versionId, input.buildNumber, id) as { id: string } | undefined
+      if (clash) throw new Error(`该版本已有 Build ${input.buildNumber}，请改用其他序号`)
+    }
+    const now = new Date().toISOString()
+    this.db.prepare(
+      'UPDATE db_version_builds SET kind = ?, buildNumber = ?, releasedAt = ?, downloadUrl = ?, updateTime = ? WHERE id = ?',
+    ).run(
+      input.kind !== undefined ? input.kind : current.kind,
+      input.buildNumber !== undefined ? input.buildNumber : current.buildNumber,
+      input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt,
+      input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
+      now, id,
+    )
+    return this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild
+  }
+
+  removeVersionBuild(id: string): void {
+    const current = this.db.prepare('SELECT versionId FROM db_version_builds WHERE id = ?').get(id) as { versionId: string } | undefined
+    if (!current) return
+    this.db.prepare('DELETE FROM db_version_builds WHERE id = ?').run(id)
+  }
+
+  /** 结转：把选中需求/BUG 的版本关联改到目标版本（null = 退回未分配池）；不做状态限制 */
+  transferVersionItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): void {
+    const target = payload.targetVersionId ? this.getReleaseVersion(payload.targetVersionId) : null
+    if (payload.targetVersionId && !target) throw new Error('目标版本不存在或已被删除')
+    const snapshot = target?.version ?? null
+    const now = new Date().toISOString()
+    const move = (table: 'db_requirements' | 'db_bugs', ids: string[]): void => {
+      if (ids.length === 0) return
+      const update = this.db.prepare(`UPDATE ${table} SET versionId = ?, version = ?, updateTime = ? WHERE id = ?`)
+      for (const idValue of ids) update.run(target?.id ?? null, snapshot, now, idValue)
+    }
+    this.db.exec('BEGIN')
+    try {
+      move('db_requirements', payload.requirementIds)
+      move('db_bugs', payload.bugIds)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** 按容器关联项生成三段式 changelog：需求分类含优化/技术债 → 优化，其余 → 新增；BUG → 修复 */
+  generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] } {
+    const container = this.getReleaseVersion(versionId)
+    if (!container) throw new Error('版本不存在或已被删除')
+    const reqs = this.db
+      .prepare('SELECT title, category FROM db_requirements WHERE versionId = ? ORDER BY updateTime DESC')
+      .all(versionId) as Array<{ title: string; category: string | null }>
+    const bugs = this.db
+      .prepare('SELECT title FROM db_bugs WHERE versionId = ? ORDER BY updateTime DESC')
+      .all(versionId) as Array<{ title: string }>
+    const added: string[] = []
+    const improved: string[] = []
+    for (const item of reqs) {
+      const category = item.category ?? ''
+      ;(/优化|技术债|性能/.test(category) ? improved : added).push(item.title)
+    }
+    return { added, improved, fixed: bugs.map((item) => item.title) }
   }
 
   resetAll(): void {
-    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_versions; DELETE FROM db_projects;')
+    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects;')
   }
 }
 
@@ -499,6 +920,13 @@ class MemoryStorage implements Storage {
   private readonly reqs: Requirement[] = []
   private readonly bugs: Bug[] = []
   private readonly vers: ReleaseVersion[] = []
+  private readonly builds: VersionBuild[] = []
+
+  /** 版本容器版本号文本（快照用） */
+  private containerVersionText(versionId: string | null | undefined): string | null {
+    if (!versionId) return null
+    return this.vers.find((item) => item.id === versionId)?.version ?? null
+  }
 
   listProjects(): Project[] {
     return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -522,7 +950,11 @@ class MemoryStorage implements Storage {
     this.projects.push(project)
     this.reqs.push({ ...project, id: randomUUID(), projectId: project.id, title: '接入 Obsidian 知识库', source: '用户访谈', description: '示例需求：绑定 Vault 目录并索引文档。', priority: 'P1' as Requirement['priority'], status: 'planned' as Requirement['status'], versionId: undefined, createdAt: now, updatedAt: now })
     this.bugs.push({ ...project, id: randomUUID(), projectId: project.id, title: '示例 BUG：列表偶发不刷新', source: '自测', description: '内存存储示例数据。', severity: 'major' as Bug['severity'], status: 'open' as Bug['status'], versionId: undefined, createdAt: now, updatedAt: now })
-    this.vers.push({ ...project, id: randomUUID(), projectId: project.id, version: 'v0.1.0', channel: 'test' as ReleaseVersion['channel'], status: 'released' as ReleaseVersion['status'], releaseAt: now, notes: '示例版本。', createdAt: now, updatedAt: now })
+    const v1Id = randomUUID()
+    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+    this.vers.push({ id: v1Id, projectId: project.id, version: '0.1.0', status: 'released', releaseAt: weekAgo, notes: '示例版本。', createdAt: weekAgo, updatedAt: weekAgo })
+    this.builds.push({ id: randomUUID(), projectId: project.id, versionId: v1Id, kind: 'internal', buildNumber: 1, releasedAt: weekAgo, createdAt: weekAgo, updatedAt: weekAgo })
+    this.vers.push({ id: randomUUID(), projectId: project.id, version: '0.2.0', status: 'planning', notes: '计划版本。', createdAt: now, updatedAt: now })
     return project
   }
 
@@ -562,7 +994,7 @@ class MemoryStorage implements Storage {
     const drop = <T extends { projectId?: string }>(arr: T[]) => {
       for (let i = arr.length - 1; i >= 0; i--) if (arr[i].projectId === id) arr.splice(i, 1)
     }
-    drop(this.reqs); drop(this.bugs); drop(this.vers)
+    drop(this.reqs); drop(this.bugs); drop(this.builds); drop(this.vers)
     const i = this.projects.findIndex((x) => x.id === id)
     if (i >= 0) this.projects.splice(i, 1)
   }
@@ -584,7 +1016,8 @@ class MemoryStorage implements Storage {
       status: (input.status ?? 'backlog') as Requirement['status'],
       category: input.category,
       tags: input.tags,
-      version: input.version,
+      versionId: input.versionId,
+      version: this.containerVersionText(input.versionId) ?? undefined,
       projectTypes: input.projectTypes,
       acceptance: input.acceptance,
       attachments: input.attachments,
@@ -608,7 +1041,8 @@ class MemoryStorage implements Storage {
       status: (input.status ?? this.reqs[index].status) as Requirement['status'],
       category: input.category,
       tags: input.tags,
-      version: input.version,
+      versionId: input.versionId,
+      version: this.containerVersionText(input.versionId) ?? undefined,
       projectTypes: input.projectTypes,
       acceptance: input.acceptance,
       attachments: input.attachments,
@@ -640,7 +1074,8 @@ class MemoryStorage implements Storage {
       status: (input.status ?? 'open') as Bug['status'],
       category: input.category,
       tags: input.tags,
-      version: input.version,
+      versionId: input.versionId,
+      version: this.containerVersionText(input.versionId) ?? undefined,
       fixVersion: input.fixVersion,
       reproRate: input.reproRate,
       environment: input.environment,
@@ -670,7 +1105,8 @@ class MemoryStorage implements Storage {
       status: (input.status ?? this.bugs[index].status) as Bug['status'],
       category: input.category,
       tags: input.tags,
-      version: input.version,
+      versionId: input.versionId,
+      version: this.containerVersionText(input.versionId) ?? undefined,
       fixVersion: input.fixVersion,
       reproRate: input.reproRate,
       environment: input.environment,
@@ -691,8 +1127,149 @@ class MemoryStorage implements Storage {
     if (index >= 0) this.bugs.splice(index, 1)
   }
 
-  listVersions(projectId: string): ReleaseVersion[] {
-    return this.vers.filter((v) => v.projectId === projectId)
+  listVersions(projectId: string): ReleaseVersionWithBuilds[] {
+    return this.vers
+      .filter((v) => v.projectId === projectId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((container) => ({
+        ...container,
+        builds: this.builds
+          .filter((build) => build.versionId === container.id)
+          .sort((a, b) => b.buildNumber - a.buildNumber),
+        requirementCount: this.reqs.filter((r) => r.versionId === container.id).length,
+        bugCount: this.bugs.filter((b) => b.versionId === container.id).length,
+      }))
+  }
+
+  getReleaseVersion(id: string): ReleaseVersion | null {
+    return this.vers.find((v) => v.id === id) ?? null
+  }
+
+  createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion {
+    const version = normalizeVersionInput(input.version)
+    if (this.vers.some((v) => v.projectId === projectId && v.version.toLowerCase() === version.toLowerCase())) {
+      throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+    }
+    const now = new Date().toISOString()
+    const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, createdAt: now, updatedAt: now }
+    this.vers.push(container)
+    return container
+  }
+
+  updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }): ReleaseVersion | null {
+    const index = this.vers.findIndex((v) => v.id === id)
+    if (index < 0) return null
+    const current = this.vers[index]
+    const version = input.version !== undefined ? normalizeVersionInput(input.version) : current.version
+    if (version !== current.version && this.vers.some((v) => v.projectId === current.projectId && v.id !== id && v.version.toLowerCase() === version.toLowerCase())) {
+      throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+    }
+    const next: ReleaseVersion = {
+      ...current,
+      version,
+      status: input.status ?? current.status,
+      plannedAt: input.plannedAt !== undefined ? input.plannedAt : current.plannedAt,
+      releaseAt: input.releaseAt !== undefined ? input.releaseAt : current.releaseAt,
+      notes: input.notes !== undefined ? input.notes : current.notes,
+      updatedAt: new Date().toISOString(),
+    }
+    this.vers[index] = next
+    if (version !== current.version) {
+      const sync = <T extends { versionId?: string; version?: string }>(rows: T[]) => {
+        for (const row of rows) if (row.versionId === id) row.version = version
+      }
+      sync(this.reqs); sync(this.bugs)
+    }
+    return next
+  }
+
+  removeVersionContainer(id: string): void {
+    const index = this.vers.findIndex((v) => v.id === id)
+    if (index < 0) return
+    const reqs = this.reqs.filter((r) => r.versionId === id).length
+    const bugs = this.bugs.filter((b) => b.versionId === id).length
+    for (const row of this.reqs) if (row.versionId === id) { row.versionId = undefined; row.version = undefined }
+    for (const row of this.bugs) if (row.versionId === id) { row.versionId = undefined; row.version = undefined }
+    for (let i = this.builds.length - 1; i >= 0; i--) if (this.builds[i].versionId === id) this.builds.splice(i, 1)
+  }
+
+  addVersionBuild(input: VersionBuildInput): VersionBuild {
+    const container = this.getReleaseVersion(input.versionId)
+    if (!container) throw new Error('版本不存在或已被删除')
+    const now = new Date().toISOString()
+    const buildNumber = this.builds.filter((build) => build.versionId === container.id).reduce((max, build) => Math.max(max, build.buildNumber), 0) + 1
+    const build: VersionBuild = {
+      id: randomUUID(), projectId: container.projectId, versionId: container.id,
+      kind: input.kind, buildNumber, downloadUrl: input.downloadUrl, releasedAt: input.releasedAt ?? now,
+      createdAt: now, updatedAt: now,
+    }
+    this.builds.push(build)
+    if (input.kind === 'production') {
+      container.status = 'released'
+      container.releaseAt = container.releaseAt ?? build.releasedAt
+    } else if (container.status === 'planning') {
+      container.status = 'testing'
+    }
+    container.updatedAt = now
+    return build
+  }
+
+  updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: number }>): VersionBuild | null {
+    const index = this.builds.findIndex((build) => build.id === id)
+    if (index < 0) return null
+    const current = this.builds[index]
+    const parent = this.getReleaseVersion(current.versionId)
+    const kind = input.kind !== undefined ? input.kind : current.kind
+    const buildNumber = input.buildNumber !== undefined ? input.buildNumber : current.buildNumber
+    const releasedAt = input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt
+    if (buildNumber !== current.buildNumber) {
+      if (!Number.isInteger(buildNumber) || buildNumber < 1) throw new Error('Build 号必须为正整数')
+      if (this.builds.some((build) => build.versionId === current.versionId && build.id !== id && build.buildNumber === buildNumber)) {
+        throw new Error(`该版本已有 Build ${buildNumber}，请改用其他序号`)
+      }
+    }
+    this.builds[index] = {
+      ...current,
+      kind, buildNumber, releasedAt,
+      downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
+      updatedAt: new Date().toISOString(),
+    }
+    return this.builds[index]
+  }
+
+  removeVersionBuild(id: string): void {
+    const build = this.builds.find((item) => item.id === id)
+    if (!build) return
+    const index = this.builds.indexOf(build)
+    if (index >= 0) this.builds.splice(index, 1)
+  }
+
+  transferVersionItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): void {
+    const target = payload.targetVersionId ? this.getReleaseVersion(payload.targetVersionId) : null
+    if (payload.targetVersionId && !target) throw new Error('目标版本不存在或已被删除')
+    const move = <T extends { id: string; versionId?: string; version?: string; title: string; updatedAt: string }>(rows: T[], ids: string[], label: string) => {
+      for (const idValue of ids) {
+        const row = rows.find((item) => item.id === idValue)
+        if (!row) continue
+        row.versionId = target?.id
+        row.version = target?.version
+        row.updatedAt = new Date().toISOString()
+      }
+    }
+    move(this.reqs, payload.requirementIds, '需求')
+    move(this.bugs, payload.bugIds, 'BUG')
+  }
+  generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] } {
+    const container = this.getReleaseVersion(versionId)
+    if (!container) throw new Error('版本不存在或已被删除')
+    const reqs = this.reqs.filter((row) => row.versionId === versionId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const bugs = this.bugs.filter((row) => row.versionId === versionId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    const added: string[] = []
+    const improved: string[] = []
+    for (const item of reqs) {
+      ;(/优化|技术债|性能/.test(item.category ?? '') ? improved : added).push(item.title)
+    }
+    return { added, improved, fixed: bugs.map((item) => item.title) }
   }
 
   resetAll(): void {
@@ -700,6 +1277,7 @@ class MemoryStorage implements Storage {
     this.reqs.length = 0
     this.bugs.length = 0
     this.vers.length = 0
+    this.builds.length = 0
   }
 }
 
@@ -732,7 +1310,24 @@ export class ProjectDatabase {
   createBug(projectId: string, input: BugInput): Bug { return this.storage.createBug(projectId, input) }
   updateBug(id: string, input: BugInput): Bug | null { return this.storage.updateBug(id, input) }
   deleteBug(id: string): void { this.storage.deleteBug(id) }
-  listVersions(projectId: string): ReleaseVersion[] { return this.storage.listVersions(projectId) }
+  listVersions(projectId: string): ReleaseVersionWithBuilds[] { return this.storage.listVersions(projectId) }
+  getReleaseVersion(id: string): ReleaseVersion | null { return this.storage.getReleaseVersion(id) }
+  createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion { return this.storage.createVersionContainer(projectId, input) }
+  updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }): ReleaseVersion | null {
+    return this.storage.updateVersionContainer(id, input)
+  }
+  removeVersionContainer(id: string): void { return this.storage.removeVersionContainer(id) }
+  addVersionBuild(input: VersionBuildInput): VersionBuild { return this.storage.addVersionBuild(input) }
+  updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: number }>): VersionBuild | null {
+    return this.storage.updateVersionBuild(id, input)
+  }
+  removeVersionBuild(id: string): void { return this.storage.removeVersionBuild(id) }
+  transferVersionItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): void {
+    return this.storage.transferVersionItems(payload)
+  }
+  generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] } {
+    return this.storage.generateVersionChangelog(versionId)
+  }
   updateProject(id: string, input: ProjectInput): Project | null { return this.storage.updateProject(id, input) }
   deleteProject(id: string): void { this.storage.deleteProject(id) }
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {

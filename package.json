@@ -19,8 +19,10 @@
     "pack:win": "pnpm run build && electron-builder --win --x64 --publish never -c.npmRebuild=false",
     "pack:linux": "pnpm run build && electron-builder --linux --publish never",
     "pack": "pnpm run build && electron-builder --publish never",
-    "icons": "env -u ELECTRON_RUN_AS_NODE electron scripts/make-icons.js && python3 scripts/make-icns.py",
-    "pack:win:zip": "pnpm run build && electron-builder --win zip --x64 --publish never -c.npmRebuild=false"
+    "icons": "python3 scripts/make-icns.py",
+    "pack:win:zip": "pnpm run build && electron-builder --win zip --x64 --publish never -c.npmRebuild=false",
+    "verify:versions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-version-model.js",
+    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

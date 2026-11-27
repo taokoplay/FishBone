@@ -24,7 +24,17 @@ const api: DesktopApi = {
     update: (id, input) => ipcRenderer.invoke('bugs:update', id, input),
     remove: (id) => ipcRenderer.invoke('bugs:remove', id),
   },
-  versions: { list: (projectId) => ipcRenderer.invoke('versions:list', projectId) },
+  versions: {
+    list: (projectId) => ipcRenderer.invoke('versions:list', projectId),
+    createContainer: (projectId, input) => ipcRenderer.invoke('versions:create-container', projectId, input),
+    updateContainer: (id, input) => ipcRenderer.invoke('versions:update-container', id, input),
+    removeContainer: (id) => ipcRenderer.invoke('versions:remove-container', id),
+    addBuild: (input) => ipcRenderer.invoke('versions:add-build', input),
+    updateBuild: (id, input) => ipcRenderer.invoke('versions:update-build', id, input),
+    removeBuild: (id) => ipcRenderer.invoke('versions:remove-build', id),
+    transferItems: (payload) => ipcRenderer.invoke('versions:transfer-items', payload),
+    generateChangelog: (versionId) => ipcRenderer.invoke('versions:generate-changelog', versionId),
+  },
   vault: {
     bind: (projectId, rootPath) => ipcRenderer.invoke('vault:bind', projectId, rootPath),
     unbind: (projectId) => ipcRenderer.invoke('vault:unbind', projectId),

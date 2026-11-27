@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { Bug, Project, ReleaseVersion, Requirement, VaultDocEntry } from '../../shared/models'
+import type { Bug, Project, ReleaseVersionWithBuilds, Requirement, VaultDocEntry } from '../../shared/models'
+import { VERSION_STATUS_LABELS } from '../../shared/models'
 
 type Scope = 'all' | 'knowledge' | 'requirements' | 'bugs' | 'versions'
 
@@ -55,7 +56,7 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
   const [docs, setDocs] = useState<VaultDocEntry[]>([])
   const [reqs, setReqs] = useState<Requirement[]>([])
   const [bugs, setBugs] = useState<Bug[]>([])
-  const [versions, setVersions] = useState<ReleaseVersion[]>([])
+  const [versions, setVersions] = useState<ReleaseVersionWithBuilds[]>([])
   const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -96,7 +97,7 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
       list.push({ id: bug.id, scope: 'bugs', title: bug.title, meta: `BUG · ${bug.status ?? '未解决'} · ${bug.severity ?? ''}`, icon: bugIcon })
     }
     for (const ver of versions) {
-      list.push({ id: ver.id, scope: 'versions', title: ver.version, meta: `版本 · ${ver.channel === 'production' ? '生产版' : '测试版'} · ${ver.status ?? ''}`, icon: versionIcon })
+      list.push({ id: ver.id, scope: 'versions', title: `v${ver.version}`, meta: `版本 · ${VERSION_STATUS_LABELS[ver.status]} · 需求 ${ver.requirementCount} · BUG ${ver.bugCount}`, icon: versionIcon })
     }
     return list
   }, [project, docs, reqs, bugs, versions])
