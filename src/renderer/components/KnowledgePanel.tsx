@@ -803,17 +803,6 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           style={{ left: nodeMenu.x, top: nodeMenu.y }}
           onMouseDown={(event) => event.stopPropagation()}
         >
-          <button
-            className="menu-item"
-            onClick={() => {
-              const target = nodeMenu.path
-              setNodeMenu(null)
-              api?.vault.reveal(project.id, nodeMenu.kind === 'dir' ? target : target).catch(() => undefined)
-            }}
-          >
-            {folderGlyph}
-            <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
-          </button>
           {nodeMenu.kind === 'dir' && (
             <>
               <button
@@ -840,8 +829,20 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                 {folderSmall}
                 <span>添加文件夹</span>
               </button>
+              <div className="menu-sep" />
             </>
           )}
+          <button
+            className="menu-item"
+            onClick={() => {
+              const target = nodeMenu.path
+              setNodeMenu(null)
+              api?.vault.reveal(project.id, target).catch(() => undefined)
+            }}
+          >
+            {folderGlyph}
+            <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
+          </button>
           {nodeMenu.kind === 'file' && (
             <button
               className="menu-item"
