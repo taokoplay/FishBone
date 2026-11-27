@@ -1,45 +1,110 @@
-# FishBone Desktop Client
+# FishBone
 
-FishBone 的桌面客户端基础架构，目标是为个人开发者维护项目、需求、Bug、版本、知识库和 Agent 操作。
+为**个人开发者**设计的多项目管理工作台：把项目、需求、BUG、版本迭代和知识库放在一个桌面应用里，
+并预留了 Agent（MCP）操作入口。
 
-## 技术分层
+> 独立开发者通常同时维护若干项目，需求散落在笔记、Issue、聊天记录中，版本发布靠记忆，
+> 文档又散落在各个 Obsidian 库里。FishBone 把这些收进同一个窗口，同时不绑架你的文件——
+> 知识库仍然是你自己的 Obsidian Vault 目录。
+
+---
+
+## 功能特性
+
+### 项目
+- 新建 / 编辑项目：图标（支持拖拽或点击上传）、简介、项目类型多选（iOS / 安卓 APP / Mac 桌面端 / 安卓桌面端 / Web / Skills / SDK）
+- 项目文件夹：可指定保存目录，自动按项目名创建文件夹
+- 隐藏配置文件：`<项目文件夹>/.fishbone/project.json` 作为「这是一个 FishBone 项目」的凭据
+- 完整性检测：区分「文件夹丢失」「缺少配置文件」「从未设置」三种状态，分别给出重建 / 写入配置 / 创建默认文件夹的处理
+- 目录去重：同一文件夹不允许被两个项目占用；启动时自动清理历史重复记录
+
+### 知识库（Obsidian 集成）
+- 绑定已有 Vault，或在项目目录下**一键创建**新 Vault（自动生成 `.obsidian` 配置与初始文档）
+- 读取 Obsidian 已登记的 Vault 列表，支持随时切换
+- 目录树浏览：文件夹与文档图标、层级缩进、全部展开/收起
+- Markdown 预览：标题、列表、代码块、引用、链接、`[[双链]]`
+- 按需读取：列表只取元数据，正文在选中时才读，大库（实测 888 篇）也不卡
+- 快捷操作：在 Obsidian 中打开、在访达中显示、复制路径
+- 未安装 Obsidian 时给出下载指引；库未登记时自动写入 Obsidian 配置并提示重启
+
+### 任务与版本
+- 需求 / BUG 双标签页，字段包含来源、优先级、状态
+- 版本迭代：测试版 / 生产版双通道，关联发布状态与日期
+
+### 全局搜索
+- `⌘K` 或点击项目栏搜索图标唤起居中搜索面板
+- 范围覆盖知识库文档、需求、BUG、版本，支持分类筛选与直接跳转
+
+### 界面
+- 三栏布局：功能栏 / 项目栏 / 内容区，玻璃质感材质
+- 浅色 / 深色主题，跟随系统或手动切换
+- 项目栏可拖拽调宽（165–460px），侧栏可收缩为图标栏
+- 宽度状态、主题、收缩状态均本地持久化
+
+---
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 桌面容器 | Electron 39 |
+| 渲染层 | React 19 + TypeScript + Vite 6 |
+| 数据存储 | SQLite（better-sqlite3），失败时自动回退内存存储 |
+| 进程通信 | contextBridge 白名单 IPC |
+| 资源加载 | 自定义 `app://` 协议 |
+
+架构说明见 [docs/architecture.md](docs/architecture.md)。
+
+---
+
+## 目录结构
 
 ```text
-Electron main
-├── db/       SQLite 连接、迁移和结构化项目数据
-├── vault/    Obsidian Vault 绑定、索引、路径校验和 Markdown 读取
-└── mcp/      Agent 变更预览、权限确认和后续事务入口
-
-preload      contextBridge 白名单 API
-shared       主进程与 React 共用的 Model / API 类型
-renderer     React 页面与交互
+desktop-client/
+├── src/
+│   ├── main/                  Electron 主进程
+│   │   ├── main.ts            窗口、协议、IPC 通道
+│   │   ├── db/                SQLite 存储层
+│   │   ├── vault/             Obsidian Vault 服务
+│   │   └── mcp/               Agent 变更预览与审批
+│   ├── preload/               contextBridge 暴露面
+│   ├── shared/                主进程与渲染层共用的模型与 API 类型
+│   └── renderer/              React 界面
+│       ├── main.tsx           应用外壳与各模块页面
+│       ├── styles.css         设计令牌与全部样式
+│       └── components/        公共组件
+├── docs/                      架构与数据说明
+├── package.json
+└── vite.config.ts
 ```
 
-## 当前阶段
+---
 
-已完成最小骨架和基础验证。
+## 快速开始
 
-- 项目数据表 `db_projects`
-- 需求数据表 `db_requirements`
-- Bug 数据表 `db_bugs`
-- 版本数据表 `db_versions`
-- Vault 绑定和 Markdown 读取
-- MCP 变更预览与确认服务边界
-- FishBone / SoloFlow 三栏工作台
+### 环境要求
 
-## 开发
+- macOS（当前仅在 macOS 上验证；Windows / Linux 需自行适配窗口材质与路径）
+- Node.js 20+
+- pnpm 9+
+
+### 安装与运行
 
 ```bash
 pnpm install
-pnpm run typecheck
+
+# 开发模式（Vite + Electron 热更新）
+pnpm run dev
+
+# 构建后直接运行
 pnpm run build
-pnpm run dev          # Vite + Electron 开发模式
-pnpm start            # 直接加载已构建产物
+pnpm start
 ```
 
-### 运行注意事项
+### 原生模块注意事项
 
-1. `better-sqlite3` 是原生模块，必须按 Electron ABI 编译，否则主进程会回退到内存存储：
+`better-sqlite3` 是原生模块，必须按 **Electron 的 ABI** 重新编译，否则主进程会回退到内存存储
+（数据不落盘，重启即丢）：
 
 ```bash
 SQLDIR=node_modules/.pnpm/better-sqlite3@13*/node_modules/better-sqlite3
@@ -48,7 +113,8 @@ cd "$SQLDIR" && npm_config_runtime=electron npm_config_target=39.8.10 \
   node-gyp rebuild --release
 ```
 
-2. 启动时必须剔除 `ELECTRON_RUN_AS_NODE`，否则 Electron 会以纯 Node 模式运行而不开窗口：
+另外，若环境变量里带有 `ELECTRON_RUN_AS_NODE=1`（某些 IDE / Agent 环境会注入），
+Electron 会退化成纯 Node 执行、不开窗口，启动时需剔除：
 
 ```bash
 env -u ELECTRON_RUN_AS_NODE electron .
@@ -56,13 +122,75 @@ env -u ELECTRON_RUN_AS_NODE electron .
 
 `pnpm dev` / `pnpm start` 已内置该处理。
 
-3. 渲染器通过自定义 `app://` 协议加载，`vite.config.ts` 使用 `base: './'` 与 IIFE 输出。
+---
 
-## 已验证
+## 数据存放位置
 
-- `pnpm run typecheck` 通过
-- `pnpm run build` 通过
-- Electron 窗口实际打开（1440×900）
-- `[db] 存储模式: sqlite`，持久化文件位于 `~/Library/Application Support/fishbone-desktop-client/fishbone.sqlite`
-- SQLite 项目创建/读取、Vault 索引与路径越界保护冒烟测试通过
+| 内容 | 位置 |
+|---|---|
+| 应用数据库 | `~/Library/Application Support/fishbone-desktop-client/fishbone.sqlite` |
+| 项目文件夹 | 创建项目时指定（默认为系统「文档」目录） |
+| 项目配置 | `<项目文件夹>/.fishbone/project.json`（隐藏目录） |
+| 知识库 | 项目文件夹下的 Vault 目录，或任意已有 Obsidian 库 |
 
+应用只读取知识库文件，不做任何复制或上传；编辑仍在 Obsidian 里完成。
+
+---
+
+## 快捷键
+
+| 快捷键 | 功能 |
+|---|---|
+| `⌘N` | 新建项目 |
+| `⌘K` | 全局搜索 |
+| `Esc` | 关闭当前弹层 |
+
+---
+
+## 常见问题
+
+**为什么项目文件夹里有一个 `.fishbone` 目录？**
+它存放该项目的标识文件（`project.json`）与项目图标，用来判断文件夹是否完整、是否属于本项目。
+以点开头，访达默认隐藏（`⌘⇧.` 可显示）。
+
+**点「在 Obsidian 打开」提示未检测到 Obsidian？**
+需要先安装 [Obsidian](https://obsidian.md/download)。安装后 Vault 目录无需迁移，直接可用。
+
+**刚创建的 Vault 打开时提示需要重启 Obsidian？**
+Obsidian 只在启动时读取库列表。FishBone 会把新库写入其配置，重启一次 Obsidian 后即可直接打开。
+
+**数据存在哪里？可以备份吗？**
+数据库与项目文件夹见上一节。备份 `fishbone.sqlite` 与各项目文件夹即可完整还原。
+
+---
+
+## 路线图
+
+- [ ] 需求 / BUG 的增删改与字段编辑
+- [ ] 版本与需求、BUG 的关联发布
+- [ ] 知识库文档与需求的双向关联（溯源）
+- [ ] 标签与 Frontmatter 筛选
+- [ ] Excalidraw 画布集成
+- [ ] MCP / Agent 操作用户确认流程
+
+---
+
+## 许可证与商用
+
+本项目采用**自定义非商业许可**（见 [LICENSE](LICENSE)）：
+
+- ✅ 个人学习、研究、教学可免费使用、修改、分发
+- ✅ 非商业项目可自由使用与二次开发
+- ⚠️ **任何商业用途必须事先联系作者获得书面授权**
+
+商业授权与合作请联系：**83125654@qq.com**
+
+> 说明：该许可**不是** OSI 定义的开源许可，属于「源码可见（source-available）」。
+> 源码公开是为了学习与交流，商业使用需单独授权。
+
+---
+
+## 贡献
+
+欢迎提交 Issue 反馈问题或讨论需求。提交代码前请先开 Issue 说明意图，避免无效劳动。
+由于本项目采用非商业许可，贡献的代码默认视为同意以同一许可发布。
