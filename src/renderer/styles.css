@@ -1456,6 +1456,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   z-index: 6;
   cursor: col-resize;
   touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
 }
 .splitter::after {
   content: '';
@@ -2232,6 +2234,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-chip.tag { color: var(--ink-2); }
 
 /* ── 任务编辑：挤压式侧边面板（可拖拽宽度） ── */
+.task-drawer.dragging,
+.task-drawer.dragging * { transition: none !important; }
+
 .task-drawer {
   position: fixed;
   /* 从顶栏下方开始，不覆盖顶部状态栏 */

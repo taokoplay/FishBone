@@ -100,7 +100,8 @@ export function TaskEditor({
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
-  const dragRef = useRef<{ startX: number; startWidth: number; latest: number } | null>(null)
+  const dragRef = useRef<{ startX: number; startWidth: number; latest: number; frame: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
 
@@ -184,37 +185,56 @@ export function TaskEditor({
 
   const startDrag = (event: React.PointerEvent) => {
     event.preventDefault()
-    dragRef.current = { startX: event.clientX, startWidth: width, latest: width }
+    dragRef.current = { startX: event.clientX, startWidth: width, latest: width, frame: 0 }
+    setDragging(true)
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
+
     const move = (moveEvent: PointerEvent) => {
-      if (!dragRef.current) return
-      const next = Math.round(Math.min(900, Math.max(360, dragRef.current.startWidth - (moveEvent.clientX - dragRef.current.startX))))
-      dragRef.current.latest = next
-      onWidthChange(next)
+      const drag = dragRef.current
+      if (!drag) return
+      drag.latest = Math.round(Math.min(900, Math.max(360, drag.startWidth - (moveEvent.clientX - drag.startX))))
+      // 用 rAF 合并高频指针事件，保证拖动跟手且不丢帧
+      if (drag.frame) return
+      drag.frame = requestAnimationFrame(() => {
+        const current = dragRef.current
+        if (!current) return
+        current.frame = 0
+        onWidthChange(current.latest)
+      })
     }
+
     const up = () => {
+      const drag = dragRef.current
+      if (drag?.frame) cancelAnimationFrame(drag.frame)
+      setDragging(false)
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      if (dragRef.current) onWidthCommit(dragRef.current.latest)
+      window.removeEventListener('pointercancel', up)
+      if (drag) {
+        onWidthChange(drag.latest)
+        onWidthCommit(drag.latest)
+      }
       dragRef.current = null
     }
+
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   return (
     <>
       <div
-        className={`task-drawer-grip${dragRef.current ? ' dragging' : ''}`}
+        className={`task-drawer-grip${dragging ? ' dragging' : ''}`}
         style={{ right: width }}
         onPointerDown={startDrag}
         role="separator"
         aria-orientation="vertical"
       />
-      <aside className="task-drawer" style={{ width }}>
+      <aside className={`task-drawer${dragging ? ' dragging' : ''}`} style={{ width }}>
         <header className="task-drawer-head">
           <div className="task-drawer-title">
             <h3>{row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}</h3>
