@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { Readable } from 'node:stream'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -8,6 +9,8 @@ import { McpService } from './mcp/mcp-service'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // 知识库媒体：只读取已登记 Vault / 项目文件夹内的文件
+  { scheme: 'fishbone-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ])
 
 const RENDERER_DIR = path.join(__dirname, '../renderer')
@@ -53,6 +56,10 @@ function registerIpc(): void {
   ipcMain.handle('vault:list-docs', (_event, projectId: string) => vault.listDocuments(projectId))
   ipcMain.handle('vault:read', (_event, projectId: string, relativePath: string) => vault.read(projectId, relativePath))
   ipcMain.handle('vault:list-folders', (_event, projectId: string) => vault.listFolders(projectId))
+  ipcMain.handle('vault:write-doc', (_event, projectId: string, relativePath: string, content: string) =>
+    vault.writeDocument(projectId, relativePath, content))
+  ipcMain.handle('vault:import-asset', (_event, projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }) =>
+    vault.importAsset(projectId, input))
   ipcMain.handle('vault:create-doc', (_event, projectId: string, relativePath: string, content?: string) =>
     vault.createDocument(projectId, relativePath, content))
   ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
@@ -257,9 +264,68 @@ function registerAppProtocol(): void {
   })
 }
 
+function registerMediaProtocol(): void {
+  const MIME: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.bmp': 'image/bmp',
+    '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
+    '.webm': 'video/webm', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska',
+  }
+
+  protocol.handle('fishbone-media', async (request) => {
+    try {
+      const url = new URL(request.url)
+      const target = url.searchParams.get('path')
+      if (!target) return new Response('Missing path', { status: 400 })
+      const decoded = decodeURIComponent(target)
+      if (!vault.isMediaAllowed(decoded)) return new Response('Forbidden', { status: 403 })
+
+      const stat = await fsp.stat(decoded).catch(() => null)
+      if (!stat || !stat.isFile()) return new Response('Not found', { status: 404 })
+
+      const ext = path.extname(decoded).toLowerCase()
+      const mime = MIME[ext] ?? 'application/octet-stream'
+      const range = request.headers.get('Range')
+      const match = range?.match(/bytes=(\d*)-(\d*)/)
+
+      if (match && (match[1] || match[2])) {
+        let start = match[1] ? Number(match[1]) : 0
+        let end = match[2] ? Number(match[2]) : stat.size - 1
+        if (start >= stat.size) return new Response('Range not satisfiable', { status: 416 })
+        end = Math.min(end, stat.size - 1)
+        const stream = vault.createMediaStream(decoded, start, end)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 206,
+          headers: {
+            'Content-Type': mime,
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(end - start + 1),
+          },
+        })
+      }
+
+      const stream = vault.createMediaStream(decoded)
+      return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+        status: 200,
+        headers: {
+          'Content-Type': mime,
+          'Content-Length': String(stat.size),
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache',
+        },
+      })
+    } catch (error) {
+      console.error('[media] 读取失败:', (error as Error).message)
+      return new Response('Error', { status: 500 })
+    }
+  })
+}
+
 app.whenReady().then(() => {
   app.dock?.setIcon(APP_ICON)
   registerAppProtocol()
+  registerMediaProtocol()
   registerIpc()
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })

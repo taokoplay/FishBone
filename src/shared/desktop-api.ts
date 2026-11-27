@@ -48,6 +48,8 @@ export interface DesktopApi {
     read(projectId: string, path: string): Promise<VaultDocument>
     createDoc(projectId: string, path: string, content?: string): Promise<VaultDocEntry>
     createFolder(projectId: string, path: string): Promise<string>
+    writeDoc(projectId: string, path: string, content: string): Promise<VaultDocEntry>
+    importAsset(projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }): Promise<{ path: string; kind: 'image' | 'video' | 'other' }>
     reveal(projectId: string, path?: string): Promise<void>
     openInObsidian(projectId: string, path?: string): Promise<{ url: string; needsRestart: boolean; needsInstall: boolean }>
     obsidianStatus(): Promise<{ installed: boolean; appPath?: string }>

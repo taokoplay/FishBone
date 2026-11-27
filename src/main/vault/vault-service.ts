@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createReadStream } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
@@ -11,6 +12,14 @@ const execFileAsync = promisify(execFile)
 
 /** 不做文档扫描的目录（Obsidian 元数据、Git、依赖等） */
 const SKIP_DIRS = new Set(['.obsidian', '.trash', '.git', '.fishbone', 'node_modules', '.DS_Store'])
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'])
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
+
+/** 去掉路径分隔符与非法字符，保留原文件名 */
+function sanitizeFileName(name: string): string {
+  const base = name.split(/[\\/]/).pop() ?? 'file'
+  return base.replace(/[\u0000-\u001f:*?"<>|]/g, '-').trim() || 'file'
+}
 
 export class VaultService {
   constructor(private readonly database: ProjectDatabase) {}
@@ -259,6 +268,73 @@ export class VaultService {
       size: stat.size,
       updatedAt: stat.mtime.toISOString(),
     }
+  }
+
+  /** 保存 Markdown 正文 */
+  async writeDocument(projectId: string, relativePath: string, content: string): Promise<VaultDocEntry> {
+    const root = await this.root(projectId)
+    const fullPath = this.resolveInside(root, relativePath)
+    if (!fullPath.toLowerCase().endsWith('.md')) throw new Error('只能保存 Markdown 文档')
+    await fs.writeFile(fullPath, content, 'utf8')
+    const stat = await fs.stat(fullPath)
+    const relative = path.relative(root, fullPath).split(path.sep).join('/')
+    return {
+      path: relative,
+      title: path.basename(fullPath, path.extname(fullPath)),
+      dir: path.dirname(relative) === '.' ? '' : path.dirname(relative),
+      size: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+    }
+  }
+
+  /** 把拖入的图片/视频写入 Vault 的附件目录，返回相对路径 */
+  async importAsset(projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }): Promise<{ path: string; kind: 'image' | 'video' | 'other' }> {
+    const root = await this.root(projectId)
+    const subdir = (input.subdir ?? 'assets').replace(/^\.?\/+/, '').replace(/\/+$/, '')
+    const dir = this.resolveInside(root, subdir)
+    await fs.mkdir(dir, { recursive: true })
+
+    const safeName = sanitizeFileName(input.fileName || 'file')
+    const ext = path.extname(safeName).toLowerCase()
+    const buffer = Buffer.from(input.dataBase64, 'base64')
+    const kind: 'image' | 'video' | 'other' =
+      IMAGE_EXT.has(ext) ? 'image' : VIDEO_EXT.has(ext) ? 'video' : 'other'
+
+    // 同名文件自动加序号，避免覆盖
+    let target = path.join(dir, safeName)
+    let index = 1
+    while (await fs.stat(target).then(() => true).catch(() => false)) {
+      const base = path.basename(safeName, ext)
+      target = path.join(dir, `${base}-${index}${ext}`)
+      index += 1
+    }
+    await fs.writeFile(target, buffer)
+    const relative = path.relative(root, target).split(path.sep).join('/')
+    return { path: relative, kind }
+  }
+
+  /** 允许通过自定义协议读取的目录（所有项目的 Vault 与项目文件夹） */
+  allowedMediaRoots(): string[] {
+    const roots: string[] = []
+    for (const project of this.database.listProjects()) {
+      if (project.vaultRoot) roots.push(project.vaultRoot)
+      if (project.directory) roots.push(project.directory)
+    }
+    return roots.filter(Boolean)
+  }
+
+  /** 判断绝对路径是否位于允许的目录内 */
+  isMediaAllowed(absPath: string): boolean {
+    const target = path.resolve(absPath)
+    return this.allowedMediaRoots().some((root) => {
+      const base = path.resolve(root)
+      return target === base || target.startsWith(`${base}${path.sep}`)
+    })
+  }
+
+  /** 打开文件流（供媒体协议支持 Range 请求） */
+  createMediaStream(absPath: string, start?: number, end?: number): ReturnType<typeof createReadStream> {
+    return createReadStream(absPath, start != null ? { start, end } : undefined)
   }
 
   /** 在 Vault 内新建文件夹（支持用 / 分隔的多级） */

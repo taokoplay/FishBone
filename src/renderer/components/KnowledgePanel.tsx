@@ -99,6 +99,12 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [installTip, setInstallTip] = useState(false)
+  const [mode, setMode] = useState<'preview' | 'edit'>('preview')
+  const [draft, setDraft] = useState('')
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [dropActive, setDropActive] = useState(false)
+  const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
@@ -167,7 +173,22 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
 
   useEffect(() => { load() }, [load])
 
-  // 选中文档后按需读取正文
+  /* 切换文档/模式时同步草稿 */
+  useEffect(() => {
+    if (!doc) return
+    setDraft(doc.content)
+    setDirty(false)
+  }, [doc])
+
+  /* 文档内相对路径 → 自定义协议 URL */
+  const mediaUrl = useCallback((relativePath: string) => {
+    const clean = relativePath.replace(/^\.\//, '')
+    const root = (vaultRoot ?? '').replace(/\/+$/, '')
+    if (!root) return relativePath
+    return `fishbone-media://file?path=${encodeURIComponent(`${root}/${clean}`)}`
+  }, [vaultRoot])
+
+  /* 选中文档后按需读取正文 */
   useEffect(() => {
     if (!api || !activePath) { setDoc(null); return }
     let cancelled = false
@@ -221,6 +242,64 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       .then(() => { onProjectPatch({ vaultRoot: target }); setError('') })
       .catch((err: Error) => setError(err.message || '切换失败'))
       .finally(() => setBusy(false))
+  }
+
+  function saveDoc() {
+    if (!api || !doc || !dirty) return
+    setSaving(true)
+    api.vault.writeDoc(project.id, doc.path, draft)
+      .then((entry) => {
+        setDoc({ ...doc, content: draft, updatedAt: entry.updatedAt })
+        setDirty(false)
+      })
+      .catch((err: Error) => setError(err.message || '保存失败'))
+      .finally(() => setSaving(false))
+  }
+
+  /** 把拖入/粘贴的文件导入 Vault 并在光标处插入 Markdown */
+  async function insertFiles(files: File[]) {
+    if (!api || !doc || files.length === 0) return
+    const accepted = files.filter((file) => /^(image|video)\//.test(file.type) || /\.(png|jpe?g|gif|webp|svg|avif|mp4|m4v|mov|webm|mkv)$/i.test(file.name))
+    if (accepted.length === 0) { setError('只支持图片或视频文件'); return }
+
+    let snippet = ''
+    for (const file of accepted) {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+        reader.onerror = () => reject(new Error('读取文件失败'))
+        reader.readAsDataURL(file)
+      }).catch(() => '')
+      if (!base64) continue
+      try {
+        const asset = await api.vault.importAsset(project.id, { fileName: file.name, dataBase64: base64 })
+        snippet += `${snippet ? '\n' : ''}![${file.name.replace(/\.[^.]+$/, '')}](${asset.path})`
+      } catch (err) {
+        setError((err as Error).message || '插入失败')
+      }
+    }
+    if (!snippet) return
+
+    const text = draft || doc.content
+    const editor = editorRef.current
+    if (mode === 'edit' && editor) {
+      const start = editor.selectionStart ?? text.length
+      const end = editor.selectionEnd ?? text.length
+      const next = `${text.slice(0, start)}${text.slice(start, start) === '\n' ? '' : '\n'}${snippet}\n${text.slice(end)}`
+      setDraft(next)
+      setDirty(true)
+      requestAnimationFrame(() => {
+        const pos = start + snippet.length + 2
+        editor.focus()
+        editor.setSelectionRange(pos, pos)
+      })
+    } else {
+      // 预览模式：追加到文末并切到编辑态，方便继续调整
+      setDraft(`${text.replace(/\s*$/, '')}\n\n${snippet}\n`)
+      setDirty(true)
+      setMode('edit')
+    }
+    load()
   }
 
   function doBind(root: string) {
@@ -498,12 +577,85 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             <header className="kb-doc-head">
               <div>
                 <h3>{doc.title}</h3>
-                <p className="kb-doc-path">{doc.path} · 更新于 {day(doc.updatedAt)}</p>
+                <p className="kb-doc-path">
+                  {doc.path} · 更新于 {day(doc.updatedAt)}{dirty ? ' · 未保存' : ''}
+                </p>
+              </div>
+              <div className="kb-doc-actions">
+                {mode === 'edit' ? (
+                  <>
+                    <button className="btn-ghost" onClick={() => { setDraft(doc.content); setDirty(false) }} disabled={!dirty || saving}>还原</button>
+                    <button className="btn-primary" onClick={saveDoc} disabled={!dirty || saving}>{saving ? '保存中…' : '保存'}</button>
+                    <button className="btn-ghost" onClick={() => setMode('preview')}>预览</button>
+                  </>
+                ) : (
+                  <button
+                    className="btn-ghost"
+                    onClick={() => {
+                      setDraft(doc.content)
+                      setMode('edit')
+                      // 进入编辑态时把光标放到文末，避免拖入内容插到开头
+                      requestAnimationFrame(() => {
+                        const el = editorRef.current
+                        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) }
+                      })
+                    }}
+                  >编辑</button>
+                )}
               </div>
             </header>
-            <article className="md-body">
-              {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content)}
-            </article>
+
+            {mode === 'edit' ? (
+              <div
+                className={`kb-editor${dropActive ? ' drop-active' : ''}`}
+                onDragOver={(event) => {
+                  if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
+                    event.preventDefault()
+                    setDropActive(true)
+                  }
+                }}
+                onDragLeave={() => setDropActive(false)}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  setDropActive(false)
+                  void insertFiles([...event.dataTransfer.files])
+                }}
+              >
+                <textarea
+                  ref={editorRef}
+                  className="kb-editor-input"
+                  value={draft}
+                  spellCheck={false}
+                  onChange={(event) => { setDraft(event.target.value); setDirty(true) }}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+                      event.preventDefault()
+                      saveDoc()
+                    }
+                  }}
+                />
+                {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
+              </div>
+            ) : (
+              <article
+                className={`md-body${dropActive ? ' drop-active' : ''}`}
+                onDragOver={(event) => {
+                  if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
+                    event.preventDefault()
+                    setDropActive(true)
+                  }
+                }}
+                onDragLeave={() => setDropActive(false)}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  setDropActive(false)
+                  void insertFiles([...event.dataTransfer.files])
+                }}
+              >
+                {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, { resolveMedia: mediaUrl })}
+                {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
+              </article>
+            )}
           </>
         ) : (
           <div className="kb-empty">

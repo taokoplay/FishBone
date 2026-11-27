@@ -1,7 +1,14 @@
 import React from 'react'
 
-/** 极简 Markdown 渲染：标题 / 列表 / 代码 / 引用 / 分割线 / 链接 / 强调 / 双链 */
-export function renderMarkdown(source: string): React.ReactNode[] {
+interface RenderOptions {
+  /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
+  resolveMedia?: (relativePath: string) => string
+}
+
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i
+
+/** 极简 Markdown 渲染：标题 / 列表 / 代码 / 引用 / 分割线 / 链接 / 强调 / 双链 / 图片 / 视频 */
+export function renderMarkdown(source: string, options: RenderOptions = {}): React.ReactNode[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n')
   const blocks: React.ReactNode[] = []
   let i = 0
@@ -9,7 +16,7 @@ export function renderMarkdown(source: string): React.ReactNode[] {
 
   const pushParagraph = (buffer: string[]) => {
     if (buffer.length === 0) return
-    blocks.push(<p key={`p${key++}`}>{inline(buffer.join(' '))}</p>)
+    blocks.push(<p key={`p${key++}`}>{inline(buffer.join(' '), 0, options)}</p>)
     buffer.length = 0
   }
 
@@ -53,7 +60,7 @@ export function renderMarkdown(source: string): React.ReactNode[] {
       pushParagraph(paragraph)
       const level = heading[1].length
       blocks.push(
-        React.createElement(`h${level}`, { key: `t${key++}`, className: `md-h md-h${level}` }, inline(heading[2])),
+        React.createElement(`h${level}`, { key: `t${key++}`, className: `md-h md-h${level}` }, inline(heading[2], 0, options)),
       )
       i += 1
       continue
@@ -64,7 +71,7 @@ export function renderMarkdown(source: string): React.ReactNode[] {
       pushParagraph(paragraph)
       const quote: string[] = []
       while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(lines[i].replace(/^>\s?/, '')); i += 1 }
-      blocks.push(<blockquote key={`q${key++}`} className="md-quote">{inline(quote.join(' '))}</blockquote>)
+      blocks.push(<blockquote key={`q${key++}`} className="md-quote">{inline(quote.join(' '), 0, options)}</blockquote>)
       continue
     }
 
@@ -81,7 +88,7 @@ export function renderMarkdown(source: string): React.ReactNode[] {
         React.createElement(
           ordered ? 'ol' : 'ul',
           { key: `l${key++}`, className: 'md-list' },
-          items.map((item, index) => <li key={index}>{inline(item)}</li>),
+          items.map((item, index) => <li key={index}>{inline(item, 0, options)}</li>),
         ),
       )
       continue
@@ -96,10 +103,10 @@ export function renderMarkdown(source: string): React.ReactNode[] {
 }
 
 /** 行内标记：粗体 / 斜体 / 行内代码 / 删除线 / 链接 / [[双链]] */
-function inline(text: string, depth = 0): React.ReactNode[] {
+function inline(text: string, depth = 0, options: RenderOptions = {}): React.ReactNode[] {
   if (depth > 4) return [text]
   const nodes: React.ReactNode[] = []
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|~~[^~]+~~|\*[^*]+\*)/g
+  const pattern = /(!\[[^\]]*\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`|\[\[[^\]]+\]\]|\[[^\]]+\]\([^)]+\)|~~[^~]+~~|\*[^*]+\*)/g
   let last = 0
   let match: RegExpExecArray | null
   let key = 0
@@ -108,7 +115,29 @@ function inline(text: string, depth = 0): React.ReactNode[] {
     if (match.index > last) nodes.push(text.slice(last, match.index))
     const token = match[0]
 
-    if (token.startsWith('**')) nodes.push(<strong key={`b${key++}`}>{token.slice(2, -2)}</strong>)
+    if (token.startsWith('![')) {
+      const media = token.match(/^!\[([^\]]*)\]\(([^)]+)\)$/)
+      if (media) {
+        const alt = media[1]
+        const raw = media[2].trim()
+        const url = /^(https?:|data:)/i.test(raw) ? raw : (options.resolveMedia?.(raw) ?? raw)
+        if (VIDEO_EXT.test(raw)) {
+          nodes.push(
+            <span key={`v${key++}`} className="md-media">
+              <video src={url} controls preload="metadata" className="md-video" />
+              {alt && <span className="md-media-caption">{alt}</span>}
+            </span>,
+          )
+        } else {
+          nodes.push(
+            <span key={`m${key++}`} className="md-media">
+              <img src={url} alt={alt} className="md-image" loading="lazy" />
+              {alt && <span className="md-media-caption">{alt}</span>}
+            </span>,
+          )
+        }
+      } else nodes.push(token)
+    } else if (token.startsWith('**')) nodes.push(<strong key={`b${key++}`}>{token.slice(2, -2)}</strong>)
     else if (token.startsWith('`')) nodes.push(<code key={`i${key++}`} className="md-inline-code">{token.slice(1, -1)}</code>)
     else if (token.startsWith('[[')) nodes.push(<span key={`w${key++}`} className="md-wikilink">{token.slice(2, -2)}</span>)
     else if (token.startsWith('~~')) nodes.push(<del key={`d${key++}`}>{token.slice(2, -2)}</del>)

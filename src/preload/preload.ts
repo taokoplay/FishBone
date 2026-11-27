@@ -25,6 +25,8 @@ const api: DesktopApi = {
     read: (projectId, relativePath) => ipcRenderer.invoke('vault:read', projectId, relativePath),
     createDoc: (projectId, relativePath, content) => ipcRenderer.invoke('vault:create-doc', projectId, relativePath, content),
     createFolder: (projectId, relativePath) => ipcRenderer.invoke('vault:create-folder', projectId, relativePath),
+    writeDoc: (projectId, relativePath, content) => ipcRenderer.invoke('vault:write-doc', projectId, relativePath, content),
+    importAsset: (projectId, input) => ipcRenderer.invoke('vault:import-asset', projectId, input),
     reveal: (projectId, relativePath) => ipcRenderer.invoke('vault:reveal', projectId, relativePath),
     openInObsidian: (projectId, relativePath) => ipcRenderer.invoke('vault:open-obsidian', projectId, relativePath),
   },
