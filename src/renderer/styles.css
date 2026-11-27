@@ -1260,8 +1260,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   transition: transform 0.14s ease;
 }
 .kb-caret-svg.open { transform: rotate(90deg); }
-.kb-caret-placeholder { width: 12px; height: 12px; flex: none; }
-
 /* 文档图标统一使用次要文字色，与文件夹图标保持一致 */
 .kb-node-icon.doc { color: var(--muted); }
 
