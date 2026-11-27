@@ -1248,7 +1248,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
-  margin-left: 29px;      /* 引导线对齐上一级文件夹图标 */
+  margin-left: 10px;      /* 引导线对齐上一级箭头所在列 */
+  padding-left: 14px;     /* 子级相对上一级缩进 */
   border-left: 1px solid var(--line);
 }
 
