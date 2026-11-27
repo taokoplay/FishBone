@@ -47,6 +47,10 @@ function App(): React.JSX.Element {
     return Number.isFinite(saved) && saved >= 360 && saved <= 900 ? saved : 520
   })
   const [taskMeta, setTaskMeta] = useState<TaskMeta>(() => loadTaskMeta('default'))
+  // 切换项目时同步标签库/分类库
+  useEffect(() => {
+    if (activeProject) setTaskMeta(loadTaskMeta(activeProject))
+  }, [activeProject])
 
   useEffect(() => {
     if (!activeProject) return
@@ -1113,6 +1117,7 @@ function App(): React.JSX.Element {
             <WorkList
               rows={taskTab === 'requirements' ? reqs : bugs}
               kind={taskTab}
+              tagLibrary={taskMeta.tags}
               owner={localUser?.name}
               ownerInitial={localUser?.initial}
               onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}

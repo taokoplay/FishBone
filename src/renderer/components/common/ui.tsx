@@ -180,7 +180,7 @@ function RowMenu({ row, kind, onDelete }: {
 
 /** 任务清单表格：标题(含描述与标签) / 状态 / 创建时间 / 更新时间 */
 export function WorkList({
-  rows, kind, owner, ownerInitial, onEdit, onDelete,
+  rows, kind, owner, ownerInitial, onEdit, onDelete, tagLibrary,
 }: {
   rows: WorkRow[]
   kind: 'requirements' | 'bugs'
@@ -188,15 +188,10 @@ export function WorkList({
   ownerInitial?: string
   onEdit?: (row: WorkRow) => void
   onDelete?: (row: WorkRow) => void
+  /** 标签库：标签筛选候选 = 标签库 + 数据中出现的标签 */
+  tagLibrary?: string[]
 }) {
   const [newestFirst, setNewestFirst] = useState(true)
-
-  if (rows.length === 0) {
-    return kind === 'requirements'
-      ? <Empty title="暂无需求" hint="从渠道、用户访谈或个人规划中收集需求" />
-      : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
-  }
-
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [versionFilter, setVersionFilter] = useState('')
@@ -211,7 +206,10 @@ export function WorkList({
   }, [kind, rows])
   const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
   const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
-  const tagOptions = useMemo(() => [...new Set(rows.flatMap((row) => row.tags ?? []))].sort() as string[], [rows])
+  const tagOptions = useMemo(
+    () => [...new Set([...(tagLibrary ?? []), ...rows.flatMap((row) => row.tags ?? [])])].sort() as string[],
+    [tagLibrary, rows],
+  )
 
   const filtered = rows.filter((row) => {
     if (search && !row.title.toLowerCase().includes(search.trim().toLowerCase())) return false
@@ -229,6 +227,12 @@ export function WorkList({
   })
 
   const hasFilter = Boolean(search || statusFilter || versionFilter || categoryFilter || tagFilter)
+
+  if (rows.length === 0) {
+    return kind === 'requirements'
+      ? <Empty title="暂无需求" hint="从渠道、用户访谈或个人规划中收集需求" />
+      : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
+  }
 
   return (
     <div className="task-table">
