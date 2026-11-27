@@ -237,9 +237,9 @@ export function WorkList({
                 {(row.tags ?? []).map((tag) => (
                   <span className="task-chip tag" key={tag}>#{tag}</span>
                 ))}
+                {row.version && <span className="task-chip tag" key="ver">#{row.version}</span>}
+                {row.fixVersion && <span className="task-chip tag" key="fixver">#{row.fixVersion}</span>}
                 {row.category && <span className="task-chip category">{row.category}</span>}
-                {row.version && <span className="task-chip version">{row.version}</span>}
-                {row.fixVersion && <span className="task-chip version">修复 {row.fixVersion}</span>}
                 {(row.projectTypes ?? []).slice(0, 3).map((type) => (
                   <span className="task-chip" key={type}>{type}</span>
                 ))}
