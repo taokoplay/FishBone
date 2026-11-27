@@ -2258,8 +2258,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-drawer {
   position: fixed;
-  /* 从顶栏下方开始，不覆盖顶部状态栏 */
-  top: var(--topbar-h, 40px);
+  /* 从窗口顶端开始：头部与状态栏同高，标题与项目名对齐 */
+  top: 0;
   right: 0;
   bottom: 0;
   z-index: 61;
@@ -2274,7 +2274,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 左边缘拖拽热区 */
 .task-drawer-grip {
   position: fixed;
-  top: var(--topbar-h, 40px);
+  top: 0;
   bottom: 0;
   z-index: 62;
   width: 8px;
@@ -2300,15 +2300,17 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-drawer-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 24px 14px;
+  height: var(--topbar-h, 40px);
+  padding: 0 12px 0 18px;
   border-bottom: 1px solid var(--line);
+  flex: none;
 }
 
-.task-drawer-title h3 { margin: 0 0 4px; font-size: 16px; font-weight: 700; color: var(--ink); }
-.task-drawer-title span { font-size: 12px; color: var(--muted); }
+/* 标题与顶栏项目名同一行、同一基线 */
+.task-drawer-title h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
 
 .task-drawer-btns { display: flex; gap: 6px; }
 
@@ -2326,7 +2328,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 24px 24px;
+  padding: 18px 22px 24px;
 }
 
 .task-drawer-foot {
@@ -2495,3 +2497,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
 }
 .task-attachment-bar button:hover { background: rgba(255, 255, 255, 0.3); }
+
+/* 顶栏右侧的收起按钮（面板关闭按钮）
+   位于状态栏右上角，与顶栏分割线同一视觉层级 */
+.task-drawer-close { margin-left: 2px; }
+.task-drawer-close:hover { background: var(--fill); color: var(--danger, #d9463b); }

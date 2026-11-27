@@ -279,7 +279,7 @@ export function TaskEditor({
                 ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 4v16" /><path d="m15 9-3 3 3 3" /></svg>
                 : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 4v16" /><path d="m9 9 3 3-3 3" /></svg>}
             </button>
-            <button type="button" className="task-drawer-btn" title="关闭" onClick={onClose}>
+            <button type="button" className="task-drawer-btn task-drawer-close" title="收起详情" onClick={onClose}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
             </button>
           </div>
