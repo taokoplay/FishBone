@@ -830,19 +830,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-select {
   appearance: none;
   -webkit-appearance: none;
-  height: 32px;
+  height: 28px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 7px;
   /* 右侧留出箭头与呼吸空间，文字与箭头不贴着边缘 */
-  padding: 0 38px 0 12px;
+  padding: 0 30px 0 10px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ink-2);
   background-color: var(--surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 13px center;
-  background-size: 12px 12px;
+  background-position: right 10px center;
+  background-size: 11px 11px;
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
