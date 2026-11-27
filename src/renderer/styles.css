@@ -1888,3 +1888,28 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .mcp-tag.write { background: rgba(47, 111, 235, 0.12); color: #2f6feb; }
+
+/* ── 设置：MCP 工具分组 ── */
+.mcp-tool-group {
+  position: relative;
+  margin-bottom: 14px;
+}
+
+.mcp-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.mcp-group-count {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}

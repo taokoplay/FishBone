@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { ProjectDatabase } from './db/project-database'
 import { VaultService } from './vault/vault-service'
 import { McpService } from './mcp/mcp-service'
-import { MCP_TOOLS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
+import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -136,6 +136,7 @@ function registerIpc(): void {
       ...config,
       configPath: mcpConfigPath(),
       tools: MCP_TOOLS,
+      groups: MCP_TOOL_GROUPS,
       cli: mcpClientConfig(),
     }
   })

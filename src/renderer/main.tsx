@@ -65,7 +65,8 @@ function App(): React.JSX.Element {
     enabled: boolean
     allowWrite: boolean
     configPath: string
-    tools: ReadonlyArray<{ name: string; description: string; write: boolean }>
+    tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string }>
+    groups: ReadonlyArray<{ id: string; label: string }>
     cli: { command: string; args: string[] }
   } | null>(null)
 
@@ -868,17 +869,27 @@ function App(): React.JSX.Element {
                   </div>
 
                   <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
-                  <div className="set-group">
-                    {mcpInfo?.tools.map((tool) => (
-                      <div key={tool.name} className="set-item">
-                        <div>
-                          <div className="t">{tool.name}</div>
-                          <div className="d">{tool.description}</div>
+                  {(mcpInfo?.groups ?? []).map((group) => {
+                    const tools = (mcpInfo?.tools ?? []).filter((tool) => tool.group === group.id)
+                    if (tools.length === 0) return null
+                    return (
+                      <div className="set-group mcp-tool-group" key={group.id}>
+                        <div className="mcp-group-head">
+                          <span>{group.label}</span>
+                          <span className="mcp-group-count">{tools.length}</span>
                         </div>
-                        <span className={`mcp-tag${tool.write ? ' write' : ''}`}>{tool.write ? '写入' : '只读'}</span>
+                        {tools.map((tool) => (
+                          <div key={tool.name} className="set-item">
+                            <div>
+                              <div className="t">{tool.name}</div>
+                              <div className="d">{tool.description}</div>
+                            </div>
+                            <span className={`mcp-tag${tool.write ? ' write' : ''}`}>{tool.write ? '写入' : '只读'}</span>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
+                    )
+                  })}
                 </>
               )}
 

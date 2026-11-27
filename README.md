@@ -175,15 +175,17 @@ pnpm run pack:dir
 设置 → **MCP** 中可开启 MCP 服务（默认关闭，stdio 传输，不监听端口、不联网）。
 开启后，Claude Desktop / Cursor 等支持 MCP 的客户端即可读写本机知识库。
 
-| 工具 | 类型 | 说明 |
-|---|---|---|
-| `list_projects` | 只读 | 列出项目及其知识库路径 |
-| `list_documents` | 只读 | 列出知识库的目录与文件 |
-| `read_document` | 只读 | 读取某篇 Markdown 正文 |
-| `search_documents` | 只读 | 全文关键词搜索（最多返回 30 条） |
-| `create_document` | 写入 | 新建文档（可带初始内容） |
-| `write_document` | 写入 | 覆盖写入正文 |
-| `append_to_document` | 写入 | 追加到文末 |
+工具按能力分组，新增能力（任务、版本、画布等）时只需在 `MCP_TOOL_GROUPS` 与工具表里追加一项：
+
+| 分类 | 工具 | 类型 | 说明 |
+|---|---|---|---|
+| 基础 | `list_projects` | 只读 | 列出项目及其知识库路径 |
+| 知识库 | `list_documents` | 只读 | 列出知识库的目录与文件 |
+| 知识库 | `read_document` | 只读 | 读取某篇 Markdown 正文 |
+| 知识库 | `search_documents` | 只读 | 全文关键词搜索（最多返回 30 条） |
+| 知识库 | `create_document` | 写入 | 新建文档（可带初始内容） |
+| 知识库 | `write_document` | 写入 | 覆盖写入正文 |
+| 知识库 | `append_to_document` | 写入 | 追加到文末 |
 
 写入类工具需要额外打开「允许写入」开关，否则一律拒绝。
 

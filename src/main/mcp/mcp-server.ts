@@ -40,16 +40,29 @@ export async function writeMcpConfig(next: Partial<McpConfig>): Promise<McpConfi
   return merged
 }
 
-/** 对外暴露的工具清单（同时用于设置页展示） */
-export const MCP_TOOLS = [
-  { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false },
-  { name: 'list_documents', description: '列出指定项目知识库中的文件与目录', write: false },
-  { name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false },
-  { name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false },
-  { name: 'create_document', description: '在知识库中新建 Markdown 文档', write: true },
-  { name: 'write_document', description: '覆盖写入某篇文档的正文', write: true },
-  { name: 'append_to_document', description: '在文档末尾追加内容', write: true },
+/** 工具分类：新增能力（任务、版本、画布等）时在这里追加分组即可 */
+export const MCP_TOOL_GROUPS = [
+  { id: 'basic', label: '基础' },
+  { id: 'knowledge', label: '知识库' },
 ] as const
+
+type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
+
+/** 对外暴露的工具清单（同时用于设置页展示） */
+export const MCP_TOOLS: ReadonlyArray<{
+  name: string
+  description: string
+  write: boolean
+  group: McpToolGroupId
+}> = [
+  { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic' },
+  { name: 'list_documents', description: '列出指定项目知识库中的文件与目录', write: false, group: 'knowledge' },
+  { name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false, group: 'knowledge' },
+  { name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false, group: 'knowledge' },
+  { name: 'create_document', description: '在知识库中新建 Markdown 文档', write: true, group: 'knowledge' },
+  { name: 'write_document', description: '覆盖写入某篇文档的正文', write: true, group: 'knowledge' },
+  { name: 'append_to_document', description: '在文档末尾追加内容', write: true, group: 'knowledge' },
+]
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],

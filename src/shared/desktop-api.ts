@@ -62,7 +62,8 @@ export interface DesktopApi {
       enabled: boolean
       allowWrite: boolean
       configPath: string
-      tools: ReadonlyArray<{ name: string; description: string; write: boolean }>
+      tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string }>
+      groups: ReadonlyArray<{ id: string; label: string }>
       cli: { command: string; args: string[] }
     }>
     setConfig(patch: { enabled?: boolean; allowWrite?: boolean }): Promise<{ enabled: boolean; allowWrite: boolean }>
