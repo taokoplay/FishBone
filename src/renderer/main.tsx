@@ -446,9 +446,13 @@ function App(): React.JSX.Element {
           return !v
         })}
       ><Icon name="panel" size={17} /></button>
-      <span className="topbar-divider" aria-hidden="true" />
-      <span className="topbar-project">{active?.name ?? 'FishBone'}</span>
-      {sidebarCollapsed && active && (
+      {module !== 'settings' && (
+        <>
+          <span className="topbar-divider" aria-hidden="true" />
+          <span className="topbar-project">{active?.name ?? 'FishBone'}</span>
+        </>
+      )}
+      {sidebarCollapsed && active && module !== 'settings' && (
         <nav className="topbar-tabs">
           {([
             ['home', '首页', 'house'],
