@@ -44,6 +44,14 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
     case 'plus': return <svg {...common}><path d="M12 5v14M5 12h14"/></svg>
     case 'dots': return <svg {...common} strokeWidth={2.6}><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg>
     case 'folder': return <svg {...common}><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h7A1.5 1.5 0 0 1 19 10v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17V7.5Z"/></svg>
+    case 'mcp': return <svg {...common}>
+      <circle cx="12" cy="12" r="3" />
+      <rect x="3" y="3" width="5.2" height="5.2" rx="1.5" />
+      <rect x="15.8" y="3" width="5.2" height="5.2" rx="1.5" />
+      <rect x="3" y="15.8" width="5.2" height="5.2" rx="1.5" />
+      <rect x="15.8" y="15.8" width="5.2" height="5.2" rx="1.5" />
+      <path d="m9.9 9.9-1.9-1.9M14.1 9.9l1.9-1.9M9.9 14.1l-1.9 1.9M14.1 14.1l1.9 1.9" />
+    </svg>
     case 'trash': return <svg {...common}><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7v12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7"/><path d="M10 11v5M14 11v5"/></svg>
     default: return null
   }

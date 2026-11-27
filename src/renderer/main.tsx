@@ -18,6 +18,13 @@ type TaskTab = 'requirements' | 'bugs'
 
 interface AppInfo { storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }
 
+/** 设置页左侧导航：按用途分组 */
+const SET_NAV_GROUPS = [
+  { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
+  { label: '集成', items: [['mcp', 'MCP', 'mcp']] },
+  { label: '其他', items: [['about', '关于', 'info']] },
+] as const
+
 /* ── 应用 ─────────────────────────────────────── */
 function App(): React.JSX.Element {
   const [projects, setProjects] = useState<Project[]>([])
@@ -545,19 +552,25 @@ function App(): React.JSX.Element {
             <Icon name="search" size={15} />
             <input placeholder="搜索" value={setSearch} onChange={(e) => setSetSearch(e.target.value)} />
           </div>
-          <div className="set-nav-label">个人</div>
-          {([['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database'], ['mcp', 'MCP', 'plug'], ['about', '关于', 'info']] as const).map(([id, label, icon]) => (
-            setSearch && !label.includes(setSearch) ? null : (
-              <button
-                key={id}
-                className={`set-nav-btn${setSection === id ? ' active' : ''}`}
-                onClick={() => setSetSection(id)}
-              >
-                <Icon name={icon} size={16} />
-                <span>{label}</span>
-              </button>
+          {SET_NAV_GROUPS.map((group) => {
+            const items = group.items.filter(([, label]) => !setSearch || label.includes(setSearch))
+            if (items.length === 0) return null
+            return (
+              <React.Fragment key={group.label}>
+                <div className="set-nav-label">{group.label}</div>
+                {items.map(([id, label, icon]) => (
+                  <button
+                    key={id}
+                    className={`set-nav-btn${setSection === id ? ' active' : ''}`}
+                    onClick={() => setSetSection(id)}
+                  >
+                    <Icon name={icon} size={16} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </React.Fragment>
             )
-          ))}
+          })}
         </aside>
       ) : (
         <aside className="project-rail">
