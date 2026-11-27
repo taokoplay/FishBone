@@ -23,14 +23,37 @@ export interface VaultBinding {
   connectedAt: string
 }
 
+/** 任务附件（截图 / 录屏 / 文档） */
+export interface TaskAttachment {
+  id: string
+  name: string
+  /** image / video / file */
+  kind: 'image' | 'video' | 'file'
+  size: number
+  /** 相对 userData/attachments 的路径 */
+  path: string
+}
+
 export interface Requirement {
   id: string
   projectId: string
   title: string
   source?: string
+  /** 详细描述（Markdown） */
   description?: string
   priority: 'P0' | 'P1' | 'P2' | 'P3'
   status: 'backlog' | 'planned' | 'in_progress' | 'done'
+  /** 分类（功能/优化/体验/技术债…） */
+  category?: string
+  /** 标签（自由输入，JSON 数组） */
+  tags?: string[]
+  /** 目标版本（可选，指向 db_versions.version） */
+  version?: string
+  /** 适用项目类型（PROJECT_TYPES 子集） */
+  projectTypes?: string[]
+  /** 验收标准 */
+  acceptance?: string
+  attachments?: TaskAttachment[]
   versionId?: string
   createdAt: string
   updatedAt: string
@@ -41,9 +64,31 @@ export interface Bug {
   projectId: string
   title: string
   source?: string
+  /** 详细描述（Markdown，可含复现步骤模板） */
   description?: string
   severity: 'blocker' | 'critical' | 'major' | 'minor'
   status: 'open' | 'in_progress' | 'resolved' | 'verified'
+  /** 缺陷类型（崩溃/功能/UI/性能/兼容性/数据…） */
+  category?: string
+  tags?: string[]
+  /** 发现版本 */
+  version?: string
+  /** 修复版本 */
+  fixVersion?: string
+  /** 复现概率：必现 / 偶现 / 极少 */
+  reproRate?: string
+  /** 运行环境（机型/系统/浏览器） */
+  environment?: string
+  /** 复现步骤 */
+  reproSteps?: string
+  /** 期望结果 */
+  expected?: string
+  /** 实际结果 */
+  actual?: string
+  /** 关闭原因 */
+  closeReason?: string
+  projectTypes?: string[]
+  attachments?: TaskAttachment[]
   versionId?: string
   createdAt: string
   updatedAt: string

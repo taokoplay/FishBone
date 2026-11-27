@@ -34,6 +34,14 @@ if (process.platform === 'win32') app.setAppUserModelId('com.fishbone.desktop')
 const userDataDir = app.getPath('userData')
 const databasePath = path.join(userDataDir, 'fishbone.sqlite')
 
+const imageExt = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.avif', '.bmp'])
+const videoExt = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
+
+/** 路径片段清洗：去掉分隔符与危险字符，避免越权写入 */
+function sanitizeSegment(input: string): string {
+  return input.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '_').trim() || 'file'
+}
+
 /**
  * 旧版本（开发版数据目录 fishbone-desktop-client）迁移到正式目录。
  * 只在目标库缺失时复制，不删除也不覆盖旧文件，避免任何数据丢失。
@@ -84,7 +92,46 @@ function registerIpc(): void {
     return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
   })
   ipcMain.handle('requirements:list', (_event, projectId: string) => database.listRequirements(projectId))
+  ipcMain.handle('requirements:create', (_event, projectId: string, input) => database.createRequirement(projectId, input))
+  ipcMain.handle('requirements:update', (_event, id: string, input) => database.updateRequirement(id, input))
+  ipcMain.handle('requirements:remove', (_event, id: string) => database.deleteRequirement(id))
   ipcMain.handle('bugs:list', (_event, projectId: string) => database.listBugs(projectId))
+  ipcMain.handle('bugs:create', (_event, projectId: string, input) => database.createBug(projectId, input))
+  ipcMain.handle('bugs:update', (_event, id: string, input) => database.updateBug(id, input))
+  ipcMain.handle('bugs:remove', (_event, id: string) => database.deleteBug(id))
+
+  /* 任务附件：落盘到 userData/attachments/<projectId>/<taskId>/，库里只存元数据 */
+  ipcMain.handle('tasks:add-attachment', async (_event, payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }) => {
+    try {
+      const { projectId, taskId, fileName, dataBase64 } = payload
+      const dir = path.join(userDataDir, 'attachments', sanitizeSegment(projectId), sanitizeSegment(taskId))
+      await fsp.mkdir(dir, { recursive: true })
+      const safeName = sanitizeSegment(fileName || 'file')
+      const buffer = Buffer.from(dataBase64, 'base64')
+      let target = path.join(dir, safeName)
+      let index = 1
+      const ext = path.extname(safeName)
+      const base = path.basename(safeName, ext)
+      while (await fsp.stat(target).then(() => true).catch(() => false)) {
+        target = path.join(dir, `${base}-${index}${ext}`)
+        index += 1
+      }
+      await fsp.writeFile(target, buffer)
+      const kind = imageExt.has(ext.toLowerCase()) ? 'image' : videoExt.has(ext.toLowerCase()) ? 'video' : 'file'
+      return {
+        ok: true as const,
+        attachment: {
+          id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+          name: path.basename(target),
+          kind,
+          size: buffer.byteLength,
+          path: path.relative(path.join(userDataDir, 'attachments'), target).split(path.sep).join('/'),
+        },
+      }
+    } catch (error) {
+      return { ok: false as const, error: (error as Error).message }
+    }
+  })
   ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
   ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
   ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
@@ -385,8 +432,14 @@ function registerMediaProtocol(): void {
       const url = new URL(request.url)
       const target = url.searchParams.get('path')
       if (!target) return new Response('Missing path', { status: 400 })
-      const decoded = decodeURIComponent(target)
-      if (!vault.isMediaAllowed(decoded)) return new Response('Forbidden', { status: 403 })
+      const attachmentsRoot = path.join(userDataDir, 'attachments')
+      const rawPath = decodeURIComponent(target)
+      // 附件存的是相对 userData/attachments 的路径，这里补全为绝对路径
+      const decoded = path.isAbsolute(rawPath) ? rawPath : path.resolve(attachmentsRoot, rawPath)
+      const inAttachments = path.resolve(decoded).startsWith(path.resolve(attachmentsRoot) + path.sep)
+      if (!vault.isMediaAllowed(decoded) && !inAttachments) {
+        return new Response('Forbidden', { status: 403 })
+      }
 
       let servePath = decoded
       let ext = path.extname(decoded).toLowerCase()

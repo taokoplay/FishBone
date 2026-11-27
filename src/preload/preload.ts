@@ -9,8 +9,21 @@ const api: DesktopApi = {
     remove: (id) => ipcRenderer.invoke('projects:delete', id),
     checkDirectory: (directory, excludeId) => ipcRenderer.invoke('projects:check-directory', directory, excludeId),
   },
-  requirements: { list: (projectId) => ipcRenderer.invoke('requirements:list', projectId) },
-  bugs: { list: (projectId) => ipcRenderer.invoke('bugs:list', projectId) },
+  tasks: {
+    addAttachment: (payload) => ipcRenderer.invoke('tasks:add-attachment', payload),
+  },
+  requirements: {
+    list: (projectId) => ipcRenderer.invoke('requirements:list', projectId),
+    create: (projectId, input) => ipcRenderer.invoke('requirements:create', projectId, input),
+    update: (id, input) => ipcRenderer.invoke('requirements:update', id, input),
+    remove: (id) => ipcRenderer.invoke('requirements:remove', id),
+  },
+  bugs: {
+    list: (projectId) => ipcRenderer.invoke('bugs:list', projectId),
+    create: (projectId, input) => ipcRenderer.invoke('bugs:create', projectId, input),
+    update: (id, input) => ipcRenderer.invoke('bugs:update', id, input),
+    remove: (id) => ipcRenderer.invoke('bugs:remove', id),
+  },
   versions: { list: (projectId) => ipcRenderer.invoke('versions:list', projectId) },
   vault: {
     bind: (projectId, rootPath) => ipcRenderer.invoke('vault:bind', projectId, rootPath),

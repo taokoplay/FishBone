@@ -7,6 +7,7 @@ import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
+import { TaskEditor, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
 import {
   Icon, Logo, Badge, Empty, WorkList, day, Switch,
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
@@ -38,6 +39,8 @@ function App(): React.JSX.Element {
   )
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
+  const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
+  const [taskBusy, setTaskBusy] = useState(false)
   const [reqs, setReqs] = useState<WorkRow[]>([])
   const [bugs, setBugs] = useState<WorkRow[]>([])
   const [vers, setVers] = useState<WorkRow[]>([])
@@ -212,6 +215,37 @@ function App(): React.JSX.Element {
     setActiveProject(id)
     setExpanded(id)
     setModule('home')
+  }
+
+  function loadTasks(projectId: string) {
+    const api = window.desktopApi
+    if (!api) return
+    api.requirements.list(projectId).then((rows) => setReqs(rows as unknown as WorkRow[])).catch(() => undefined)
+    api.bugs.list(projectId).then((rows) => setBugs(rows as unknown as WorkRow[])).catch(() => undefined)
+  }
+
+  function saveTask(kind: TaskKind, row: TaskRow | null, input: Parameters<NonNullable<React.ComponentProps<typeof TaskEditor>['onSubmit']>>[0]) {
+    const projectId = activeProject
+    const api = window.desktopApi
+    if (!projectId || !api) return
+    setTaskBusy(true)
+    const action = row
+      ? (kind === 'bugs' ? api.bugs.update(row.id, input) : api.requirements.update(row.id, input))
+      : (kind === 'bugs' ? api.bugs.create(projectId, input) : api.requirements.create(projectId, input))
+    action
+      .then(() => { setTaskEditor(null); loadTasks(projectId) })
+      .catch((err: Error) => window.alert(err.message || '保存失败'))
+      .finally(() => setTaskBusy(false))
+  }
+
+  function removeTask(kind: TaskKind, row: TaskRow) {
+    const projectId = activeProject
+    const api = window.desktopApi
+    if (!projectId || !api) return
+    const action = kind === 'bugs' ? api.bugs.remove(row.id) : api.requirements.remove(row.id)
+    action
+      .then(() => { setTaskEditor(null); loadTasks(projectId) })
+      .catch((err: Error) => window.alert(err.message || '删除失败'))
   }
 
   function openCreate() {
@@ -1024,13 +1058,34 @@ function App(): React.JSX.Element {
                 className={taskTab === 'bugs' ? 'active' : ''}
                 onClick={() => setTaskTab('bugs')}
               >BUG<span className="tab-count">{bugs.length}</span></button>
+              <button
+                className="task-create"
+                onClick={() => setTaskEditor({ kind: taskTab, row: null })}
+              >
+                ＋ 新建{taskTab === 'bugs' ? ' BUG' : '需求'}
+              </button>
             </div>
             <WorkList
               rows={taskTab === 'requirements' ? reqs : bugs}
               kind={taskTab}
               owner={localUser?.name}
               ownerInitial={localUser?.initial}
+              onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
             />
+            {taskEditor && activeProject && (
+              <TaskEditor
+                key={`${taskEditor.kind}-${taskEditor.row?.id ?? 'new'}`}
+                open
+                kind={taskEditor.kind}
+                row={taskEditor.row}
+                versions={vers.map((v) => v.version).filter((v): v is string => Boolean(v))}
+                projectTypes={active?.types ?? []}
+                busy={taskBusy}
+                onClose={() => setTaskEditor(null)}
+                onSubmit={(input) => saveTask(taskEditor.kind, taskEditor.row, input)}
+                onDelete={taskEditor.row ? () => removeTask(taskEditor.kind, taskEditor.row!) : undefined}
+              />
+            )}
           </>
         ) : module === 'versions' ? (
           vers.length === 0

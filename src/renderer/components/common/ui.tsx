@@ -5,7 +5,21 @@ import { useEffect, useRef, useState } from 'react'
 
 export interface WorkRow {
   id: string
+  projectId?: string
   title: string
+  category?: string
+  tags?: string[]
+  version?: string
+  fixVersion?: string
+  projectTypes?: string[]
+  attachments?: Array<{ id: string; name: string; kind: string; size: number; path: string }>
+  acceptance?: string
+  reproRate?: string
+  environment?: string
+  reproSteps?: string
+  expected?: string
+  actual?: string
+  closeReason?: string
   status?: string
   priority?: string
   severity?: string
@@ -13,7 +27,6 @@ export interface WorkRow {
   description?: string
   createTime?: string
   updateTime?: string
-  version?: string
   channel?: string
   releaseAt?: string | null
 }
@@ -113,7 +126,7 @@ function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' })
 
   return (
     <div className="task-row-menu" ref={wrapRef}>
-      <button className="task-more" onClick={() => setOpen((v) => !v)} title="更多">
+      <button className="task-more" title="更多" onClick={(event) => { event.stopPropagation(); setOpen((v) => !v) }}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
           <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
         </svg>
@@ -131,12 +144,13 @@ function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' })
 
 /** 任务清单表格：标题 / 所有者 / 创建时间 / 最近访问 */
 export function WorkList({
-  rows, kind, owner, ownerInitial,
+  rows, kind, owner, ownerInitial, onEdit,
 }: {
   rows: WorkRow[]
   kind: 'requirements' | 'bugs'
   owner?: string
   ownerInitial?: string
+  onEdit?: (row: WorkRow) => void
 }) {
   const [newestFirst, setNewestFirst] = useState(true)
 
@@ -165,7 +179,14 @@ export function WorkList({
       </div>
 
       {sorted.map((row) => (
-        <div className="task-row" key={row.id}>
+        <div
+          className="task-row"
+          key={row.id}
+          onClick={() => onEdit?.(row)}
+          role={onEdit ? 'button' : undefined}
+          tabIndex={onEdit ? 0 : undefined}
+          onKeyDown={(event) => { if (onEdit && event.key === 'Enter') onEdit(row) }}
+        >
           <div className="task-col-title">
             <span className={`task-type ${kind}`}>
               {kind === 'requirements' ? (
@@ -178,8 +199,25 @@ export function WorkList({
                 </svg>
               )}
             </span>
-            <span className="task-title" title={row.title}>{row.title}</span>
-            <Badge text={kind === 'requirements' ? row.priority : row.severity} />
+            <div className="task-title-main">
+              <div className="task-title-line">
+                <span className="task-title" title={row.title}>{row.title}</span>
+                <Badge text={kind === 'requirements' ? row.priority : row.severity} />
+              </div>
+              <div className="task-chips">
+                {row.version && <span className="task-chip version">{row.version}</span>}
+                {row.fixVersion && <span className="task-chip version">修复 {row.fixVersion}</span>}
+                {(row.projectTypes ?? []).slice(0, 3).map((type) => (
+                  <span className="task-chip" key={type}>{type}</span>
+                ))}
+                {(row.tags ?? []).slice(0, 3).map((tag) => (
+                  <span className="task-chip tag" key={tag}>#{tag}</span>
+                ))}
+                {row.attachments && row.attachments.length > 0 && (
+                  <span className="task-chip attach">📎 {row.attachments.length}</span>
+                )}
+              </div>
+            </div>
           </div>
           <div className="task-col-owner">
             <span className="task-owner-avatar">{ownerInitial ?? '我'}</span>

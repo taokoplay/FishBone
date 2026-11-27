@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Project, Requirement, Bug, ReleaseVersion } from '../../shared/models'
+import type { Project, Requirement, Bug, ReleaseVersion, TaskAttachment } from '../../shared/models'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -14,7 +14,13 @@ interface Storage {
   listProjects(): Project[]
   createProject(input: ProjectInput): Project
   listRequirements(projectId: string): Requirement[]
+  createRequirement(projectId: string, input: RequirementInput): Requirement
+  updateRequirement(id: string, input: RequirementInput): Requirement | null
+  deleteRequirement(id: string): void
   listBugs(projectId: string): Bug[]
+  createBug(projectId: string, input: BugInput): Bug
+  updateBug(id: string, input: BugInput): Bug | null
+  deleteBug(id: string): void
   listVersions(projectId: string): ReleaseVersion[]
   updateProject(id: string, input: ProjectInput): Project | null
   deleteProject(id: string): void
@@ -23,6 +29,55 @@ interface Storage {
   setVaultRoot(projectId: string, rootPath: string | null): void
   resetAll(): void
 }
+
+export interface RequirementInput {
+  title: string
+  source?: string
+  description?: string
+  priority?: string
+  status?: string
+  category?: string
+  tags?: string[]
+  version?: string
+  projectTypes?: string[]
+  acceptance?: string
+  attachments?: TaskAttachment[]
+}
+
+export interface BugInput extends RequirementInput {
+  severity?: string
+  fixVersion?: string
+  reproRate?: string
+  environment?: string
+  reproSteps?: string
+  expected?: string
+  actual?: string
+  closeReason?: string
+}
+
+/** 把 JSON 列解析成数组，兼容旧数据里的空值 */
+function parseArray(value: unknown): string[] | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? (parsed as string[]) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseAttachments(value: unknown): TaskAttachment[] | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? (parsed as TaskAttachment[]) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const jsonOrNull = (value?: unknown[] | string[] | null) =>
+  value && value.length > 0 ? JSON.stringify(value) : null
 
 type SqliteModule = {
   default: new (path: string) => {
@@ -66,6 +121,12 @@ const SCHEMA = `
     priority TEXT NOT NULL,
     status TEXT NOT NULL,
     versionId TEXT,
+    category TEXT,
+    tags TEXT,
+    version TEXT,
+    projectTypes TEXT,
+    acceptance TEXT,
+    attachments TEXT,
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
   );
@@ -78,6 +139,18 @@ const SCHEMA = `
     severity TEXT NOT NULL,
     status TEXT NOT NULL,
     versionId TEXT,
+    category TEXT,
+    tags TEXT,
+    version TEXT,
+    fixVersion TEXT,
+    reproRate TEXT,
+    environment TEXT,
+    reproSteps TEXT,
+    expected TEXT,
+    actual TEXT,
+    closeReason TEXT,
+    projectTypes TEXT,
+    attachments TEXT,
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
   );
@@ -106,6 +179,14 @@ class SqliteStorage implements Storage {
     this.backfillSampleData()
   }
 
+
+  /** 表列缺失时补列（SQLite 的 ADD COLUMN 无 IF NOT EXISTS） */
+  private addColumnIfMissing(table: string, column: string, type: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+    if (cols.some((col) => col.name === column)) return
+    this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+  }
+
   /** 老库补齐新增列 */
   private ensureColumns(): void {
     const cols = this.db.prepare('PRAGMA table_info(db_projects)').all() as Array<{ name: string }>
@@ -113,6 +194,26 @@ class SqliteStorage implements Storage {
     if (!names.has('directory')) this.db.exec('ALTER TABLE db_projects ADD COLUMN directory TEXT')
     if (!names.has('types')) this.db.exec('ALTER TABLE db_projects ADD COLUMN types TEXT')
     if (!names.has('vaultRoot')) this.db.exec('ALTER TABLE db_projects ADD COLUMN vaultRoot TEXT')
+    // 任务清单扩展字段（需求）
+    this.addColumnIfMissing('db_requirements', 'category', 'TEXT')
+    this.addColumnIfMissing('db_requirements', 'tags', 'TEXT')
+    this.addColumnIfMissing('db_requirements', 'version', 'TEXT')
+    this.addColumnIfMissing('db_requirements', 'projectTypes', 'TEXT')
+    this.addColumnIfMissing('db_requirements', 'acceptance', 'TEXT')
+    this.addColumnIfMissing('db_requirements', 'attachments', 'TEXT')
+    // 任务清单扩展字段（BUG）
+    this.addColumnIfMissing('db_bugs', 'category', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'tags', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'version', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'fixVersion', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'reproRate', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'environment', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'reproSteps', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'expected', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'actual', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'closeReason', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'projectTypes', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'attachments', 'TEXT')
   }
 
   /** 同一目录只保留最近更新的项目，其余清空目录记录 */
@@ -285,11 +386,95 @@ class SqliteStorage implements Storage {
   }
 
   listRequirements(projectId: string): Requirement[] {
-    return this.db.prepare('SELECT * FROM db_requirements WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Requirement[]
+    const rows = this.db.prepare('SELECT * FROM db_requirements WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      ...(row as unknown as Requirement),
+      tags: parseArray(row.tags),
+      projectTypes: parseArray(row.projectTypes),
+      attachments: parseAttachments(row.attachments),
+    }))
+  }
+
+  createRequirement(projectId: string, input: RequirementInput): Requirement {
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.db.prepare(`INSERT INTO db_requirements
+      (id, projectId, title, source, description, priority, status, category, tags, version, projectTypes, acceptance, attachments, createTime, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, projectId, input.title, input.source ?? null, input.description ?? null,
+      input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
+      jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
+      input.acceptance ?? null, jsonOrNull(input.attachments), now, now,
+    )
+    return this.listRequirements(projectId).find((item) => item.id === id) as Requirement
+  }
+
+  updateRequirement(id: string, input: RequirementInput): Requirement | null {
+    const now = new Date().toISOString()
+    this.db.prepare(`UPDATE db_requirements SET
+      title = ?, source = ?, description = ?, priority = ?, status = ?, category = ?,
+      tags = ?, version = ?, projectTypes = ?, acceptance = ?, attachments = ?, updateTime = ?
+      WHERE id = ?`).run(
+      input.title, input.source ?? null, input.description ?? null,
+      input.priority ?? 'P2', input.status ?? 'backlog', input.category ?? null,
+      jsonOrNull(input.tags), input.version ?? null, jsonOrNull(input.projectTypes),
+      input.acceptance ?? null, jsonOrNull(input.attachments), now, id,
+    )
+    const row = this.db.prepare('SELECT projectId FROM db_requirements WHERE id = ?').get(id) as { projectId: string } | undefined
+    return row ? this.listRequirements(row.projectId).find((item) => item.id === id) ?? null : null
+  }
+
+  deleteRequirement(id: string): void {
+    this.db.prepare('DELETE FROM db_requirements WHERE id = ?').run(id)
   }
 
   listBugs(projectId: string): Bug[] {
-    return this.db.prepare('SELECT * FROM db_bugs WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Bug[]
+    const rows = this.db.prepare('SELECT * FROM db_bugs WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      ...(row as unknown as Bug),
+      tags: parseArray(row.tags),
+      projectTypes: parseArray(row.projectTypes),
+      attachments: parseAttachments(row.attachments),
+    }))
+  }
+
+  createBug(projectId: string, input: BugInput): Bug {
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.db.prepare(`INSERT INTO db_bugs
+      (id, projectId, title, source, description, severity, status, category, tags, version, fixVersion,
+       reproRate, environment, reproSteps, expected, actual, closeReason, projectTypes, attachments, createTime, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, projectId, input.title, input.source ?? null, input.description ?? null,
+      input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
+      jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
+      input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
+      input.expected ?? null, input.actual ?? null, input.closeReason ?? null,
+      jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, now,
+    )
+    return this.listBugs(projectId).find((item) => item.id === id) as Bug
+  }
+
+  updateBug(id: string, input: BugInput): Bug | null {
+    const now = new Date().toISOString()
+    this.db.prepare(`UPDATE db_bugs SET
+      title = ?, source = ?, description = ?, severity = ?, status = ?, category = ?,
+      tags = ?, version = ?, fixVersion = ?, reproRate = ?, environment = ?, reproSteps = ?,
+      expected = ?, actual = ?, closeReason = ?, projectTypes = ?, attachments = ?, updateTime = ?
+      WHERE id = ?`).run(
+      input.title, input.source ?? null, input.description ?? null,
+      input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
+      jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
+      input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
+      input.expected ?? null, input.actual ?? null, input.closeReason ?? null,
+      jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, id,
+    )
+    const row = this.db.prepare('SELECT projectId FROM db_bugs WHERE id = ?').get(id) as { projectId: string } | undefined
+    return row ? this.listBugs(row.projectId).find((item) => item.id === id) ?? null : null
+  }
+
+  deleteBug(id: string): void {
+    this.db.prepare('DELETE FROM db_bugs WHERE id = ?').run(id)
   }
 
   listVersions(projectId: string): ReleaseVersion[] {
@@ -379,8 +564,120 @@ class MemoryStorage implements Storage {
     return this.reqs.filter((r) => r.projectId === projectId)
   }
 
+  createRequirement(projectId: string, input: RequirementInput): Requirement {
+    const now = new Date().toISOString()
+    const row: Requirement = {
+      id: randomUUID(),
+      projectId,
+      title: input.title,
+      source: input.source,
+      description: input.description,
+      priority: (input.priority ?? 'P2') as Requirement['priority'],
+      status: (input.status ?? 'backlog') as Requirement['status'],
+      category: input.category,
+      tags: input.tags,
+      version: input.version,
+      projectTypes: input.projectTypes,
+      acceptance: input.acceptance,
+      attachments: input.attachments,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.reqs.push(row)
+    return row
+  }
+
+  updateRequirement(id: string, input: RequirementInput): Requirement | null {
+    const index = this.reqs.findIndex((item) => item.id === id)
+    if (index < 0) return null
+    const next: Requirement = {
+      ...this.reqs[index],
+      title: input.title,
+      source: input.source,
+      description: input.description,
+      priority: (input.priority ?? this.reqs[index].priority) as Requirement['priority'],
+      status: (input.status ?? this.reqs[index].status) as Requirement['status'],
+      category: input.category,
+      tags: input.tags,
+      version: input.version,
+      projectTypes: input.projectTypes,
+      acceptance: input.acceptance,
+      attachments: input.attachments,
+      updatedAt: new Date().toISOString(),
+    }
+    this.reqs[index] = next
+    return next
+  }
+
+  deleteRequirement(id: string): void {
+    const index = this.reqs.findIndex((item) => item.id === id)
+    if (index >= 0) this.reqs.splice(index, 1)
+  }
+
   listBugs(projectId: string): Bug[] {
     return this.bugs.filter((b) => b.projectId === projectId)
+  }
+
+  createBug(projectId: string, input: BugInput): Bug {
+    const now = new Date().toISOString()
+    const row: Bug = {
+      id: randomUUID(),
+      projectId,
+      title: input.title,
+      source: input.source,
+      description: input.description,
+      severity: (input.severity ?? 'major') as Bug['severity'],
+      status: (input.status ?? 'open') as Bug['status'],
+      category: input.category,
+      tags: input.tags,
+      version: input.version,
+      fixVersion: input.fixVersion,
+      reproRate: input.reproRate,
+      environment: input.environment,
+      reproSteps: input.reproSteps,
+      expected: input.expected,
+      actual: input.actual,
+      closeReason: input.closeReason,
+      projectTypes: input.projectTypes,
+      attachments: input.attachments,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.bugs.push(row)
+    return row
+  }
+
+  updateBug(id: string, input: BugInput): Bug | null {
+    const index = this.bugs.findIndex((item) => item.id === id)
+    if (index < 0) return null
+    const next: Bug = {
+      ...this.bugs[index],
+      title: input.title,
+      source: input.source,
+      description: input.description,
+      severity: (input.severity ?? this.bugs[index].severity) as Bug['severity'],
+      status: (input.status ?? this.bugs[index].status) as Bug['status'],
+      category: input.category,
+      tags: input.tags,
+      version: input.version,
+      fixVersion: input.fixVersion,
+      reproRate: input.reproRate,
+      environment: input.environment,
+      reproSteps: input.reproSteps,
+      expected: input.expected,
+      actual: input.actual,
+      closeReason: input.closeReason,
+      projectTypes: input.projectTypes,
+      attachments: input.attachments,
+      updatedAt: new Date().toISOString(),
+    }
+    this.bugs[index] = next
+    return next
+  }
+
+  deleteBug(id: string): void {
+    const index = this.bugs.findIndex((item) => item.id === id)
+    if (index >= 0) this.bugs.splice(index, 1)
   }
 
   listVersions(projectId: string): ReleaseVersion[] {
@@ -417,7 +714,13 @@ export class ProjectDatabase {
   listProjects(): Project[] { return this.storage.listProjects() }
   createProject(input: ProjectInput): Project { return this.storage.createProject(input) }
   listRequirements(projectId: string): Requirement[] { return this.storage.listRequirements(projectId) }
+  createRequirement(projectId: string, input: RequirementInput): Requirement { return this.storage.createRequirement(projectId, input) }
+  updateRequirement(id: string, input: RequirementInput): Requirement | null { return this.storage.updateRequirement(id, input) }
+  deleteRequirement(id: string): void { this.storage.deleteRequirement(id) }
   listBugs(projectId: string): Bug[] { return this.storage.listBugs(projectId) }
+  createBug(projectId: string, input: BugInput): Bug { return this.storage.createBug(projectId, input) }
+  updateBug(id: string, input: BugInput): Bug | null { return this.storage.updateBug(id, input) }
+  deleteBug(id: string): void { this.storage.deleteBug(id) }
   listVersions(projectId: string): ReleaseVersion[] { return this.storage.listVersions(projectId) }
   updateProject(id: string, input: ProjectInput): Project | null { return this.storage.updateProject(id, input) }
   deleteProject(id: string): void { this.storage.deleteProject(id) }

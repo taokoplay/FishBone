@@ -7,7 +7,31 @@ import type {
   VaultDocEntry,
   VaultDocument,
   AgentChangePreview,
+  TaskAttachment,
 } from './models'
+
+/** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
+export interface TaskInput {
+  title: string
+  source?: string
+  description?: string
+  priority?: string
+  severity?: string
+  status?: string
+  category?: string
+  tags?: string[]
+  version?: string
+  fixVersion?: string
+  projectTypes?: string[]
+  acceptance?: string
+  reproRate?: string
+  environment?: string
+  reproSteps?: string
+  expected?: string
+  actual?: string
+  closeReason?: string
+  attachments?: TaskAttachment[]
+}
 
 export interface ProjectManifest {
   app?: 'FishBone'
@@ -29,9 +53,19 @@ export interface DesktopApi {
   }
   requirements: {
     list(projectId: string): Promise<Requirement[]>
+    create(projectId: string, input: TaskInput): Promise<Requirement>
+    update(id: string, input: TaskInput): Promise<Requirement | null>
+    remove(id: string): Promise<void>
   }
   bugs: {
     list(projectId: string): Promise<Bug[]>
+    create(projectId: string, input: TaskInput): Promise<Bug>
+    update(id: string, input: TaskInput): Promise<Bug | null>
+    remove(id: string): Promise<void>
+  }
+  tasks: {
+    addAttachment(payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }):
+      Promise<{ ok: true; attachment: TaskAttachment } | { ok: false; error: string }>
   }
   versions: {
     list(projectId: string): Promise<ReleaseVersion[]>

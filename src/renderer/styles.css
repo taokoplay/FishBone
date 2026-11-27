@@ -2095,3 +2095,115 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   height: 1px;
   background: var(--line);
 }
+
+/* ── 任务表单与标签 ── */
+.task-create {
+  margin-left: auto;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.task-create:hover { background: var(--fill-hover); color: var(--ink); }
+
+.task-form { display: flex; flex-direction: column; gap: 14px; }
+.task-form-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+.task-form-row:has(> :nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
+.task-form .field > span { display: block; margin-bottom: 6px; font-size: 12.5px; color: var(--muted); }
+.task-form input[type='text'],
+.task-form input:not([type]),
+.task-form textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+  resize: vertical;
+}
+.task-form textarea { min-height: 38px; line-height: 1.6; }
+
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.chip.active { background: var(--fill); border-color: var(--fill-hover); color: var(--ink); }
+.chip.ghost { border-style: dashed; color: var(--muted); }
+.chip-input {
+  min-width: 110px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px dashed var(--line);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  outline: none;
+}
+.chip-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.attachment-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.attachment-item {
+  position: relative;
+  width: 92px;
+  height: 68px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--fill);
+}
+.attachment-item img,
+.attachment-item video { width: 100%; height: 100%; object-fit: cover; }
+.attachment-file { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 11px; color: var(--muted); padding: 6px; text-align: center; }
+.attachment-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
+}
+.attachment-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 92px;
+  height: 68px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.field-hint { margin: 6px 0 0; font-size: 11.5px; color: var(--muted); }
+.form-error { margin: 0; font-size: 12.5px; color: #d9463b; }
+
+/* 列表行里的标签 */
+.task-title-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.task-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.task-chip {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 11px;
+}
+.task-chip.version { color: #2f6feb; background: rgba(47, 111, 235, 0.1); }
+.task-chip.tag { color: var(--ink-2); }
