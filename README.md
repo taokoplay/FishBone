@@ -201,8 +201,23 @@ pnpm run pack:dir
 }
 ```
 
-开发环境下的命令会自动指向本机 Electron 与项目目录。日志输出在 stderr，
-`--mcp-stdio` 模式不打开窗口、也不抢占单实例锁。
+Windows 下由同一段代码自动生成，形如：
+
+```json
+{
+  "mcpServers": {
+    "fishbone": {
+      "command": "C:\\Program Files\\FishBone\\FishBone.exe",
+      "args": ["--mcp-stdio"]
+    }
+  }
+}
+```
+
+- 路径由 `app.getPath('exe')` 在运行时解析，macOS / Windows / Linux 各自正确，无需手改
+- JSON 里反斜杠会自动转义（`\\`），直接粘贴即可；含空格的路径不会出错（`command` 与 `args` 分开传参，不经过 shell）
+- 开发模式下命令指向本机 Electron 并附带项目目录参数；打包后只保留 `--mcp-stdio`
+- 日志输出在 stderr，`--mcp-stdio` 模式不打开窗口、也不抢占单实例锁
 
 ### 数据目录（跨平台）
 

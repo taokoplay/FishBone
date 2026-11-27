@@ -65,8 +65,10 @@ function App(): React.JSX.Element {
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
   }
+  // 含空格的路径在展示时加引号（Windows 下 C:\Program Files\... 常见），复制走 JSON 不受影响
+  const quoteIfNeeded = (value: string) => (/\s/.test(value) ? `"${value}"` : value)
   const mcpCommandText = mcpInfo
-    ? [mcpInfo.cli.command, ...mcpInfo.cli.args].join(' ')
+    ? [mcpInfo.cli.command, ...mcpInfo.cli.args].map(quoteIfNeeded).join(' ')
     : ''
   const mcpConfigJson = mcpInfo
     ? JSON.stringify({ mcpServers: { fishbone: mcpInfo.cli } }, null, 2)
