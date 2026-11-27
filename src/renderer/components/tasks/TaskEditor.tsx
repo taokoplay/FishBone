@@ -9,7 +9,7 @@ import { Popover } from '../common/Popover'
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
 
-const REQUIREMENT_STATUS = [
+export const REQUIREMENT_STATUS = [
   ['inbox', '收集箱'],
   ['evaluating', '待评估'],
   ['planned', '待排期'],
@@ -19,7 +19,7 @@ const REQUIREMENT_STATUS = [
   ['dropped', '已放弃'],
 ] as const
 
-const BUG_STATUS = [
+export const BUG_STATUS = [
   ['open', '待修复'],
   ['in_progress', '修复中'],
   ['pending_verify', '待验证'],

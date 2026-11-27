@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ComboBox } from './Select'
+import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
 
 
 /** 应用内的通用展示组件与格式化工具 */
@@ -202,8 +203,12 @@ export function WorkList({
   const [categoryFilter, setCategoryFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
 
-  // 可选值集合
-  const statusOptions = useMemo(() => [...new Set(rows.map((row) => row.status).filter(Boolean))].sort() as string[], [rows])
+  // 可选值集合：状态展示该类型的完整状态表（含数据里尚未出现的），其余从数据提取
+  const statusOptions = useMemo(() => {
+    const preset = (kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS).map(([, label]) => label as string)
+    const present = rows.map((row) => row.status).filter(Boolean) as string[]
+    return [...new Set([...preset, ...present])]
+  }, [kind, rows])
   const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
   const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
   const tagOptions = useMemo(() => [...new Set(rows.flatMap((row) => row.tags ?? []))].sort() as string[], [rows])
