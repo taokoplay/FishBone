@@ -69,6 +69,7 @@ function App(): React.JSX.Element {
     groups: ReadonlyArray<{ id: string; label: string }>
     cli: { command: string; args: string[] }
   } | null>(null)
+  const [mcpGroup, setMcpGroup] = useState<string>('all')
 
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
@@ -869,7 +870,29 @@ function App(): React.JSX.Element {
                   </div>
 
                   <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
+                  <div className="mcp-group-tabs">
+                    <button
+                      className={`mcp-group-tab${mcpGroup === 'all' ? ' active' : ''}`}
+                      onClick={() => setMcpGroup('all')}
+                    >
+                      全部<span>{mcpInfo?.tools.length ?? 0}</span>
+                    </button>
+                    {(mcpInfo?.groups ?? []).map((group) => {
+                      const count = (mcpInfo?.tools ?? []).filter((tool) => tool.group === group.id).length
+                      if (count === 0) return null
+                      return (
+                        <button
+                          key={group.id}
+                          className={`mcp-group-tab${mcpGroup === group.id ? ' active' : ''}`}
+                          onClick={() => setMcpGroup(group.id)}
+                        >
+                          {group.label}<span>{count}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
                   {(mcpInfo?.groups ?? []).map((group) => {
+                    if (mcpGroup !== 'all' && mcpGroup !== group.id) return null
                     const tools = (mcpInfo?.tools ?? []).filter((tool) => tool.group === group.id)
                     if (tools.length === 0) return null
                     return (
