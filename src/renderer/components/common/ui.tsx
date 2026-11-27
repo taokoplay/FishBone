@@ -176,7 +176,7 @@ function RowMenu({ row, kind, onDelete }: {
   )
 }
 
-/** 任务清单表格：标题 / 所有者 / 创建时间 / 最近访问 */
+/** 任务清单表格：标题(含描述与标签) / 状态 / 创建时间 / 更新时间 */
 export function WorkList({
   rows, kind, owner, ownerInitial, onEdit, onDelete,
 }: {
@@ -205,10 +205,10 @@ export function WorkList({
     <div className="task-table">
       <div className="task-head">
         <span className="task-col-title">标题</span>
-        <span className="task-col-owner">所有者</span>
+        <span className="task-col-status">状态</span>
         <span className="task-col-created">创建时间</span>
         <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
-          最近访问 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
+          更新时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
         </button>
         <span className="task-col-actions" />
       </div>
@@ -228,15 +228,20 @@ export function WorkList({
               <div className="task-title-line">
                 <span className="task-title" title={row.title}>{row.title}</span>
               </div>
+              {row.description && (
+                <div className="task-desc" title={row.description}>
+                  {row.description.replace(/[#*`>\-\[\]]/g, '').trim()}
+                </div>
+              )}
               <div className="task-chips">
+                {(row.tags ?? []).map((tag) => (
+                  <span className="task-chip tag" key={tag}>#{tag}</span>
+                ))}
                 {row.category && <span className="task-chip category">{row.category}</span>}
                 {row.version && <span className="task-chip version">{row.version}</span>}
                 {row.fixVersion && <span className="task-chip version">修复 {row.fixVersion}</span>}
                 {(row.projectTypes ?? []).slice(0, 3).map((type) => (
                   <span className="task-chip" key={type}>{type}</span>
-                ))}
-                {(row.tags ?? []).slice(0, 3).map((tag) => (
-                  <span className="task-chip tag" key={tag}>#{tag}</span>
                 ))}
                 {row.attachments && row.attachments.length > 0 && (
                   <span className="task-chip attach">📎 {row.attachments.length}</span>
@@ -244,10 +249,7 @@ export function WorkList({
               </div>
             </div>
           </div>
-          <div className="task-col-owner">
-            <span className="task-owner-avatar">{ownerInitial ?? '我'}</span>
-            <span className="task-owner-name">{owner ?? '本机用户'}</span>
-          </div>
+          <div className="task-col-status"><span className="task-status">{row.status ?? '—'}</span></div>
           <div className="task-col-created">{cnDate(row.createTime)}</div>
           <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
           <div className="task-col-actions">

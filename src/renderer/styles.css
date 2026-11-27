@@ -1991,7 +1991,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-head,
 .task-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 132px 148px 148px 44px;
+  grid-template-columns: minmax(0, 1fr) 110px 148px 148px 44px;
   align-items: center;
   gap: 12px;
   padding: 0 10px;
@@ -2454,10 +2454,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   grid-template-columns: minmax(0, 1fr) 44px;
 }
 
-.body-pushed .task-head .task-col-owner,
+.body-pushed .task-head .task-col-status,
 .body-pushed .task-head .task-col-created,
 .body-pushed .task-head .task-col-access,
-.body-pushed .task-row .task-col-owner,
+.body-pushed .task-row .task-col-status,
 .body-pushed .task-row .task-col-created,
 .body-pushed .task-row .task-col-access { display: none; }
 
@@ -2751,3 +2751,31 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 标题下的详细描述：最多一行 */
+.task-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* 状态列 */
+.task-status {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 标签 chip：与其它 chip 字体颜色一致 */
+.task-chip.tag { color: var(--ink-2); }
