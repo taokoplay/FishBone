@@ -2725,3 +2725,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 13px;
   pointer-events: none;
 }
+
+/* 分类选项：文字左对齐，选中 ✓ / 删除 × 靠右 */
+.tag-picker-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tag-picker-item > svg { flex: none; color: var(--accent, #2f6feb); }

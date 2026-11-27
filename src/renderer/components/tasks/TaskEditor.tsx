@@ -494,19 +494,25 @@ export function TaskEditor({
                         className={`tag-picker-item${item === category ? ' selected' : ''}`}
                         onClick={() => { setCategory(item); setCategoryOpen(false) }}
                       >
-                        <span className={`meta-dot${isBug ? ' bug' : ''}`} />
-                        {item}
-                        <span
-                          className="tag-picker-del"
-                          role="button"
-                          title="删除该分类"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            const next = categories.filter((c) => c !== item)
-                            setCategories(next)
-                            if (category === item) setCategory(next[0] ?? '其他')
-                          }}
-                        >×</span>
+                        <span className="tag-picker-label">{item}</span>
+                        {item === category && (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m5 12.5 4.5 4.5L19 7" />
+                          </svg>
+                        )}
+                        {item !== category && (
+                          <span
+                            className="tag-picker-del"
+                            role="button"
+                            title="删除该分类"
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              const next = categories.filter((c) => c !== item)
+                              setCategories(next)
+                              if (category === item) setCategory(next[0] ?? '其他')
+                            }}
+                          >×</span>
+                        )}
                       </button>
                     ))}
                   {categories.filter((item) => !newCategory.trim() || item.toLowerCase().includes(newCategory.trim().toLowerCase())).length === 0 && (
