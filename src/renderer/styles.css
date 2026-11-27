@@ -1229,7 +1229,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .kb-dir, .kb-file {
   display: flex; align-items: center; gap: 7px;
-  width: 100%; height: 29px;
+  width: 100%; box-sizing: border-box;
+  height: 29px;
   padding-right: 0;
   border-radius: 7px;
   font-size: 12.5px;
@@ -1238,9 +1239,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* 箭头与上方工具按钮的图标居中对齐；文件行与文件夹图标对齐 */
-.kb-dir { padding-left: 10px; }
-.kb-file { padding-left: 29px; }
+/* 左右内边距由行内样式按层级计算：内容对齐图标，高亮可铺满整栏 */
+.kb-dir, .kb-file { min-width: 0; }
 .kb-dir:hover, .kb-file:hover { background: var(--fill); color: var(--ink); }
 .kb-dir { font-weight: 600; }
 .kb-file { color: var(--ink-2); }

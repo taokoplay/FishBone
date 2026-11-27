@@ -1059,6 +1059,7 @@ function TreeView({
           <div key={dir.path} className="kb-dir-group">
             <button
               className="kb-dir"
+              style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 10, width: `calc(100% + ${depth * 16}px)` }}
               onClick={() => onToggle(dir.path)}
               onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
@@ -1093,6 +1094,7 @@ function TreeView({
         <button
           key={file.path}
           className={`kb-file${activePath === file.path ? ' active' : ''}`}
+          style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 29, width: `calc(100% + ${depth * 16}px)` }}
           title={file.path}
           onClick={() => onPick(file.path)}
           onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
