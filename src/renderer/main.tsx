@@ -536,10 +536,9 @@ function App(): React.JSX.Element {
       {taskEditor && module === 'tasks' && (
         <div className="topbar-task-wrap">
           <span className="topbar-divider topbar-task-divider" aria-hidden="true" />
-          <button
+          <div
             className="topbar-task"
             title={`${taskEditor.kind === 'bugs' ? 'BUG' : '需求'} · ${taskEditor.row?.title ?? '未命名'}`}
-            onClick={() => setTaskEditor(null)}
           >
             <span className={`topbar-task-kind ${taskEditor.kind}`}>
               {taskEditor.kind === 'bugs' ? 'BUG' : '需求'}
@@ -547,10 +546,17 @@ function App(): React.JSX.Element {
             <span className="topbar-task-title">
               {taskEditor.row?.title ?? (taskEditor.kind === 'bugs' ? '新建 BUG' : '新建需求')}
             </span>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          </button>
+            <button
+              type="button"
+              className="topbar-task-close"
+              title="关闭详情"
+              onClick={() => setTaskEditor(null)}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </div>
         </div>
       )}
       {sidebarCollapsed && active && module !== 'settings' && (
@@ -1083,11 +1089,11 @@ function App(): React.JSX.Element {
               <div className="task-tabs">
                 <button
                   className={taskTab === 'requirements' ? 'active' : ''}
-                  onClick={() => setTaskTab('requirements')}
+                  onClick={() => { setTaskTab('requirements'); setTaskEditor(null) }}
                 >需求<span className="tab-count">{reqs.length}</span></button>
                 <button
                   className={taskTab === 'bugs' ? 'active' : ''}
-                  onClick={() => setTaskTab('bugs')}
+                  onClick={() => { setTaskTab('bugs'); setTaskEditor(null) }}
                 >BUG<span className="tab-count">{bugs.length}</span></button>
               </div>
               <button
@@ -1097,14 +1103,25 @@ function App(): React.JSX.Element {
                 ＋ 新建{taskTab === 'bugs' ? ' BUG' : '需求'}
               </button>
             </div>
-            <WorkList
-              rows={taskTab === 'requirements' ? reqs : bugs}
-              kind={taskTab}
-              owner={localUser?.name}
-              ownerInitial={localUser?.initial}
-              onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
-              onDelete={(row) => removeTask(taskTab, row as TaskRow)}
-            />
+            <div
+              className="task-list-area"
+              onClick={(event) => {
+                // 点击列表空白处关闭右侧详情面板
+                if (!taskEditor) return
+                const target = event.target as HTMLElement
+                if (target.closest('.task-row, .menu, .popover-layer, button, input, textarea, select, a, [role="button"]')) return
+                setTaskEditor(null)
+              }}
+            >
+              <WorkList
+                rows={taskTab === 'requirements' ? reqs : bugs}
+                kind={taskTab}
+                owner={localUser?.name}
+                ownerInitial={localUser?.initial}
+                onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
+                onDelete={(row) => removeTask(taskTab, row as TaskRow)}
+              />
+            </div>
             {taskEditor && activeProject && (
               <TaskEditor
                 key={`${taskEditor.kind}-${taskEditor.row?.id ?? 'new'}`}

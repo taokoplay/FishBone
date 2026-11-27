@@ -2516,6 +2516,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .topbar-task {
   pointer-events: auto;
   display: inline-flex;
+  cursor: default;
   align-items: center;
   gap: 8px;
   max-width: 100%;
@@ -2552,7 +2553,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap;
 }
 
-.topbar-task > svg { flex: none; color: var(--muted); }
+.topbar-task-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: -3px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.topbar-task-close:hover { background: var(--fill); color: var(--ink); }
 
 /* ── 可输入快捷选择框（来源等） ── */
 .combo-wrap {
