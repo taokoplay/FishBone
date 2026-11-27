@@ -1248,8 +1248,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
-  margin-left: 10px;      /* 引导线对齐上一级箭头所在列 */
-  padding-left: 14px;     /* 子级相对上一级缩进 */
+  margin-left: 16px;      /* 引导线落在上一级箭头图标的中线上（10px 内边距 + 6px 半个图标） */
+  padding-left: 8px;      /* 子级每级缩进 24px */
   border-left: 1px solid var(--line);
 }
 
@@ -1262,8 +1262,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-caret-svg.open { transform: rotate(90deg); }
 .kb-caret-placeholder { width: 12px; height: 12px; flex: none; }
 
-/* Markdown 文档图标用强调色，贴近 Obsidian 的观感 */
-.kb-node-icon.doc { color: var(--accent, #2f6feb); }
+/* 文档图标统一使用次要文字色，与文件夹图标保持一致 */
+.kb-node-icon.doc { color: var(--muted); }
 
 .kb-side-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .kb-foot-btn {
