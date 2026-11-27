@@ -3,7 +3,8 @@ import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { PROJECT_TYPES } from '../../../shared/models'
-import { ComboBox, Select, useFlipUp } from '../common/Select'
+import { ComboBox, Select } from '../common/Select'
+import { Popover } from '../common/Popover'
 
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
@@ -99,7 +100,7 @@ export function TaskEditor({
   const [tagDraft, setTagDraft] = useState('')
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   const tagPickerRef = useRef<HTMLDivElement>(null)
-  const tagPickerUp = useFlipUp(tagPickerOpen, tagPickerRef, 260)
+  const drawerBodyRef = useRef<HTMLDivElement>(null)
   const [version, setVersion] = useState(row?.version ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
@@ -132,7 +133,6 @@ export function TaskEditor({
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
-  const categoryUp = useFlipUp(categoryOpen, categoryRef, 260)
 
   useEffect(() => {
     if (!preview) return
@@ -305,7 +305,7 @@ export function TaskEditor({
         aria-orientation="vertical"
       />
       <aside className={`task-drawer${dragging ? ' dragging' : ''}`} style={{ width }}>
-        <div className="task-drawer-body">
+        <div className="task-drawer-body" ref={drawerBodyRef}>
           <div className="task-form">
         <label className="field">
           <span>标题</span>
@@ -382,7 +382,7 @@ export function TaskEditor({
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
               </button>
               {categoryOpen && (
-                <div className={`menu meta-select-panel${categoryUp ? ' drop-up' : ''}`}>
+                <div className="menu meta-select-panel">
                   {categories.map((item) => (
                     <div key={item} className={`meta-option${item === category ? ' active' : ''}`}>
                       <button
@@ -470,6 +470,7 @@ export function TaskEditor({
               onChange={setSource}
               placeholder="点选或直接输入"
               menuWidth={180}
+              boundaryRef={drawerBodyRef}
             />
           </label>
           <label className="field">
@@ -509,8 +510,15 @@ export function TaskEditor({
               className="chip ghost tag-add"
               onClick={() => { setTagPickerOpen((v) => !v); setTagDraft('') }}
             >+ 添加</button>
-            {tagPickerOpen && (
-              <div className={`menu tag-picker-menu${tagPickerUp ? ' drop-up' : ''}`}>
+            <Popover
+              open={tagPickerOpen}
+              anchor={tagPickerRef.current}
+              width={240}
+              estimatedHeight={280}
+              maxHeight={280}
+              boundaryRef={drawerBodyRef}
+              className="tag-picker-popover"
+            >
                 <input
                   className="tag-picker-search"
                   autoFocus
@@ -560,8 +568,7 @@ export function TaskEditor({
                     <div className="tag-picker-empty">回车创建「{tagDraft.trim()}」</div>
                   )}
                 </div>
-              </div>
-            )}
+            </Popover>
           </div>
         </div>
 

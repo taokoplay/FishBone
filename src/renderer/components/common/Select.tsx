@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Popover } from './Popover'
 
 /** 弹层空间不足时向上展开：返回 true 表示应改为向上 */
 export function useFlipUp(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, menuHeight = 240) {
@@ -97,17 +98,20 @@ interface ComboProps {
   /** 允许输入未在候选里的自由文本 */
   freeText?: boolean
   menuWidth?: number
+  /** 约束边界元素（弹层不超出该区域） */
+  boundary?: HTMLElement | null
+  /** 以 ref 方式传入边界 */
+  boundaryRef?: React.RefObject<HTMLElement | null>
 }
 
 /** 可输入的快捷选择框：点开显示候选，输入即模糊匹配，无匹配时保留输入文本 */
-export function ComboBox({ value, options, onChange, placeholder, freeText = true, menuWidth = 200 }: ComboProps) {
+export function ComboBox({ value, options, onChange, placeholder, freeText = true, menuWidth = 200, boundary, boundaryRef }: ComboProps) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(value)
   const [active, setActive] = useState(0)
   const [typed, setTyped] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const flipUp = useFlipUp(open, wrapRef)
 
   useEffect(() => { setDraft(value) }, [value])
 
@@ -178,26 +182,33 @@ export function ComboBox({ value, options, onChange, placeholder, freeText = tru
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" onClick={() => setOpen((v) => !v)}>
         <path d="m6 9 6 6 6-6" />
       </svg>
-      {open && (
-        <div className={`menu set-select-menu${flipUp ? ' drop-up' : ''}`} style={{ minWidth: menuWidth, left: 0, right: 'auto' }}>
-          {filtered.map((option, index) => (
-            <button
-              key={option}
-              type="button"
-              className={`menu-item${option === value ? ' selected' : ''}${index === active ? ' active' : ''}`}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => commit(option)}
-            >
-              <span className="set-select-option">{option}</span>
-            </button>
-          ))}
-          {filtered.length === 0 && (
-            <div className="combo-empty">
-              {freeText && draft.trim() ? `回车使用「${draft.trim()}」` : '无匹配结果'}
-            </div>
-          )}
-        </div>
-      )}
+      <Popover
+        open={open}
+        anchor={wrapRef.current}
+        minWidth={menuWidth}
+        estimatedHeight={Math.min(320, 40 + filtered.length * 30)}
+        maxHeight={320}
+        className="combo-popover"
+        boundary={boundary}
+        boundaryRef={boundaryRef}
+      >
+        {filtered.map((option, index) => (
+          <button
+            key={option}
+            type="button"
+            className={`menu-item${option === value ? ' selected' : ''}${index === active ? ' active' : ''}`}
+            onMouseEnter={() => setActive(index)}
+            onClick={() => commit(option)}
+          >
+            <span className="set-select-option">{option}</span>
+          </button>
+        ))}
+        {filtered.length === 0 && (
+          <div className="combo-empty">
+            {freeText && draft.trim() ? `回车使用「${draft.trim()}」` : '无匹配结果'}
+          </div>
+        )}
+      </Popover>
     </div>
   )
 }

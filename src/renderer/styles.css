@@ -2607,12 +2607,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   gap: 8px;
 }
 
-.tag-picker-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
-  width: 240px;
+.tag-picker-popover {
   padding: 8px;
 }
 
@@ -2667,3 +2662,15 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   top: auto;
   bottom: calc(100% + 6px);
 }
+
+/* ── 浮层容器（portal 渲染，避免被滚动容器裁切） ── */
+.popover-layer {
+  z-index: 90;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+}
+
+.combo-popover .menu-item { width: 100%; }
