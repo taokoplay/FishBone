@@ -100,7 +100,13 @@ export function TaskEditor({
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
-  const dragRef = useRef<{ startX: number; startWidth: number; latest: number; frame: number } | null>(null)
+  const dragRef = useRef<{
+    startX: number
+    startWidth: number
+    latest: number
+    frame: number
+    bounds: { min: number; max: number }
+  } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)
@@ -183,9 +189,19 @@ export function TaskEditor({
 
   if (!open) return null
 
+  /** 面板宽度上下限：最窄 400px；同时保证左侧列表至少保留 400px */
+  const widthBounds = () => {
+    const body = document.querySelector('.module-body') as HTMLElement | null
+    const available = body ? body.getBoundingClientRect().width : window.innerWidth - 320
+    // module-body 左右各 30px，列表最小 400px
+    const max = Math.max(400, Math.round(available - 30 - 30 - 400))
+    return { min: 400, max }
+  }
+
   const startDrag = (event: React.PointerEvent) => {
     event.preventDefault()
-    dragRef.current = { startX: event.clientX, startWidth: width, latest: width, frame: 0 }
+    const bounds = widthBounds()
+    dragRef.current = { startX: event.clientX, startWidth: width, latest: width, frame: 0, bounds }
     setDragging(true)
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
@@ -193,7 +209,7 @@ export function TaskEditor({
     const move = (moveEvent: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
-      drag.latest = Math.round(Math.min(900, Math.max(360, drag.startWidth - (moveEvent.clientX - drag.startX))))
+      drag.latest = Math.round(Math.min(drag.bounds.max, Math.max(drag.bounds.min, drag.startWidth - (moveEvent.clientX - drag.startX))))
       // 用 rAF 合并高频指针事件，保证拖动跟手且不丢帧
       if (drag.frame) return
       drag.frame = requestAnimationFrame(() => {
@@ -246,7 +262,8 @@ export function TaskEditor({
               className="task-drawer-btn"
               title={width > 640 ? '收起' : '展开'}
               onClick={() => {
-                const next = width > 640 ? 520 : 760
+                const target = width > 640 ? 520 : 760
+                const next = Math.max(400, Math.min(target, widthBounds().max))
                 onWidthChange(next)
                 onWidthCommit(next)
               }}
