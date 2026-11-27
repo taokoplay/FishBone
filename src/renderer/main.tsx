@@ -765,6 +765,13 @@ function App(): React.JSX.Element {
       <div
         className={`module-body${taskEditor && module === 'tasks' ? ' body-pushed' : ''}`}
         style={taskEditor && module === 'tasks' ? { paddingRight: taskDrawerWidth + 30 } : undefined}
+        onClick={(event) => {
+          // 点击内容区空白处关闭右侧详情面板
+          if (!taskEditor || module !== 'tasks') return
+          const target = event.target as HTMLElement
+          if (target.closest('.task-row, .menu, .popover-layer, .task-drawer, .task-create, button, input, textarea, select, a, [role="button"]')) return
+          setTaskEditor(null)
+        }}
       >
         {module === 'settings' ? (
             <div className="settings-content">
@@ -1103,25 +1110,14 @@ function App(): React.JSX.Element {
                 ＋ 新建{taskTab === 'bugs' ? ' BUG' : '需求'}
               </button>
             </div>
-            <div
-              className="task-list-area"
-              onClick={(event) => {
-                // 点击列表空白处关闭右侧详情面板
-                if (!taskEditor) return
-                const target = event.target as HTMLElement
-                if (target.closest('.task-row, .menu, .popover-layer, button, input, textarea, select, a, [role="button"]')) return
-                setTaskEditor(null)
-              }}
-            >
-              <WorkList
-                rows={taskTab === 'requirements' ? reqs : bugs}
-                kind={taskTab}
-                owner={localUser?.name}
-                ownerInitial={localUser?.initial}
-                onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
-                onDelete={(row) => removeTask(taskTab, row as TaskRow)}
-              />
-            </div>
+            <WorkList
+              rows={taskTab === 'requirements' ? reqs : bugs}
+              kind={taskTab}
+              owner={localUser?.name}
+              ownerInitial={localUser?.initial}
+              onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
+              onDelete={(row) => removeTask(taskTab, row as TaskRow)}
+            />
             {taskEditor && activeProject && (
               <TaskEditor
                 key={`${taskEditor.kind}-${taskEditor.row?.id ?? 'new'}`}
