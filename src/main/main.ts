@@ -4,6 +4,7 @@ import { promises as fsp } from 'node:fs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import os from 'node:os'
 import { ProjectDatabase } from './db/project-database'
 import { VaultService } from './vault/vault-service'
 import { McpService } from './mcp/mcp-service'
@@ -115,6 +116,14 @@ function registerIpc(): void {
   ipcMain.handle('mcp:preview', (_event, change) => mcp.preview(change))
   ipcMain.handle('mcp:approve', (_event, changeId: string) => mcp.approve(changeId))
   ipcMain.handle('app:storage', () => database.kind)
+  ipcMain.handle('app:local-user', () => {
+    try {
+      const name = os.userInfo().username || '本机用户'
+      return { name, initial: name.slice(0, 1).toUpperCase() }
+    } catch {
+      return { name: '本机用户', initial: '本' }
+    }
+  })
   ipcMain.handle('app:info', () => ({
     storage: database.kind,
     dbPath: databasePath,

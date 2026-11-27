@@ -39,6 +39,7 @@ const api: DesktopApi = {
     copyClientConfig: () => ipcRenderer.invoke('mcp:copy-client-config'),
   },
   storageMode: () => ipcRenderer.invoke('app:storage'),
+  localUser: () => ipcRenderer.invoke('app:local-user'),
   fs: {
     defaultDir: () => ipcRenderer.invoke('fs:default-dir'),
     ensureProjectFolder: (baseDir, projectName) => ipcRenderer.invoke('fs:ensure-folder', baseDir, projectName),

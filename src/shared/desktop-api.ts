@@ -70,6 +70,7 @@ export interface DesktopApi {
     copyClientConfig(): Promise<{ command: string; args: string[] }>
   }
   storageMode(): Promise<'sqlite' | 'memory'>
+  localUser(): Promise<{ name: string; initial: string }>
   fs: {
     defaultDir(): Promise<string>
     ensureProjectFolder(baseDir: string, projectName: string): Promise<{ path: string; created: boolean } | { error: string }>

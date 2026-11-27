@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 
 /** 应用内的通用展示组件与格式化工具 */
@@ -58,7 +58,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
 }
 
 export function Logo() {
-  return <img src="./branding/fishbone.svg" width="30" height="30" alt="" />
+  return <img src="./branding/fishbone-small.svg" width="30" height="30" alt="" />
 }
 
 /* ── 徽标（灰阶） ─────────────────────────────── */
@@ -79,28 +79,126 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
   return <div className="empty"><p>{title}</p>{hint && <span>{hint}</span>}</div>
 }
 
-export function WorkList({ rows, kind }: { rows: WorkRow[]; kind: 'requirements' | 'bugs' }) {
+/** 中文日期：2025年9月27日 */
+const cnDate = (iso?: string | null) => {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+/** 行尾「⋯」菜单：复制标题 / 来源 / ID */
+function RowMenu({ row, kind }: { row: WorkRow; kind: 'requirements' | 'bugs' }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const copy = (value?: string) => {
+    setOpen(false)
+    if (value) navigator.clipboard?.writeText(value).catch(() => undefined)
+  }
+
+  return (
+    <div className="task-row-menu" ref={wrapRef}>
+      <button className="task-more" onClick={() => setOpen((v) => !v)} title="更多">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+        </svg>
+      </button>
+      {open && (
+        <div className="menu task-row-menu-panel">
+          <button className="menu-item" onClick={() => copy(row.title)}>复制标题</button>
+          <button className="menu-item" onClick={() => copy(row.source)}>复制来源</button>
+          <button className="menu-item" onClick={() => copy(row.id)}>复制 ID</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 任务清单表格：标题 / 所有者 / 创建时间 / 最近访问 */
+export function WorkList({
+  rows, kind, owner, ownerInitial,
+}: {
+  rows: WorkRow[]
+  kind: 'requirements' | 'bugs'
+  owner?: string
+  ownerInitial?: string
+}) {
+  const [newestFirst, setNewestFirst] = useState(true)
+
   if (rows.length === 0) {
     return kind === 'requirements'
       ? <Empty title="暂无需求" hint="从渠道、用户访谈或个人规划中收集需求" />
       : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
   }
-  return <div className="row-list">{rows.map((r) => (
-    <article key={r.id} className="work-row">
-      <div className="work-top">
-        <span className="work-title">{r.title}</span>
-        <Badge text={kind === 'requirements' ? r.priority : r.severity} />
+
+  const sorted = [...rows].sort((a, b) => {
+    const left = new Date(a.updateTime ?? a.createTime ?? 0).getTime()
+    const right = new Date(b.updateTime ?? b.createTime ?? 0).getTime()
+    return newestFirst ? right - left : left - right
+  })
+
+  return (
+    <div className="task-table">
+      <div className="task-head">
+        <span className="task-col-title">标题</span>
+        <span className="task-col-owner">所有者</span>
+        <span className="task-col-created">创建时间</span>
+        <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
+          最近访问 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
+        </button>
+        <span className="task-col-actions" />
       </div>
-      {r.description && <p className="work-desc">{r.description}</p>}
-      <div className="meta">
-        <span>{r.source ? `来源：${r.source}` : '来源：—'}</span>
-        <span>状态：{r.status ?? '—'}</span>
-        <span>{day(r.createTime)}</span>
-      </div>
-    </article>
-  ))}</div>
+
+      {sorted.map((row) => (
+        <div className="task-row" key={row.id}>
+          <div className="task-col-title">
+            <span className={`task-type ${kind}`}>
+              {kind === 'requirements' ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="4" y="3.5" width="16" height="17" rx="3" /><path d="M8 9h8M8 13h8M8 17h4" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3.5 21 20H3z" /><path d="M12 10v4.5M12 17.5v.01" />
+                </svg>
+              )}
+            </span>
+            <span className="task-title" title={row.title}>{row.title}</span>
+            <Badge text={kind === 'requirements' ? row.priority : row.severity} />
+          </div>
+          <div className="task-col-owner">
+            <span className="task-owner-avatar">{ownerInitial ?? '我'}</span>
+            <span className="task-owner-name">{owner ?? '本机用户'}</span>
+          </div>
+          <div className="task-col-created">{cnDate(row.createTime)}</div>
+          <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
+          <div className="task-col-actions">
+            <RowMenu row={row} kind={kind} />
+          </div>
+        </div>
+      ))}
+
+      <div className="task-end"><i /><span>已经到底了</span><i /></div>
+    </div>
+  )
 }
 
+/* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
 /** 通用开关：受控组件，禁用态不可点 */
 export function Switch({
   checked, onChange, disabled,
@@ -119,7 +217,6 @@ export function Switch({
   )
 }
 
-/* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
 export function ConfirmDeleteButton({ resetKey, onConfirm }: { resetKey: string; onConfirm: () => void }) {
   const [arming, setArming] = useState(false)
 

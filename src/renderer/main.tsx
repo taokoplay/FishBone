@@ -37,6 +37,7 @@ function App(): React.JSX.Element {
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
   )
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
+  const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [reqs, setReqs] = useState<WorkRow[]>([])
   const [bugs, setBugs] = useState<WorkRow[]>([])
   const [vers, setVers] = useState<WorkRow[]>([])
@@ -84,6 +85,10 @@ function App(): React.JSX.Element {
     : ''
 
   useEffect(() => { loadMcp() }, [])
+
+  useEffect(() => {
+    window.desktopApi?.localUser().then(setLocalUser).catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     if (module === 'settings' && setSection === 'mcp') loadMcp()
@@ -1020,7 +1025,12 @@ function App(): React.JSX.Element {
                 onClick={() => setTaskTab('bugs')}
               >BUG<span className="tab-count">{bugs.length}</span></button>
             </div>
-            <WorkList rows={taskTab === 'requirements' ? reqs : bugs} kind={taskTab} />
+            <WorkList
+              rows={taskTab === 'requirements' ? reqs : bugs}
+              kind={taskTab}
+              owner={localUser?.name}
+              ownerInitial={localUser?.initial}
+            />
           </>
         ) : module === 'versions' ? (
           vers.length === 0
