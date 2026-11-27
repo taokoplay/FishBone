@@ -1718,4 +1718,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-lightbox-btn:hover { background: rgba(255, 255, 255, 0.24); }
 
-.kb-media-menu { position: fixed; z-index: 320; min-width: 188px; }
+.kb-media-menu {
+  position: fixed;
+  z-index: 320;
+  right: auto;      /* 继承自 .menu 的 right:6px 会在 fixed 下把菜单拉满宽度 */
+  bottom: auto;
+  width: max-content;
+  min-width: 180px;
+  max-width: 280px;
+}
