@@ -2493,6 +2493,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* ── 顶栏：当前编辑的任务标题（贴详情面板左沿） ── */
 .topbar-task-wrap {
+  -webkit-app-region: no-drag;
   position: absolute;
   top: 0;
   bottom: 0;
@@ -2517,6 +2518,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   pointer-events: auto;
   display: inline-flex;
   cursor: default;
+  /* 顶栏是窗口拖拽区，必须显式 no-drag，否则点击会被拖拽吞掉 */
+  -webkit-app-region: no-drag;
   align-items: center;
   gap: 8px;
   max-width: 100%;
@@ -2554,6 +2557,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .topbar-task-close {
+  -webkit-app-region: no-drag;
   display: inline-flex;
   align-items: center;
   justify-content: center;
