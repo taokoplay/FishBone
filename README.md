@@ -9,6 +9,22 @@
 
 ---
 
+## 界面预览
+
+| 工作台总览 | 深色主题 |
+|---|---|
+| ![工作台总览](docs/screenshots/01-overview.jpg) | ![深色主题](docs/screenshots/05-dark.jpg) |
+
+| 知识库（Obsidian Vault） | 全局搜索（⌘K） |
+|---|---|
+| ![知识库](docs/screenshots/02-knowledge.jpg) | ![全局搜索](docs/screenshots/03-search.jpg) |
+
+![新建项目](docs/screenshots/04-project-modal.jpg)
+
+> 截图为 macOS 2x Retina 实际运行画面，已压缩至 1440px 宽。
+
+---
+
 ## 功能特性
 
 ### 项目
