@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ComboBox } from './Select'
 
 
 /** 应用内的通用展示组件与格式化工具 */
@@ -195,14 +196,62 @@ export function WorkList({
       : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
   }
 
-  const sorted = [...rows].sort((a, b) => {
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [versionFilter, setVersionFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [tagFilter, setTagFilter] = useState('')
+
+  // 可选值集合
+  const statusOptions = useMemo(() => [...new Set(rows.map((row) => row.status).filter(Boolean))].sort() as string[], [rows])
+  const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
+  const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
+  const tagOptions = useMemo(() => [...new Set(rows.flatMap((row) => row.tags ?? []))].sort() as string[], [rows])
+
+  const filtered = rows.filter((row) => {
+    if (search && !row.title.toLowerCase().includes(search.trim().toLowerCase())) return false
+    if (statusFilter && row.status !== statusFilter) return false
+    if (versionFilter && row.version !== versionFilter && row.fixVersion !== versionFilter) return false
+    if (categoryFilter && row.category !== categoryFilter) return false
+    if (tagFilter && !(row.tags ?? []).includes(tagFilter)) return false
+    return true
+  })
+
+  const sorted = [...filtered].sort((a, b) => {
     const left = new Date(a.updateTime ?? a.createTime ?? 0).getTime()
     const right = new Date(b.updateTime ?? b.createTime ?? 0).getTime()
     return newestFirst ? right - left : left - right
   })
 
+  const hasFilter = Boolean(search || statusFilter || versionFilter || categoryFilter || tagFilter)
+
   return (
     <div className="task-table">
+      <div className="task-filters">
+        <div className="task-search">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索标题"
+          />
+          {search && (
+            <button type="button" className="task-search-clear" title="清空" onClick={() => setSearch('')}>×</button>
+          )}
+        </div>
+        <ComboBox value={statusFilter} options={statusOptions} onChange={setStatusFilter} freeText={false} placeholder="状态" menuWidth={140} />
+        <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} />
+        <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} />
+        <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} />
+        {hasFilter && (
+          <button type="button" className="task-filter-clear" onClick={() => {
+            setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter('')
+          }}>清空筛选</button>
+        )}
+      </div>
+
       <div className="task-head">
         <span className="task-col-title">标题</span>
         <span className="task-col-status">状态</span>

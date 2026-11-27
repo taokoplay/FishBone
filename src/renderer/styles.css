@@ -2784,3 +2784,67 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
   white-space: nowrap;
 }
+
+/* ── 任务列表筛选条 ── */
+.task-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+
+.task-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.task-search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.task-search input {
+  width: 220px;
+  height: 30px;
+  padding: 0 26px 0 30px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.task-search input::placeholder { color: var(--muted); }
+.task-search input:focus,
+.task-search input:active { border-color: var(--line); outline: none; }
+
+.task-search-clear {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-search-clear:hover { background: var(--fill); color: var(--ink); }
+
+.task-filter-clear {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.task-filter-clear:hover { background: var(--fill); color: var(--ink); }
+
+/* 筛选用的选择框统一高度 */
+.task-filters .combo-input { min-width: 120px; height: 30px; }
