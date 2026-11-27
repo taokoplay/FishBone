@@ -121,6 +121,7 @@ export function TaskEditor({
   })
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
+  const dragDepth = useRef(0)
   const [preview, setPreview] = useState<TaskAttachment | null>(null)
   const [error, setError] = useState('')
   const dragRef = useRef<{
@@ -199,8 +200,15 @@ export function TaskEditor({
     setTagDraft('')
   }
 
+  /** 仅接受图片与视频 */
+  const isMediaFile = (file: File) => file.type.startsWith('image/') || file.type.startsWith('video/')
+
   async function upload(file: File | undefined) {
     if (!file || !row) return
+    if (!isMediaFile(file)) {
+      setError(`「${file.name}」不是图片或视频，已跳过`)
+      return
+    }
     setUploading(true)
     setError('')
     try {
@@ -223,6 +231,30 @@ export function TaskEditor({
     } finally {
       setUploading(false)
     }
+  }
+
+  /** 拖入文件：自动识别图片/视频并逐个导入 */
+  async function handleDrop(event: React.DragEvent) {
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepth.current = 0
+    setDragging(false)
+    if (!row) {
+      setError('先保存这条记录，才能添加附件')
+      return
+    }
+    const files = Array.from(event.dataTransfer?.files ?? [])
+    if (files.length === 0) return
+    const media = files.filter(isMediaFile)
+    const skipped = files.length - media.length
+    if (media.length === 0) {
+      setError('仅支持拖入图片或视频（截图 / 录屏）')
+      return
+    }
+    for (const file of media) {
+      await upload(file)
+    }
+    if (skipped > 0) setError(`已跳过 ${skipped} 个非图片/视频文件`)
   }
 
   function submit() {
@@ -309,7 +341,25 @@ export function TaskEditor({
         aria-orientation="vertical"
       />
       <aside className={`task-drawer${dragging ? ' dragging' : ''}`} style={{ width }}>
-        <div className="task-drawer-body" ref={drawerBodyRef}>
+        <div
+          className={`task-drawer-body${dragging ? ' dragging' : ''}`}
+          ref={drawerBodyRef}
+          onDragEnter={(event) => {
+            event.preventDefault()
+            dragDepth.current += 1
+            if (row) setDragging(true)
+          }}
+          onDragOver={(event) => {
+            event.preventDefault()
+            if (row) setDragging(true)
+          }}
+          onDragLeave={(event) => {
+            event.preventDefault()
+            dragDepth.current = Math.max(0, dragDepth.current - 1)
+            if (dragDepth.current === 0) setDragging(false)
+          }}
+          onDrop={(event) => { void handleDrop(event) }}
+        >
           <div className="task-form">
         <label className="field">
           <span>标题</span>
@@ -609,6 +659,14 @@ export function TaskEditor({
           <button className="btn-ghost" onClick={onClose}>取消</button>
           <button className="btn-primary" onClick={submit} disabled={busy}>{busy ? '保存中…' : '保存'}</button>
         </footer>
+        {dragging && (
+          <div className="task-drop-hint">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <span>松开即可添加截图 / 录屏</span>
+          </div>
+        )}
       </aside>
       {preview && (
         <div className="task-attachment-lightbox" onClick={() => setPreview(null)}>
