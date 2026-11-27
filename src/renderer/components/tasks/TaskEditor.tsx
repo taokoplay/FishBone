@@ -254,7 +254,6 @@ export function TaskEditor({
         <header className="task-drawer-head">
           <div className="task-drawer-title">
             <h3>{row ? (isBug ? '编辑 BUG' : '编辑需求') : (isBug ? '新建 BUG' : '新建需求')}</h3>
-            <span>{row ? '点击「删除」可移除这条记录' : '保存后可在列表继续编辑'}</span>
           </div>
           <div className="task-drawer-btns">
             <button
@@ -321,7 +320,7 @@ export function TaskEditor({
         </div>
 
 
-        <div className="task-form-row">
+        <div className="task-form-row task-form-row-4">
           <div className="field">
             <span>分类</span>
             <div className="meta-select" ref={categoryRef}>
@@ -399,9 +398,7 @@ export function TaskEditor({
               onChange={(value) => (isBug ? setSeverity(value) : setPriority(value))}
             />
           </label>
-        </div>
 
-        <div className="task-form-row">
           <label className="field">
             <span>{isBug ? '发现版本' : '目标版本'}</span>
             <Select
@@ -410,16 +407,6 @@ export function TaskEditor({
               onChange={setVersion}
             />
           </label>
-          {isBug && (
-            <label className="field">
-              <span>修复版本</span>
-              <Select
-                value={fixVersion}
-                options={[{ value: '', label: '未修复' }, ...versions.map((v) => ({ value: v, label: v }))]}
-                onChange={setFixVersion}
-              />
-            </label>
-          )}
         </div>
 
         <div className="field">
@@ -472,6 +459,14 @@ export function TaskEditor({
         {isBug && (
           <>
             <div className="task-form-row">
+              <label className="field">
+                <span>修复版本</span>
+                <Select
+                  value={fixVersion}
+                  options={[{ value: '', label: '未修复' }, ...versions.map((v) => ({ value: v, label: v }))]}
+                  onChange={setFixVersion}
+                />
+              </label>
               <label className="field">
                 <span>复现概率</span>
                 <Select value={reproRate} options={REPRO_RATES.map(([value, label]) => ({ value, label }))} onChange={setReproRate} />
