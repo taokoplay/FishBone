@@ -1,46 +1,40 @@
 #!/usr/bin/env python3
-"""把 build/icon.png（1024 透明底）转成 macOS icns 与 Windows ico。"""
+"""从品牌 PNG 生成保留像素硬边的桌面打包图标。"""
 from pathlib import Path
 import subprocess
-import shutil
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / 'build'
+BRANDING = ROOT / 'src/renderer/public/branding'
 
 
-def rounded(src: Image.Image, radius_ratio: float = 0.22, pad_ratio: float = 0.06) -> Image.Image:
-    size = 1024
-    inner = int(size * (1 - pad_ratio * 2))
-    art = src.resize((inner, inner), Image.LANCZOS)
-    mask = Image.new('L', (inner, inner), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, inner, inner), radius=int(inner * radius_ratio), fill=255)
-    art.putalpha(mask)
-    canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
-    canvas.paste(art, ((size - inner) // 2, (size - inner) // 2), art)
+def render(size, master, small):
+    source = small if size <= 32 else master
+    pad = round(size * 0.06) if size > 32 else 0
+    inner = size - 2 * pad
+    art = source.resize((inner, inner), Image.Resampling.NEAREST).convert('RGBA')
+    mask = Image.new('L', (inner * 4, inner * 4))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, mask.width - 1, mask.height - 1),
+                                           radius=round(mask.width * 0.22), fill=255)
+    art.putalpha(mask.resize(art.size, Image.Resampling.LANCZOS))
+    canvas = Image.new('RGBA', (size, size))
+    canvas.paste(art, (pad, pad))
     return canvas
 
 
-def main() -> None:
-    png = BUILD / 'icon.png'
-    base = rounded(Image.open(png).convert('RGBA'))
-    base.save(png)
-
+def main():
     iconset = BUILD / 'icon.iconset'
-    if iconset.exists():
-        shutil.rmtree(iconset)
-    iconset.mkdir()
-    for size in (16, 32, 64, 128, 256, 512):
-        for scale in (1, 2):
-            name = f'icon_{size}x{size}{"@2x" if scale == 2 else ""}.png'
-            base.resize((size * scale, size * scale), Image.LANCZOS).save(iconset / name)
+    iconset.mkdir(parents=True, exist_ok=True)
+    with Image.open(BRANDING / 'app-icon.png') as master, Image.open(BRANDING / 'app-icon-small.png') as small:
+        render(1024, master, small).save(BUILD / 'icon.png')
+        for size in (16, 32, 64, 128, 256, 512):
+            for scale in (1, 2):
+                suffix = '@2x' if scale == 2 else ''
+                render(size * scale, master, small).save(iconset / f'icon_{size}x{size}{suffix}.png')
+        frames = [render(n, master, small) for n in (16, 24, 32, 48, 64, 128, 256)]
+        frames[-1].save(BUILD / 'icon.ico', sizes=[im.size for im in frames], append_images=frames[:-1])
     subprocess.run(['iconutil', '-c', 'icns', str(iconset), '-o', str(BUILD / 'icon.icns')], check=True)
-
-    base.resize((256, 256), Image.LANCZOS).save(
-        BUILD / 'icon.ico',
-        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
-    print('已生成 build/icon.icns 与 build/icon.ico')
 
 
 if __name__ == '__main__':

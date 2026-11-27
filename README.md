@@ -167,8 +167,12 @@ pnpm run pack:dir
   ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
   pnpm run pack:mac
   ```
-- 图标由 `scripts/make-icons.js`（Electron 离屏渲染 SVG）+ `scripts/make-icns.py`（生成 icns/ico）产出，
-  重新生成：`pnpm run icons`
+- **品牌图标流水线**（源：`src/renderer/public/branding/fishbone.svg` 20×20 像素网格、
+  `fishbone-small.svg` 16×16 网格）：
+  1. `python3 scripts/render-branding-png.py` → `branding/app-icon.png`（1024）+ `branding/app-icon-small.png`（32）
+  2. `pnpm run icons`（`scripts/make-icns.py`）→ `build/icon.png` + `icon.iconset/` + `icon.ico` + `icon.icns`
+  - 换色只改 SVG 里的两处 `fill`（底色 `#FFFFFF` / 鱼骨 `#000000`），再依次跑上面两步
+  - `scripts/make-icons.js` 为早期方案（Electron 离屏渲染直出 `build/icon.png`），已被 `make-icns.py` 取代
 
 ### MCP：把知识库开放给 Agent
 
