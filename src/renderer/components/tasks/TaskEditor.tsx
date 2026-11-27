@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
@@ -98,6 +98,23 @@ export function TaskEditor({
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
+  const categoryRef = useRef<HTMLDivElement>(null)
+
+  // 点击空白处或按 Esc 收起分类菜单
+  useEffect(() => {
+    if (!categoryOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (categoryRef.current?.contains(event.target as Node)) return
+      setCategoryOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setCategoryOpen(false) }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [categoryOpen])
   const [newCategory, setNewCategory] = useState('')
 
   const statusOptions = isBug ? BUG_STATUS : REQUIREMENT_STATUS
@@ -233,7 +250,7 @@ export function TaskEditor({
         <div className="task-form-row">
           <div className="field">
             <span>分类</span>
-            <div className="meta-select">
+            <div className="meta-select" ref={categoryRef}>
               <button type="button" className="meta-select-btn" onClick={() => setCategoryOpen((v) => !v)}>
                 <span className={`meta-dot${isBug ? ' bug' : ''}`} />
                 {category}
