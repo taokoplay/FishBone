@@ -45,14 +45,27 @@
 | `requirements:list` / `bugs:list` / `versions:list` | 读取条目 |
 | `vault:bind/unbind/list-known/obsidian-status` | Vault 绑定、已登记库列表、Obsidian 安装检测 |
 | `vault:list-docs/list-folders/read/create-doc/create-folder` | 文档与目录读写（只读正文） |
+| `vault:write-doc` | 保存 Markdown 正文（编辑模式） |
+| `vault:import-asset` | 把拖入的图片/视频写入 Vault 的 `assets/` |
 | `vault:reveal/open-obsidian` | 在访达 / Obsidian 中打开 |
 | `vault:inspect/init-config/create-in-project` | 目录检查、初始化 Obsidian 配置、自动创建 Vault |
 | `fs:*` | 目录创建、项目图标写入、项目配置文件写入、路径检查 |
 | `app:storage/info/open-data-folder/reset-data/set-appearance/open-url` | 应用级信息与外观 |
 
+## 媒体读取协议
+
+预览图片与视频使用自定义协议 `fishbone-media://file?path=<绝对路径>`：
+
+- 只允许读取所有项目的 Vault 根目录与项目文件夹内的文件，其余路径返回 403
+- 支持 `Range` 请求（206 部分响应），视频可拖动进度条
+- Content-Type 按扩展名推断，图片与常见视频格式均已覆盖
+
 ## 关键设计取舍
 
-**知识库只读正文。** 列表接口只返回元数据（路径、标题、大小、mtime），正文按需读取，
+**编辑只改 Markdown 源文件。** 编辑模式直接写回 Vault 中的 `.md` 文件，不做副本、不做数据库同步，
+Obsidian 与其他工具看到的始终是同一份内容；拖入的媒体写入 `assets/`，文档里只保存相对路径。
+
+**知识库只读正文（列表场景）。** 列表接口只返回元数据（路径、标题、大小、mtime），正文按需读取，
 避免大库一次性读入全部内容。实测 888 篇文档的仓库可秒开。
 
 **项目文件夹是唯一真相。** 数据库只保存项目文件夹路径，`.fishbone/project.json` 作为文件夹归属凭据；
