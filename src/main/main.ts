@@ -62,6 +62,7 @@ function registerIpc(): void {
     vault.importAsset(projectId, input))
   ipcMain.handle('vault:create-doc', (_event, projectId: string, relativePath: string, content?: string) =>
     vault.createDocument(projectId, relativePath, content))
+  ipcMain.handle('vault:trash', (_event, projectId: string, relativePath: string) => vault.trashPath(projectId, relativePath))
   ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
     vault.createFolder(projectId, relativePath))
   ipcMain.handle('vault:reveal', (_event, projectId: string, relativePath?: string) => vault.reveal(projectId, relativePath))

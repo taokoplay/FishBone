@@ -337,6 +337,28 @@ export class VaultService {
     return createReadStream(absPath, start != null ? { start, end } : undefined)
   }
 
+  /** 删除文档或文件夹：移入 Vault 的 .trash，保留可恢复 */
+  async trashPath(projectId: string, relativePath: string): Promise<{ movedTo: string }> {
+    const root = await this.root(projectId)
+    const target = this.resolveInside(root, relativePath)
+    if (target === root) throw new Error('不能删除 Vault 根目录')
+
+    const stat = await fs.stat(target).catch(() => null)
+    if (!stat) throw new Error('目标不存在或已被删除')
+
+    const trashDir = path.join(root, '.trash')
+    await fs.mkdir(trashDir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    let movedTo = path.join(trashDir, `${stamp}-${path.basename(target)}`)
+    let index = 1
+    while (await fs.stat(movedTo).then(() => true).catch(() => false)) {
+      movedTo = path.join(trashDir, `${stamp}-${index}-${path.basename(target)}`)
+      index += 1
+    }
+    await fs.rename(target, movedTo)
+    return { movedTo: path.relative(root, movedTo).split(path.sep).join('/') }
+  }
+
   /** 在 Vault 内新建文件夹（支持用 / 分隔的多级） */
   async createFolder(projectId: string, relativePath: string): Promise<string> {
     const root = await this.root(projectId)

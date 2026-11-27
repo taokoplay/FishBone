@@ -65,6 +65,12 @@ const folderSmall = (
   </svg>
 )
 
+const trashGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" />
+  </svg>
+)
+
 const plusGlyph = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
     <path d="M12 5.5v13M5.5 12h13" />
@@ -105,7 +111,8 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const [saving, setSaving] = useState(false)
   const [dropActive, setDropActive] = useState(false)
   const [lightbox, setLightbox] = useState<{ path: string; kind: 'image' | 'video' } | null>(null)
-  const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number } | null>(null)
+  const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number; arming?: boolean } | null>(null)
+  const [nodeMenu, setNodeMenu] = useState<{ path: string; kind: 'file' | 'dir'; x: number; y: number; arming: boolean } | null>(null)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
@@ -131,12 +138,13 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   useEffect(() => {
     if (!lightbox && !mediaMenu) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setLightbox(null); setMediaMenu(null) }
+      if (event.key === 'Escape') { setLightbox(null); setMediaMenu(null); setNodeMenu(null) }
     }
     const onDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('.kb-media-menu')) return
+      if (target?.closest('.kb-media-menu') || target?.closest('.kb-node-menu')) return
       setMediaMenu(null)
+      setNodeMenu(null)
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('mousedown', onDown)
@@ -144,7 +152,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('mousedown', onDown)
     }
-  }, [lightbox, mediaMenu])
+  }, [lightbox, mediaMenu, nodeMenu])
 
   /* 更多菜单点击外部收起 */
   useEffect(() => {
@@ -321,6 +329,20 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       setMode('edit')
     }
     load()
+  }
+
+  function trashNode(target: string, kind: 'file' | 'dir') {
+    if (!api) return
+    setNodeMenu(null)
+    api.vault.trash(project.id, target)
+      .then(() => {
+        if (kind === 'file' && activePath === target) {
+          setActivePath(null)
+          setDoc(null)
+        }
+        load()
+      })
+      .catch((err: Error) => setError(err.message || '删除失败'))
   }
 
   function doBind(root: string) {
@@ -549,6 +571,17 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               return next
             })}
             onPick={setActivePath}
+            onContextMenu={(path, kind, event) => {
+              event.preventDefault()
+              setMediaMenu(null)
+              setNodeMenu({
+                path,
+                kind,
+                arming: false,
+                x: Math.min(event.clientX, window.innerWidth - 220),
+                y: Math.min(event.clientY, window.innerHeight - 190),
+              })
+            }}
           />
         </div>
 
@@ -729,6 +762,67 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
         </div>
       )}
 
+      {nodeMenu && (
+        <div
+          className="menu kb-node-menu"
+          style={{ left: nodeMenu.x, top: nodeMenu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          <button
+            className="menu-item"
+            onClick={() => {
+              const target = nodeMenu.path
+              setNodeMenu(null)
+              api?.vault.reveal(project.id, nodeMenu.kind === 'dir' ? target : target).catch(() => undefined)
+            }}
+          >
+            {folderGlyph}
+            <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
+          </button>
+          {nodeMenu.kind === 'file' && (
+            <button
+              className="menu-item"
+              onClick={() => {
+                const target = nodeMenu.path
+                setNodeMenu(null)
+                api?.vault.openInObsidian(project.id, target)
+                  .then((res) => {
+                    if (res?.needsInstall) { setInstallTip(true); return }
+                    if (res?.needsRestart) {
+                      window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+                    }
+                  })
+                  .catch((err: Error) => setError(err.message))
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
+              <span>在 Obsidian 打开</span>
+            </button>
+          )}
+          <button
+            className="menu-item"
+            onClick={() => { const target = nodeMenu.path; setNodeMenu(null); navigator.clipboard?.writeText(target).catch(() => undefined) }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
+            <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : '文件'}路径</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            className={`menu-item danger${nodeMenu.arming ? ' arming' : ''}`}
+            onClick={() => {
+              if (!nodeMenu.arming) {
+                setNodeMenu({ ...nodeMenu, arming: true })
+                return
+              }
+              trashNode(nodeMenu.path, nodeMenu.kind)
+            }}
+          >
+            {trashGlyph}
+            <span>{nodeMenu.arming ? '确认删除' : (nodeMenu.kind === 'dir' ? '删除文件夹' : '删除文档')}</span>
+          </button>
+        </div>
+      )}
+
       {mediaMenu && (
         <div
           className="menu kb-media-menu"
@@ -767,6 +861,22 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
             <span>复制相对路径</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            className={`menu-item danger${mediaMenu.arming ? ' arming' : ''}`}
+            onClick={() => {
+              if (!api) return
+              if (!mediaMenu.arming) { setMediaMenu({ ...mediaMenu, arming: true }); return }
+              const target = mediaMenu.path
+              setMediaMenu(null)
+              api.vault.trash(project.id, target)
+                .then(() => load())
+                .catch((err: Error) => setError(err.message || '删除失败'))
+            }}
+          >
+            {trashGlyph}
+            <span>{mediaMenu.arming ? '确认删除' : '删除素材'}</span>
           </button>
         </div>
       )}
@@ -866,7 +976,7 @@ function FolderOption({
 }
 
 function TreeView({
-  node, depth, activePath, collapsed, forceOpen, onToggle, onPick,
+  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onContextMenu,
 }: {
   node: TreeDir
   depth: number
@@ -875,6 +985,7 @@ function TreeView({
   forceOpen: boolean
   onToggle: (path: string) => void
   onPick: (path: string) => void
+  onContextMenu: (path: string, kind: 'file' | 'dir', event: React.MouseEvent) => void
 }) {
   return (
     <>
@@ -886,6 +997,7 @@ function TreeView({
               className="kb-dir"
               style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => onToggle(dir.path)}
+              onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
               <span className={`kb-caret${isCollapsed ? '' : ' open'}`}>›</span>
               <span className="kb-node-icon folder">{folderSmall}</span>
@@ -900,6 +1012,7 @@ function TreeView({
                 forceOpen={forceOpen}
                 onToggle={onToggle}
                 onPick={onPick}
+                onContextMenu={onContextMenu}
               />
             )}
           </div>
@@ -912,6 +1025,7 @@ function TreeView({
           style={{ paddingLeft: 26 + depth * 14 }}
           title={file.path}
           onClick={() => onPick(file.path)}
+          onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
         >
           <span className="kb-node-icon doc">{docSmall}</span>
           <span className="kb-file-name">{file.title}</span>

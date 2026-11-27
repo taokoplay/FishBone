@@ -47,6 +47,7 @@
 | `vault:list-docs/list-folders/read/create-doc/create-folder` | 文档与目录读写（只读正文） |
 | `vault:write-doc` | 保存 Markdown 正文（编辑模式） |
 | `vault:import-asset` | 把拖入的图片/视频写入 Vault 的 `assets/` |
+| `vault:trash` | 软删除文档或文件夹（移入 Vault 的 `.trash`） |
 | `vault:reveal/open-obsidian` | 在访达 / Obsidian 中打开 |
 | `vault:inspect/init-config/create-in-project` | 目录检查、初始化 Obsidian 配置、自动创建 Vault |
 | `fs:*` | 目录创建、项目图标写入、项目配置文件写入、路径检查 |

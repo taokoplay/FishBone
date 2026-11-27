@@ -1718,6 +1718,16 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-lightbox-btn:hover { background: rgba(255, 255, 255, 0.24); }
 
+.kb-node-menu {
+  position: fixed;
+  z-index: 320;
+  right: auto;
+  bottom: auto;
+  width: max-content;
+  min-width: 180px;
+  max-width: 300px;
+}
+
 .kb-media-menu {
   position: fixed;
   z-index: 320;
@@ -1727,3 +1737,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   min-width: 180px;
   max-width: 280px;
 }
+
+/* 树节点菜单：删除项确认态 */
+.menu-item.danger.arming { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
