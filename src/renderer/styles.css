@@ -1220,7 +1220,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .kb-meta-line {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0; font-size: 11.5px; color: var(--muted);
+  padding: 0 10px; font-size: 11.5px; color: var(--muted);
 }
 .kb-vault-name { font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -1238,9 +1238,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* 文件夹行从箭头开始（贴齐左边缘）；文件行与文件夹图标对齐 */
-.kb-dir { padding-left: 0; }
-.kb-file { padding-left: 19px; }
+/* 箭头与上方工具按钮的图标居中对齐；文件行与文件夹图标对齐 */
+.kb-dir { padding-left: 10px; }
+.kb-file { padding-left: 29px; }
 .kb-dir:hover, .kb-file:hover { background: var(--fill); color: var(--ink); }
 .kb-dir { font-weight: 600; }
 .kb-file { color: var(--ink-2); }
@@ -1248,8 +1248,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
-  margin-left: 5px;       /* 引导线落在上一级箭头图标的中线附近 */
-  padding-left: 9px;      /* 子级每级缩进 14px */
+  margin-left: 16px;      /* 引导线落在上一级箭头图标的中线上 */
   border-left: 1px solid var(--line);
 }
 
