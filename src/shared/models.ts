@@ -66,6 +66,8 @@ export interface VaultDocument {
   title: string
   content: string
   updatedAt: string
+  /** 文件字节数 */
+  size?: number
 }
 
 /** 树节点类型：Markdown 文档 / 图片 / 视频 / 其他文件 */

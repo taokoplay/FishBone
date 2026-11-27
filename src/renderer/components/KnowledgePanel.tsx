@@ -46,6 +46,13 @@ function buildTree(entries: VaultDocEntry[], folders: string[] = []): TreeDir {
 
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '—')
 
+const formatSize = (bytes?: number): string => {
+  if (!bytes || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
 const vaultGlyph = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
     <path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" />
@@ -298,7 +305,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     setSaveState('saving')
     api.vault.writeDoc(project.id, pathToSave, content)
       .then((entry) => {
-        setDoc((prev) => (prev && prev.path === pathToSave ? { ...prev, content, updatedAt: entry.updatedAt } : prev))
+        setDoc((prev) => (prev && prev.path === pathToSave ? { ...prev, content, updatedAt: entry.updatedAt, size: entry.size } : prev))
         setSaveState('saved')
       })
       .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
@@ -312,7 +319,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     const timer = window.setTimeout(() => {
       api.vault.writeDoc(project.id, doc.path, draft)
         .then((entry) => {
-          setDoc((prev) => (prev && prev.path === doc.path ? { ...prev, content: draft, updatedAt: entry.updatedAt } : prev))
+          setDoc((prev) => (prev && prev.path === doc.path ? { ...prev, content: draft, updatedAt: entry.updatedAt, size: entry.size } : prev))
           setSaveState('saved')
         })
         .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
@@ -691,7 +698,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               <div>
                 <h3>{doc.title}</h3>
                 <p className="kb-doc-path">
-                  {doc.path} · 更新于 {day(doc.updatedAt)}{dirty ? ' · 未保存' : ''}
+                  {doc.path} · {formatSize(doc.size)} · 更新于 {day(doc.updatedAt)}{dirty ? ' · 未保存' : ''}
                 </p>
               </div>
               <div className="kb-doc-actions">

@@ -256,6 +256,7 @@ export class VaultService {
       title: path.basename(fullPath, path.extname(fullPath)),
       content,
       updatedAt: stat.mtime.toISOString(),
+      size: stat.size,
     }
   }
 
