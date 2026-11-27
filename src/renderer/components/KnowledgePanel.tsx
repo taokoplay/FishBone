@@ -814,6 +814,34 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             {folderGlyph}
             <span>{nodeMenu.kind === 'dir' ? '打开文件夹位置' : '打开文件位置'}</span>
           </button>
+          {nodeMenu.kind === 'dir' && (
+            <>
+              <button
+                className="menu-item"
+                onClick={() => {
+                  setNewDoc({ name: '', dir: nodeMenu.path })
+                  setNodeMenu(null)
+                  setCreatingKind('doc')
+                  setCreating(true)
+                }}
+              >
+                {docSmall}
+                <span>添加 Markdown</span>
+              </button>
+              <button
+                className="menu-item"
+                onClick={() => {
+                  setNewDoc({ name: '', dir: nodeMenu.path })
+                  setNodeMenu(null)
+                  setCreatingKind('folder')
+                  setCreating(true)
+                }}
+              >
+                {folderSmall}
+                <span>添加文件夹</span>
+              </button>
+            </>
+          )}
           {nodeMenu.kind === 'file' && (
             <button
               className="menu-item"
