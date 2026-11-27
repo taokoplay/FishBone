@@ -3,7 +3,7 @@ import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { PROJECT_TYPES } from '../../../shared/models'
-import { Select } from '../common/Select'
+import { ComboBox, Select } from '../common/Select'
 
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
@@ -91,6 +91,8 @@ export function TaskEditor({
   })
   const [tags, setTags] = useState<string[]>(row?.tags ?? [])
   const [tagDraft, setTagDraft] = useState('')
+  const [tagPickerOpen, setTagPickerOpen] = useState(false)
+  const tagPickerRef = useRef<HTMLDivElement>(null)
   const [version, setVersion] = useState(row?.version ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
@@ -149,6 +151,17 @@ export function TaskEditor({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, preview, categoryOpen, onClose])
+
+  // 点击外部收起标签选择器
+  useEffect(() => {
+    if (!tagPickerOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (tagPickerRef.current?.contains(event.target as Node)) return
+      setTagPickerOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [tagPickerOpen])
 
   // 点击空白处或按 Esc 收起分类菜单
   useEffect(() => {
@@ -460,15 +473,13 @@ export function TaskEditor({
         <div className="task-form-row task-form-row-auto">
           <label className="field">
             <span>来源</span>
-            <input
-              list="task-source-options"
+            <ComboBox
               value={source}
-              onChange={(e) => setSource(e.target.value)}
-              placeholder="点选下方平台，或直接输入"
+              options={SOURCE_OPTIONS}
+              onChange={setSource}
+              placeholder="点选或直接输入"
+              menuWidth={180}
             />
-            <datalist id="task-source-options">
-              {SOURCE_OPTIONS.map((item) => <option key={item} value={item} />)}
-            </datalist>
           </label>
           <label className="field">
             <span>联系方式</span>
@@ -478,17 +489,6 @@ export function TaskEditor({
               placeholder="平台账号 / 邮箱 / 微信等"
             />
           </label>
-        </div>
-
-        <div className="chip-row">
-          {SOURCE_OPTIONS.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`chip${source === item ? ' active' : ''}`}
-              onClick={() => setSource(source === item ? '' : item)}
-            >{item}</button>
-          ))}
         </div>
 
         <div className="field">
@@ -507,34 +507,70 @@ export function TaskEditor({
 
         <div className="field">
           <span>标签</span>
-          <div className="chip-row">
+          <div className="tag-picker" ref={tagPickerRef}>
             {tags.map((tag) => (
               <button key={tag} type="button" className="chip active" onClick={() => setTags((current) => current.filter((t) => t !== tag))}>
                 {tag} ×
               </button>
             ))}
-            <input
-              className="chip-input"
-              value={tagDraft}
-              placeholder="输入后回车"
-              onChange={(e) => setTagDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); addTag(tagDraft) }
-              }}
-            />
-          </div>
-          <div className="chip-suggest">
-            {meta.tags.filter((tag) => !tags.includes(tag)).slice(0, 12).map((tag) => (
-              <span key={tag} className="chip-suggest-item">
-                <button type="button" className="chip ghost" onClick={() => addTag(tag)}>+ {tag}</button>
-                <button
-                  type="button"
-                  className="chip-suggest-del"
-                  title="从建议中删除"
-                  onClick={() => onMetaChange({ ...meta, tags: meta.tags.filter((t) => t !== tag) })}
-                >×</button>
-              </span>
-            ))}
+            <button
+              type="button"
+              className="chip ghost tag-add"
+              onClick={() => { setTagPickerOpen((v) => !v); setTagDraft('') }}
+            >+ 添加</button>
+            {tagPickerOpen && (
+              <div className="menu tag-picker-menu">
+                <input
+                  className="tag-picker-search"
+                  autoFocus
+                  value={tagDraft}
+                  placeholder="搜索或输入新标签后回车"
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      const next = tagDraft.trim()
+                      if (!next) return
+                      addTag(next)
+                      if (!meta.tags.includes(next)) onMetaChange({ ...meta, tags: [next, ...meta.tags] })
+                      setTagDraft('')
+                      setTagPickerOpen(false)
+                    }
+                    if (e.key === 'Escape') setTagPickerOpen(false)
+                  }}
+                />
+                <div className="tag-picker-list">
+                  {meta.tags
+                    .filter((tag) => !tagDraft.trim() || tag.toLowerCase().includes(tagDraft.trim().toLowerCase()))
+                    .map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={`tag-picker-item${tags.includes(tag) ? ' selected' : ''}`}
+                        onClick={() => {
+                          if (tags.includes(tag)) setTags((current) => current.filter((t) => t !== tag))
+                          else addTag(tag)
+                          setTagPickerOpen(false)
+                        }}
+                      >
+                        {tags.includes(tag) ? '✓ ' : ''}{tag}
+                        <span
+                          className="tag-picker-del"
+                          role="button"
+                          title="从标签库删除"
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            onMetaChange({ ...meta, tags: meta.tags.filter((t) => t !== tag) })
+                          }}
+                        >×</span>
+                      </button>
+                    ))}
+                  {meta.tags.filter((tag) => !tagDraft.trim() || tag.toLowerCase().includes(tagDraft.trim().toLowerCase())).length === 0 && (
+                    <div className="tag-picker-empty">回车创建「{tagDraft.trim()}」</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

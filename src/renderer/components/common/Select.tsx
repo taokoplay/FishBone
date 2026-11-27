@@ -72,3 +72,115 @@ export function Select({ value, options, onChange, disabled, title, menuWidth = 
     </div>
   )
 }
+
+interface ComboProps {
+  value: string
+  options: string[]
+  onChange: (value: string) => void
+  placeholder?: string
+  /** 允许输入未在候选里的自由文本 */
+  freeText?: boolean
+  menuWidth?: number
+}
+
+/** 可输入的快捷选择框：点开显示候选，输入即模糊匹配，无匹配时保留输入文本 */
+export function ComboBox({ value, options, onChange, placeholder, freeText = true, menuWidth = 200 }: ComboProps) {
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState(value)
+  const [active, setActive] = useState(0)
+  const [typed, setTyped] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => { setDraft(value) }, [value])
+
+  // 刚展开时展示全部候选，只有手动输入后才按关键字过滤
+  const keyword = typed ? draft.trim().toLowerCase() : ''
+  const filtered = keyword
+    ? options.filter((option) => option.toLowerCase().includes(keyword))
+    : options
+
+  const commit = (next: string) => {
+    onChange(next)
+    setDraft(next)
+    setOpen(false)
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: MouseEvent) => {
+      if (wrapRef.current?.contains(event.target as Node)) return
+      // 点击外部：保留手工输入
+      if (freeText) onChange(draft.trim())
+      setOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [open, draft, freeText, onChange])
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (!open) { setOpen(true); return }
+      setActive((index) => Math.min(filtered.length - 1, index + 1))
+      return
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActive((index) => Math.max(0, index - 1))
+      return
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      if (open && filtered[active] && filtered[active].toLowerCase().startsWith(keyword)) {
+        commit(filtered[active])
+        return
+      }
+      if (open && filtered[active] && keyword) {
+        commit(filtered[active])
+        return
+      }
+      commit(draft.trim())
+      return
+    }
+    if (event.key === 'Escape') { setOpen(false); setDraft(value); setTyped(false); return }
+  }
+
+  return (
+    <div className="combo-wrap" ref={wrapRef}>
+      <input
+        ref={inputRef}
+        className="combo-input"
+        value={open ? draft : value}
+        placeholder={placeholder}
+        onClick={() => { setOpen(true); setDraft(value); setTyped(false); setActive(0); inputRef.current?.focus() }}
+        onFocus={() => { setOpen(true); setDraft(value); setTyped(false) }}
+        onChange={(event) => { setDraft(event.target.value); setTyped(true); setActive(0); if (!open) setOpen(true) }}
+        onKeyDown={onKeyDown}
+      />
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" onClick={() => setOpen((v) => !v)}>
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+      {open && (
+        <div className="menu set-select-menu" style={{ minWidth: menuWidth, left: 0, right: 'auto' }}>
+          {filtered.map((option, index) => (
+            <button
+              key={option}
+              type="button"
+              className={`menu-item${option === value ? ' selected' : ''}${index === active ? ' active' : ''}`}
+              onMouseEnter={() => setActive(index)}
+              onClick={() => commit(option)}
+            >
+              <span className="set-select-option">{option}</span>
+            </button>
+          ))}
+          {filtered.length === 0 && (
+            <div className="combo-empty">
+              {freeText && draft.trim() ? `回车使用「${draft.trim()}」` : '无匹配结果'}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
