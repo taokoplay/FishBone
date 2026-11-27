@@ -1,0 +1,397 @@
+import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { promisify } from 'node:util'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { app, shell } from 'electron'
+import type { VaultBinding, VaultDocEntry, VaultDocument } from '../../shared/models'
+import type { ProjectDatabase } from '../db/project-database'
+
+const execFileAsync = promisify(execFile)
+
+/** 不做文档扫描的目录（Obsidian 元数据、Git、依赖等） */
+const SKIP_DIRS = new Set(['.obsidian', '.trash', '.git', '.fishbone', 'node_modules', '.DS_Store'])
+
+export class VaultService {
+  constructor(private readonly database: ProjectDatabase) {}
+
+  /** 绑定 Vault 根目录，并把路径持久化到数据库 */
+  async bind(projectId: string, rootPath: string): Promise<VaultBinding> {
+    const root = path.resolve(rootPath)
+    const stat = await fs.stat(root)
+    if (!stat.isDirectory()) throw new Error('Vault 根路径必须是目录')
+    this.database.setVaultRoot(projectId, root)
+    return { projectId, rootPath: root, connectedAt: new Date().toISOString() }
+  }
+
+  unbind(projectId: string): void {
+    this.database.setVaultRoot(projectId, null)
+  }
+
+  /** 读取项目已绑定的 Vault 根目录 */
+  async root(projectId: string): Promise<string> {
+    const project = this.database.getProject(projectId)
+    const root = project?.vaultRoot
+    if (!root) throw new Error('项目尚未绑定 Vault')
+    const ok = await fs.stat(root).then((s) => s.isDirectory()).catch(() => false)
+    if (!ok) throw new Error(`Vault 目录不存在：${root}`)
+    return root
+  }
+
+  /** 读取本机 Obsidian 已登记的 Vault 列表（含项目当前绑定的库） */
+  async listKnownVaults(projectId?: string): Promise<Array<{ name: string; path: string }>> {
+    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
+    const found: Array<{ name: string; path: string }> = []
+    const seen = new Set<string>()
+
+    const push = (target: string): void => {
+      if (!target || seen.has(target)) return
+      seen.add(target)
+      found.push({ name: path.basename(target), path: target })
+    }
+
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: string }> }
+        for (const value of Object.values(parsed.vaults ?? {})) {
+          const candidate = value?.path
+          if (!candidate) continue
+          const ok = await fs.stat(candidate).then((s) => s.isDirectory()).catch(() => false)
+          if (ok) push(candidate)
+        }
+      } catch {
+        /* 配置损坏时忽略 */
+      }
+    }
+
+    // 项目当前绑定的库也放进列表，保证切换菜单里有当前项
+    if (projectId) {
+      const current = this.database.getProject(projectId)?.vaultRoot
+      if (current) {
+        const ok = await fs.stat(current).then((s) => s.isDirectory()).catch(() => false)
+        if (ok) push(current)
+      }
+    }
+
+    return found
+  }
+
+  /** 检查目录是否为 Obsidian 库（是否有 .obsidian 配置）*/
+  async inspect(rootPath: string): Promise<{ hasConfig: boolean; mdCount: number; name: string }> {
+    const root = path.resolve(rootPath)
+    const stat = await fs.stat(root).catch(() => null)
+    if (!stat || !stat.isDirectory()) throw new Error('目录不存在')
+    const hasConfig = await fs.stat(path.join(root, '.obsidian')).then((s) => s.isDirectory()).catch(() => false)
+    let mdCount = 0
+    const count = async (dir: string): Promise<void> => {
+      const items = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const item of items) {
+        if (item.isDirectory()) {
+          if (SKIP_DIRS.has(item.name) || item.name.startsWith('.')) continue
+          await count(path.join(dir, item.name))
+        } else if (item.name.toLowerCase().endsWith('.md')) mdCount += 1
+      }
+    }
+    await count(root)
+    return { hasConfig, mdCount, name: path.basename(root) }
+  }
+
+  /** 给任意目录补齐 .obsidian 配置（初始化成 Obsidian 库） */
+  async initConfig(rootPath: string): Promise<void> {
+    const root = path.resolve(rootPath)
+    const stat = await fs.stat(root).catch(() => null)
+    if (!stat || !stat.isDirectory()) throw new Error('目录不存在')
+    await this.ensureObsidianConfig(root)
+  }
+
+  /** 在当前项目目录下创建并绑定一个全新的 Vault */
+  async createInProject(projectId: string): Promise<VaultBinding> {
+    const project = this.database.getProject(projectId)
+    if (!project) throw new Error('项目不存在')
+    if (!project.directory) throw new Error('项目还没有文件夹，请先设置项目文件夹')
+    const exists = await fs.stat(project.directory).then((s) => s.isDirectory()).catch(() => false)
+    if (!exists) throw new Error(`项目文件夹不存在：${project.directory}`)
+
+    const vaultRoot = path.join(project.directory, '知识库')
+    await fs.mkdir(vaultRoot, { recursive: true })
+    await this.ensureObsidianConfig(vaultRoot)
+    await this.scaffold(vaultRoot, project)
+    await this.ensureRegisteredVault(vaultRoot).catch(() => undefined)
+    return this.bind(projectId, vaultRoot)
+  }
+
+  /** 写入 .obsidian/app.json（已存在则跳过） */
+  private async ensureObsidianConfig(root: string): Promise<void> {
+    const dir = path.join(root, '.obsidian')
+    await fs.mkdir(dir, { recursive: true })
+    const appJson = path.join(dir, 'app.json')
+    const exists = await fs.stat(appJson).then(() => true).catch(() => false)
+    if (exists) return
+    await fs.writeFile(appJson, JSON.stringify({
+      newFileLocation: 'current',
+      attachmentFolderPath: 'assets',
+      showUnsupportedFiles: false,
+    }, null, 2), 'utf8')
+  }
+
+  /** 新库的初始文档（只在文件不存在时写入） */
+  private async scaffold(root: string, project: { name: string; description?: string; types?: string[] }): Promise<void> {
+    const writeIfAbsent = async (relative: string, content: string): Promise<void> => {
+      const full = path.join(root, relative)
+      const exists = await fs.stat(full).then(() => true).catch(() => false)
+      if (exists) return
+      await fs.mkdir(path.dirname(full), { recursive: true })
+      await fs.writeFile(full, content, 'utf8')
+    }
+
+    await writeIfAbsent('欢迎.md', [
+      '# 欢迎使用知识库',
+      '',
+      `当前项目：**${project.name}**`,
+      '',
+      '这个知识库由 FishBone 自动创建，可以直接用 Obsidian 打开。',
+      '',
+      '- 在 FishBone 里浏览、搜索、预览文档',
+      '- 需要编辑时点「在 Obsidian 打开」继续写',
+      '- 支持嵌套文件夹与 `[[双链]]`',
+      '',
+      '## 建议的整理方式',
+      '',
+      '1. 需求与讨论记录放在 `01 需求`',
+      '2. 方案与接口设计放在 `02 设计`',
+      '3. 临时笔记与调研放在 `03 记录`',
+    ].join('\n') + '\n')
+
+    await writeIfAbsent('00 索引/项目总览.md', [
+      `# ${project.name} 项目总览`,
+      '',
+      '## 基本信息',
+      '',
+      `- 项目名称：${project.name}`,
+      `- 项目类型：${project.types && project.types.length > 0 ? project.types.join('、') : '未填写'}`,
+      `- 项目简介：${project.description || '未填写'}`,
+      '',
+      '## 索引',
+      '',
+      '- [[欢迎]] 使用说明',
+      '',
+      '> 在这里维护项目背景、目标与关键决策，方便随时回看。',
+    ].join('\n') + '\n')
+  }
+
+  /** 只返回文档元数据，不读取正文（大库也能快速加载） */
+  async listDocuments(projectId: string): Promise<VaultDocEntry[]> {
+    const root = await this.root(projectId)
+    const entries: VaultDocEntry[] = []
+    const walk = async (dir: string): Promise<void> => {
+      const items = await fs.readdir(dir, { withFileTypes: true })
+      for (const item of items) {
+        if (item.isDirectory()) {
+          if (SKIP_DIRS.has(item.name)) continue
+          await walk(path.join(dir, item.name))
+          continue
+        }
+        if (!item.isFile() || !item.name.toLowerCase().endsWith('.md')) continue
+        const full = path.join(dir, item.name)
+        const stat = await fs.stat(full)
+        const relative = path.relative(root, full).split(path.sep).join('/')
+        entries.push({
+          path: relative,
+          title: path.basename(item.name, path.extname(item.name)),
+          dir: path.dirname(relative) === '.' ? '' : path.dirname(relative),
+          size: stat.size,
+          updatedAt: stat.mtime.toISOString(),
+        })
+      }
+    }
+    await walk(root)
+    return entries.sort((a, b) => a.path.localeCompare(b.path))
+  }
+
+  /** 列出 Vault 内所有文件夹（含空目录），配合文档列表构建目录树 */
+  async listFolders(projectId: string): Promise<string[]> {
+    const root = await this.root(projectId)
+    const folders: string[] = []
+    const walk = async (dir: string): Promise<void> => {
+      const items = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const item of items) {
+        if (!item.isDirectory() || SKIP_DIRS.has(item.name) || item.name.startsWith('.')) continue
+        const full = path.join(dir, item.name)
+        folders.push(path.relative(root, full).split(path.sep).join('/'))
+        await walk(full)
+      }
+    }
+    await walk(root)
+    return folders.sort()
+  }
+
+  async read(projectId: string, relativePath: string): Promise<VaultDocument> {
+    const root = await this.root(projectId)
+    const fullPath = this.resolveInside(root, relativePath)
+    const content = await fs.readFile(fullPath, 'utf8')
+    const stat = await fs.stat(fullPath)
+    return {
+      path: path.relative(root, fullPath).split(path.sep).join('/'),
+      title: path.basename(fullPath, path.extname(fullPath)),
+      content,
+      updatedAt: stat.mtime.toISOString(),
+    }
+  }
+
+  /** 新建 Markdown 文档，返回其元数据 */
+  async createDocument(projectId: string, relativePath: string, content = ''): Promise<VaultDocEntry> {
+    const root = await this.root(projectId)
+    const withExt = relativePath.toLowerCase().endsWith('.md') ? relativePath : `${relativePath}.md`
+    const fullPath = this.resolveInside(root, withExt)
+    await fs.access(fullPath).then(
+      () => { throw new Error('同名文档已存在') },
+      () => undefined,
+    )
+    await fs.mkdir(path.dirname(fullPath), { recursive: true })
+    await fs.writeFile(fullPath, content, 'utf8')
+    const stat = await fs.stat(fullPath)
+    const relative = path.relative(root, fullPath).split(path.sep).join('/')
+    return {
+      path: relative,
+      title: path.basename(fullPath, path.extname(fullPath)),
+      dir: path.dirname(relative) === '.' ? '' : path.dirname(relative),
+      size: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+    }
+  }
+
+  /** 在 Vault 内新建文件夹（支持用 / 分隔的多级） */
+  async createFolder(projectId: string, relativePath: string): Promise<string> {
+    const root = await this.root(projectId)
+    const fullPath = this.resolveInside(root, relativePath)
+    await fs.mkdir(fullPath, { recursive: true })
+    return path.relative(root, fullPath).split(path.sep).join('/')
+  }
+
+  /** 在访达中显示该文档 */
+  async reveal(projectId: string, relativePath?: string): Promise<void> {
+    const root = await this.root(projectId)
+    const target = relativePath ? this.resolveInside(root, relativePath) : root
+    shell.showItemInFolder(target)
+  }
+
+  /** 检测本机是否安装 Obsidian（Spotlight 优先，回退常见路径） */
+  async obsidianStatus(): Promise<{ installed: boolean; appPath?: string }> {
+    const fromSpotlight = await execFileAsync('mdfind', ['kMDItemCFBundleIdentifier == "md.obsidian"'])
+      .then((r) => r.stdout.split('\n').map((line) => line.trim()).filter(Boolean))
+      .catch(() => [] as string[])
+    const bundle = fromSpotlight.find((item) => item.endsWith('.app'))
+    if (bundle) return { installed: true, appPath: bundle }
+
+    const candidates = [
+      '/Applications/Obsidian.app',
+      `${app.getPath('home')}/Applications/Obsidian.app`,
+      '/Applications/工作效率/Obsidian.app',
+    ]
+    for (const candidate of candidates) {
+      const ok = await fs.stat(candidate).then((s) => s.isDirectory()).catch(() => false)
+      if (ok) return { installed: true, appPath: candidate }
+    }
+    return { installed: false }
+  }
+
+  /**
+   * 用 Obsidian 打开文档或整个库。
+   * Obsidian 只认它自己登记过的库，所以先确保该目录已写入 obsidian.json，再用 vault + file 打开。
+   */
+  async openInObsidian(projectId: string, relativePath?: string): Promise<{ url: string; needsRestart: boolean; needsInstall: boolean }> {
+    const root = await this.root(projectId)
+    const status = await this.obsidianStatus()
+    if (!status.installed) return { url: '', needsRestart: false, needsInstall: true }
+    const vaultName = path.basename(root)
+    const registeredNow = await this.ensureRegisteredVault(root)
+
+    const params = [`vault=${encodeURIComponent(vaultName)}`]
+    if (relativePath) {
+      const relative = relativePath.replace(/\.md$/i, '')
+      params.push(`file=${encodeURIComponent(relative)}`)
+    }
+    const url = `obsidian://open?${params.join('&')}`
+
+    // Obsidian 运行中不会热加载库列表：刚写入或配置比进程更新时先不唤起，避免它弹「Vault not found」
+    if (registeredNow || await this.obsidianConfigIsStale()) return { url, needsRestart: true, needsInstall: false }
+
+    const ok = await shell.openExternal(url).then(() => true).catch(() => false)
+    if (!ok) throw new Error('无法唤起 Obsidian，请确认已安装')
+    return { url, needsRestart: false, needsInstall: false }
+  }
+
+  /** Obsidian 正在运行、且库列表配置比进程启动时间更新 → 需要重启 Obsidian 才能生效 */
+  private async obsidianConfigIsStale(): Promise<boolean> {
+    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const pidOutput = await execFileAsync('pgrep', ['-x', 'Obsidian']).then((r) => r.stdout).catch(() => '')
+    const pid = pidOutput.split('\n')[0]?.trim()
+    if (!pid) return false
+
+    const startOutput = await execFileAsync('ps', ['-o', 'lstart=', '-p', pid]).then((r) => r.stdout).catch(() => '')
+    const startedAt = Date.parse(startOutput.trim())
+    if (!Number.isFinite(startedAt)) return false
+
+    const stat = await fs.stat(configPath).catch(() => null)
+    if (!stat) return false
+    return stat.mtimeMs > startedAt
+  }
+
+  /** 把目录登记进 Obsidian 的库列表（已登记则跳过） */
+  private async ensureRegisteredVault(root: string): Promise<boolean> {
+    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    let parsed: { vaults?: Record<string, { path?: string; ts?: number; open?: boolean }> } = {}
+    try {
+      const raw = await fs.readFile(configPath, 'utf8')
+      parsed = JSON.parse(raw) as typeof parsed
+    } catch {
+      parsed = { vaults: {} }
+    }
+    parsed.vaults ??= {}
+    const exists = Object.values(parsed.vaults).some((value) => value?.path === root)
+    if (exists) return false
+    const id = randomBytes(8).toString('hex')
+    parsed.vaults[id] = { path: root, ts: Date.now() }
+    await fs.writeFile(configPath, JSON.stringify(parsed), 'utf8').catch(() => undefined)
+    return true
+  }
+
+  /** 判断某个目录是否已在 Obsidian 中登记为库 */
+  private async isRegisteredVault(root: string): Promise<boolean> {
+    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
+    if (!raw) return false
+    try {
+      const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: string }> }
+      return Object.values(parsed.vaults ?? {}).some((value) => value?.path === root)
+    } catch {
+      return false
+    }
+  }
+
+  /** 取库中第一篇 Markdown 文档的绝对路径 */
+  private async firstDocument(root: string): Promise<string | null> {
+    const walk = async (dir: string): Promise<string | null> => {
+      const items = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const item of items) {
+        if (item.isDirectory()) {
+          if (SKIP_DIRS.has(item.name) || item.name.startsWith('.')) continue
+          const found = await walk(path.join(dir, item.name))
+          if (found) return found
+        } else if (item.name.toLowerCase().endsWith('.md')) {
+          return path.join(dir, item.name)
+        }
+      }
+      return null
+    }
+    return walk(root)
+  }
+
+  /** 把相对路径限制在 Vault 根目录内，防止越界 */
+  private resolveInside(root: string, relativePath: string): string {
+    const fullPath = path.resolve(root, relativePath)
+    if (fullPath !== root && !fullPath.startsWith(`${root}${path.sep}`)) throw new Error('Vault 路径越界')
+    return fullPath
+  }
+}

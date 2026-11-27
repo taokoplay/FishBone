@@ -1,0 +1,268 @@
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { promises as fsp } from 'node:fs'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { ProjectDatabase } from './db/project-database'
+import { VaultService } from './vault/vault-service'
+import { McpService } from './mcp/mcp-service'
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+])
+
+const RENDERER_DIR = path.join(__dirname, '../renderer')
+const APP_ICON = process.env.VITE_DEV_SERVER_URL
+  ? path.join(app.getAppPath(), 'src/renderer/public/branding/app-icon.png')
+  : path.join(RENDERER_DIR, 'branding/app-icon.png')
+
+process.on('uncaughtException', (error) => {
+  console.error('[main] uncaughtException:', error)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[main] unhandledRejection:', reason)
+})
+
+const database = new ProjectDatabase(path.join(app.getPath('userData'), 'fishbone.sqlite'))
+const vault = new VaultService(database)
+const mcp = new McpService()
+
+function registerIpc(): void {
+  ipcMain.handle('projects:list', () => database.listProjects())
+  ipcMain.handle('projects:create', (_event, input) => database.createProject(input))
+  ipcMain.handle('projects:update', (_event, id: string, input) => database.updateProject(id, input))
+  ipcMain.handle('projects:delete', (_event, id: string) => database.deleteProject(id))
+  ipcMain.handle('projects:check-directory', (_event, directory: string, excludeId?: string) => {
+    const existing = database.findProjectByDirectory(directory, excludeId)
+    return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
+  })
+  ipcMain.handle('requirements:list', (_event, projectId: string) => database.listRequirements(projectId))
+  ipcMain.handle('bugs:list', (_event, projectId: string) => database.listBugs(projectId))
+  ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
+  ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
+  ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
+  ipcMain.handle('vault:obsidian-status', () => vault.obsidianStatus())
+  ipcMain.handle('app:open-url', async (_event, url: string) => {
+    if (!/^https?:/i.test(url)) return { error: '仅支持 http(s) 链接' }
+    const ok = await shell.openExternal(url).then(() => true).catch(() => false)
+    return ok ? { ok: true as const } : { error: '打开链接失败' }
+  })
+  ipcMain.handle('vault:list-known', (_event, projectId?: string) => vault.listKnownVaults(projectId))
+  ipcMain.handle('vault:inspect', (_event, rootPath: string) => vault.inspect(rootPath))
+  ipcMain.handle('vault:init-config', (_event, rootPath: string) => vault.initConfig(rootPath))
+  ipcMain.handle('vault:create-in-project', (_event, projectId: string) => vault.createInProject(projectId))
+  ipcMain.handle('vault:list-docs', (_event, projectId: string) => vault.listDocuments(projectId))
+  ipcMain.handle('vault:read', (_event, projectId: string, relativePath: string) => vault.read(projectId, relativePath))
+  ipcMain.handle('vault:list-folders', (_event, projectId: string) => vault.listFolders(projectId))
+  ipcMain.handle('vault:create-doc', (_event, projectId: string, relativePath: string, content?: string) =>
+    vault.createDocument(projectId, relativePath, content))
+  ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
+    vault.createFolder(projectId, relativePath))
+  ipcMain.handle('vault:reveal', (_event, projectId: string, relativePath?: string) => vault.reveal(projectId, relativePath))
+  ipcMain.handle('vault:open-obsidian', (_event, projectId: string, relativePath?: string) =>
+    vault.openInObsidian(projectId, relativePath))
+  ipcMain.handle('mcp:preview', (_event, change) => mcp.preview(change))
+  ipcMain.handle('mcp:approve', (_event, changeId: string) => mcp.approve(changeId))
+  ipcMain.handle('app:storage', () => database.kind)
+  ipcMain.handle('app:info', () => ({
+    storage: database.kind,
+    dbPath: path.join(app.getPath('userData'), 'fishbone.sqlite'),
+    version: app.getVersion(),
+    electron: process.versions.electron ?? '',
+  }))
+  ipcMain.handle('app:open-data-folder', () => { void shell.openPath(app.getPath('userData')) })
+  ipcMain.handle('app:reset-data', () => database.resetAll())
+  ipcMain.handle('fs:default-dir', () => app.getPath('documents'))
+
+  ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string) => {
+    try {
+      const base = baseDir && baseDir.trim() ? baseDir.trim() : app.getPath('documents')
+      const safe = projectName.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() || '未命名项目'
+      // 若所选目录本身就是同名项目文件夹，则直接使用，不再套一层
+      const target = path.basename(base) === safe ? base : path.join(base, safe)
+      const existed = await fsp.stat(target).then(() => true).catch(() => false)
+      await fsp.mkdir(target, { recursive: true })
+      return { path: target, created: !existed }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('fs:open-path', async (_event, target: string) => {
+    if (!target) return { error: '路径为空' }
+    const err = await shell.openPath(target)
+    return err ? { error: err } : { ok: true as const }
+  })
+
+  ipcMain.handle('fs:write-project-manifest', async (_event, directory: string, manifest: Record<string, unknown>) => {
+    try {
+      if (!directory) return { error: '项目目录为空' }
+      const dir = path.join(directory, '.fishbone')
+      await fsp.mkdir(dir, { recursive: true })
+      const file = path.join(dir, 'project.json')
+      const payload = { app: 'FishBone', schemaVersion: 1, ...manifest, updatedAt: new Date().toISOString() }
+      await fsp.writeFile(file, JSON.stringify(payload, null, 2), 'utf8')
+      return { path: file }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('fs:inspect-project-folder', async (_event, directory: string) => {
+    if (!directory) return { status: 'none' as const }
+    const exists = await fsp.stat(directory).then((s) => s.isDirectory()).catch(() => false)
+    if (!exists) return { status: 'missing' as const }
+    const manifestPath = path.join(directory, '.fishbone', 'project.json')
+    try {
+      const raw = await fsp.readFile(manifestPath, 'utf8')
+      const manifest = JSON.parse(raw) as { app?: string }
+      if (manifest.app !== 'FishBone') return { status: 'incomplete' as const }
+      return { status: 'ok' as const, manifest }
+    } catch {
+      return { status: 'incomplete' as const }
+    }
+  })
+
+  ipcMain.handle('fs:path-exists', async (_event, target: string) => {
+    if (!target) return false
+    try {
+      const stat = await fsp.stat(target)
+      return stat.isDirectory()
+    } catch {
+      return false
+    }
+  })
+
+  ipcMain.handle('fs:save-project-icon', async (_event, directory: string, dataUrl: string) => {
+    try {
+      if (!directory) return { error: '项目目录为空' }
+      const matched = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(dataUrl)
+      if (!matched) return { error: '图标数据格式不正确' }
+      const extMap: Record<string, string> = {
+        'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
+        'image/gif': 'gif', 'image/svg+xml': 'svg',
+      }
+      const ext = extMap[matched[1].toLowerCase()] ?? 'png'
+      const iconDir = path.join(directory, '.fishbone')
+      await fsp.mkdir(iconDir, { recursive: true })
+      // 清理旧后缀，避免同目录残留多份图标
+      await Promise.all(
+        Object.values(extMap).map((e) => fsp.rm(path.join(iconDir, `icon.${e}`), { force: true }).catch(() => undefined)),
+      )
+      const file = path.join(iconDir, `icon.${ext}`)
+      await fsp.writeFile(file, Buffer.from(matched[2], 'base64'))
+      return { path: file }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('fs:remove-project-icon', async (_event, directory: string) => {
+    try {
+      if (!directory) return { ok: true }
+      const iconDir = path.join(directory, '.fishbone')
+      for (const e of ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg']) {
+        await fsp.rm(path.join(iconDir, `icon.${e}`), { force: true }).catch(() => undefined)
+      }
+      return { ok: true }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  })
+
+  ipcMain.handle('dialog:pick-directory', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择项目保存目录',
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+
+  ipcMain.handle('dialog:pick-image', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择项目图标',
+      properties: ['openFile'],
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] }],
+    })
+    const file = result.filePaths[0]
+    if (result.canceled || !file) return null
+    const ext = path.extname(file).slice(1).toLowerCase()
+    const mime = ext === 'svg' ? 'image/svg+xml'
+      : ext === 'png' ? 'image/png'
+      : ext === 'webp' ? 'image/webp'
+      : ext === 'gif' ? 'image/gif'
+      : 'image/jpeg'
+    const buffer = await fsp.readFile(file)
+    if (buffer.byteLength > 512 * 1024) return { error: '图片过大（超过 512 KB），请换一张更小的图片' }
+    return { dataUrl: `data:${mime};base64,${buffer.toString('base64')}` }
+  })
+
+  ipcMain.handle('app:set-appearance', (_event, mode: 'system' | 'light' | 'dark') => {
+    nativeTheme.themeSource = mode
+    return nativeTheme.shouldUseDarkColors
+  })
+}
+
+function createWindow(): void {
+  const window = new BrowserWindow({
+    icon: APP_ICON,
+    width: 1440,
+    height: 900,
+    minWidth: 1120,
+    minHeight: 720,
+    show: true,
+    backgroundColor: '#00000000',
+    transparent: true,
+    vibrancy: 'sidebar',
+    visualEffectState: 'active',
+    title: 'FishBone',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 13 },
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  window.webContents.on('did-finish-load', () => {
+    console.log('[window] did-finish-load', window.getBounds(), 'visible=', window.isVisible())
+  })
+  window.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    console.error('[window] did-fail-load', code, desc, url)
+  })
+  window.webContents.on('console-message', (_e, level, message) => {
+    if (level >= 2) console.warn('[renderer]', message)
+  })
+
+  window.once('ready-to-show', () => {
+    window.show()
+    window.focus()
+    window.moveTop()
+    console.log('[window] ready-to-show', window.getBounds())
+  })
+
+  if (process.env.VITE_DEV_SERVER_URL) window.loadURL(process.env.VITE_DEV_SERVER_URL)
+  else window.loadURL('app://bundle/index.html')
+}
+
+function registerAppProtocol(): void {
+  protocol.handle('app', (request) => {
+    const { pathname } = new URL(request.url)
+    const relative = pathname === '/' || pathname === '' ? '/index.html' : pathname
+    const target = path.join(RENDERER_DIR, decodeURIComponent(relative))
+    if (!target.startsWith(RENDERER_DIR)) {
+      return new Response('Forbidden', { status: 403 })
+    }
+    return net.fetch(pathToFileURL(target).toString())
+  })
+}
+
+app.whenReady().then(() => {
+  app.dock?.setIcon(APP_ICON)
+  registerAppProtocol()
+  registerIpc()
+  createWindow()
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+})
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

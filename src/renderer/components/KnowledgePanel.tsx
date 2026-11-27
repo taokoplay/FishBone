@@ -1,0 +1,665 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Project, VaultDocEntry, VaultDocument } from '../../shared/models'
+import { Modal } from './Modal'
+import { Splitter } from './Splitter'
+import { renderMarkdown } from './markdown'
+
+interface Props {
+  project: Project
+  /** 绑定/解绑后同步项目数据到上层 */
+  onProjectPatch: (patch: { vaultRoot?: string; directory?: string }) => void
+  /** 项目还没有文件夹时，引导用户先设置 */
+  onSetupFolder?: (project: Project) => void
+  /** 由全局搜索指定要打开的文档路径 */
+  focusPath?: string | null
+  /** 消费掉 focusPath 后通知上层清空 */
+  onFocusConsumed?: () => void
+}
+
+interface TreeDir {
+  name: string
+  path: string
+  dirs: TreeDir[]
+  files: VaultDocEntry[]
+}
+
+/** 把扁平文档列表构建成目录树 */
+function buildTree(entries: VaultDocEntry[], folders: string[] = []): TreeDir {
+  const root: TreeDir = { name: '', path: '', dirs: [], files: [] }
+  const dirMap = new Map<string, TreeDir>([['', root]])
+
+  const ensureDir = (dirPath: string): TreeDir => {
+    const cached = dirMap.get(dirPath)
+    if (cached) return cached
+    const parentPath = dirPath.includes('/') ? dirPath.slice(0, dirPath.lastIndexOf('/')) : ''
+    const parent = ensureDir(parentPath)
+    const node: TreeDir = { name: dirPath.split('/').pop() ?? dirPath, path: dirPath, dirs: [], files: [] }
+    parent.dirs.push(node)
+    dirMap.set(dirPath, node)
+    return node
+  }
+
+  for (const folder of folders) ensureDir(folder)
+  for (const entry of entries) ensureDir(entry.dir).files.push(entry)
+  return root
+}
+
+const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '—')
+
+const vaultGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" />
+    <path d="M12 3.2 12 12m0 0 7.5-5M12 12 4.5 7" />
+  </svg>
+)
+
+const docSmall = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />
+  </svg>
+)
+
+const folderSmall = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
+  </svg>
+)
+
+const plusGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+    <path d="M12 5.5v13M5.5 12h13" />
+  </svg>
+)
+
+const folderGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
+  </svg>
+)
+
+const chevronGlyph = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m8 9 4-4 4 4M8 15l4 4 4-4" />
+  </svg>
+)
+
+export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed }: Props) {
+  const api = window.desktopApi
+  const [entries, setEntries] = useState<VaultDocEntry[]>([])
+  const [folders, setFolders] = useState<string[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [activePath, setActivePath] = useState<string | null>(null)
+  const [doc, setDoc] = useState<VaultDocument | null>(null)
+  const [docLoading, setDocLoading] = useState(false)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [creating, setCreating] = useState(false)
+  const [creatingKind, setCreatingKind] = useState<'doc' | 'folder'>('doc')
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [installTip, setInstallTip] = useState(false)
+  const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
+  const [busy, setBusy] = useState(false)
+  const [switcherOpen, setSwitcherOpen] = useState(false)
+  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; path: string }>>([])
+  const [sideWidth, setSideWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('fb.kbSideWidth'))
+    return Number.isFinite(saved) && saved >= 200 && saved <= 480 ? saved : 264
+  })
+
+  const vaultRoot = project.vaultRoot
+  const pendingFocusRef = useRef<string | null>(null)
+
+  /* 全局搜索指定要打开的文档 */
+  useEffect(() => {
+    if (!focusPath) return
+    pendingFocusRef.current = focusPath
+    setActivePath(focusPath)
+    onFocusConsumed?.()
+  }, [focusPath, onFocusConsumed])
+
+  /* 更多菜单点击外部收起 */
+  useEffect(() => {
+    if (!moreOpen) return
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.kb-more-menu') || target?.closest('.kb-more-wrap')) return
+      setMoreOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [moreOpen])
+
+  /* 点击切换菜单外部时收起 */
+  useEffect(() => {
+    if (!switcherOpen) return
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.kb-vault-menu') || target?.closest('.kb-vault-switch')) return
+      setSwitcherOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [switcherOpen])
+
+  const load = useCallback(() => {
+    if (!api || !vaultRoot) { setEntries([]); return }
+    setLoading(true)
+    setError('')
+    Promise.all([
+      api.vault.listDocs(project.id),
+      api.vault.listFolders(project.id).catch(() => [] as string[]),
+    ])
+      .then(([list, dirs]) => {
+        setFolders(dirs)
+        const wanted = pendingFocusRef.current
+        pendingFocusRef.current = null
+        setEntries(list)
+        setActivePath((current) => {
+          const target = wanted ?? current
+          return target && list.some((e) => e.path === target) ? target : (list[0]?.path ?? null)
+        })
+      })
+      .catch((err: Error) => { setEntries([]); setError(err.message || '读取 Vault 失败') })
+      .finally(() => setLoading(false))
+  }, [api, project.id, vaultRoot])
+
+  useEffect(() => { load() }, [load])
+
+  // 选中文档后按需读取正文
+  useEffect(() => {
+    if (!api || !activePath) { setDoc(null); return }
+    let cancelled = false
+    setDocLoading(true)
+    api.vault.read(project.id, activePath)
+      .then((content) => { if (!cancelled) setDoc(content) })
+      .catch((err: Error) => { if (!cancelled) { setDoc(null); setError(err.message) } })
+      .finally(() => { if (!cancelled) setDocLoading(false) })
+    return () => { cancelled = true }
+  }, [api, project.id, activePath])
+
+  const filtered = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    if (!keyword) return entries
+    return entries.filter((entry) => entry.path.toLowerCase().includes(keyword))
+  }, [entries, query])
+
+  const tree = useMemo(() => buildTree(filtered, query.trim() ? [] : folders), [filtered, folders, query])
+  /* 新建时选目录用的完整目录树（不受搜索影响） */
+  const folderTree = useMemo(() => buildTree(entries, folders), [entries, folders])
+
+  /* 所有目录路径（用于全部展开/收起） */
+  const allDirPaths = useMemo(() => {
+    const paths: string[] = []
+    const walk = (node: TreeDir): void => {
+      for (const dir of node.dirs) { paths.push(dir.path); walk(dir) }
+    }
+    walk(tree)
+    return paths
+  }, [tree])
+
+  const allCollapsed = allDirPaths.length > 0 && allDirPaths.every((p) => collapsed.has(p))
+
+  function toggleAllFolders() {
+    setCollapsed(allCollapsed ? new Set() : new Set(allDirPaths))
+  }
+
+  function loadKnownVaults() {
+    if (!api) return
+    api.vault.listKnown(project.id)
+      .then((list) => setKnownVaults(list))
+      .catch(() => setKnownVaults([]))
+  }
+
+  function switchVault(target: string) {
+    if (!api) return
+    setSwitcherOpen(false)
+    if (target === project.vaultRoot) return
+    setBusy(true)
+    api.vault.bind(project.id, target)
+      .then(() => { onProjectPatch({ vaultRoot: target }); setError('') })
+      .catch((err: Error) => setError(err.message || '切换失败'))
+      .finally(() => setBusy(false))
+  }
+
+  function doBind(root: string) {
+    if (!api) return
+    setBusy(true)
+    api.vault.bind(project.id, root)
+      .then(() => { onProjectPatch({ vaultRoot: root }); setError('') })
+      .catch((err: Error) => setError(err.message || '绑定失败'))
+      .finally(() => setBusy(false))
+  }
+
+  /** 选择已有的 Vault 目录；若不是 Obsidian 库则询问是否初始化 */
+  function pickVault() {
+    if (!api) return
+    api.dialog.pickDirectory().then((root) => {
+      if (!root) return
+      setBusy(true)
+      api.vault.inspect(root).then((info) => {
+        setBusy(false)
+        if (info.hasConfig) { doBind(root); return }
+        const tip = info.mdCount > 0
+          ? `「${info.name}」里已有 ${info.mdCount} 篇 Markdown，但还不是 Obsidian 库。\n\n是否初始化（写入 .obsidian 配置）后绑定？`
+          : `「${info.name}」还不是 Obsidian 库。\n\n是否初始化后绑定？`
+        if (!window.confirm(tip)) return
+        setBusy(true)
+        api.vault.initConfig(root)
+          .then(() => doBind(root))
+          .catch((err: Error) => { setBusy(false); setError(err.message || '初始化失败') })
+      }).catch((err: Error) => { setBusy(false); setError(err.message || '目录不可用') })
+    })
+  }
+
+  /** 在当前项目目录下自动生成一个 Vault */
+  function createVaultInProject() {
+    if (!api) return
+    setBusy(true)
+    api.vault.createInProject(project.id)
+      .then((binding) => { onProjectPatch({ vaultRoot: binding.rootPath }); setError('') })
+      .catch((err: Error) => setError(err.message || '创建失败'))
+      .finally(() => setBusy(false))
+  }
+
+  function createEntry() {
+    const name = newDoc.name.trim()
+    if (!api || !name) return
+    const target = newDoc.dir ? `${newDoc.dir}/${name}` : name
+    setBusy(true)
+    const action = creatingKind === 'folder'
+      ? api.vault.createFolder(project.id, target).then(() => { load() })
+      : api.vault.createDoc(project.id, target).then((entry) => { load(); setActivePath(entry.path) })
+    action
+      .then(() => { setCreating(false); setNewDoc({ name: '', dir: '' }) })
+      .catch((err: Error) => setError(err.message || '新建失败'))
+      .finally(() => setBusy(false))
+  }
+
+  /* ── 未绑定：两个并排入口 ── */
+  if (!vaultRoot) {
+    return (
+      <div className="kb-onboard">
+        <div className="kb-onboard-inner">
+          <h4 className="kb-onboard-title">连接知识库</h4>
+          <p className="kb-onboard-sub">FishBone 直接读取磁盘上的 Markdown，不复制、不上传。</p>
+
+          <div className="kb-choices">
+            <section className="kb-choice">
+              <span className="kb-choice-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
+                </svg>
+              </span>
+              <h5>选择已有 Vault 目录</h5>
+              <p>已经用 Obsidian 写好的库，绑定后立刻可浏览、搜索与预览。</p>
+              <button className="btn-primary kb-choice-btn" onClick={pickVault} disabled={busy}>
+                {busy ? '处理中…' : '选择目录'}
+              </button>
+            </section>
+
+            <section className="kb-choice">
+              <span className="kb-choice-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
+                  <path d="M12 11.5v5M9.5 14h5" />
+                </svg>
+              </span>
+              <h5>新建 Vault</h5>
+              <p>在当前项目目录下自动建好知识库文件夹与初始文档，随点随用。</p>
+              <button
+                className="kb-choice-btn outline"
+                onClick={createVaultInProject}
+                disabled={busy || !project.directory}
+                title={project.directory ? `将创建 ${project.directory}/知识库` : '请先为项目设置文件夹'}
+              >
+                {busy ? '创建中…' : '新建 Vault'}
+              </button>
+            </section>
+          </div>
+
+          {project.directory ? (
+            <p className="kb-onboard-note">
+              新建位置：<code>{project.directory}/知识库</code>　（含欢迎文档、项目总览与 Obsidian 配置）
+            </p>
+          ) : (
+            <p className="kb-onboard-note warn">
+              当前项目还没有文件夹，暂时无法新建 Vault。
+              {onSetupFolder && (
+                <button className="kb-inline-link" onClick={() => onSetupFolder(project)}>先设置项目文件夹</button>
+              )}
+            </p>
+          )}
+
+          {error && <p className="form-error">{error}</p>}
+        </div>
+      </div>
+    )
+  }
+
+  /* ── 已绑定：左右两栏 ── */
+  return (
+    <div className="kb" style={{ gridTemplateColumns: `${sideWidth}px minmax(0, 1fr)` }}>
+      <Splitter
+        width={sideWidth}
+        min={200}
+        max={480}
+        onChange={setSideWidth}
+        onCommit={(w) => localStorage.setItem('fb.kbSideWidth', String(w))}
+        left={sideWidth - 4}
+        className="splitter-kb"
+      />
+      <aside className="kb-side">
+        <div className="kb-side-top">
+          <div className="kb-side-actions">
+          <div className="kb-add-wrap">
+            <button className="kb-icon-btn" title="添加" onClick={() => setAddMenuOpen((v) => !v)}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M12 5.5v13M5.5 12h13" />
+              </svg>
+            </button>
+            {addMenuOpen && (
+              <div className="menu kb-add-menu">
+                <button className="menu-item" onClick={() => { setAddMenuOpen(false); setCreatingKind('doc'); setCreating(true) }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /></svg>
+                  <span>新建 Markdown</span>
+                </button>
+                <button className="menu-item" onClick={() => { setAddMenuOpen(false); setCreatingKind('folder'); setCreating(true) }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" /></svg>
+                  <span>新建文件夹</span>
+                </button>
+              </div>
+            )}
+          </div>
+          <button className="kb-icon-btn" title={allCollapsed ? '全部展开' : '全部收起'} onClick={toggleAllFolders}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              {allCollapsed ? <path d="m7 10 5 5 5-5" /> : <path d="m7 14 5-5 5 5" />}
+            </svg>
+          </button>
+          <button className="kb-icon-btn" title="刷新" onClick={load}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" />
+            </svg>
+          </button>
+          </div>
+          <div className="kb-more-wrap">
+            <button className="kb-icon-btn" title="更多" onClick={() => setMoreOpen((v) => !v)}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+            {moreOpen && (
+              <div className="menu kb-more-menu">
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    setMoreOpen(false)
+                    api?.vault.openInObsidian(project.id, activePath ?? undefined)
+                      .then((res) => {
+                        if (res?.needsInstall) { setInstallTip(true); return }
+                        if (res?.needsRestart) {
+                          window.alert(`已把「${vaultRoot.split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+                        }
+                      })
+                      .catch((e: Error) => setError(e.message))
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
+                  <span>在 Obsidian 打开</span>
+                </button>
+                <button
+                  className="menu-item"
+                  onClick={() => { setMoreOpen(false); api?.vault.reveal(project.id, activePath ?? undefined).catch(() => undefined) }}
+                >
+                  {folderGlyph}
+                  <span>在访达显示</span>
+                </button>
+                <div className="menu-sep" />
+                <button
+                  className="menu-item"
+                  onClick={() => { setMoreOpen(false); if (doc) navigator.clipboard?.writeText(doc.path).catch(() => undefined) }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
+                  <span>复制文档路径</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="kb-meta-line" title={vaultRoot}>
+          <span className="kb-vault-name">{vaultRoot.split('/').pop()}</span>
+          <span>{entries.length} 篇</span>
+        </div>
+
+        <div className="kb-tree">
+          {loading && <p className="kb-hint">加载中…</p>}
+          {!loading && entries.length === 0 && <p className="kb-hint">这个 Vault 里还没有 Markdown 文档</p>}
+          {!loading && entries.length > 0 && filtered.length === 0 && <p className="kb-hint">没有匹配「{query}」的文档</p>}
+          <TreeView
+            node={tree}
+            depth={0}
+            activePath={activePath}
+            collapsed={collapsed}
+            forceOpen={query.trim().length > 0}
+            onToggle={(path) => setCollapsed((current) => {
+              const next = new Set(current)
+              if (next.has(path)) next.delete(path); else next.add(path)
+              return next
+            })}
+            onPick={setActivePath}
+          />
+        </div>
+
+        <div className="kb-vault-bar">
+          {switcherOpen && (
+            <div className="menu kb-vault-menu">
+              {knownVaults.map((vault) => (
+                <button
+                  key={vault.path}
+                  className="menu-item"
+                  title={vault.path}
+                  onClick={() => switchVault(vault.path)}
+                >
+                  {vaultGlyph}
+                  <span className="kb-vault-item-name">{vault.name}</span>
+                  {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
+                </button>
+              ))}
+              {knownVaults.length > 0 && <div className="menu-sep" />}
+              <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
+                {plusGlyph}
+                <span className="kb-vault-item-name">创建新 Vault</span>
+              </button>
+              <button className="menu-item" onClick={() => { setSwitcherOpen(false); pickVault() }}>
+                {folderGlyph}
+                <span className="kb-vault-item-name">打开本地仓库</span>
+              </button>
+            </div>
+          )}
+          <button
+            className="kb-vault-switch"
+            onClick={() => {
+              const next = !switcherOpen
+              setSwitcherOpen(next)
+              if (next) loadKnownVaults()
+            }}
+          >
+            <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
+            <span className="kb-vault-switch-name">{vaultRoot.split('/').pop()}</span>
+          </button>
+        </div>
+      </aside>
+
+      <section className="kb-main">
+        {doc ? (
+          <>
+            <header className="kb-doc-head">
+              <div>
+                <h3>{doc.title}</h3>
+                <p className="kb-doc-path">{doc.path} · 更新于 {day(doc.updatedAt)}</p>
+              </div>
+            </header>
+            <article className="md-body">
+              {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content)}
+            </article>
+          </>
+        ) : (
+          <div className="kb-empty">
+            <p>{docLoading ? '读取中…' : '选择左侧文档开始阅读'}</p>
+            <span>文档只读展示，编辑请回到 Obsidian</span>
+          </div>
+        )}
+        {error && <p className="form-error kb-error">{error}</p>}
+      </section>
+
+      <Modal
+        open={installTip}
+        title="未检测到 Obsidian"
+        onClose={() => setInstallTip(false)}
+        footer={<>
+          <button className="btn-ghost" onClick={() => setInstallTip(false)}>稍后</button>
+          <button
+            className="btn-primary"
+            onClick={() => { api?.app.openUrl('https://obsidian.md/download').catch(() => undefined) }}
+          >前往下载</button>
+        </>}
+      >
+        <p className="modal-text">打开文档需要本机安装 Obsidian。</p>
+        <p className="modal-text muted">
+          FishBone 只负责读取你的 Vault，编辑与双链都在 Obsidian 里完成。
+          安装后回到这里点「在 Obsidian 打开」即可，Vault 目录无需迁移。
+        </p>
+      </Modal>
+
+      <Modal
+        open={creating}
+        title={creatingKind === 'folder' ? '新建文件夹' : '新建 Markdown'}
+        onClose={() => setCreating(false)}
+        width={460}
+        footer={<>
+          <button className="btn-ghost" onClick={() => setCreating(false)}>取消</button>
+          <button className="btn-primary" onClick={createEntry} disabled={busy || !newDoc.name.trim()}>创建</button>
+        </>}
+      >
+        <label className="field">
+          <span>{creatingKind === 'folder' ? '文件夹名称' : '文档名称'}</span>
+          <input
+            autoFocus
+            value={newDoc.name}
+            placeholder={creatingKind === 'folder' ? '例如 03 记录' : '例如 需求梳理'}
+            onChange={(event) => setNewDoc((current) => ({ ...current, name: event.target.value }))}
+          />
+        </label>
+        <div className="field">
+          <span>所在目录</span>
+          <div className="kb-dir-picker">
+            <button
+              type="button"
+              className={`kb-dir-option${newDoc.dir === '' ? ' active' : ''}`}
+              onClick={() => setNewDoc((current) => ({ ...current, dir: '' }))}
+            >
+              <span className="kb-dir-option-icon">{folderSmall}</span>
+              根目录
+            </button>
+            {folderTree.dirs.map((dir) => (
+              <FolderOption
+                key={dir.path}
+                node={dir}
+                depth={1}
+                selected={newDoc.dir}
+                onSelect={(path) => setNewDoc((current) => ({ ...current, dir: path }))}
+              />
+            ))}
+          </div>
+          <p className="kb-dir-picked">
+            创建位置：<code>{newDoc.dir ? `${newDoc.dir}/${newDoc.name.trim() || '…'}` : (newDoc.name.trim() || '…')}</code>
+          </p>
+        </div>
+      </Modal>
+    </div>
+  )
+}
+
+function FolderOption({
+  node, depth, selected, onSelect,
+}: {
+  node: TreeDir
+  depth: number
+  selected: string
+  onSelect: (path: string) => void
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className={`kb-dir-option${selected === node.path ? ' active' : ''}`}
+        style={{ paddingLeft: 8 + depth * 14 }}
+        onClick={() => onSelect(node.path)}
+      >
+        <span className="kb-dir-option-icon">{folderSmall}</span>
+        {node.name}
+      </button>
+      {node.dirs.map((child) => (
+        <FolderOption key={child.path} node={child} depth={depth + 1} selected={selected} onSelect={onSelect} />
+      ))}
+    </>
+  )
+}
+
+function TreeView({
+  node, depth, activePath, collapsed, forceOpen, onToggle, onPick,
+}: {
+  node: TreeDir
+  depth: number
+  activePath: string | null
+  collapsed: Set<string>
+  forceOpen: boolean
+  onToggle: (path: string) => void
+  onPick: (path: string) => void
+}) {
+  return (
+    <>
+      {node.dirs.map((dir) => {
+        const isCollapsed = !forceOpen && collapsed.has(dir.path)
+        return (
+          <div key={dir.path} className="kb-dir-group">
+            <button
+              className="kb-dir"
+              style={{ paddingLeft: 8 + depth * 14 }}
+              onClick={() => onToggle(dir.path)}
+            >
+              <span className={`kb-caret${isCollapsed ? '' : ' open'}`}>›</span>
+              <span className="kb-node-icon folder">{folderSmall}</span>
+              <span className="kb-dir-name">{dir.name}</span>
+            </button>
+            {!isCollapsed && (
+              <TreeView
+                node={dir}
+                depth={depth + 1}
+                activePath={activePath}
+                collapsed={collapsed}
+                forceOpen={forceOpen}
+                onToggle={onToggle}
+                onPick={onPick}
+              />
+            )}
+          </div>
+        )
+      })}
+      {node.files.map((file) => (
+        <button
+          key={file.path}
+          className={`kb-file${activePath === file.path ? ' active' : ''}`}
+          style={{ paddingLeft: 26 + depth * 14 }}
+          title={file.path}
+          onClick={() => onPick(file.path)}
+        >
+          <span className="kb-node-icon doc">{docSmall}</span>
+          <span className="kb-file-name">{file.title}</span>
+        </button>
+      ))}
+    </>
+  )
+}

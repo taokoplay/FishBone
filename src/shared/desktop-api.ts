@@ -1,0 +1,89 @@
+import type {
+  Project,
+  Requirement,
+  Bug,
+  ReleaseVersion,
+  VaultBinding,
+  VaultDocEntry,
+  VaultDocument,
+  AgentChangePreview,
+} from './models'
+
+export interface ProjectManifest {
+  app?: 'FishBone'
+  schemaVersion?: number
+  id: string
+  name: string
+  types?: string[]
+}
+
+export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'icon' | 'directory' | 'types'>>
+
+export interface DesktopApi {
+  projects: {
+    list(): Promise<Project[]>
+    create(input: ProjectDraft): Promise<Project>
+    update(id: string, input: ProjectDraft): Promise<Project | null>
+    remove(id: string): Promise<void>
+    checkDirectory(directory: string, excludeId?: string): Promise<{ ok: true } | { ok: false; name: string; id: string }>
+  }
+  requirements: {
+    list(projectId: string): Promise<Requirement[]>
+  }
+  bugs: {
+    list(projectId: string): Promise<Bug[]>
+  }
+  versions: {
+    list(projectId: string): Promise<ReleaseVersion[]>
+  }
+  vault: {
+    bind(projectId: string, rootPath: string): Promise<VaultBinding>
+    unbind(projectId: string): Promise<void>
+    listKnown(projectId?: string): Promise<Array<{ name: string; path: string }>>
+    inspect(rootPath: string): Promise<{ hasConfig: boolean; mdCount: number; name: string }>
+    initConfig(rootPath: string): Promise<void>
+    createInProject(projectId: string): Promise<VaultBinding>
+    listDocs(projectId: string): Promise<VaultDocEntry[]>
+    listFolders(projectId: string): Promise<string[]>
+    read(projectId: string, path: string): Promise<VaultDocument>
+    createDoc(projectId: string, path: string, content?: string): Promise<VaultDocEntry>
+    createFolder(projectId: string, path: string): Promise<string>
+    reveal(projectId: string, path?: string): Promise<void>
+    openInObsidian(projectId: string, path?: string): Promise<{ url: string; needsRestart: boolean; needsInstall: boolean }>
+    obsidianStatus(): Promise<{ installed: boolean; appPath?: string }>
+  }
+  mcp: {
+    preview(change: AgentChangePreview): Promise<AgentChangePreview>
+    approve(changeId: string): Promise<void>
+  }
+  storageMode(): Promise<'sqlite' | 'memory'>
+  fs: {
+    defaultDir(): Promise<string>
+    ensureProjectFolder(baseDir: string, projectName: string): Promise<{ path: string; created: boolean } | { error: string }>
+    saveProjectIcon(directory: string, dataUrl: string): Promise<{ path: string } | { error: string }>
+    removeProjectIcon(directory: string): Promise<{ ok: true } | { error: string }>
+    pathExists(target: string): Promise<boolean>
+    openPath(target: string): Promise<{ ok: true } | { error: string }>
+    writeProjectManifest(directory: string, manifest: ProjectManifest): Promise<{ path: string } | { error: string }>
+    inspectProjectFolder(directory: string): Promise<
+      { status: 'none' } | { status: 'missing' } | { status: 'incomplete' } | { status: 'ok'; manifest: unknown }
+    >
+  }
+  dialog: {
+    pickDirectory(): Promise<string | null>
+    pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
+  }
+  app: {
+    openUrl(url: string): Promise<{ ok: true } | { error: string }>
+    info(): Promise<{ storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }>
+    openDataFolder(): Promise<void>
+    resetData(): Promise<void>
+    setAppearance(mode: 'system' | 'light' | 'dark'): Promise<boolean>
+  }
+}
+
+declare global {
+  interface Window {
+    desktopApi: DesktopApi
+  }
+}

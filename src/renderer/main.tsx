@@ -1,0 +1,1168 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './styles.css'
+import { PROJECT_TYPES, type Project } from '../shared/models'
+import { Modal } from './components/Modal'
+import { KnowledgePanel } from './components/KnowledgePanel'
+import { Splitter } from './components/Splitter'
+import { GlobalSearch } from './components/GlobalSearch'
+
+type ModuleId = 'home' | 'knowledge' | 'tasks' | 'versions' | 'activity' | 'settings'
+type TaskTab = 'requirements' | 'bugs'
+
+interface WorkRow {
+  id: string
+  title: string
+  status?: string
+  priority?: string
+  severity?: string
+  source?: string
+  description?: string
+  createTime?: string
+  updateTime?: string
+  version?: string
+  channel?: string
+  releaseAt?: string | null
+}
+
+interface AppInfo { storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }
+
+const day = (s?: string | null) => (s ? s.slice(0, 10) : '—')
+
+/* ── 图标（线性，跟随文字颜色） ─────────────────── */
+function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  const common = {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const,
+  }
+  switch (name) {
+    case 'house': return <svg {...common}><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg>
+    case 'compass': return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5Z"/></svg>
+    case 'clock': return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+    case 'book': return <svg {...common}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 0 4 5.5v14Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/><path d="M9 7h7"/></svg>
+    case 'check': return <svg {...common}><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="m3 6 1.5 1.5L7 5"/><path d="m3 12 1.5 1.5L7 11"/><path d="m3 18 1.5 1.5L7 17"/></svg>
+    case 'tag': return <svg {...common}><path d="M12 2H2v10l9.3 9.3a1 1 0 0 0 1.4 0l8.6-8.6a1 1 0 0 0 0-1.4L12 2Z"/><circle cx="7" cy="7" r="1.4"/></svg>
+    case 'user': return <svg {...common}><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+    case 'chev': return <svg {...common}><path d="m6 9 6 6 6-6"/></svg>
+    case 'panel': return <svg {...common}><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>
+    case 'sliders': return <svg {...common}><path d="M4 7.5h16"/><circle cx="9" cy="7.5" r="2.1"/><path d="M4 16.5h16"/><circle cx="15" cy="16.5" r="2.1"/></svg>
+    case 'database': return <svg {...common}><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/></svg>
+    case 'info': return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8v.01"/></svg>
+    case 'sun': return <svg {...common}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
+    case 'search': return <svg {...common}><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+    case 'plus': return <svg {...common}><path d="M12 5v14M5 12h14"/></svg>
+    case 'dots': return <svg {...common} strokeWidth={2.6}><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg>
+    case 'folder': return <svg {...common}><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h7A1.5 1.5 0 0 1 19 10v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 3 17V7.5Z"/></svg>
+    case 'trash': return <svg {...common}><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7v12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7"/><path d="M10 11v5M14 11v5"/></svg>
+    default: return null
+  }
+}
+
+function Logo() {
+  return <img src="./branding/fishbone.svg" width="30" height="30" alt="" />
+}
+
+/* ── 徽标（灰阶） ─────────────────────────────── */
+function badgeLevel(text?: string): '' | 'b-high' | 'b-mid' | 'b-ok' {
+  if (!text) return ''
+  if (/高|严重|blocker|critical|P0|P1/.test(text)) return 'b-high'
+  if (/已解决|已发布|已完成|done|resolved|verified|released/.test(text)) return 'b-ok'
+  if (/中|处理中|测试中|in_progress|testing|major|P2/.test(text)) return 'b-mid'
+  return ''
+}
+
+function Badge({ text }: { text?: string }) {
+  if (!text) return null
+  return <span className={`badge ${badgeLevel(text)}`}>{text}</span>
+}
+
+function Empty({ title, hint }: { title: string; hint?: string }) {
+  return <div className="empty"><p>{title}</p>{hint && <span>{hint}</span>}</div>
+}
+
+function WorkList({ rows, kind }: { rows: WorkRow[]; kind: 'requirements' | 'bugs' }) {
+  if (rows.length === 0) {
+    return kind === 'requirements'
+      ? <Empty title="暂无需求" hint="从渠道、用户访谈或个人规划中收集需求" />
+      : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
+  }
+  return <div className="row-list">{rows.map((r) => (
+    <article key={r.id} className="work-row">
+      <div className="work-top">
+        <span className="work-title">{r.title}</span>
+        <Badge text={kind === 'requirements' ? r.priority : r.severity} />
+      </div>
+      {r.description && <p className="work-desc">{r.description}</p>}
+      <div className="meta">
+        <span>{r.source ? `来源：${r.source}` : '来源：—'}</span>
+        <span>状态：{r.status ?? '—'}</span>
+        <span>{day(r.createTime)}</span>
+      </div>
+    </article>
+  ))}</div>
+}
+
+/* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
+function ConfirmDeleteButton({ resetKey, onConfirm }: { resetKey: string; onConfirm: () => void }) {
+  const [arming, setArming] = useState(false)
+
+  useEffect(() => { setArming(false) }, [resetKey])
+
+  useEffect(() => {
+    if (!arming) return
+    const timer = window.setTimeout(() => setArming(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [arming])
+
+  return (
+    <button
+      className={`btn-danger${arming ? ' arming' : ''}`}
+      onClick={() => (arming ? onConfirm() : setArming(true))}
+    >{arming ? '确认删除' : '删除项目'}</button>
+  )
+}
+
+/* ── 菜单中的两步删除项：第一次点击变为「确认删除」，再点一次才执行 ── */
+function ConfirmMenuDeleteItem({ resetKey, onConfirm }: { resetKey: string; onConfirm: () => void }) {
+  const [arming, setArming] = useState(false)
+
+  useEffect(() => { setArming(false) }, [resetKey])
+
+  useEffect(() => {
+    if (!arming) return
+    const timer = window.setTimeout(() => setArming(false), 4000)
+    return () => window.clearTimeout(timer)
+  }, [arming])
+
+  return (
+    <button
+      className={`menu-item danger${arming ? ' arming' : ''}`}
+      onClick={() => (arming ? onConfirm() : setArming(true))}
+    >
+      <Icon name="trash" size={15} />{arming ? '确认删除' : '删除项目'}
+    </button>
+  )
+}
+
+/* ── 应用 ─────────────────────────────────────── */
+function App(): React.JSX.Element {
+  const [projects, setProjects] = useState<Project[]>([])
+  const [activeProject, setActiveProject] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [module, setModule] = useState<ModuleId>(
+    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
+  )
+  const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
+  const [reqs, setReqs] = useState<WorkRow[]>([])
+  const [bugs, setBugs] = useState<WorkRow[]>([])
+  const [vers, setVers] = useState<WorkRow[]>([])
+  const [storage, setStorage] = useState<string>('')
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [form, setForm] = useState({
+    name: '', iconImage: '', desc: '', directory: '', types: [] as string[],
+  })
+  const [dragOver, setDragOver] = useState(false)
+  const [defaultDir, setDefaultDir] = useState('')
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem('fb.sidebarCollapsed') === '1',
+  )
+  const [railDragging, setRailDragging] = useState(false)
+  const [railWidth, setRailWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('fb.railWidth'))
+    return Number.isFinite(saved) && saved >= 165 && saved <= 460 ? saved : 220
+  })
+  const [folderIssue, setFolderIssue] = useState<{ project: Project; status: 'missing' | 'incomplete' | 'unset' } | null>(null)
+  const dismissedFolders = useRef<Set<string>>(new Set())
+  const [formError, setFormError] = useState('')
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  const [setSection, setSetSection] = useState<'general' | 'appearance' | 'storage' | 'about'>('general')
+  const [setSearch, setSetSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
+  const [focusDocPath, setFocusDocPath] = useState<string | null>(null)
+  const [projectQuery, setProjectQuery] = useState('')
+  const [appearance, setAppearance] = useState<'system' | 'light' | 'dark'>(
+    () => {
+      const saved = localStorage.getItem('fb.appearance')
+      return saved === 'light' || saved === 'dark' ? saved : 'system'
+    },
+  )
+  const [isDark, setIsDark] = useState<boolean>(() =>
+    window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false,
+  )
+  const nameRef = useRef<HTMLInputElement>(null)
+  const projectsRef = useRef<Project[]>([])
+  const activeRef = useRef<string | null>(null)
+
+  useEffect(() => { if (modalMode) nameRef.current?.focus() }, [modalMode])
+
+  /* 主题：写入 data-theme，并同步系统外观（影响原生玻璃与窗口） */
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const resolved = appearance === 'system' ? mq.matches : appearance === 'dark'
+    setIsDark(resolved)
+    document.documentElement.dataset.theme = resolved ? 'dark' : 'light'
+    localStorage.setItem('fb.appearance', appearance)
+    window.desktopApi?.app.setAppearance(appearance).catch(() => undefined)
+    const onChange = (e: MediaQueryListEvent) => {
+      if (appearance !== 'system') return
+      setIsDark(e.matches)
+      document.documentElement.dataset.theme = e.matches ? 'dark' : 'light'
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [appearance])
+
+  /* ⌘N 新建项目 / Esc 关闭项目搜索 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        openCreate()
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setGlobalSearchOpen(true)
+      } else if (e.key === 'Escape' && searchOpen) {
+        setSearchOpen(false)
+        setProjectQuery('')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [searchOpen])
+
+  /* 点击空白处关闭项目菜单 */
+  useEffect(() => {
+    if (!menuFor) return
+    const close = () => setMenuFor(null)
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [menuFor])
+
+  const active = projects.find((p) => p.id === activeProject) ?? null
+  projectsRef.current = projects
+  activeRef.current = activeProject
+
+  useEffect(() => {
+    window.desktopApi?.projects.list().then((list) => {
+      setProjects(list)
+      if (list.length > 0) {
+        setActiveProject(list[0].id)
+        setExpanded(list[0].id)
+      }
+    }).catch(() => undefined)
+    window.desktopApi?.storageMode().then(setStorage).catch(() => undefined)
+    window.desktopApi?.fs.defaultDir().then(setDefaultDir).catch(() => undefined)
+    window.desktopApi?.app.info().then(setInfo).catch(() => undefined)
+  }, [])
+
+  /* 选中项目时检查项目文件夹是否还在：
+     只在「切换项目」时检查一次（O(1) 次 stat），项目数量多少都不影响开销；
+     快速连点切换时用 cancelled 标记丢弃过期结果，避免弹窗错配。 */
+  useEffect(() => {
+    if (!activeProject) { setFolderIssue(null); return }
+    const target = projectsRef.current.find((p) => p.id === activeProject)
+    if (!target) { setFolderIssue(null); return }
+    if (!target.directory) {
+      setFolderIssue(dismissedFolders.current.has(target.id) ? null : { project: target, status: 'unset' })
+      return
+    }
+    let cancelled = false
+    window.desktopApi?.fs.inspectProjectFolder(target.directory).then((res) => {
+      if (cancelled || activeRef.current !== target.id) return
+      if (res.status === 'missing') setFolderIssue({ project: target, status: 'missing' })
+      else if (res.status === 'incomplete') setFolderIssue({ project: target, status: 'incomplete' })
+      else setFolderIssue(null)
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [activeProject])
+
+  useEffect(() => {
+    if (!activeProject) return
+    const api = window.desktopApi
+    if (!api) return
+    Promise.all([
+      api.requirements.list(activeProject).catch(() => []),
+      api.bugs.list(activeProject).catch(() => []),
+      api.versions.list(activeProject).catch(() => []),
+    ]).then(([r, b, v]) => {
+      setReqs(r as WorkRow[]); setBugs(b as WorkRow[]); setVers(v as WorkRow[])
+    })
+  }, [activeProject])
+
+  function selectProject(id: string) {
+    if (activeProject === id && expanded === id) { setExpanded(null); return }
+    setActiveProject(id)
+    setExpanded(id)
+    setModule('home')
+  }
+
+  function openCreate() {
+    setForm({ name: '', iconImage: '', desc: '', directory: defaultDir, types: [] })
+    setFormError('')
+    setEditingId(null)
+    setModalMode('create')
+  }
+
+  function openEdit(p: Project) {
+    const isImage = p.icon?.startsWith('data:')
+    setForm({
+      name: p.name,
+      iconImage: isImage ? (p.icon ?? '') : '',
+      desc: p.description ?? '',
+      directory: p.directory ?? '',
+      types: p.types ?? [],
+    })
+    setFormError('')
+    setEditingId(p.id)
+    setModalMode('edit')
+  }
+
+  function submitForm() {
+    const name = form.name.trim()
+    if (!name) return
+    const base = form.directory.trim() || defaultDir
+    window.desktopApi?.fs.ensureProjectFolder(base, name)
+      .then((res) => {
+        if (res && 'error' in res && res.error) {
+          setFormError(`创建项目文件夹失败：${res.error}`)
+          return
+        }
+        const directory = res && 'path' in res ? res.path : base
+        const icon = form.iconImage
+        if (icon && icon.startsWith('data:')) {
+          window.desktopApi?.fs.saveProjectIcon(directory, icon).catch(() => undefined)
+        } else if (!icon) {
+          window.desktopApi?.fs.removeProjectIcon(directory).catch(() => undefined)
+        }
+        finishSubmit(name, directory)
+      })
+      .catch(() => finishSubmit(name, base))
+  }
+
+  /** 写入数据库（新建或更新）：同一文件夹只允许一个项目 */
+  function finishSubmit(name: string, directory: string) {
+    const payload = {
+      name,
+      description: form.desc.trim(),
+      icon: form.iconImage || undefined,
+      directory: directory || undefined,
+      types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
+    }
+    const doSubmit = () => {
+      if (modalMode === 'edit' && editingId) {
+        window.desktopApi?.projects.update(editingId, payload)
+          .then((updated) => {
+            if (updated) {
+              setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+              writeManifest(updated)
+            }
+            setModalMode(null)
+          })
+          .catch((err: Error) => setFormError(err.message))
+        return
+      }
+      window.desktopApi?.projects.create(payload)
+        .then((p) => {
+          setProjects((all) => [p, ...all])
+          setActiveProject(p.id)
+          setExpanded(p.id)
+          setModule('home')
+          writeManifest(p)
+          setModalMode(null)
+        })
+        .catch((err: Error) => setFormError(err.message))
+    }
+
+    if (!directory) { doSubmit(); return }
+    window.desktopApi?.projects.checkDirectory(directory, editingId ?? undefined).then((res) => {
+      if (res && 'ok' in res && res.ok === false) {
+        setFormError(`该文件夹已被项目「${res.name}」使用，无法重复加入`)
+        return
+      }
+      doSubmit()
+    }).catch(() => doSubmit())
+  }
+
+  function pickIcon() {
+    window.desktopApi?.dialog.pickImage().then((res) => {
+      if (!res) return
+      if ('error' in res && res.error) { setFormError(res.error); return }
+      if ('dataUrl' in res && res.dataUrl) {
+        setForm((f) => ({ ...f, iconImage: res.dataUrl! }))
+        setFormError('')
+      }
+    }).catch(() => undefined)
+  }
+
+  function dropIcon(file: File | undefined) {
+    if (!file) return
+    if (!file.type.startsWith('image/')) { setFormError('请拖入图片文件'); return }
+    if (file.size > 512 * 1024) { setFormError('图片过大（超过 512 KB），请换一张更小的图片'); return }
+    const reader = new FileReader()
+    reader.onload = () => {
+      setForm((f) => ({ ...f, iconImage: String(reader.result) }))
+      setFormError('')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  /** 写入项目配置文件（.fishbone/project.json），作为「这是一个 FishBone 项目文件夹」的标记 */
+  function writeManifest(p: Project) {
+    if (!p.directory) return
+    window.desktopApi?.fs.writeProjectManifest(p.directory, { id: p.id, name: p.name, types: p.types })
+      .catch(() => undefined)
+  }
+
+  /** 文件夹存在但缺少配置：写入配置纳入管理 */
+  function initProjectFolder(p: Project) {
+    writeManifest(p)
+    setFolderIssue(null)
+  }
+
+  /** 重新选择文件夹：选目录后按项目名创建/复用，并写回数据库 */
+  function relocateProjectFolder(p: Project) {
+    window.desktopApi?.dialog.pickDirectory().then((base) => {
+      if (!base) return
+      window.desktopApi?.fs.ensureProjectFolder(base, p.name).then((res) => {
+        if (res && 'error' in res && res.error) return
+        const directory = res && 'path' in res ? res.path : base
+        window.desktopApi?.projects.checkDirectory(directory, p.id).then((check) => {
+          if (check && 'ok' in check && check.ok === false) {
+            window.alert(`该文件夹已被项目「${check.name}」使用，请选择其他位置`)
+            return
+          }
+          applyDirectory(directory)
+        }).catch(() => applyDirectory(directory))
+
+        function applyDirectory(directory: string) {
+        window.desktopApi?.projects.update(p.id, { directory }).then((updated) => {
+          if (updated) {
+            setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+            writeManifest(updated)
+          }
+          setFolderIssue(null)
+        }).catch((err: Error) => window.alert(err.message))
+        }
+      }).catch(() => undefined)
+    }).catch(() => undefined)
+  }
+
+  /** 未设置目录的项目：在系统文档目录下创建默认项目文件夹 */
+  function createDefaultFolder(p: Project) {
+    window.desktopApi?.fs.defaultDir().then((docs) => {
+      window.desktopApi?.fs.ensureProjectFolder(docs, p.name).then((res) => {
+        if (res && 'error' in res && res.error) {
+          window.alert(`创建项目文件夹失败：${res.error}`)
+          return
+        }
+        const directory = res && 'path' in res ? res.path : docs
+        window.desktopApi?.projects.update(p.id, { directory }).then((updated) => {
+          if (updated) {
+            setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+            writeManifest(updated)
+          }
+          setFolderIssue(null)
+        }).catch((err: Error) => window.alert(err.message))
+      }).catch(() => undefined)
+    }).catch(() => undefined)
+  }
+
+  /** 稍后处理：本次会话内不再提示该项目 */
+  function dismissFolderIssue(p: Project) {
+    dismissedFolders.current.add(p.id)
+    setFolderIssue(null)
+  }
+
+  /** 原地重建：在丢失路径上重新创建文件夹 */
+  function recreateProjectFolder(p: Project) {
+    const dir = p.directory ?? ''
+    const idx = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
+    const parent = idx > 0 ? dir.slice(0, idx) : dir
+    window.desktopApi?.fs.ensureProjectFolder(parent, p.name).then((res) => {
+      if (res && 'error' in res && res.error) return
+      writeManifest(p)
+      setFolderIssue(null)
+    }).catch(() => undefined)
+  }
+
+  /** 移除无效目录记录（保留项目，仅清空路径） */
+  function clearProjectFolder(p: Project) {
+    window.desktopApi?.projects.update(p.id, { directory: '' }).then((updated) => {
+      if (updated) setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+      setFolderIssue(null)
+    }).catch(() => undefined)
+  }
+
+  function removeProject(id: string, skipConfirm = false) {
+    const target = projects.find((p) => p.id === id)
+    if (!skipConfirm && !window.confirm(`删除项目「${target?.name ?? ''}」及其全部需求、BUG 与版本？此操作不可恢复。`)) return
+    window.desktopApi?.projects.remove(id).then(() => {
+      const next = projects.filter((p) => p.id !== id)
+      setProjects(next)
+      if (activeProject === id) {
+        const first = next[0] ?? null
+        setActiveProject(first?.id ?? null)
+        setExpanded(first?.id ?? null)
+        setModule('home')
+        if (!first) { setReqs([]); setBugs([]); setVers([]) }
+      }
+    }).catch(() => undefined)
+    setMenuFor(null)
+  }
+
+  function goHome() {
+    if (projects.length === 0) return
+    const first = projects[0]
+    setActiveProject(first.id)
+    setExpanded(first.id)
+    setModule('home')
+  }
+
+  function resetAllData() {
+    if (!window.confirm('确定清空全部项目数据？此操作不可恢复。')) return
+    window.desktopApi?.app.resetData().then(() => {
+      setProjects([])
+      setActiveProject(null)
+      setExpanded(null)
+      setReqs([]); setBugs([]); setVers([])
+      setModule('home')
+    }).catch(() => undefined)
+  }
+
+  const fnItems: Array<{ id: ModuleId; icon: string; title: string }> = [
+    { id: 'home', icon: 'house', title: '项目首页' },
+    { id: 'knowledge', icon: 'compass', title: '知识库' },
+    { id: 'tasks', icon: 'check', title: '任务清单' },
+    { id: 'versions', icon: 'tag', title: '版本迭代' },
+    { id: 'activity', icon: 'clock', title: '活动' },
+  ]
+
+  const dirBase = (form.directory || defaultDir).replace(/[\\/]+$/, '')
+  const dirName = form.name.trim().replace(/[\\/:*?"<>|]/g, '-').trim()
+  const dirPreview = !dirBase
+    ? ''
+    : (!dirName || dirBase.split(/[\\/]/).pop() === dirName)
+      ? dirBase
+      : `${dirBase}/${dirName}`
+
+  /* 弹窗中展示的路径：已设置显示当前路径，未设置显示将创建的默认路径 */
+  const folderIssuePath = folderIssue
+    ? (folderIssue.status === 'unset'
+        ? (defaultDir ? `${defaultDir.replace(/[\\/]+$/, '')}/${folderIssue.project.name}` : '')
+        : (folderIssue.project.directory ?? ''))
+    : ''
+
+  const needProject = active == null && module !== 'settings'
+
+  return <div
+    className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
+    style={{ '--rail-w': `${sidebarCollapsed ? 64 : railWidth}px` } as React.CSSProperties}
+  >
+    {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
+    <header className="topbar">
+      <button
+        className="collapse-btn"
+        title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+        onClick={() => setSidebarCollapsed((v) => {
+          localStorage.setItem('fb.sidebarCollapsed', v ? '0' : '1')
+          return !v
+        })}
+      ><Icon name="panel" size={17} /></button>
+      <span className="topbar-divider" aria-hidden="true" />
+      <span className="topbar-project">{active?.name ?? 'FishBone'}</span>
+      {sidebarCollapsed && active && (
+        <nav className="topbar-tabs">
+          {([
+            ['home', '首页', 'house'],
+            ['knowledge', '知识库', 'compass'],
+            ['tasks', '任务清单', 'check'],
+            ['versions', '版本迭代', 'tag'],
+          ] as const).map(([id, label, icon]) => (
+            <button
+              key={id}
+              className={`topbar-tab${module === id ? ' active' : ''}`}
+              onClick={() => setModule(id)}
+            >
+              {module === id && <Icon name={icon} size={14} />}
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
+    </header>
+
+    {/* ── 功能栏：Logo + 功能图标 + 头像 ── */}
+    <aside className="function-rail">
+      <button className="fn-logo" onClick={goHome} title="FishBone"><Logo /></button>
+      <div className="fn-group">
+        {fnItems.map((it) => (
+          <button
+            key={it.id}
+            className={`fn-btn${it.id === 'home' ? ' active' : ''}`}
+            title={it.title}
+            onClick={() => {
+              if (!active && it.id !== 'activity') return
+              setModule(it.id)
+            }}
+          ><Icon name={it.icon} /></button>
+        ))}
+      </div>
+      <button className={`avatar${module === 'settings' ? ' active' : ''}`} title="设置" onClick={() => setModule('settings')}>
+        <Icon name="user" size={17} />
+      </button>
+    </aside>
+
+    {/* ── 工作区：第二栏 + 内容区，一张四角圆角的白色面板 ── */}
+    <div
+      className="work-area"
+      style={{ gridTemplateColumns: `${sidebarCollapsed ? 64 : railWidth}px minmax(0, 1fr)` }}
+    >
+      {!sidebarCollapsed && module !== 'settings' && (
+        <Splitter
+          width={railWidth}
+          min={165}
+          max={460}
+          onChange={setRailWidth}
+          onDragStart={() => setRailDragging(true)}
+          onDragEnd={() => setRailDragging(false)}
+          onCommit={(w) => localStorage.setItem('fb.railWidth', String(w))}
+          left={railWidth - 4}
+          className="splitter-rail"
+        />
+      )}
+      {module === 'settings' ? (
+        <aside className="settings-rail">
+          <h3>设置</h3>
+          <div className="set-search">
+            <Icon name="search" size={15} />
+            <input placeholder="搜索" value={setSearch} onChange={(e) => setSetSearch(e.target.value)} />
+          </div>
+          <div className="set-nav-label">个人</div>
+          {([['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database'], ['about', '关于', 'info']] as const).map(([id, label, icon]) => (
+            setSearch && !label.includes(setSearch) ? null : (
+              <button
+                key={id}
+                className={`set-nav-btn${setSection === id ? ' active' : ''}`}
+                onClick={() => setSetSection(id)}
+              >
+                <Icon name={icon} size={16} />
+                <span>{label}</span>
+              </button>
+            )
+          ))}
+        </aside>
+      ) : (
+        <aside className="project-rail">
+        <div className="rail-actions">
+          <button className="new-project" onClick={openCreate} title="新项目（⌘N）">
+            <Icon name="plus" size={16} />
+            {!sidebarCollapsed && <span>{railWidth >= 190 ? '新建项目' : '新建'}</span>}
+            {!sidebarCollapsed && railWidth >= 190 && (
+              <span className={`kbd-group${railWidth < 250 ? ' compact' : ''}`}>
+                <kbd>⌘</kbd><i>+</i><kbd>N</kbd>
+              </span>
+            )}
+          </button>
+          <button
+            className={`rail-search${globalSearchOpen ? ' active' : ''}`}
+            title="全局搜索（⌘K）"
+            onClick={() => setGlobalSearchOpen(true)}
+          ><Icon name="search" size={16} /></button>
+        </div>
+        {searchOpen && (
+          <div className="rail-filter">
+            <Icon name="search" size={14} />
+            <input autoFocus placeholder="搜索项目" value={projectQuery} onChange={(e) => setProjectQuery(e.target.value)} />
+          </div>
+        )}
+      <div className="rail-label">项目</div>
+      <div className="project-list">
+        {projects.length === 0 && <div className="rail-hint">暂无项目<br />点击上方按钮创建</div>}
+        {projects.filter((p) => !projectQuery || p.name.toLowerCase().includes(projectQuery.toLowerCase())).map((p) => (
+          <div key={p.id} className="project-node">
+            {sidebarCollapsed ? (
+              <button
+                className={`rail-proj${activeProject === p.id ? ' active' : ''}`}
+                title={p.name}
+                onClick={() => selectProject(p.id)}
+              >
+                {p.icon?.startsWith('data:')
+                  ? <img src={p.icon} alt="" />
+                  : ((p.icon?.trim() || p.name.slice(0, 1)) || '项')}
+              </button>
+            ) : (
+            <div className="project-row-wrap">
+              <button
+                className={`project-row${activeProject === p.id ? ' active' : ''}`}
+                onClick={() => selectProject(p.id)}
+              >
+                <span className="p-icon">
+                  {p.icon?.startsWith('data:')
+                    ? <img src={p.icon} alt="" />
+                    : ((p.icon?.trim() || p.name.slice(0, 1)) || '项')}
+                </span>
+                <span className="p-name">{p.name}</span>
+                <span className={`chev${expanded === p.id ? ' open' : ''}`}><Icon name="chev" size={14} /></span>
+              </button>
+              <button
+                className={`row-more${menuFor === p.id ? ' active' : ''}`}
+                title="更多"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
+              ><Icon name="dots" size={16} /></button>
+              {menuFor === p.id && (
+                <div className="menu" onMouseDown={(e) => e.stopPropagation()}>
+                  <button className="menu-item" onClick={() => { setMenuFor(null); openEdit(p) }}>
+                    <Icon name="sliders" size={15} />编辑项目
+                  </button>
+                  {!p.directory && (
+                    <button className="menu-item" onClick={() => { setMenuFor(null); relocateProjectFolder(p) }}>
+                      <Icon name="folder" size={15} />设置项目文件夹
+                    </button>
+                  )}
+                  <button
+                    className="menu-item"
+                    onClick={() => { setMenuFor(null); setActiveProject(p.id); setExpanded(p.id); setModule('home') }}
+                  >
+                    <Icon name="check" size={15} />设为当前项目
+                  </button>
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuFor(null)
+                      const api = window.desktopApi
+                      if (!api) return
+                      if (p.directory) {
+                        api.fs.openPath(p.directory).then((res) => {
+                          if ('error' in res) api.app.openDataFolder().catch(() => undefined)
+                        }).catch(() => undefined)
+                      } else {
+                        api.app.openDataFolder().catch(() => undefined)
+                      }
+                    }}
+                  >
+                    <Icon name="folder" size={15} />打开文件位置
+                  </button>
+                  <div className="menu-sep" />
+                  <ConfirmMenuDeleteItem
+                    resetKey={p.id}
+                    onConfirm={() => { setMenuFor(null); removeProject(p.id, true) }}
+                  />
+                </div>
+              )}
+            </div>
+            )}
+            {!sidebarCollapsed && expanded === p.id && (
+              <div className="module-tree">
+                <button className={`tree-row${module === 'knowledge' ? ' active' : ''}`} onClick={() => setModule('knowledge')}>知识库</button>
+                <button className={`tree-row${module === 'tasks' ? ' active' : ''}`} onClick={() => setModule('tasks')}>任务清单</button>
+                <button className={`tree-row${module === 'versions' ? ' active' : ''}`} onClick={() => setModule('versions')}>版本迭代</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+        </aside>
+      )}
+
+    {/* ── 模块内容 ── */}
+    <main className="content-area">
+      <div className="module-body">
+        {module === 'settings' ? (
+            <div className="settings-content">
+              {setSection === 'general' && (
+                <>
+                  <h4>常规</h4>
+                  <div className="set-caption">启动</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">启动时打开</div><div className="d">应用启动后默认进入的模块</div></div>
+                      <select
+                        className="set-select"
+                        value={localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'}
+                        onChange={(e) => { localStorage.setItem('fb.startModule', e.target.value) }}
+                      >
+                        <option value="home">项目首页</option>
+                        <option value="knowledge">知识库</option>
+                      </select>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">应用语言</div><div className="d">应用界面语言</div></div>
+                      <select className="set-select" disabled title="更多语言后续支持"><option>简体中文</option></select>
+                    </div>
+                  </div>
+                </>
+              )}
+              {setSection === 'appearance' && (
+                <>
+                  <h4>外观</h4>
+                  <div className="set-caption">视觉风格</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">模式</div></div>
+                      <div className="mode-cards">
+                        {([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] as const).map(([id, label]) => (
+                          <button
+                            key={id}
+                            className={`mode-card${appearance === id ? ' active' : ''}`}
+                            onClick={() => setAppearance(id)}
+                            title={label}
+                          >
+                            <span className="mode-thumb" data-mode={id}>
+                              <i className="t-rail" /><i className="t-panel" /><i className="t-body" />
+                            </span>
+                            <span className="mode-label">{label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="set-caption">主题</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">主题</div></div>
+                      <select className="set-select" disabled><option>内置（默认）</option></select>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">强调色</div></div>
+                      <span className="set-value"><i className="swatch" style={{ background: 'var(--ink)' }} />默认</span>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">背景</div></div>
+                      <span className="set-value">
+                        <i className="swatch" style={{ background: 'var(--surface)' }} />
+                        {isDark ? '#232325' : '#FFFFFF'}
+                      </span>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">前景</div></div>
+                      <span className="set-value">
+                        <i className="swatch" style={{ background: 'var(--ink)' }} />
+                        {isDark ? '#F2F2F2' : '#1A1C1F'}
+                      </span>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">字体</div></div>
+                      <select className="set-select" disabled><option>系统</option></select>
+                    </div>
+                  </div>
+                </>
+              )}
+              {setSection === 'storage' && (
+                <>
+                  <h4>存储</h4>
+                  <div className="set-caption">本机数据</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">存储引擎</div><div className="d">项目与任务数据的持久化方式</div></div>
+                      <strong className="v">{info?.storage === 'memory' ? '内存（临时）' : 'SQLite（本地持久化）'}</strong>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">数据库路径</div><div className="d">fishbone.sqlite 所在目录</div></div>
+                      <code className="set-path">{info?.dbPath ?? '—'}</code>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">数据文件夹</div><div className="d">在访达中打开数据所在目录</div></div>
+                      <button className="set-btn" onClick={() => window.desktopApi?.app.openDataFolder().catch(() => undefined)}>打开</button>
+                    </div>
+                  </div>
+                  <div className="set-caption">危险操作</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">清空全部项目数据</div><div className="d">删除所有项目、需求、BUG 与版本记录，不可恢复</div></div>
+                      <button className="set-btn" onClick={resetAllData}>清空</button>
+                    </div>
+                  </div>
+                </>
+              )}
+              {setSection === 'about' && (
+                <>
+                  <h4>关于</h4>
+                  <div className="set-caption">应用信息</div>
+                  <div className="set-group">
+                    <div className="set-item">
+                      <div><div className="t">应用</div><div className="d">FishBone · 个人开发项目管理</div></div>
+                      <strong className="v">v{info?.version ?? '0.1.0'}</strong>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">运行时</div><div className="d">Electron + React</div></div>
+                      <strong className="v">Electron {info?.electron ?? '—'}</strong>
+                    </div>
+                    <div className="set-item">
+                      <div><div className="t">知识库</div><div className="d">Obsidian Vault 在各项目的知识库页连接</div></div>
+                      <button className="set-btn" onClick={() => { setModule('knowledge') }}>前往</button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+        ) : needProject ? (
+          <Empty title="还没有项目" hint="点击左侧「＋ 新项目」开始" />
+        ) : module === 'home' ? (
+          <div className="home">
+            <div className="home-head">
+              <div className="home-icon">
+                {active?.icon?.startsWith('data:')
+                  ? <img src={active.icon} alt="" />
+                  : ((active?.icon?.trim() || active?.name.slice(0, 1)) || '项')}
+              </div>
+              <div className="home-title">
+                <h2>{active?.name}</h2>
+                <p>{active?.description?.trim() || '暂无简介'}</p>
+              </div>
+            </div>
+            <div className="stat-row">
+              <button className="stat-card" onClick={() => { setModule('tasks'); setTaskTab('requirements') }}>
+                <strong>{reqs.length}</strong><span>需求</span>
+                <em>{reqs.filter((r) => !/已完成|done/i.test(r.status ?? '')).length} 条待处理</em>
+              </button>
+              <button className="stat-card" onClick={() => { setModule('tasks'); setTaskTab('bugs') }}>
+                <strong>{bugs.length}</strong><span>BUG</span>
+                <em>{bugs.filter((b) => !/已解决|resolved|verified/i.test(b.status ?? '')).length} 条未解决</em>
+              </button>
+              <button className="stat-card" onClick={() => setModule('versions')}>
+                <strong>{vers.length}</strong><span>版本</span>
+                <em>{vers[0]?.version ? `最新 ${vers[0].version}` : '尚未发布'}</em>
+              </button>
+            </div>
+            <div className="home-quick">
+              <button onClick={() => setModule('knowledge')}>打开知识库</button>
+              <button onClick={() => setModule('tasks')}>打开任务清单</button>
+              <button onClick={() => setModule('versions')}>查看版本迭代</button>
+            </div>
+          </div>
+        ) : module === 'knowledge' ? (
+          active ? (
+            <KnowledgePanel
+              project={active}
+              onProjectPatch={(patch) => {
+                setProjects((all) => all.map((p) => (p.id === active.id ? { ...p, ...patch } : p)))
+              }}
+              onSetupFolder={(target) => relocateProjectFolder(target)}
+              focusPath={focusDocPath}
+              onFocusConsumed={() => setFocusDocPath(null)}
+            />
+          ) : <Empty title="请先选择项目" hint="知识库按项目绑定 Vault" />
+        ) : module === 'tasks' ? (
+          <>
+            <div className="task-tabs">
+              <button
+                className={taskTab === 'requirements' ? 'active' : ''}
+                onClick={() => setTaskTab('requirements')}
+              >需求<span className="tab-count">{reqs.length}</span></button>
+              <button
+                className={taskTab === 'bugs' ? 'active' : ''}
+                onClick={() => setTaskTab('bugs')}
+              >BUG<span className="tab-count">{bugs.length}</span></button>
+            </div>
+            <WorkList rows={taskTab === 'requirements' ? reqs : bugs} kind={taskTab} />
+          </>
+        ) : module === 'versions' ? (
+          vers.length === 0
+            ? <Empty title="暂无版本" hint="创建测试版 / 生产版，关联需求与 BUG" />
+            : <div className="row-list">{vers.map((v) => (
+              <article key={v.id} className="work-row">
+                <div className="work-top"><span className="work-title">{v.version}</span><Badge text={v.channel === 'production' ? '生产版' : v.channel === 'test' ? '测试版' : v.channel} /></div>
+                <div className="meta"><span>状态：{v.status ?? '—'}</span><span>发布：{day(v.releaseAt)}</span></div>
+              </article>
+            ))}</div>
+        ) : (
+          (() => {
+            const items: Array<{ type: string; title?: string; date?: string; status?: string }> = [
+              ...reqs.map((r) => ({ type: '需求', title: r.title, date: r.updateTime ?? r.createTime, status: r.status })),
+              ...bugs.map((b) => ({ type: 'BUG', title: b.title, date: b.updateTime ?? b.createTime, status: b.status })),
+              ...vers.map((v) => ({ type: '版本', title: v.version, date: v.updateTime ?? v.createTime, status: v.status })),
+            ].sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''))
+            return items.length === 0
+              ? <Empty title="暂无动态" hint="需求、BUG 与版本的变动会汇总在这里" />
+              : <div className="row-list">{items.map((it, i) => (
+                <article key={i} className="work-row slim">
+                  <div className="work-top"><span className="work-title"><span className="tag-type">{it.type}</span>{it.title ?? '—'}</span><span className="meta">{day(it.date)}</span></div>
+                </article>
+              ))}</div>
+          })()
+        )}
+      </div>
+    </main>
+    </div>
+
+    {/* ── 项目文件夹状态提示（未设置 / 丢失 / 缺少配置文件） ── */}
+    <Modal
+      open={folderIssue !== null}
+      title={
+        folderIssue?.status === 'unset'
+          ? '未设置项目文件夹'
+          : folderIssue?.status === 'missing'
+            ? '项目文件夹不存在'
+            : '项目文件夹缺少配置文件'
+      }
+      onClose={() => folderIssue && dismissFolderIssue(folderIssue.project)}
+      footer={<>
+        <ConfirmDeleteButton
+          resetKey={folderIssue?.project.id ?? ''}
+          onConfirm={() => {
+            const target = folderIssue?.project
+            setFolderIssue(null)
+            if (target) removeProject(target.id, true)
+          }}
+        />
+        {folderIssue?.status === 'missing' && (
+          <button className="btn-soft" onClick={() => folderIssue && recreateProjectFolder(folderIssue.project)}>原地重建</button>
+        )}
+        {folderIssue?.status === 'incomplete' && (
+          <button className="btn-soft" onClick={() => folderIssue && initProjectFolder(folderIssue.project)}>写入配置文件</button>
+        )}
+        {folderIssue?.status === 'unset' && (
+          <button className="btn-soft" onClick={() => folderIssue && createDefaultFolder(folderIssue.project)}>创建默认文件夹</button>
+        )}
+        {folderIssue?.status !== 'unset' && (
+          <button className="btn-ghost" onClick={() => folderIssue && clearProjectFolder(folderIssue.project)}>移除无效目录</button>
+        )}
+        <button className="btn-primary" onClick={() => folderIssue && relocateProjectFolder(folderIssue.project)}>选择文件夹</button>
+      </>}
+    >
+      <p className="modal-text">
+        项目「{folderIssue?.project.name}」
+        {folderIssue?.status === 'unset' ? '还没有指定项目文件夹，默认将创建在：' : '的文件夹：'}
+      </p>
+      <code className="modal-path">{folderIssuePath || '（正在读取系统文档目录…）'}</code>
+      <p className="modal-text muted">
+        {folderIssue?.status === 'unset'
+          ? '项目文件夹用于存放该项目的文档、图标与配置文件（.fishbone）。可以在系统「文档」下创建默认文件夹，或自行选择位置。'
+          : folderIssue?.status === 'missing'
+            ? '该文件夹已不存在。可以重新选择位置、在原地重新创建空文件夹，或仅移除这条无效路径记录（项目与数据都会保留）。'
+            : '文件夹存在，但没有找到 FishBone 的项目配置文件（.fishbone/project.json），可能不是本项目的文件夹或配置被删除。可以写入配置文件把它纳入管理，或改选其他文件夹。'}
+      </p>
+    </Modal>
+
+    <GlobalSearch
+      open={globalSearchOpen}
+      project={active}
+      onClose={() => setGlobalSearchOpen(false)}
+      onOpen={(target) => {
+        setGlobalSearchOpen(false)
+        if (!active) return
+        if (target.scope === 'knowledge') {
+          setFocusDocPath(target.id)
+          setModule('knowledge')
+          return
+        }
+        if (target.scope === 'versions') { setModule('versions'); return }
+        setTaskTab(target.scope === 'bugs' ? 'bugs' : 'requirements')
+        setModule('tasks')
+      }}
+    />
+
+    {/* ── 项目弹窗（公共 Modal 组件） ── */}
+    <Modal
+      open={modalMode !== null}
+      title={modalMode === 'edit' ? '编辑项目' : '新建项目'}
+      onClose={() => setModalMode(null)}
+      footer={<>
+        <button className="btn-ghost" onClick={() => setModalMode(null)}>取消</button>
+        <button className="btn-primary" disabled={!form.name.trim()} onClick={submitForm}>
+          {modalMode === 'edit' ? '保存' : '创建项目'}
+        </button>
+      </>}
+    >
+      <div className="field">
+        <label>项目名称</label>
+        <input
+          ref={nameRef}
+          value={form.name}
+          placeholder="例如：FishBone"
+          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitForm() }}
+        />
+      </div>
+
+      <div className="field">
+        <label>保存目录</label>
+        <div className="dir-row">
+          <input readOnly value={form.directory} placeholder="默认存放在应用数据目录" />
+          <button className="btn-soft" onClick={() => {
+            window.desktopApi?.dialog.pickDirectory().then((dir) => {
+              if (dir) setForm((f) => ({ ...f, directory: dir }))
+            }).catch(() => undefined)
+          }}>选择</button>
+          {form.directory && (
+            <button className="btn-soft" onClick={() => setForm((f) => ({ ...f, directory: '' }))}>清除</button>
+          )}
+        </div>
+        <span className="hint">
+          {dirPreview
+            ? `项目文件夹：${dirPreview}${form.name.trim() ? '（不存在会自动创建）' : ''}`
+            : '默认创建在系统「文档」目录下'}
+        </span>
+      </div>
+
+      <div className="field">
+        <label>项目图标</label>
+        <div className="icon-drop-row">
+          <div
+            className={`icon-drop${dragOver ? ' over' : ''}`}
+            role="button"
+            tabIndex={0}
+            onClick={pickIcon}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickIcon() } }}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => { e.preventDefault(); setDragOver(false); dropIcon(e.dataTransfer.files?.[0]) }}
+          >
+            {form.iconImage
+              ? <img src={form.iconImage} alt="" />
+              : <span className="icon-char">{form.name.trim().slice(0, 1) || '项'}</span>}
+          </div>
+          <div className="icon-drop-hint">
+            <strong>点击或拖入图片</strong>
+            <span>支持 PNG / JPG / WebP / SVG，≤512 KB</span>
+            <span>不传图时使用项目名称首字</span>
+            {form.iconImage && (
+              <button
+                className="btn-soft"
+                onClick={(e) => { e.stopPropagation(); setForm((f) => ({ ...f, iconImage: '' })) }}
+              >移除图片</button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="field">
+        <label>项目简介</label>
+        <textarea
+          rows={3}
+          value={form.desc}
+          placeholder="一句话描述这个项目"
+          onChange={(e) => setForm((f) => ({ ...f, desc: e.target.value }))}
+        />
+      </div>
+
+      <div className="field">
+        <label>项目类型（可多选）</label>
+        <div className="type-chips">
+          {PROJECT_TYPES.map((type) => {
+            const on = form.types.includes(type)
+            return (
+              <button
+                key={type}
+                className={`type-chip${on ? ' on' : ''}`}
+                onClick={() => setForm((f) => ({
+                  ...f,
+                  types: on ? f.types.filter((x) => x !== type) : [...f.types, type],
+                }))}
+              >{type}</button>
+            )
+          })}
+        </div>
+      </div>
+
+      {formError && <div className="form-error">{formError}</div>}
+    </Modal>
+  </div>
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
