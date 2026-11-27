@@ -93,7 +93,7 @@ export function TaskEditor({
   const [tagDraft, setTagDraft] = useState('')
   const [version, setVersion] = useState(row?.version ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
-  const [acceptance, setAcceptance] = useState(req?.acceptance ?? '')
+  const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
   const [environment, setEnvironment] = useState(() => {
     const REPRO_LABEL: Record<string, string> = {
       always: '必现 100%', high: '高频 >50%', low: '偶现 <50%', once: '仅出现一次',
@@ -109,9 +109,14 @@ export function TaskEditor({
     ].filter(Boolean).join('\n')
     return [bug?.environment ?? '', legacy].filter(Boolean).join('\n')
   })
-  const [reproSteps, setReproSteps] = useState(bug?.reproSteps ?? '')
-  const [expected, setExpected] = useState(bug?.expected ?? '')
-  const [actual, setActual] = useState(bug?.actual ?? '')
+  const [reproSteps, setReproSteps] = useState(() => {
+    const base = bug?.reproSteps ?? ''
+    const legacy = [
+      bug?.expected ? `期望结果：${bug.expected}` : '',
+      bug?.actual ? `实际结果：${bug.actual}` : '',
+    ].filter(Boolean).join('\n')
+    return [base, legacy].filter(Boolean).join('\n')
+  })
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
   const [preview, setPreview] = useState<TaskAttachment | null>(null)
@@ -217,7 +222,7 @@ export function TaskEditor({
       projectTypes: types,
       attachments,
       ...(isBug
-        ? { severity, environment, reproSteps, expected, actual }
+        ? { severity, environment, reproSteps, acceptance }
         : { priority, acceptance }),
     }
     onSubmit(input)
@@ -319,16 +324,6 @@ export function TaskEditor({
                 placeholder={'1. 打开项目\n2. 点击保存\n3. 返回列表\n\n期望结果：\n实际结果：\n关闭原因（不修复时填写）：'}
               />
             </label>
-            <div className="task-form-row">
-              <label className="field">
-                <span>期望结果</span>
-                <textarea rows={2} value={expected} onChange={(e) => setExpected(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>实际结果</span>
-                <textarea rows={2} value={actual} onChange={(e) => setActual(e.target.value)} />
-              </label>
-            </div>
           </>
         )}
 
@@ -543,12 +538,15 @@ export function TaskEditor({
           </div>
         </div>
 
-        {!isBug && (
-          <label className="field">
-            <span>验收标准</span>
-            <textarea rows={2} value={acceptance} onChange={(e) => setAcceptance(e.target.value)} placeholder="满足哪些条件算完成" />
-          </label>
-        )}
+        <label className="field">
+          <span>验收标准</span>
+          <textarea
+            rows={2}
+            value={acceptance}
+            onChange={(e) => setAcceptance(e.target.value)}
+            placeholder="满足哪些条件算完成"
+          />
+        </label>
 
         {error && <p className="form-error">{error}</p>}
           </div>

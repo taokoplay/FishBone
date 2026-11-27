@@ -152,6 +152,7 @@ const SCHEMA = `
     expected TEXT,
     actual TEXT,
     closeReason TEXT,
+    acceptance TEXT,
     projectTypes TEXT,
     attachments TEXT,
     createTime TEXT NOT NULL,
@@ -207,6 +208,7 @@ class SqliteStorage implements Storage {
     this.addColumnIfMissing('db_requirements', 'attachments', 'TEXT')
     // 任务清单扩展字段（BUG）
     this.addColumnIfMissing('db_bugs', 'contact', 'TEXT')
+    this.addColumnIfMissing('db_bugs', 'acceptance', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'category', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'tags', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'version', 'TEXT')
@@ -448,13 +450,13 @@ class SqliteStorage implements Storage {
     const id = randomUUID()
     this.db.prepare(`INSERT INTO db_bugs
       (id, projectId, title, source, contact, description, severity, status, category, tags, version, fixVersion,
-       reproRate, environment, reproSteps, expected, actual, closeReason, projectTypes, attachments, createTime, updateTime)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+       reproRate, environment, reproSteps, expected, actual, closeReason, acceptance, projectTypes, attachments, createTime, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
-      input.expected ?? null, input.actual ?? null, input.closeReason ?? null,
+      input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, now,
     )
     return this.listBugs(projectId).find((item) => item.id === id) as Bug
@@ -465,13 +467,13 @@ class SqliteStorage implements Storage {
     this.db.prepare(`UPDATE db_bugs SET
       title = ?, source = ?, contact = ?, description = ?, severity = ?, status = ?, category = ?,
       tags = ?, version = ?, fixVersion = ?, reproRate = ?, environment = ?, reproSteps = ?,
-      expected = ?, actual = ?, closeReason = ?, projectTypes = ?, attachments = ?, updateTime = ?
+      expected = ?, actual = ?, closeReason = ?, acceptance = ?, projectTypes = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
       input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
       input.severity ?? 'major', input.status ?? 'open', input.category ?? null,
       jsonOrNull(input.tags), input.version ?? null, input.fixVersion ?? null,
       input.reproRate ?? null, input.environment ?? null, input.reproSteps ?? null,
-      input.expected ?? null, input.actual ?? null, input.closeReason ?? null,
+      input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, id,
     )
     const row = this.db.prepare('SELECT projectId FROM db_bugs WHERE id = ?').get(id) as { projectId: string } | undefined

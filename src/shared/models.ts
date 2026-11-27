@@ -89,6 +89,8 @@ export interface Bug {
   expected?: string
   /** 实际结果 */
   actual?: string
+  /** 验收标准（修复完成判定） */
+  acceptance?: string
   /** 关闭原因 */
   closeReason?: string
   projectTypes?: string[]
