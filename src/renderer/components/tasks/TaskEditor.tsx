@@ -193,6 +193,43 @@ export function TaskEditor({
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="动词 + 对象，例如：支持微信登录自动续期" />
         </label>
 
+        <label className="field">
+          <span>详细描述（Markdown）</span>
+          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 补充说明' : '## 背景\n## 方案\n## 验收标准'} />
+        </label>
+
+        <div className="field">
+          <span>附件（截图 / 录屏）</span>
+          <div className="attachment-grid">
+            {attachments.map((item) => {
+              const url = `fishbone-media://file?path=${encodeURIComponent(item.path)}`
+              return (
+                <div className="attachment-item" key={item.id}>
+                  {item.kind === 'video'
+                    ? <video src={url} muted preload="metadata" />
+                    : item.kind === 'image'
+                      ? <img src={url} alt={item.name} />
+                      : <span className="attachment-file">{item.name}</span>}
+                  <button type="button" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((a) => a.id !== item.id))}>×</button>
+                </div>
+              )
+            })}
+            {row && (
+              <label className="attachment-add">
+                {uploading ? '上传中…' : '＋ 添加'}
+                <input
+                  type="file"
+                  accept="image/*,video/*"
+                  hidden
+                  onChange={(e) => { void upload(e.target.files?.[0]); e.currentTarget.value = '' }}
+                />
+              </label>
+            )}
+          </div>
+          {!row && <p className="field-hint">先保存后即可上传附件</p>}
+        </div>
+
+
         <div className="task-form-row">
           <div className="field">
             <span>分类</span>
@@ -384,42 +421,6 @@ export function TaskEditor({
             <textarea rows={2} value={acceptance} onChange={(e) => setAcceptance(e.target.value)} placeholder="满足哪些条件算完成" />
           </label>
         )}
-
-        <label className="field">
-          <span>详细描述（Markdown）</span>
-          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 补充说明' : '## 背景\n## 方案\n## 验收标准'} />
-        </label>
-
-        <div className="field">
-          <span>附件（截图 / 录屏）</span>
-          <div className="attachment-grid">
-            {attachments.map((item) => {
-              const url = `fishbone-media://file?path=${encodeURIComponent(item.path)}`
-              return (
-                <div className="attachment-item" key={item.id}>
-                  {item.kind === 'video'
-                    ? <video src={url} muted preload="metadata" />
-                    : item.kind === 'image'
-                      ? <img src={url} alt={item.name} />
-                      : <span className="attachment-file">{item.name}</span>}
-                  <button type="button" className="attachment-remove" onClick={() => setAttachments((current) => current.filter((a) => a.id !== item.id))}>×</button>
-                </div>
-              )
-            })}
-            {row && (
-              <label className="attachment-add">
-                {uploading ? '上传中…' : '＋ 添加'}
-                <input
-                  type="file"
-                  accept="image/*,video/*"
-                  hidden
-                  onChange={(e) => { void upload(e.target.files?.[0]); e.currentTarget.value = '' }}
-                />
-              </label>
-            )}
-          </div>
-          {!row && <p className="field-hint">先保存后即可上传附件</p>}
-        </div>
 
         {error && <p className="form-error">{error}</p>}
           </div>
