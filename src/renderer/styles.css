@@ -2016,7 +2016,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-sort { color: var(--ink-2); }
 
 .task-row {
-  min-height: 62px;
+  /* 高度随内容自适应：上下留白撑开，无固定行高 */
+  padding-top: 12px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
   transition: background-color 0.12s ease;
 }
@@ -2025,11 +2027,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-col-title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   min-width: 0;
-  /* 两行内容时徽标仍与标题行居中对齐 */
+  padding-top: 2px;
 }
+
+/* 徽标与标题首行对齐 */
+.task-col-title > .badge { margin-top: 1px; }
 
 /* 优先级/严重程度：行首方形徽标（原图标位置） */
 .task-col-title > .badge {
