@@ -823,6 +823,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .set-item:last-child { border-bottom: 0; }
+
+/* 堆叠式设置项：说明在上、内容独占一行 */
+.set-item-stack {
+  display: block;
+  padding-bottom: 18px;
+}
+.set-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
 .set-item .t { font-size: 15px; font-weight: 600; color: var(--ink); }
 .set-item .d { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.65; }
 .set-item .v { font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -887,6 +899,18 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 完整路径单独占一行，可横向滚动查看 */
+.set-path-block {
+  display: block;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--fill);
+  overflow-x: auto;
   white-space: nowrap;
 }
 

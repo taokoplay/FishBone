@@ -53,6 +53,7 @@ const api: DesktopApi = {
   app: {
     info: () => ipcRenderer.invoke('app:info'),
     openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
+    revealDataFile: () => ipcRenderer.invoke('app:reveal-data-file'),
     openUrl: (url) => ipcRenderer.invoke('app:open-url', url),
     resetData: () => ipcRenderer.invoke('app:reset-data'),
     setAppearance: (mode) => ipcRenderer.invoke('app:set-appearance', mode),

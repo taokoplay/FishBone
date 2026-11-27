@@ -80,6 +80,7 @@ export interface DesktopApi {
     openUrl(url: string): Promise<{ ok: true } | { error: string }>
     info(): Promise<{ storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }>
     openDataFolder(): Promise<void>
+    revealDataFile(): Promise<void>
     resetData(): Promise<void>
     setAppearance(mode: 'system' | 'light' | 'dark'): Promise<boolean>
   }

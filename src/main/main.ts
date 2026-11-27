@@ -78,6 +78,12 @@ function registerIpc(): void {
     electron: process.versions.electron ?? '',
   }))
   ipcMain.handle('app:open-data-folder', () => { void shell.openPath(app.getPath('userData')) })
+  ipcMain.handle('app:reveal-data-file', async () => {
+    const file = path.join(app.getPath('userData'), 'fishbone.sqlite')
+    const exists = await fsp.stat(file).then(() => true).catch(() => false)
+    if (exists) shell.showItemInFolder(file)
+    else void shell.openPath(app.getPath('userData'))
+  })
   ipcMain.handle('app:reset-data', () => database.resetAll())
   ipcMain.handle('fs:default-dir', () => app.getPath('documents'))
 
