@@ -554,7 +554,6 @@ export function TaskEditor({
                       addTag(next)
                       if (!meta.tags.includes(next)) onMetaChange({ ...meta, tags: [next, ...meta.tags] })
                       setTagDraft('')
-                      setTagPickerOpen(false)
                     }
                     if (e.key === 'Escape') setTagPickerOpen(false)
                   }}
@@ -568,9 +567,9 @@ export function TaskEditor({
                         type="button"
                         className={`tag-picker-item${tags.includes(tag) ? ' selected' : ''}`}
                         onClick={() => {
+                          // 多选：点击后浮层保持打开
                           if (tags.includes(tag)) setTags((current) => current.filter((t) => t !== tag))
                           else addTag(tag)
-                          setTagPickerOpen(false)
                         }}
                       >
                         {tags.includes(tag) ? '✓ ' : ''}{tag}
