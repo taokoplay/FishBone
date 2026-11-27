@@ -746,10 +746,7 @@ function App(): React.JSX.Element {
                     </div>
                     <div className="set-item set-item-stack">
                       <div className="set-item-head">
-                        <div>
-                          <div className="t">数据库路径</div>
-                          <div className="d">fishbone.sqlite 的完整路径</div>
-                        </div>
+                        <div className="t">数据库路径</div>
                         <button
                           className="set-btn"
                           onClick={() => window.desktopApi?.app.revealDataFile().catch(() => undefined)}
