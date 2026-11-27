@@ -2277,15 +2277,17 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-drawer {
   position: fixed;
-  /* 位于右侧内容模块内部：从状态栏下方开始 */
+  /* 位于右侧内容模块内部：与工作区的外边距、圆角保持一致 */
   top: var(--topbar-h, 40px);
-  right: 0;
-  bottom: 0;
+  right: 5px;
+  bottom: 5px;
   z-index: 61;
   display: flex;
   flex-direction: column;
   background: var(--surface);
   border-left: 1px solid var(--line);
+  border-radius: 0 14px 14px 0;
+  overflow: hidden;
   box-shadow: -12px 0 32px rgba(0, 0, 0, 0.08);
   transition: width 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -2294,7 +2296,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-drawer-grip {
   position: fixed;
   top: var(--topbar-h, 40px);
-  bottom: 0;
+  bottom: 5px;
   z-index: 62;
   width: 8px;
   margin-right: -4px;
@@ -2330,6 +2332,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   gap: 10px;
   padding: 14px 24px;
   border-top: 1px solid var(--line);
+  border-radius: 0 0 14px 0;
   background: var(--surface);
 }
 
