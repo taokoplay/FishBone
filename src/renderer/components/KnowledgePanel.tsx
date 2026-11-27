@@ -1030,25 +1030,36 @@ function TreeView({
           <div key={dir.path} className="kb-dir-group">
             <button
               className="kb-dir"
-              style={{ paddingLeft: 8 + depth * 14 }}
               onClick={() => onToggle(dir.path)}
               onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
-              <span className={`kb-caret${isCollapsed ? '' : ' open'}`}>›</span>
+              {dir.dirs.length > 0 || dir.files.length > 0 ? (
+                <svg
+                  className={`kb-caret-svg${isCollapsed ? '' : ' open'}`}
+                  width="12" height="12" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                >
+                  <path d="m9 6 6 6-6 6" />
+                </svg>
+              ) : (
+                <span className="kb-caret-placeholder" />
+              )}
               <span className="kb-node-icon folder">{folderSmall}</span>
               <span className="kb-dir-name">{dir.name}</span>
             </button>
             {!isCollapsed && (
-              <TreeView
-                node={dir}
-                depth={depth + 1}
-                activePath={activePath}
-                collapsed={collapsed}
-                forceOpen={forceOpen}
-                onToggle={onToggle}
-                onPick={onPick}
-                onContextMenu={onContextMenu}
-              />
+              <div className="kb-children">
+                <TreeView
+                  node={dir}
+                  depth={depth + 1}
+                  activePath={activePath}
+                  collapsed={collapsed}
+                  forceOpen={forceOpen}
+                  onToggle={onToggle}
+                  onPick={onPick}
+                  onContextMenu={onContextMenu}
+                />
+              </div>
             )}
           </div>
         )
@@ -1057,7 +1068,6 @@ function TreeView({
         <button
           key={file.path}
           className={`kb-file${activePath === file.path ? ' active' : ''}`}
-          style={{ paddingLeft: 26 + depth * 14 }}
           title={file.path}
           onClick={() => onPick(file.path)}
           onContextMenu={(event) => onContextMenu(file.path, 'file', event)}

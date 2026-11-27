@@ -1228,9 +1228,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-hint { margin: 8px 6px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 
 .kb-dir, .kb-file {
-  display: flex; align-items: center; gap: 6px;
-  width: 100%; height: 28px;
-  padding-right: 8px;
+  display: flex; align-items: center; gap: 7px;
+  width: 100%; height: 29px;
+  padding: 0 8px;
   border-radius: 7px;
   font-size: 12.5px;
   color: var(--ink-2);
@@ -1238,11 +1238,28 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .kb-dir:hover, .kb-file:hover { background: var(--fill); color: var(--ink); }
-.kb-caret { display: inline-block; width: 10px; color: var(--muted); transition: transform 0.12s ease; }
-.kb-caret.open { transform: rotate(90deg); }
-.kb-dir-name { font-weight: 600; }
+.kb-dir { font-weight: 600; }
 .kb-file { color: var(--ink-2); }
 .kb-file.active { background: var(--rail-active, var(--fill-hover)); color: var(--ink); font-weight: 600; }
+
+/* 层级引导线：子级用左边框表示归属 */
+.kb-children {
+  margin-left: 12px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+
+/* 折叠箭头 */
+.kb-caret-svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.14s ease;
+}
+.kb-caret-svg.open { transform: rotate(90deg); }
+.kb-caret-placeholder { width: 12px; height: 12px; flex: none; }
+
+/* Markdown 文档图标用强调色，贴近 Obsidian 的观感 */
+.kb-node-icon.doc { color: var(--accent, #2f6feb); }
 
 .kb-side-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .kb-foot-btn {
