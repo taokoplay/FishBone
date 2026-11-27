@@ -70,7 +70,13 @@ export function TaskEditor({
   const req = row as Requirement | null
 
   const [title, setTitle] = useState(row?.title ?? '')
-  const [description, setDescription] = useState(row?.description ?? '')
+  const [description, setDescription] = useState(() => {
+    const base = row?.description ?? ''
+    if (kind === 'bugs' && bug?.reproSteps) {
+      return [base, `## 复现步骤\n${bug.reproSteps}`].filter(Boolean).join('\n\n')
+    }
+    return base
+  })
   const [status, setStatus] = useState(
     row?.status ?? (isBug ? 'open' : 'inbox'),
   )
@@ -111,14 +117,6 @@ export function TaskEditor({
       bug?.closeReason ? `关闭原因：${CLOSE_LABEL[bug.closeReason] ?? bug.closeReason}` : '',
     ].filter(Boolean).join('\n')
     return [bug?.environment ?? '', legacy].filter(Boolean).join('\n')
-  })
-  const [reproSteps, setReproSteps] = useState(() => {
-    const base = bug?.reproSteps ?? ''
-    const legacy = [
-      bug?.expected ? `期望结果：${bug.expected}` : '',
-      bug?.actual ? `实际结果：${bug.actual}` : '',
-    ].filter(Boolean).join('\n')
-    return [base, legacy].filter(Boolean).join('\n')
   })
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
   const [uploading, setUploading] = useState(false)
@@ -237,7 +235,7 @@ export function TaskEditor({
       projectTypes: types,
       attachments,
       ...(isBug
-        ? { severity, environment, reproSteps, acceptance }
+        ? { severity, environment, acceptance }
         : { priority, acceptance }),
     }
     onSubmit(input)
@@ -316,7 +314,7 @@ export function TaskEditor({
 
         <label className="field">
           <span>详细描述（Markdown）</span>
-          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 补充说明' : '## 背景\n## 方案\n## 验收标准'} />
+          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 复现步骤\n1. \n2. \n## 期望结果\n## 实际结果' : '## 背景\n## 方案\n## 验收标准'} />
         </label>
 
         {isBug && (
@@ -328,15 +326,6 @@ export function TaskEditor({
                 value={environment}
                 onChange={(e) => setEnvironment(e.target.value)}
                 placeholder={'设备 / 机型：\n系统版本：\n浏览器 / 运行时：\n网络：\n复现概率：必现 100% / 偶现\n修复版本：'}
-              />
-            </label>
-            <label className="field">
-              <span>复现步骤</span>
-              <textarea
-                rows={4}
-                value={reproSteps}
-                onChange={(e) => setReproSteps(e.target.value)}
-                placeholder={'1. 打开项目\n2. 点击保存\n3. 返回列表\n\n期望结果：\n实际结果：\n关闭原因（不修复时填写）：'}
               />
             </label>
           </>
