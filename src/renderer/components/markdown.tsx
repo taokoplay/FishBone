@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 
 interface RenderOptions {
   /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
@@ -146,7 +146,7 @@ function inline(text: string, depth = 0, options: RenderOptions = {}): React.Rea
               onClick={() => options.onMediaClick?.(raw, 'image')}
               onContextMenu={(event) => options.onMediaContextMenu?.(raw, 'image', event)}
             >
-              <img src={url} alt={alt} className="md-image" loading="lazy" />
+              <BrokenImage alt={alt} src={url} />
               {alt && <span className="md-media-caption">{alt}</span>}
             </span>,
           )
@@ -175,4 +175,27 @@ function inline(text: string, depth = 0, options: RenderOptions = {}): React.Rea
   }
   if (last < text.length) nodes.push(text.slice(last))
   return nodes
+}
+
+/** 图片占位：加载失败时显示图标与文件名，图标垂直居中、左右留白 */
+function BrokenImage({ src, alt }: { src: string; alt: string }) {
+  const [broken, setBroken] = useState(false)
+
+  useEffect(() => { setBroken(false) }, [src])
+
+  if (broken) {
+    return (
+      <span className="md-image-broken">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <circle cx="9" cy="10" r="1.6" />
+          <path d="m5 19 5.5-5.5a1.4 1.4 0 0 1 2 0L17 18" />
+          <path d="M15.5 9.5h.01" />
+          <path d="m3 3 18 18" />
+        </svg>
+        <span className="md-image-broken-name">{alt || '图片'}</span>
+      </span>
+    )
+  }
+  return <img src={src} alt={alt} className="md-image" loading="lazy" onError={() => setBroken(true)} />
 }
