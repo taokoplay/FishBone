@@ -515,7 +515,10 @@ function App(): React.JSX.Element {
     style={{ '--rail-w': `${sidebarCollapsed ? 64 : railWidth}px` } as React.CSSProperties}
   >
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
-    <header className="topbar">
+    <header
+      className="topbar"
+      style={{ '--task-drawer-w': `${taskEditor && module === 'tasks' ? taskDrawerWidth : 0}px` } as React.CSSProperties}
+    >
       <button
         className="collapse-btn"
         title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
@@ -531,21 +534,24 @@ function App(): React.JSX.Element {
         </>
       )}
       {taskEditor && module === 'tasks' && (
-        <button
-          className="topbar-task"
-          title={`${taskEditor.kind === 'bugs' ? 'BUG' : '需求'} · ${taskEditor.row?.title ?? '未命名'}`}
-          onClick={() => setTaskEditor(null)}
-        >
-          <span className={`topbar-task-kind ${taskEditor.kind}`}>
-            {taskEditor.kind === 'bugs' ? 'BUG' : '需求'}
-          </span>
-          <span className="topbar-task-title">
-            {taskEditor.row?.title ?? (taskEditor.kind === 'bugs' ? '新建 BUG' : '新建需求')}
-          </span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
+        <div className="topbar-task-wrap">
+          <span className="topbar-divider topbar-task-divider" aria-hidden="true" />
+          <button
+            className="topbar-task"
+            title={`${taskEditor.kind === 'bugs' ? 'BUG' : '需求'} · ${taskEditor.row?.title ?? '未命名'}`}
+            onClick={() => setTaskEditor(null)}
+          >
+            <span className={`topbar-task-kind ${taskEditor.kind}`}>
+              {taskEditor.kind === 'bugs' ? 'BUG' : '需求'}
+            </span>
+            <span className="topbar-task-title">
+              {taskEditor.row?.title ?? (taskEditor.kind === 'bugs' ? '新建 BUG' : '新建需求')}
+            </span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 6 12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
       )}
       {sidebarCollapsed && active && module !== 'settings' && (
         <nav className="topbar-tabs">

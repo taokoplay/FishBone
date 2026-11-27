@@ -2471,14 +2471,35 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .task-attachment-bar button:hover { background: rgba(255, 255, 255, 0.3); }
 
-/* ── 顶栏：当前编辑的任务标题 ── */
+/* ── 顶栏：当前编辑的任务标题（贴详情面板左沿） ── */
+.topbar-task-wrap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% - var(--task-drawer-w, 0px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(var(--task-drawer-w, 0px) - 16px);
+  pointer-events: none;
+}
+
+/* 与项目名左侧同款分割线：紧贴面板左沿 */
+.topbar-task-divider {
+  position: static;
+  transform: none;
+  top: auto;
+  height: 20px;
+  flex: none;
+}
+
 .topbar-task {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
-  margin-right: 14px;
-  max-width: min(360px, 40vw);
+  max-width: 100%;
+  min-width: 0;
   height: 26px;
   padding: 0 10px;
   border-radius: 8px;
