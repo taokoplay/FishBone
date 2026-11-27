@@ -1945,10 +1945,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   line-height: 16px;
 }
 
-.mcp-group-tab:hover { background: var(--fill); }
+/* 悬停不改变样式，避免界面跳动 */
 .mcp-group-tab.active {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--surface);
+  background: var(--fill);
+  border-color: var(--fill-hover);
+  color: var(--ink);
 }
-.mcp-group-tab.active > span { background: rgba(255, 255, 255, 0.22); color: inherit; }
+.mcp-group-tab.active > span { background: var(--fill-hover); color: var(--ink-2); }
