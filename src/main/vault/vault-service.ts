@@ -17,9 +17,17 @@ const HEIC_EXT = new Set(['.heic', '.heif'])
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
 
 /** 去掉路径分隔符与非法字符，保留原文件名 */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
 function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? 'file'
-  return base.replace(/[\u0000-\u001f:*?"<>|]/g, '-').trim() || 'file'
+  let safe = base
+    .replace(/[\u0000-\u001f:*?"<>|]/g, '-')   // Windows 非法字符
+    .replace(/[. ]+$/, '')                       // Windows 不允许结尾的点和空格
+    .trim()
+  if (!safe || safe === '.' || safe === '..') safe = 'file'
+  if (WINDOWS_RESERVED.test(safe)) safe = `_${safe}`
+  return safe
 }
 
 export class VaultService {
@@ -457,22 +465,55 @@ export class VaultService {
     shell.showItemInFolder(target)
   }
 
-  /** 检测本机是否安装 Obsidian（Spotlight 优先，回退常见路径） */
+  /** 检测本机是否安装 Obsidian（按平台选择探测方式） */
   async obsidianStatus(): Promise<{ installed: boolean; appPath?: string }> {
-    const fromSpotlight = await execFileAsync('mdfind', ['kMDItemCFBundleIdentifier == "md.obsidian"'])
-      .then((r) => r.stdout.split('\n').map((line) => line.trim()).filter(Boolean))
-      .catch(() => [] as string[])
-    const bundle = fromSpotlight.find((item) => item.endsWith('.app'))
-    if (bundle) return { installed: true, appPath: bundle }
+    const exists = async (target: string) =>
+      fs.stat(target).then((s) => s.isDirectory() || s.isFile()).catch(() => false)
 
-    const candidates = [
-      '/Applications/Obsidian.app',
-      `${app.getPath('home')}/Applications/Obsidian.app`,
-      '/Applications/工作效率/Obsidian.app',
-    ]
-    for (const candidate of candidates) {
-      const ok = await fs.stat(candidate).then((s) => s.isDirectory()).catch(() => false)
-      if (ok) return { installed: true, appPath: candidate }
+    if (process.platform === 'darwin') {
+      const fromSpotlight = await execFileAsync('mdfind', ['kMDItemCFBundleIdentifier == "md.obsidian"'])
+        .then((r) => r.stdout.split('\n').map((line) => line.trim()).filter(Boolean))
+        .catch(() => [] as string[])
+      const bundle = fromSpotlight.find((item) => item.endsWith('.app'))
+      if (bundle) return { installed: true, appPath: bundle }
+
+      const candidates = [
+        '/Applications/Obsidian.app',
+        `${app.getPath('home')}/Applications/Obsidian.app`,
+        '/Applications/工作效率/Obsidian.app',
+      ]
+      for (const candidate of candidates) {
+        if (await exists(candidate)) return { installed: true, appPath: candidate }
+      }
+      return { installed: false }
+    }
+
+    if (process.platform === 'win32') {
+      const localAppData = process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local')
+      const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
+      const candidates = [
+        path.join(localAppData, 'Programs', 'Obsidian', 'Obsidian.exe'),
+        path.join(localAppData, 'Obsidian', 'Obsidian.exe'),
+        path.join(programFiles, 'Obsidian', 'Obsidian.exe'),
+        path.join(localAppData, 'Programs', 'obsidian', 'Obsidian.exe'),
+      ]
+      for (const candidate of candidates) {
+        if (await exists(candidate)) return { installed: true, appPath: candidate }
+      }
+      // 已安装并注册过协议时，注册表会有 obsidian:// 处理器，用 config 目录兜底判断
+      const configDir = path.join(app.getPath('appData'), 'obsidian')
+      if (await exists(configDir)) return { installed: true, appPath: undefined }
+      return { installed: false }
+    }
+
+    // Linux：PATH 里的可执行文件或常见包管理安装位置
+    const fromWhich = await execFileAsync('which', ['obsidian'])
+      .then((r) => r.stdout.trim())
+      .catch(() => '')
+    if (fromWhich) return { installed: true, appPath: fromWhich }
+    const linuxCandidates = ['/usr/bin/obsidian', '/usr/local/bin/obsidian', '/snap/bin/obsidian']
+    for (const candidate of linuxCandidates) {
+      if (await exists(candidate)) return { installed: true, appPath: candidate }
     }
     return { installed: false }
   }
@@ -503,8 +544,9 @@ export class VaultService {
     return { url, needsRestart: false, needsInstall: false }
   }
 
-  /** Obsidian 正在运行、且库列表配置比进程启动时间更新 → 需要重启 Obsidian 才能生效 */
+  /** Obsidian 正在运行、且库列表配置比进程启动时间更新 → 需要重启 Obsidian 才能生效（仅 macOS 可查进程启动时间） */
   private async obsidianConfigIsStale(): Promise<boolean> {
+    if (process.platform !== 'darwin') return false
     const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
     const pidOutput = await execFileAsync('pgrep', ['-x', 'Obsidian']).then((r) => r.stdout).catch(() => '')
     const pid = pidOutput.split('\n')[0]?.trim()

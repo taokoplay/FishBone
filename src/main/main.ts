@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
 import { Readable } from 'node:stream'
 import { promises as fsp } from 'node:fs'
+import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ProjectDatabase } from './db/project-database'
@@ -25,7 +26,46 @@ process.on('unhandledRejection', (reason) => {
   console.error('[main] unhandledRejection:', reason)
 })
 
-const database = new ProjectDatabase(path.join(app.getPath('userData'), 'fishbone.sqlite'))
+// Windows 任务栏分组与通知需要稳定的 AppUserModelID
+if (process.platform === 'win32') app.setAppUserModelId('com.fishbone.desktop')
+
+const userDataDir = app.getPath('userData')
+const databasePath = path.join(userDataDir, 'fishbone.sqlite')
+
+/**
+ * 旧版本（开发版数据目录 fishbone-desktop-client）迁移到正式目录。
+ * 只在目标库缺失时复制，不删除也不覆盖旧文件，避免任何数据丢失。
+ */
+function migrateLegacyDatabase(): void {
+  if (fs.existsSync(databasePath)) return
+  const legacy = path.join(path.dirname(userDataDir), 'fishbone-desktop-client', 'fishbone.sqlite')
+  if (!fs.existsSync(legacy)) return
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true })
+    fs.copyFileSync(legacy, databasePath)
+    console.log('[db] 已从旧数据目录迁移数据库:', legacy)
+  } catch (error) {
+    console.warn('[db] 迁移旧数据库失败:', (error as Error).message)
+  }
+}
+
+migrateLegacyDatabase()
+
+// 单实例：重复启动时聚焦已有窗口（Windows 上较常见）
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    }
+  })
+}
+
+const database = new ProjectDatabase(databasePath)
 const vault = new VaultService(database)
 const mcp = new McpService()
 
@@ -73,16 +113,15 @@ function registerIpc(): void {
   ipcMain.handle('app:storage', () => database.kind)
   ipcMain.handle('app:info', () => ({
     storage: database.kind,
-    dbPath: path.join(app.getPath('userData'), 'fishbone.sqlite'),
+    dbPath: databasePath,
     version: app.getVersion(),
     electron: process.versions.electron ?? '',
   }))
-  ipcMain.handle('app:open-data-folder', () => { void shell.openPath(app.getPath('userData')) })
+  ipcMain.handle('app:open-data-folder', () => { void shell.openPath(userDataDir) })
   ipcMain.handle('app:reveal-data-file', async () => {
-    const file = path.join(app.getPath('userData'), 'fishbone.sqlite')
-    const exists = await fsp.stat(file).then(() => true).catch(() => false)
-    if (exists) shell.showItemInFolder(file)
-    else void shell.openPath(app.getPath('userData'))
+    const exists = await fsp.stat(databasePath).then(() => true).catch(() => false)
+    if (exists) shell.showItemInFolder(databasePath)
+    else void shell.openPath(userDataDir)
   })
   ipcMain.handle('app:reset-data', () => database.resetAll())
   ipcMain.handle('fs:default-dir', () => app.getPath('documents'))
@@ -212,8 +251,34 @@ function registerIpc(): void {
 
   ipcMain.handle('app:set-appearance', (_event, mode: 'system' | 'light' | 'dark') => {
     nativeTheme.themeSource = mode
+    if (!isMac) {
+      for (const win of BrowserWindow.getAllWindows()) {
+        win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7')
+      }
+    }
     return nativeTheme.shouldUseDarkColors
   })
+}
+
+const isMac = process.platform === 'darwin'
+
+/** 各平台窗口外观：macOS 走透明 + 毛玻璃；Windows/Linux 用实色背景与原生标题栏 */
+function windowAppearance(): Partial<ConstructorParameters<typeof BrowserWindow>[0]> {
+  if (isMac) {
+    return {
+      backgroundColor: '#00000000',
+      transparent: true,
+      vibrancy: 'sidebar',
+      visualEffectState: 'active',
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 16, y: 13 },
+    }
+  }
+  return {
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7',
+    titleBarStyle: 'default',
+    autoHideMenuBar: true,
+  }
 }
 
 function createWindow(): void {
@@ -224,13 +289,8 @@ function createWindow(): void {
     minWidth: 1120,
     minHeight: 720,
     show: true,
-    backgroundColor: '#00000000',
-    transparent: true,
-    vibrancy: 'sidebar',
-    visualEffectState: 'active',
     title: 'FishBone',
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 13 },
+    ...windowAppearance(),
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,

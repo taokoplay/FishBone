@@ -109,9 +109,13 @@ desktop-client/
 
 ### 环境要求
 
-- macOS（当前仅在 macOS 上验证；Windows / Linux 需自行适配窗口材质与路径）
-- Node.js 20+
-- pnpm 9+
+**终端用户（安装包）**：无需 Node、无需数据库、无需联网。macOS 与 Windows 均可直接安装使用，
+Obsidian 只有在「在 Obsidian 打开」时才需要。
+
+**开发环境**：
+
+- Node.js 20+ / pnpm 10+
+- macOS 12+ 或 Windows 10+（窗口材质按平台自动切换）
 
 ### 安装与运行
 
@@ -125,6 +129,55 @@ pnpm run dev
 pnpm run build
 pnpm start
 ```
+
+### 打包分发（零环境安装）
+
+已内置 [electron-builder](https://www.electron.build/) 配置，产物在 `release/`：
+
+```bash
+# macOS（dmg，arm64）
+pnpm run pack:mac
+
+# Windows（zip 便携版，可在任意平台交叉构建）
+pnpm run pack:win:zip
+
+# Windows（NSIS 安装包 + 便携 exe，需在 Windows 或装有 Rosetta 的 macOS 上执行）
+pnpm run pack:win
+
+# 仅冒烟验证打包结果（不生成安装包）
+pnpm run pack:dir
+```
+
+| 平台 | 产物 | 说明 |
+|---|---|---|
+| macOS | `FishBone-<version>-arm64.dmg` | 未签名（`identity: null`），首次打开需右键 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/FishBone.app` |
+| Windows | `FishBone-<version>-x64-setup.exe` | NSIS 安装包，可选安装目录，创建桌面/开始菜单快捷方式 |
+| Windows | `FishBone-<version>-win.zip` | 解压即用的便携版 |
+| Linux | `FishBone-<version>.AppImage` | 已配置目标，未在本仓库验证 |
+
+打包说明：
+
+- **安装包内自带 Electron 运行时**，用户无需安装 Node / SQLite / 任何服务
+- `better-sqlite3` 使用 N-API prebuild（`prebuilds/` 目录内含各平台二进制），
+  通过 `asarUnpack` 解包到 `app.asar.unpacked`，因此不必在目标机器上重新编译
+- Windows 交叉构建时用 `-c.npmRebuild=false` 跳过源码重编（macOS 无法交叉编译原生模块）
+- 国内网络构建可加镜像：
+  ```bash
+  ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
+  ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
+  pnpm run pack:mac
+  ```
+- 图标由 `scripts/make-icons.js`（Electron 离屏渲染 SVG）+ `scripts/make-icns.py`（生成 icns/ico）产出，
+  重新生成：`pnpm run icons`
+
+### 数据目录（跨平台）
+
+| 平台 | 路径 |
+|---|---|
+| macOS | `~/Library/Application Support/FishBone/fishbone.sqlite` |
+| Windows | `%APPDATA%\FishBone\fishbone.sqlite` |
+
+旧开发版数据目录 `fishbone-desktop-client` 会在首次启动时**自动复制**到新目录（不删除旧文件）。
 
 ### 原生模块注意事项
 
