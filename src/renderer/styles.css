@@ -913,6 +913,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-select > svg { flex: none; color: var(--muted); }
 .set-select:disabled > svg { color: var(--muted); opacity: 0.6; }
 
+/* 可取消选中：已选具体值时，悬停按钮用 × 替换箭头，点击清空筛选 */
+.set-select .set-select-clear { display: none; cursor: pointer; border-radius: 3px; }
+.set-select .set-select-clear:hover { color: var(--ink); }
+.set-select.clearable:hover .set-select-clear { display: block; }
+.set-select.clearable:hover .set-select-chev { display: none; }
+
 /* 下拉弹层：portal 浮层，复用 .menu 外观 */
 .set-select-popover {
   padding: 4px;
@@ -2648,6 +2654,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   cursor: pointer;
 }
 
+/* 可清除筛选：已有值时悬停用 × 替换箭头，点击清空 */
+.combo-wrap .combo-clear { display: none; }
+.combo-wrap .combo-clear:hover { color: var(--ink); }
+.combo-wrap.clearable:hover .combo-clear { display: block; }
+.combo-wrap.clearable:hover .combo-chev { display: none; }
+
 .combo-empty {
   padding: 8px 12px;
   color: var(--muted);
@@ -3095,3 +3107,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   width: 26px; height: 26px; border-radius: 7px; padding: 0;
 }
 .ver-build-edit:hover { background: var(--fill); color: var(--ink); }
+
+/* 版本表：标题 / 关联 / 状态 / 计划发布 / 更新时间 / 操作（六列，独立于任务清单五列） */
+.task-table.ver-table .task-head,
+.task-table.ver-table .task-row {
+  grid-template-columns: minmax(0, 1fr) 150px 96px 110px 148px 44px;
+}
+.task-col-assoc { display: flex; align-items: center; min-width: 0; }
+.task-col-assoc .task-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-assoc-empty { color: var(--muted); font-size: 13px; }

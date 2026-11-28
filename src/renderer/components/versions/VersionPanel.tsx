@@ -423,7 +423,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
       {containers.length === 0 ? (
         <Empty title="还没有版本" hint="创建版本后，从未分配池勾选需求与 BUG" />
       ) : (
-        <div className="task-table">
+        <div className="task-table ver-table">
           <div className="task-filters">
             <div className="task-search">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -445,6 +445,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
 
           <div className="task-head">
             <span className="task-col-title">版本</span>
+            <span className="task-col-assoc">关联</span>
             <span className="task-col-status">状态</span>
             <span className="task-col-created">计划发布</span>
             <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
@@ -478,11 +479,15 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                         </div>
                       )}
                       <div className="task-chips">
-                        <span className="task-chip">需求 {container.requirementCount} · BUG {container.bugCount}</span>
                         {testBuilds.length > 0 && <span className="task-chip">测试 {testBuilds.length}</span>}
                         {prodBuild && <span className="task-chip category">正式 {day(prodBuild.releasedAt)}</span>}
                       </div>
                     </div>
+                  </div>
+                  <div className="task-col-assoc">
+                    <span className="task-chip" title={`需求 ${container.requirementCount} · BUG ${container.bugCount}`}>
+                      需求 {container.requirementCount} · BUG {container.bugCount}
+                    </span>
                   </div>
                   <div className="task-col-status"><span className="task-status">{VERSION_STATUS_LABELS[container.status]}</span></div>
                   <div className="task-col-created">{day(container.plannedAt)}</div>
@@ -514,9 +519,10 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                         )}
                       </div>
                     </div>
+                    <div className="task-col-assoc"><span className="task-assoc-empty">—</span></div>
                     <div className="task-col-status"><span className="task-status ver-build-status">测试包</span></div>
                     <div className="task-col-created">{day(build.releasedAt)}</div>
-                    <div className="task-col-access">{cnDate(build.createdAt)}</div>
+                    <div className="task-col-access">{cnDate(build.updatedAt || build.createdAt)}</div>
                     <div className="task-col-actions">
                       <button
                         type="button"
