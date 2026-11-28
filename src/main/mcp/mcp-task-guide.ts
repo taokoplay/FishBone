@@ -62,8 +62,8 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'contact', label: '联系方式', appliesTo: 'both',
-    what: '反馈人的账号 / 邮箱 / 昵称，便于回访。公开渠道匿名反馈可留空。',
-    format: '短文本', example: '用户「小鱼干」',
+    what: '优先填能直接联系到的方式：QQ 填 QQ 号（不是昵称）；有昵称时写「昵称+QQ号」；邮箱填邮箱地址。便于回访。公开渠道匿名反馈可留空。',
+    format: '可直接联系的账号优先；有昵称时「昵称+账号」', example: '小鱼干+123456789 或 123456789',
   },
   {
     field: 'description', label: '详细描述', appliesTo: 'both',

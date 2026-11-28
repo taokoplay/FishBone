@@ -417,7 +417,7 @@ function inputSchemaFor(name: string) {
     projectTypes: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '适用项目类型子集（iOS/安卓 APP/Mac 桌面端/安卓桌面端/Web/Skills/SDK）' },
     acceptance: { type: 'string', description: '验收标准：可独立验证的条件列表，每条怎么算完成' },
     source: { type: 'string', description: '来源渠道：小红书/App Store 评论/用户访谈/自测/竞品观察等' },
-    contact: { type: 'string', description: '反馈人联系方式（账号/邮箱/昵称，便于回访）' },
+    contact: { type: 'string', description: '联系方式：优先填能直接联系到的方式：QQ 填 QQ 号（不是昵称）；有昵称时写「昵称+QQ号」；邮箱填邮箱地址。公开渠道匿名可留空' },
     version: { type: 'string', description: '目标版本号文本（如 0.2.0，容忍 v 前缀；空串 = 退回未分配池；可先 list_versions 查看现有版本）' },
     fixVersion: { type: 'string', description: '修复版本文本快照（如 0.2.0-b3，仅 BUG，用于对外沟通）' },
     reproRate: { type: 'string', description: '复现概率（仅 BUG）：always 必现100% / high 高频>50% / low 偶现<50% / once 仅一次（兼容中文）' },

@@ -155,3 +155,6 @@ assert(/一行一步/.test(stepNote.format), 'reproSteps 应说明编号一行�
 assert(BUG_COLLECT_TEMPLATE.includes('reproSteps') && BUG_COLLECT_TEMPLATE.includes('environment') && BUG_COLLECT_TEMPLATE.includes('expected'), 'BUG 模板应含 步骤/环境/期望')
 assert(REQUIREMENT_COLLECT_TEMPLATE.includes('## 背景') && REQUIREMENT_COLLECT_TEMPLATE.includes('acceptance'), '需求模板应含 背景与验收')
 assert(/不要全部塞进 description/.test(TASK_FIELD_GUIDE_TEXT), '指南应强调不要全塞 description')
+assert(/不要全部塞进 description/.test(TASK_FIELD_GUIDE_TEXT), '指南应强调不要全塞 description')
+const contactNote = TASK_FIELD_NOTES.find((note) => note.field === 'contact')
+assert(/QQ 号/.test(contactNote.what) && /昵称\+QQ号/.test(contactNote.what), '联系方式应优先可联系账号，昵称用「昵称+账号」')

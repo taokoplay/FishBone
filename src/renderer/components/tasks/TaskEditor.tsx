@@ -566,7 +566,7 @@ export function TaskEditor({
             <input
               value={contact}
               onChange={(e) => setContact(e.target.value)}
-              placeholder="平台账号 / 邮箱 / 微信等"
+              placeholder="优先能联系到的：QQ 号 / 邮箱 / 微信号；有昵称用「昵称+账号」"
             />
           </label>
         </div>
