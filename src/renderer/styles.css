@@ -1935,7 +1935,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .mcp-group-box .set-item { padding-left: 16px; padding-right: 16px; }
 /* 展开详情与上方内容左右对齐（撑满框宽） */
 /* 展开详情：上间距稍收紧 */
-.mcp-group-box .set-item.mcp-tool { padding-bottom: 17px; row-gap: 4px; }
+.mcp-group-box .set-item.mcp-tool { padding-bottom: 17px; row-gap: 10px; }
 .mcp-group-box .mcp-tool-detail { margin: 0; padding-top: 6px; border-top: 1px solid var(--line); }
 .mcp-tool-group {
   position: relative;
