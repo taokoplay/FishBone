@@ -447,6 +447,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     <RowMenu container={container} onAction={(action) => onRowAction(container, action)} />
                   </div>
                 </div>
+                <div className="ver-group-box">
                 {testBuilds.length > 0 ? (
                   <>
                     <div className="ver-cols">
@@ -464,8 +465,9 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     })}
                   </>
                 ) : (
-                  <div className="ver-group-empty">还没有测试记录，点组头右侧「＋」发布第一包</div>
+                  <div className="ver-group-empty">还没有测试记录，点上方「＋」发布第一包</div>
                 )}
+                </div>
               </section>
             )
           })}

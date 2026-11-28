@@ -2949,18 +2949,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   background: rgba(214, 158, 46, 0.14); color: #a1712a;
 }
 
-/* ── 版本分组列表（参考分组式清单）：组头 = 正式版本，色点 = 状态 ── */
-.ver-groups { display: flex; flex-direction: column; gap: 16px; }
-.ver-group { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+/* ── 版本分组列表：标题在框外（左间距收窄），框内为测试包表格 ── */
+.ver-groups { display: flex; flex-direction: column; gap: 20px; }
+.ver-group { margin: 0; }
 .ver-group-head {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 10px 14px; cursor: pointer; background: var(--fill);
+  padding: 2px 2px 10px; cursor: pointer;
 }
-.ver-group.g-planning .ver-group-head { background: var(--fill); }
-.ver-group.g-testing .ver-group-head { background: rgba(214, 158, 46, 0.10); }
-.ver-group.g-released .ver-group-head { background: rgba(52, 153, 110, 0.10); }
-.ver-group.g-deprecated .ver-group-head { background: var(--danger-soft); }
-.ver-group-head:hover { filter: brightness(0.985); }
+.ver-group-head:hover .ver-group-name { color: var(--ink); }
 .ver-dot { width: 10px; height: 10px; border-radius: 999px; flex: none; background: var(--muted); }
 .ver-dot.testing { background: #d69e2e; }
 .ver-dot.released { background: #34996e; }
@@ -2984,6 +2980,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 13px; line-height: 1; padding: 0;
 }
 .ver-group-add:hover { background: var(--fill-hover); }
+.ver-group-box {
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); overflow: hidden;
+}
 .ver-cols, .ver-grid-row {
   display: grid; grid-template-columns: 52px 104px 84px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 96px;
   gap: 10px; align-items: center; padding: 7px 14px;
