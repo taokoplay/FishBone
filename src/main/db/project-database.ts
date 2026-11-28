@@ -183,7 +183,6 @@ const SCHEMA = `
     tags TEXT,
     version TEXT,
     fixVersion TEXT,
-    fixBuildId TEXT,
     reproRate TEXT,
     environment TEXT,
     reproSteps TEXT,
@@ -277,7 +276,6 @@ class SqliteStorage implements Storage {
     this.addColumnIfMissing('db_bugs', 'expected', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'actual', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'closeReason', 'TEXT')
-    this.addColumnIfMissing('db_bugs', 'fixBuildId', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'projectTypes', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'attachments', 'TEXT')
   }
@@ -288,6 +286,10 @@ class SqliteStorage implements Storage {
     const names = new Set(cols.map((col) => col.name))
     for (const col of ['packageSize', 'fileHash', 'notes', 'knownIssues']) {
       if (names.has(col)) this.db.exec(`ALTER TABLE db_version_builds DROP COLUMN ${col}`)
+    }
+    const bugCols = this.db.prepare('PRAGMA table_info(db_bugs)').all() as Array<{ name: string }>
+    if (bugCols.some((col) => col.name === 'fixBuildId')) {
+      this.db.exec('ALTER TABLE db_bugs DROP COLUMN fixBuildId')
     }
   }
 

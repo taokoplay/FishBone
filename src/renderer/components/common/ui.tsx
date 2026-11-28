@@ -15,7 +15,6 @@ export interface WorkRow {
   versionId?: string
   /** 版本文本快照 */
   version?: string
-  fixBuildId?: string
   fixVersion?: string
   projectTypes?: string[]
   attachments?: Array<{ id: string; name: string; kind: string; size: number; path: string }>

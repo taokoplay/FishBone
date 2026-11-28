@@ -99,8 +99,6 @@ export interface Bug {
   attachments?: TaskAttachment[]
   /** 所属版本容器（db_versions.id）；为空即在未分配池 */
   versionId?: string
-  /** 修复所在发布记录（db_version_builds.id）；resolved=待验证，verified=已验证 */
-  fixBuildId?: string
   createdAt: string
   updatedAt: string
 }

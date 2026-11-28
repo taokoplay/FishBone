@@ -427,8 +427,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
           {rows.map((container) => {
             const testBuilds = container.builds.filter((build) => build.kind !== 'production')
             const prodBuild = container.builds.find((build) => build.kind === 'production')
-            const pendingOf = (build: VersionBuild) =>
-              bugs.filter((row) => row.fixBuildId === build.id && row.status === 'pending_verify').length
             return (
               <section key={container.id} className={`ver-group g-${container.status}`}>
                 <div
@@ -452,21 +450,15 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                 {testBuilds.length > 0 ? (
                   <>
                     <div className="ver-cols">
-                      <span>类型</span><span>Build</span><span>发布时间</span><span>下载地址</span><span>验证</span>
+                      <span>类型</span><span>Build</span><span>发布时间</span><span>下载地址</span>
                     </div>
                     {testBuilds.map((build) => {
-                      const pending = pendingOf(build)
                       return (
                         <button key={build.id} type="button" className="ver-grid-row" onClick={() => openBuild(container.id, build)}>
                           <span className="ver-child-kind">{VERSION_BUILD_KIND_LABELS[build.kind]}</span>
                           <span className="ver-child-name">{buildDisplayName(container.version, build.kind, build.buildNumber)}</span>
                           <span className="ver-child-date">{day(build.releasedAt)}</span>
                           <span className="ver-child-url" title={build.downloadUrl ?? ''}>{build.downloadUrl || '未填写'}</span>
-                          <span className="ver-cell-verify">
-                            {pending > 0
-                              ? <span className="ver-chip warn">待验证 {pending}</span>
-                              : <span className="ver-chip ok">✓</span>}
-                          </span>
                         </button>
                       )
                     })}
@@ -584,14 +576,10 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                       ) : (
                         <div className="ver-scope-list">
                           {scopeRows.map((row) => {
-                            const build = drawerContainer.builds.find((item) => item.id === row.fixBuildId)
                             return (
                               <div key={row.id} className="ver-scope-row">
                                 <span className="ver-scope-title">{row.title}</span>
                                 <span className="ver-scope-meta">{row.status}</span>
-                                {row.fixBuildId && build && (
-                                  <span className="ver-chip">修复于 {buildDisplayName(drawerContainer.version, build.kind, build.buildNumber)}</span>
-                                )}
                                 <div className="ver-scope-actions">
                                     <Select
                                       value="__transfer__"
@@ -622,13 +610,11 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                       ) : (
                         <div className="ver-builds">
                           {drawerContainer.builds.map((build) => {
-                            const pending = bugs.filter((row) => row.fixBuildId === build.id && row.status === 'pending_verify').length
                             return (
                               <button key={build.id} type="button" className="ver-timeline-row" onClick={() => openBuild(drawerContainer.id, build)}>
                                 <span className="ver-build-name">{buildDisplayName(drawerContainer.version, build.kind, build.buildNumber)}</span>
                                 <Badge text={VERSION_BUILD_KIND_LABELS[build.kind]} />
                                 <span className="ver-build-date">{day(build.releasedAt)}</span>
-                                {pending > 0 && <span className="ver-chip warn">待验证 {pending}</span>}
                               </button>
                             )
                           })}
@@ -648,8 +634,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                 const build = drawerBuild
                 const parent = drawerContainer
                 if (!build || !parent) return null
-                const pending = bugs.filter((row) => row.fixBuildId === build.id && row.status === 'pending_verify').length
-                const verified = bugs.filter((row) => row.fixBuildId === build.id && row.status === 'verified').length
                 return (
                   <>
                     <div className="ver-drawer-head">
@@ -686,23 +670,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                         <span>下载地址</span>
                         <input value={bUrl} onChange={(event) => setBUrl(event.target.value)} placeholder="App Store 链接 / 直装包 URL" />
                       </label>
-                      <div className="field">
-                        <span>验证</span>
-                        <div className="ver-cell-verify">
-                          {(() => {
-                            const pending = bugs.filter((row) => row.fixBuildId === build.id && row.status === 'pending_verify').length
-                            const verified = bugs.filter((row) => row.fixBuildId === build.id && row.status === 'verified').length
-                            return (
-                              <>
-                                {verified > 0 && <span className="ver-chip ok">✓ 已验证 {verified}</span>}
-                                {pending > 0
-                                  ? <span className="ver-chip warn">待验证 {pending}</span>
-                                  : verified === 0 && <span className="ver-hint">无关联 BUG</span>}
-                              </>
-                            )
-                          })()}
-                        </div>
-                      </div>
                     </div>
                   </>
                 )
