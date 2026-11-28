@@ -13,6 +13,7 @@ import {
   REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
 } from './mcp-task-fields'
 import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES, KNOWLEDGE_DEFAULT_GROUPS } from './mcp-rules'
+import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE, TASK_FIELD_NOTES } from './mcp-task-guide'
 
 /** MCP 开放配置存放位置：<userData>/mcp.json */
 export function mcpConfigPath(): string {
@@ -73,8 +74,9 @@ export const MCP_TOOLS: ReadonlyArray<{
   { name: 'write_document', description: '覆盖写入某篇文档的正文', write: true, group: 'knowledge' },
   { name: 'append_to_document', description: '在文档末尾追加内容', write: true, group: 'knowledge' },
   { name: 'move_document', description: '移动文档/文件夹到指定分组（知识库收拢整理；批量收拢先按 get_organization_rules 输出移动计划）', write: true, group: 'knowledge' },
+  { name: 'get_task_field_guide', description: '获取需求/BUG 的字段采集指南：每个字段放什么、文本编排格式与采集模板（收集反馈前先获取）', write: false, group: 'tasks' },
   { name: 'list_tasks', description: '列出项目的任务清单（需求与 BUG）', write: false, group: 'tasks' },
-  { name: 'create_task', description: '在项目任务清单中新建需求（requirement）或 BUG（bug）', write: true, group: 'tasks' },
+  { name: 'create_task', description: '新建需求（requirement）或 BUG（bug）；信息拆分与文本编排遵循 get_task_field_guide 字段指南', write: true, group: 'tasks' },
   { name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段', write: true, group: 'tasks' },
   { name: 'delete_task', description: '按 id 删除一条需求或 BUG', write: true, group: 'tasks' },
 ]
@@ -101,7 +103,7 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
 
   const server = new Server(
     { name: 'fishbone', version: app.getVersion() },
-    { capabilities: { tools: {} }, instructions: ORGANIZATION_RULES_TEXT },
+    { capabilities: { tools: {} }, instructions: `${ORGANIZATION_RULES_TEXT}\n\n${TASK_FIELD_GUIDE_SUMMARY}` },
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -261,7 +263,12 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           if (!kind) return fail('请提供 kind：requirement 或 bug')
           const project = resolveProject(database, args, { requireVault: false })
           if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
-          const parsed = parseTaskPatch(args, kind, { partial: false })
+          // 字段拆分不确定时允许只传 raw 原始反馈：原样存入 description，待人工整理
+          const effectiveArgs =
+            typeof args.description !== 'string' && typeof args.raw === 'string' && args.raw.trim()
+              ? { ...args, description: args.raw.trim() }
+              : args
+          const parsed = parseTaskPatch(effectiveArgs, kind, { partial: false })
           if (!parsed.ok) return fail(parsed.error)
           const patch = parsed.patch
           const versionId = await resolveVersionArg(database, project, patch.version)
@@ -460,10 +467,22 @@ function inputSchemaFor(name: string) {
       return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
     case 'append_to_document':
       return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
+    case 'get_task_field_guide':
+      return { type: 'object', properties: {}, additionalProperties: false }
     case 'list_tasks':
       return {
         type: 'object',
         properties: { project: { type: 'string', description: '项目名称或 ID（省略时取第一个项目）' }, kind: { type: 'string', description: 'requirement 或 bug，省略返回两类' } },
+        additionalProperties: false,
+      }
+    case 'create_task':
+      return {
+        type: 'object',
+        properties: {
+          ...taskPatchProps,
+          raw: { type: 'string', description: '采集到的原始反馈全文：字段拆分不确定时可只传 raw，会原样存入 description 待人工整理' },
+        },
+        required: ['title'],
         additionalProperties: false,
       }
     case 'create_task':

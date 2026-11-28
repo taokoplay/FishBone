@@ -1,0 +1,172 @@
+import {
+  REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
+  REQUIREMENT_PRIORITY_OPTIONS, BUG_SEVERITY_OPTIONS, REPRO_RATE_OPTIONS,
+  type TaskKind,
+} from './mcp-task-fields'
+
+/**
+ * 需求 / BUG 采集指南：字段用途、放置规则与文本编排格式。
+ * 纯数据模块：零 Electron 依赖，可被 ELECTRON_RUN_AS_NODE 冒烟脚本直接加载。
+ * Agent 收集到一大段反馈时，按本指南拆分进各字段，而不是把所有信息塞进 description。
+ */
+
+export interface TaskFieldNote {
+  field: string
+  label: string
+  /** requirement / bug / both */
+  appliesTo: TaskKind | 'both'
+  /** 这个字段放什么、不放什么 */
+  what: string
+  /** 文本编排格式 */
+  format: string
+  example: string
+}
+
+export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
+  {
+    field: 'title', label: '标题', appliesTo: 'both',
+    what: '一句话结论式标题：条件 + 现象（BUG）或 动词 + 能力（需求）。不放细节、不放环境。',
+    format: '≤30 字；BUG 例「iOS 18 打开知识库列表闪退」；需求例「支持知识库导出 Markdown」',
+    example: 'iOS 18 打开知识库列表闪退',
+  },
+  {
+    field: 'source', label: '来源', appliesTo: 'both',
+    what: '这条记录从哪个渠道来（小红书 / App Store 评论 / 用户访谈 / 自测 / 竞品观察…）。',
+    format: '短文本，一次一个渠道', example: 'App Store 评论',
+  },
+  {
+    field: 'contact', label: '联系方式', appliesTo: 'both',
+    what: '反馈人的账号 / 邮箱 / 昵称，便于回访。公开渠道匿名反馈可留空。',
+    format: '短文本', example: '用户「小鱼干」',
+  },
+  {
+    field: 'description', label: '详细描述', appliesTo: 'both',
+    what: '只写现象与影响范围的叙述（BUG）或背景与价值（需求）。不要把复现步骤、环境、期望结果塞进来——它们有各自字段。',
+    format: 'Markdown。需求：## 背景 / ## 价值；BUG：现象叙述 + 引用用户原话用 > 引用格式',
+    example: '打开知识库后列表空白，重启恢复一次，之后每 2-3 次必现。\n> 「点进去啥都没有，白屏了」——用户小鱼干',
+  },
+  {
+    field: 'priority', label: '优先级（需求）', appliesTo: 'requirements',
+    what: '业务价值排序：P0 立即做（不修会流失/资损）/ P1 本版本 / P2 常规 / P3 以后再说。兼容中文（紧急/高/中/低）。',
+    format: 'P0-P3', example: 'P1',
+  },
+  {
+    field: 'severity', label: '严重程度（BUG）', appliesTo: 'bugs',
+    what: '技术影响面：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 功能异常但有替代 / minor 轻微体验。兼容中文（致命/严重/一般/轻微）。',
+    format: 'blocker / critical / major / minor', example: 'critical',
+  },
+  {
+    field: 'reproSteps', label: '复现步骤（BUG）', appliesTo: 'bugs',
+    what: '只放操作步骤：从打开 App 开始，一行一步，到现象出现为止。前置条件写第 1 步。不要混入环境信息与期望结果。',
+    format: '编号列表，一行一步：1. … 2. … 3. …',
+    example: '1. 绑定一个含 10+ 文档的 Vault\n2. 进入知识库页\n3. 列表加载后立即下拉刷新',
+  },
+  {
+    field: 'environment', label: '运行环境（BUG）', appliesTo: 'bugs',
+    what: '复现所处的软硬件环境，逐行键值。设备/系统/App 版本/网络是最小集。不要把环境写进复现步骤或描述。',
+    format: '逐行「键：值」——设备：… / 系统：… / 版本：… / 网络：…',
+    example: '设备：iPhone 15 Pro\n系统：iOS 18.1\n版本：0.1.0-b3\n网络：Wi-Fi',
+  },
+  {
+    field: 'expected', label: '期望结果（BUG）', appliesTo: 'bugs',
+    what: '按复现步骤执行后「应该」发生什么。一句话。',
+    format: '单句', example: '列表正常显示全部文档',
+  },
+  {
+    field: 'actual', label: '实际结果（BUG）', appliesTo: 'bugs',
+    what: '实际发生了什么（现象描述里已有的一句话结论，这里放具体表现）。',
+    format: '单句', example: '列表空白，仅剩刷新按钮',
+  },
+  {
+    field: 'reproRate', label: '复现概率（BUG）', appliesTo: 'bugs',
+    what: '必现 100% / 高频 >50% / 偶现 <50% / 仅出现一次。兼容中文表述。',
+    format: 'always / high / low / once', example: 'high',
+  },
+  {
+    field: 'acceptance', label: '验收标准', appliesTo: 'both',
+    what: '怎么算完成/修复：可验证的条件列表（需求）或回归判定（BUG）。',
+    format: '条件列表，每条可独立验证', example: '10+ 文档的 Vault 刷新后列表完整显示，连续 20 次无空白',
+  },
+  {
+    field: 'versionId', label: '目标/所属版本', appliesTo: 'both',
+    what: '需求/BUG 归属的版本容器 id（先 list_versions 查看现有版本）。未确定就不传，留在未分配池。',
+    format: '容器 id', example: '（list_versions 返回的 id）',
+  },
+  {
+    field: 'fixVersion', label: '修复版本（BUG）', appliesTo: 'bugs',
+    what: '修复版本文本快照（如 0.2.0-b3），用于对外沟通；精确的包关联用界面的「修复于」标记。',
+    format: '版本号文本', example: '0.2.0-b3',
+  },
+]
+
+/** BUG 采集模板：拿到一大段反馈时，按这个结构拆字段 */
+export const BUG_COLLECT_TEMPLATE = [
+  'title：〔条件 + 现象，一句话〕',
+  'severity：〔blocker/critical/major/minor〕',
+  'source：〔渠道〕',
+  'description：',
+  '  〔现象与影响范围叙述；用户原话用 > 引用〕',
+  'reproSteps：',
+  '  1. 〔前置条件/第一步〕',
+  '  2. 〔操作〕',
+  '  3. 〔现象出现〕',
+  'environment：',
+  '  设备：〔机型〕',
+  '  系统：〔系统版本〕',
+  '  版本：〔App 版本/包〕',
+  '  网络：〔Wi-Fi/蜂窝〕',
+  'expected：〔应该发生什么〕',
+  'actual：〔实际发生什么〕',
+  'reproRate：〔always/high/low/once〕',
+  'acceptance：〔回归判定条件〕',
+].join('\n')
+
+/** 需求采集模板 */
+export const REQUIREMENT_COLLECT_TEMPLATE = [
+  'title：〔动词 + 能力，一句话〕',
+  'priority：〔P0/P1/P2/P3〕',
+  'source：〔渠道〕',
+  'description：',
+  '  ## 背景',
+  '  〔谁在什么场景遇到什么问题〕',
+  '  ## 价值',
+  '  〔解决后的收益〕',
+  'acceptance：〔可验证的完成条件〕',
+].join('\n')
+
+/** 面向 Agent 的字段指南全文（工具返回 + instructions 摘要来源） */
+export const TASK_FIELD_GUIDE_TEXT = [
+  '## 需求 / BUG 字段采集指南',
+  '',
+  '收集反馈时，把信息拆进对应字段，不要全部塞进 description：',
+  '',
+  '### 字段放置与格式',
+  ...TASK_FIELD_NOTES.map((note) => `- **${note.label}（${note.field}，${note.appliesTo === 'both' ? '需求+BUG' : note.appliesTo === 'requirements' ? '仅需求' : '仅BUG'}）**：${note.what} 格式：${note.format}。例：${note.example}`),
+  '',
+  '### 合法枚举',
+  `- 需求状态：${REQUIREMENT_STATUS_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,
+  `- BUG 状态：${BUG_STATUS_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,
+  `- 需求优先级：${REQUIREMENT_PRIORITY_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,
+  `- BUG 严重程度：${BUG_SEVERITY_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,
+  `- 复现概率：${REPRO_RATE_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,
+  '',
+  '### 采集模板',
+  '**BUG**：',
+  '```',
+  BUG_COLLECT_TEMPLATE,
+  '```',
+  '**需求**：',
+  '```',
+  REQUIREMENT_COLLECT_TEMPLATE,
+  '```',
+  '',
+  '中文名称（紧急/高/致命/必现 100%/待验证…）会自动映射为枚举值，无需转换；拿不准的字段宁可省略，不要塞错位置。',
+].join('\n')
+
+/** 供 Server instructions 追加的短摘要（全量走工具获取） */
+export const TASK_FIELD_GUIDE_SUMMARY = [
+  '## 需求 / BUG 采集要点',
+  '- BUG 拆字段：现象→title/description，操作步骤→reproSteps（编号一行一步），软硬件→environment（逐行键值），应该/实际→expected/actual，影响面→severity，渠道→source；不要全塞 description。',
+  '- 需求：背景与价值写 description（## 背景 / ## 价值），业务排序→priority，完成条件→acceptance。',
+  '- 中文名枚举（致命/必现 100%/待验证…）自动映射；完整字段指南与采集模板用 get_task_field_guide 工具获取。',
+].join('\n')

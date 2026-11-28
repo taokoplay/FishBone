@@ -7,6 +7,7 @@ const {
   normalizeTaskKind, parseTaskPatch, validateProjectTypes,
 } = require('../dist/main/mcp/mcp-task-fields.js')
 const { ORGANIZATION_RULES, ORGANIZATION_RULES_TEXT, KNOWLEDGE_DEFAULT_GROUPS } = require('../dist/main/mcp/mcp-rules.js')
+const { TASK_FIELD_NOTES, TASK_FIELD_GUIDE_TEXT, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE } = require('../dist/main/mcp/mcp-task-guide.js')
 
 const ok = (result) => {
   assert.equal(result.ok, true, `应解析成功：${JSON.stringify(result)}`)
@@ -136,3 +137,16 @@ assert(ORGANIZATION_RULES.placementSteps[0].includes('list_documents'), '第一�
 assert(ORGANIZATION_RULES.newGroupPolicy.some((item) => item.includes('3 篇')), '新建分组应有数量门槛')
 assert(ORGANIZATION_RULES.donts.some((item) => item.includes('根目录')), '应有禁止裸放根目录的规则')
 assert(/先调用 list_documents/.test(ORGANIZATION_RULES_TEXT.split('收拢（批量整理）')[1] ?? ''), '收拢执行方式应先了解现状')
+
+/* ── 需求/BUG 字段采集指南（mcp-task-guide） ── */
+const guideFields = TASK_FIELD_NOTES.map((note) => note.field)
+for (const required of ['title', 'description', 'severity', 'environment', 'reproSteps', 'expected', 'actual', 'reproRate', 'acceptance', 'priority']) {
+  assert(guideFields.includes(required), `字段指南应覆盖 ${required}`)
+}
+const envNote = TASK_FIELD_NOTES.find((note) => note.field === 'environment')
+assert(/逐行/.test(envNote.format) && /不要把环境写进/.test(envNote.what), 'environment 应说明逐行键值且不混入复现步骤')
+const stepNote = TASK_FIELD_NOTES.find((note) => note.field === 'reproSteps')
+assert(/一行一步/.test(stepNote.format), 'reproSteps 应说明编号一行一步')
+assert(BUG_COLLECT_TEMPLATE.includes('reproSteps') && BUG_COLLECT_TEMPLATE.includes('environment') && BUG_COLLECT_TEMPLATE.includes('expected'), 'BUG 模板应含 步骤/环境/期望')
+assert(REQUIREMENT_COLLECT_TEMPLATE.includes('## 背景') && REQUIREMENT_COLLECT_TEMPLATE.includes('acceptance'), '需求模板应含 背景与验收')
+assert(/不要全部塞进 description/.test(TASK_FIELD_GUIDE_TEXT), '指南应强调不要全塞 description')
