@@ -3087,3 +3087,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .ver-build-status { color: var(--muted); font-size: 12px; }
 :root[data-theme='dark'] .ver-build-tag.beta { color: #d9b678; }
 :root[data-theme='dark'] .ver-build-tag.production { color: #6cc79e; }
+
+/* 版本子行操作：编辑入口（与父行菜单位置一致） */
+.ver-build-edit {
+  border: 0; background: none; cursor: pointer; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 7px; padding: 0;
+}
+.ver-build-edit:hover { background: var(--fill); color: var(--ink); }

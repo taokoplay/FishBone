@@ -517,7 +517,18 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     <div className="task-col-status"><span className="task-status ver-build-status">测试包</span></div>
                     <div className="task-col-created">{day(build.releasedAt)}</div>
                     <div className="task-col-access">{cnDate(build.createdAt)}</div>
-                    <div className="task-col-actions" />
+                    <div className="task-col-actions">
+                      <button
+                        type="button"
+                        className="ver-build-edit"
+                        title="编辑该发布记录"
+                        onClick={(event) => { event.stopPropagation(); openBuild(container.id, build) }}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 20h9" /><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                        </svg>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </Fragment>
