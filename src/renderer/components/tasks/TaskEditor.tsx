@@ -370,7 +370,7 @@ export function TaskEditor({
 
         <label className="field">
           <span>详细描述（Markdown）</span>
-          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 背景\n## 复现步骤\n1. \n2. \n## 期望结果\n## 实际结果' : '## 背景\n## 方案\n## 验收标准'} />
+          <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 现象\n（现象与影响；用户原话用 > 引用）\n\n## 复现步骤\n1. 从打开 App 开始，一行一步到现象出现' : '## 背景\n（谁在什么场景遇到什么问题）\n\n## 价值\n（解决后的收益）'} />
         </label>
 
         {isBug && (
