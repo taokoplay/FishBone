@@ -997,6 +997,7 @@ function App(): React.JSX.Element {
                           <span>{group.label}</span>
                           <span className="mcp-group-count">{tools.length}</span>
                         </div>
+                        <div className="mcp-group-box">
                         {tools.map((tool) => {
                           const expanded = mcpToolOpen === tool.name
                           return (
@@ -1040,6 +1041,7 @@ function App(): React.JSX.Element {
                             </div>
                           )
                         })}
+                        </div>
                       </div>
                     )
                   })}

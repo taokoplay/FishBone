@@ -1920,6 +1920,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .mcp-tag.write { background: rgba(47, 111, 235, 0.12); color: #2f6feb; }
 
 /* ── 设置：MCP 工具分组 ── */
+/* MCP 工具分组：标题在框外（左间距收窄），框内只放工具行 */
+.set-group.mcp-tool-group {
+  border: none;
+  padding: 0;
+  margin-bottom: 18px;
+}
+.mcp-group-box {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.mcp-group-box .set-item { padding-left: 16px; padding-right: 16px; }
+.mcp-group-box .set-item.mcp-tool-detail,
+.mcp-group-box .mcp-tool-detail { margin-left: 16px; margin-right: 16px; width: auto; }
 .mcp-tool-group {
   position: relative;
   margin-bottom: 14px;
@@ -1929,7 +1944,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px 2px;
+  padding: 2px 2px 10px;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
