@@ -217,7 +217,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
       return true
     })
     return filtered.sort((a, b) =>
-      newestFirst ? b.updatedAt.localeCompare(a.updatedAt) : a.updatedAt.localeCompare(b.updatedAt))
+      newestFirst ? b.createdAt.localeCompare(a.createdAt) : a.createdAt.localeCompare(b.createdAt))
   }, [containers, tab, search, newestFirst])
 
   /* ── 版本：创建 / 保存 / 状态 / 删除 ── */
@@ -447,10 +447,10 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
             <span className="task-col-title">版本</span>
             <span className="task-col-assoc">关联</span>
             <span className="task-col-status">状态</span>
-            <span className="task-col-created">计划发布</span>
-            <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
-              更新时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
+            <button className="task-col-created ver-col-sort" onClick={() => setNewestFirst((v) => !v)}>
+              创建时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
             </button>
+            <span className="task-col-access">发布时间</span>
             <span className="task-col-actions" />
           </div>
 
@@ -480,7 +480,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                       )}
                       <div className="task-chips">
                         {testBuilds.length > 0 && <span className="task-chip">测试 {testBuilds.length}</span>}
-                        {prodBuild && <span className="task-chip category">正式 {day(prodBuild.releasedAt)}</span>}
                       </div>
                     </div>
                   </div>
@@ -490,8 +489,8 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     </span>
                   </div>
                   <div className="task-col-status"><span className="task-status">{VERSION_STATUS_LABELS[container.status]}</span></div>
-                  <div className="task-col-created">{day(container.plannedAt)}</div>
-                  <div className="task-col-access">{cnDate(container.updatedAt)}</div>
+                  <div className="task-col-created">{day(container.createdAt)}</div>
+                  <div className="task-col-access">{day(prodBuild?.releasedAt || container.releaseAt)}</div>
                   <div className="task-col-actions">
                     <RowMenu container={container} onAction={(action) => onRowAction(container, action)} />
                   </div>
@@ -521,8 +520,8 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     </div>
                     <div className="task-col-assoc"><span className="task-assoc-empty">—</span></div>
                     <div className="task-col-status"><span className="task-status ver-build-status">测试包</span></div>
-                    <div className="task-col-created">{day(build.releasedAt)}</div>
-                    <div className="task-col-access">{cnDate(build.updatedAt || build.createdAt)}</div>
+                    <div className="task-col-created">{day(build.createdAt)}</div>
+                    <div className="task-col-access">{day(build.releasedAt)}</div>
                     <div className="task-col-actions">
                       <button
                         type="button"
