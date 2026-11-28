@@ -3071,3 +3071,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .mcp-tool-param span { color: var(--muted); font-size: 12px; min-width: 0; flex: 1 1 200px; }
 .mcp-tool-detail, .mcp-tool-detail-row { max-width: 100%; overflow-wrap: anywhere; }
+
+/* 版本行首状态圈：与标题首行对齐 */
+.task-col-title > .ver-dot { flex: none; margin-top: 3px; }
+
+/* 内测/公测子行：在版本行下方缩进 */
+.task-row.ver-build-row .task-col-title { padding-left: 34px; }
+.ver-build-tag {
+  flex: none; font-size: 11px; font-weight: 600; border-radius: 999px;
+  padding: 2px 8px; border: 1px solid var(--line); color: var(--muted);
+}
+.ver-build-tag.internal { color: var(--muted); }
+.ver-build-tag.beta { background: rgba(214, 158, 46, 0.14); border-color: transparent; color: #a1712a; }
+.ver-build-tag.production { background: rgba(52, 153, 110, 0.14); border-color: transparent; color: #26795a; }
+.ver-build-status { color: var(--muted); font-size: 12px; }
+:root[data-theme='dark'] .ver-build-tag.beta { color: #d9b678; }
+:root[data-theme='dark'] .ver-build-tag.production { color: #6cc79e; }

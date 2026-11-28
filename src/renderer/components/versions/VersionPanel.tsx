@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReleaseVersionWithBuilds, VersionBuild, VersionBuildKind } from '../../../shared/models'
 import { VERSION_BUILD_KIND_LABELS, VERSION_STATUS_LABELS, buildDisplayName } from '../../../shared/models'
 import type { TaskInput } from '../../../shared/desktop-api'
@@ -419,56 +419,108 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
         <button className="task-create" onClick={openCreate}>＋ 新建版本</button>
       </div>
 
-      {/* ── 版本分组列表 ── */}
+      {/* ── 版本列表：任务清单同款表格；版本行首带状态圈，下方为关联的内测/公测子行 ── */}
       {containers.length === 0 ? (
         <Empty title="还没有版本" hint="创建版本后，从未分配池勾选需求与 BUG" />
       ) : (
-        <div className="ver-groups">
+        <div className="task-table">
+          <div className="task-filters">
+            <div className="task-search">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索版本号 / 更新内容"
+              />
+              {search && (
+                <button type="button" className="task-search-clear" title="清空" onClick={() => setSearch('')}>×</button>
+              )}
+            </div>
+            {search && (
+              <button type="button" className="task-filter-clear" onClick={() => setSearch('')}>清空筛选</button>
+            )}
+          </div>
+
+          <div className="task-head">
+            <span className="task-col-title">版本</span>
+            <span className="task-col-status">状态</span>
+            <span className="task-col-created">计划发布</span>
+            <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
+              更新时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
+            </button>
+            <span className="task-col-actions" />
+          </div>
+
           {rows.map((container) => {
             const testBuilds = container.builds.filter((build) => build.kind !== 'production')
             const prodBuild = container.builds.find((build) => build.kind === 'production')
             return (
-              <section key={container.id} className={`ver-group g-${container.status}`}>
+              <Fragment key={container.id}>
+                {/* 正式版本行：行首状态圈 */}
                 <div
-                  className="ver-group-head"
+                  className="task-row ver-row"
                   onClick={() => openVersion(container)}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(event) => { if (event.key === 'Enter') openVersion(container) }}
                 >
-                  <span className={`ver-dot ${container.status}`} title={VERSION_STATUS_LABELS[container.status]} />
-                  <span className="ver-group-name">v{container.version}</span>
-                  <span className="ver-group-count">{testBuilds.length}</span>
-                  <span className="ver-group-chip">需求 {container.requirementCount} · BUG {container.bugCount}</span>
-                  {container.plannedAt && <span className="ver-group-chip">计划 {day(container.plannedAt)}</span>}
-                  {prodBuild && <span className="ver-group-chip prod">正式 {day(prodBuild.releasedAt)}</span>}
-                  <div className="ver-group-actions" onClick={(event) => event.stopPropagation()}>
-                      <button className="ver-group-add" title="新增发布记录" onClick={() => openBuild(container.id, null)}>＋</button>
+                  <div className="task-col-title">
+                    <span className={`ver-dot ${container.status}`} title={VERSION_STATUS_LABELS[container.status]} />
+                    <div className="task-title-main">
+                      <div className="task-title-line">
+                        <span className="task-title">v{container.version}</span>
+                      </div>
+                      {container.notes && (
+                        <div className="task-desc" title={container.notes}>
+                          {container.notes.replace(/[#*`>\[\]]/g, '').trim()}
+                        </div>
+                      )}
+                      <div className="task-chips">
+                        <span className="task-chip">需求 {container.requirementCount} · BUG {container.bugCount}</span>
+                        {testBuilds.length > 0 && <span className="task-chip">测试 {testBuilds.length}</span>}
+                        {prodBuild && <span className="task-chip category">正式 {day(prodBuild.releasedAt)}</span>}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="task-col-status"><span className="task-status">{VERSION_STATUS_LABELS[container.status]}</span></div>
+                  <div className="task-col-created">{day(container.plannedAt)}</div>
+                  <div className="task-col-access">{cnDate(container.updatedAt)}</div>
+                  <div className="task-col-actions">
                     <RowMenu container={container} onAction={(action) => onRowAction(container, action)} />
                   </div>
                 </div>
-                <div className="ver-group-box">
-                {testBuilds.length > 0 ? (
-                  <>
-                    <div className="ver-cols">
-                      <span>类型</span><span>Build</span><span>发布时间</span><span>下载地址</span>
+                {/* 内测 / 公测子行 */}
+                {testBuilds.map((build) => (
+                  <div
+                    className="task-row ver-build-row"
+                    key={build.id}
+                    onClick={() => openBuild(container.id, build)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => { if (event.key === 'Enter') openBuild(container.id, build) }}
+                  >
+                    <div className="task-col-title">
+                      <span className={`ver-build-tag ${build.kind}`}>{VERSION_BUILD_KIND_LABELS[build.kind]}</span>
+                      <div className="task-title-main">
+                        <div className="task-title-line">
+                          <span className="task-title">{buildDisplayName(container.version, build.kind, build.buildNumber)}</span>
+                        </div>
+                        {build.downloadUrl && (
+                          <div className="task-chips">
+                            <span className="task-chip" title={build.downloadUrl}>{build.downloadUrl}</span>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    {testBuilds.map((build) => {
-                      return (
-                        <button key={build.id} type="button" className="ver-grid-row" onClick={() => openBuild(container.id, build)}>
-                          <span className="ver-child-kind">{VERSION_BUILD_KIND_LABELS[build.kind]}</span>
-                          <span className="ver-child-name">{buildDisplayName(container.version, build.kind, build.buildNumber)}</span>
-                          <span className="ver-child-date">{day(build.releasedAt)}</span>
-                          <span className="ver-child-url" title={build.downloadUrl ?? ''}>{build.downloadUrl || '未填写'}</span>
-                        </button>
-                      )
-                    })}
-                  </>
-                ) : (
-                  <div className="ver-group-empty">还没有测试记录，点上方「＋」发布第一包</div>
-                )}
-                </div>
-              </section>
+                    <div className="task-col-status"><span className="task-status ver-build-status">测试包</span></div>
+                    <div className="task-col-created">{day(build.releasedAt)}</div>
+                    <div className="task-col-access">{cnDate(build.createdAt)}</div>
+                    <div className="task-col-actions" />
+                  </div>
+                ))}
+              </Fragment>
             )
           })}
         </div>
