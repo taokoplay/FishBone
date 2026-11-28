@@ -166,7 +166,7 @@ export const MCP_TOOLS: ReadonlyArray<{
     name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段（字段说明同 create_task）', write: true, group: 'tasks',
     params: [
       { name: 'id', description: '任务 id（list_tasks 可查）', required: true },
-      { name: 'title / description / status / category / tags / source / contact / priority / severity / version / acceptance', description: '同 create_task 对应字段，按需传入' },
+      { name: 'patch', description: '要修改的字段，按需传入；可选值同 create_task：title / description / status / category / tags / source / contact / priority / severity / version / acceptance / fixVersion / reproRate / environment / reproSteps / expected / actual / closeReason' },
     ],
   },
   {

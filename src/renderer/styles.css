@@ -3045,11 +3045,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .mcp-tool-detail-row .k { flex: none; color: var(--muted); min-width: 40px; }
 .mcp-tool-detail-row > :last-child:not(.mcp-tool-params) { color: var(--ink-2); }
 .mcp-tool-params { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
-.mcp-tool-param { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.mcp-tool-param { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; min-width: 0; }
 .mcp-tool-param code {
-  flex: none; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  min-width: 0; max-width: 100%; word-break: break-all; white-space: normal;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 11.5px; color: var(--ink); background: var(--fill);
   border-radius: 5px; padding: 1px 6px;
 }
-.mcp-tool-param code::after { content: ''; }
-.mcp-tool-param span { color: var(--muted); font-size: 12px; min-width: 0; }
+.mcp-tool-param span { color: var(--muted); font-size: 12px; min-width: 0; flex: 1 1 200px; }
+.mcp-tool-detail, .mcp-tool-detail-row { max-width: 100%; overflow-wrap: anywhere; }
