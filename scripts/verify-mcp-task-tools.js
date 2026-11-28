@@ -6,6 +6,7 @@ const { ProjectDatabase } = require('../dist/main/db/project-database.js')
 const {
   normalizeTaskKind, parseTaskPatch, validateProjectTypes,
 } = require('../dist/main/mcp/mcp-task-fields.js')
+const { ORGANIZATION_RULES, ORGANIZATION_RULES_TEXT, KNOWLEDGE_DEFAULT_GROUPS } = require('../dist/main/mcp/mcp-rules.js')
 
 const ok = (result) => {
   assert.equal(result.ok, true, `应解析成功：${JSON.stringify(result)}`)
@@ -126,3 +127,12 @@ assert(!app.listRequirements(p.id).some((row) => row.id === req.id), '需求应�
 assert(!app.listBugs(p.id).some((row) => row.id === bug.id), 'BUG 应已删除')
 
 console.log('[smoke] MCP 项目/任务清单 ALL PASS ✓')
+
+/* ── 知识库整理规则（mcp-rules） ── */
+assert.equal(KNOWLEDGE_DEFAULT_GROUPS.length, 7, '默认七类分组')
+assert(/现有分组/.test(ORGANIZATION_RULES_TEXT) && /新建分组/.test(ORGANIZATION_RULES_TEXT), '规则全文应包含 放置决策 与 新建分组')
+assert(ORGANIZATION_RULES.placementSteps.length >= 4, '放置决策至少 4 步')
+assert(ORGANIZATION_RULES.placementSteps[0].includes('list_documents'), '第一步应先查看现有分组')
+assert(ORGANIZATION_RULES.newGroupPolicy.some((item) => item.includes('3 篇')), '新建分组应有数量门槛')
+assert(ORGANIZATION_RULES.donts.some((item) => item.includes('根目录')), '应有禁止裸放根目录的规则')
+assert(/先调用 list_documents/.test(ORGANIZATION_RULES_TEXT.split('收拢（批量整理）')[1] ?? ''), '收拢执行方式应先了解现状')

@@ -450,6 +450,31 @@ export class VaultService {
     return { movedTo: path.relative(root, movedTo).split(path.sep).join('/') }
   }
 
+  /** 在 Vault 内移动文档/文件夹（收拢整理用；to 可以是目标文件夹，会保留原文件名） */
+  async moveDocument(projectId: string, fromRelative: string, toRelative: string): Promise<{ path: string }> {
+    const root = await this.root(projectId)
+    const from = this.resolveInside(root, fromRelative)
+    if (from === root) throw new Error('不能移动 Vault 根目录')
+    const stat = await fs.stat(from).catch(() => null)
+    if (!stat) throw new Error('源不存在或已被删除')
+
+    let to = this.resolveInside(root, toRelative)
+    // 目标是已存在的文件夹（或以 / 结尾）→ 移入该文件夹并保留原文件名
+    const toStat = await fs.stat(to).catch(() => null)
+    if (toStat?.isDirectory() || toRelative.endsWith('/') || toRelative.endsWith('\\')) {
+      await fs.mkdir(to, { recursive: true })
+      to = path.join(to, path.basename(from))
+    }
+    if (to === from) return { path: path.relative(root, to).split(path.sep).join('/') }
+    await fs.access(to).then(
+      () => { throw new Error('目标位置已有同名文件') },
+      () => undefined,
+    )
+    await fs.mkdir(path.dirname(to), { recursive: true })
+    await fs.rename(from, to)
+    return { path: path.relative(root, to).split(path.sep).join('/') }
+  }
+
   /** 在 Vault 内新建文件夹（支持用 / 分隔的多级） */
   async createFolder(projectId: string, relativePath: string): Promise<string> {
     const root = await this.root(projectId)

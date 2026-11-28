@@ -176,6 +176,10 @@ pnpm run pack:dir
 
 ### MCP：把知识库开放给 Agent
 
+Agent 在知识库中创建 / 收拢文档时遵循内置的**整理规划规则**（也通过 `get_organization_rules` 工具暴露）：
+先 `list_documents` 查看现有分组 → 按主题语义放入最近的分组文件夹 → 没有合适分组且主题会持续沉淀（≥3 篇）时新建中文短名分组 → 不裸放根目录、不嵌套子分组。
+配套 `move_document` 工具执行收拢移动（支持移动到目标分组文件夹）。
+
 设置 → **MCP** 中可开启 MCP 服务（默认关闭，stdio 传输，不监听端口、不联网）。
 开启后，Claude Desktop / Cursor 等支持 MCP 的客户端即可读写本机知识库。
 

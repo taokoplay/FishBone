@@ -12,6 +12,7 @@ import {
   normalizeTaskKind, parseTaskPatch, validateProjectTypes,
   REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
 } from './mcp-task-fields'
+import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES, KNOWLEDGE_DEFAULT_GROUPS } from './mcp-rules'
 
 /** MCP 开放配置存放位置：<userData>/mcp.json */
 export function mcpConfigPath(): string {
@@ -64,12 +65,14 @@ export const MCP_TOOLS: ReadonlyArray<{
 }> = [
   { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic' },
   { name: 'create_project', description: '新建一个项目（可带简介、本地目录与项目类型；知识库绑定仍需在客户端操作）', write: true, group: 'basic' },
-  { name: 'list_documents', description: '列出指定项目知识库中的文件与目录', write: false, group: 'knowledge' },
+  { name: 'list_documents', description: '列出指定项目知识库中的文件与目录（整理前先调用，了解现有分组）', write: false, group: 'knowledge' },
+  { name: 'get_organization_rules', description: '获取知识库整理规划规则：放置决策步骤、新建分组政策与当前实际分组列表', write: false, group: 'knowledge' },
   { name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false, group: 'knowledge' },
   { name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false, group: 'knowledge' },
-  { name: 'create_document', description: '在知识库中新建 Markdown 文档', write: true, group: 'knowledge' },
+  { name: 'create_document', description: '在知识库中新建 Markdown 文档（path 的分组文件夹要遵循 get_organization_rules 的放置决策）', write: true, group: 'knowledge' },
   { name: 'write_document', description: '覆盖写入某篇文档的正文', write: true, group: 'knowledge' },
   { name: 'append_to_document', description: '在文档末尾追加内容', write: true, group: 'knowledge' },
+  { name: 'move_document', description: '移动文档/文件夹到指定分组（知识库收拢整理；批量收拢先按 get_organization_rules 输出移动计划）', write: true, group: 'knowledge' },
   { name: 'list_tasks', description: '列出项目的任务清单（需求与 BUG）', write: false, group: 'tasks' },
   { name: 'create_task', description: '在项目任务清单中新建需求（requirement）或 BUG（bug）', write: true, group: 'tasks' },
   { name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段', write: true, group: 'tasks' },
@@ -98,7 +101,7 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
 
   const server = new Server(
     { name: 'fishbone', version: app.getVersion() },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {} }, instructions: ORGANIZATION_RULES_TEXT },
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -159,6 +162,27 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
             vault.listFolders(project.id),
           ])
           return text({ folders, documents: entries })
+        }
+        case 'get_organization_rules': {
+          const project = resolveProject(database, args)
+          const folders = project ? await vault.listFolders(project.id).catch(() => []) : []
+          return text({
+            rules: ORGANIZATION_RULES,
+            rulesText: ORGANIZATION_RULES_TEXT,
+            currentFolders: folders,
+            note: folders.length === 0
+              ? '该项目尚未绑定知识库：规则仍适用，绑定后可再用 list_documents 查看实际分组'
+              : '以上 currentFolders 是该知识库当前的分组文件夹；放置/收拢时以它为准',
+          })
+        }
+        case 'move_document': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const from = String(args.from ?? '').trim()
+          const to = String(args.to ?? '').trim()
+          if (!from || !to) return fail('请提供 from 与 to')
+          const result = await vault.moveDocument(project.id, from, to)
+          return text({ moved: true, from, to: result.path })
         }
         case 'read_document': {
           const project = resolveProject(database, args)
@@ -418,7 +442,20 @@ function inputSchemaFor(name: string) {
     case 'search_documents':
       return { type: 'object', properties: { project: projectProp, query: { type: 'string', description: '关键词' } }, required: ['query'], additionalProperties: false }
     case 'create_document':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path'], additionalProperties: false }
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径，分组文件夹遵循整理规则' }, content: { type: 'string' } }, required: ['path'], additionalProperties: false }
+    case 'get_organization_rules':
+      return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
+    case 'move_document':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          from: { type: 'string', description: '源路径（文档或文件夹）' },
+          to: { type: 'string', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径' },
+        },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      }
     case 'write_document':
       return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
     case 'append_to_document':
