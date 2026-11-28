@@ -3116,3 +3116,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .task-col-assoc { display: flex; align-items: center; min-width: 0; }
 .task-col-assoc .task-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-assoc-empty { color: var(--muted); font-size: 13px; }
+
+/* 版本表不参与抽屉挤压（抽屉为 fixed 浮层）：六列始终完整，操作固定最右 */
+.body-pushed .task-table.ver-table .task-head,
+.body-pushed .task-table.ver-table .task-row {
+  grid-template-columns: minmax(0, 1fr) 150px 96px 110px 148px 44px;
+}
+.body-pushed .task-table.ver-table .task-col-status,
+.body-pushed .task-table.ver-table .task-col-created,
+.body-pushed .task-table.ver-table .task-col-access { display: block; }
+.ver-build-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.task-row.ver-build-row .task-col-title { padding-left: 22px; }

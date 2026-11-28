@@ -507,10 +507,10 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                     onKeyDown={(event) => { if (event.key === 'Enter') openBuild(container.id, build) }}
                   >
                     <div className="task-col-title">
-                      <span className={`ver-build-tag ${build.kind}`}>{VERSION_BUILD_KIND_LABELS[build.kind]}</span>
                       <div className="task-title-main">
-                        <div className="task-title-line">
+                        <div className="task-title-line ver-build-line">
                           <span className="task-title">{buildDisplayName(container.version, build.kind, build.buildNumber)}</span>
+                          <span className={`ver-build-tag ${build.kind}`}>{VERSION_BUILD_KIND_LABELS[build.kind]}</span>
                         </div>
                         {build.downloadUrl && (
                           <div className="task-chips">
