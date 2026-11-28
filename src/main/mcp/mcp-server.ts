@@ -57,6 +57,22 @@ export const MCP_TOOL_GROUPS = [
 
 type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
 
+/** 任务字段的采集说明（create_task / update_task 共用；update 按需传入，不传不修改） */
+const TASK_FIELD_PARAMS: ReadonlyArray<McpToolParam> = [
+  { name: 'title', description: '标题：条件+现象（BUG，如「iOS 18 打开知识库列表闪退」）或 动词+能力（需求，如「支持导出 Markdown」），≤30 字；create 必填' },
+  { name: 'description', description: '详细描述（Markdown）：BUG 只写现象与影响；需求用 ## 背景 / ## 价值' },
+  { name: 'status', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名；不传按类型默认）' },
+  { name: 'category', description: '分类（自由文本，与客户端分类库联动）' },
+  { name: 'tags', description: '标签数组（与客户端标签库联动）' },
+  { name: 'source', description: '来源渠道（小红书/App Store 评论/用户访谈/自测…）' },
+  { name: 'contact', description: '联系方式：优先能直接联系到的（QQ 填 QQ 号；有昵称用「昵称+QQ号」）' },
+  { name: 'priority', description: '优先级（仅需求）：P0 立即做 / P1 本版本 / P2 常规 / P3 以后再说' },
+  { name: 'severity', description: '严重程度（仅 BUG）：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 有替代 / minor 轻微' },
+  { name: 'version', description: '目标版本号文本（0.2.0，容忍 v 前缀；空串退回未分配池；可先 list_versions 查询）' },
+  { name: 'acceptance', description: '验收标准：可独立验证的条件列表' },
+  { name: 'raw', description: '快速通道（仅 create）：字段拆分不确定时只传原始反馈全文，原样存入 description 待人工整理' },
+]
+
 /** 工具参数说明（设置页展开详情用；与 inputSchemaFor 保持一致） */
 export interface McpToolParam {
   name: string
@@ -148,25 +164,16 @@ export const MCP_TOOLS: ReadonlyArray<{
     name: 'create_task', description: '新建需求（requirement）或 BUG（bug）；信息拆分与文本编排遵循 get_task_field_guide 字段指南', write: true, group: 'tasks',
     params: [
       { name: 'kind', description: 'requirement（需求）或 bug（BUG）', required: true },
+      ...TASK_FIELD_PARAMS.filter((p) => p.name !== 'title'),
       { name: 'title', description: '标题：条件+现象（BUG）或 动词+能力（需求），≤30 字', required: true },
-      { name: 'description', description: '详细描述（Markdown）：BUG 只写现象与影响；需求用 ## 背景 / ## 价值' },
-      { name: 'status', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名；不传按类型默认）' },
-      { name: 'category', description: '分类（自由文本，与客户端分类库联动）' },
-      { name: 'tags', description: '标签数组（与客户端标签库联动）' },
-      { name: 'source', description: '来源渠道（小红书/App Store 评论/用户访谈/自测…）' },
-      { name: 'contact', description: '联系方式：优先能直接联系到的（QQ 填 QQ 号；有昵称用「昵称+QQ号」）' },
-      { name: 'priority', description: '优先级（仅需求）：P0 立即做 / P1 本版本 / P2 常规 / P3 以后再说' },
-      { name: 'severity', description: '严重程度（仅 BUG）：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 有替代 / minor 轻微' },
-      { name: 'version', description: '目标版本号文本（0.2.0，容忍 v 前缀；空串退回未分配池；可先 list_versions 查询）' },
-      { name: 'acceptance', description: '验收标准：可独立验证的条件列表' },
-      { name: 'raw', description: '快速通道：字段拆分不确定时只传原始反馈全文，原样存入 description 待人工整理' },
     ],
   },
   {
     name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段（字段说明同 create_task）', write: true, group: 'tasks',
     params: [
       { name: 'id', description: '任务 id（list_tasks 可查）', required: true },
-      { name: 'patch', description: '要修改的字段，按需传入；可选值同 create_task：title / description / status / category / tags / source / contact / priority / severity / version / acceptance / fixVersion / reproRate / environment / reproSteps / expected / actual / closeReason' },
+      { name: 'title', description: '新标题（按需修改）' },
+      ...TASK_FIELD_PARAMS.filter((p) => p.name !== 'title'),
     ],
   },
   {
