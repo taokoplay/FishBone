@@ -3127,3 +3127,16 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .body-pushed .task-table.ver-table .task-col-access { display: block; }
 .ver-build-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .task-row.ver-build-row .task-col-title { padding-left: 22px; }
+
+/* 版本表固定列收紧：窄窗口下给标题列（版本号）留足空间 */
+@media (max-width: 1240px) {
+  .task-table.ver-table .task-head,
+  .task-table.ver-table .task-row {
+    grid-template-columns: minmax(0, 1fr) 118px 80px 96px 118px 44px;
+  }
+  .body-pushed .task-table.ver-table .task-head,
+  .body-pushed .task-table.ver-table .task-row {
+    grid-template-columns: minmax(0, 1fr) 118px 80px 96px 118px 44px;
+  }
+}
+.ver-build-line .task-title { flex: none; }
