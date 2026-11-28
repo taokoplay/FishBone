@@ -30,6 +30,32 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
     example: 'iOS 18 打开知识库列表闪退',
   },
   {
+    field: 'status', label: '状态', appliesTo: 'both',
+    what: '生命周期进度，按类型使用不同枚举（见文末合法枚举）；兼容中文名（收集箱/进行中/待验证…）。新建时不传：需求默认 inbox，BUG 默认 open。',
+    format: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix',
+    example: 'doing',
+  },
+  {
+    field: 'category', label: '分类', appliesTo: 'both',
+    what: '功能分类的自由文本：需求（新功能/体验优化/技术债…）、BUG（崩溃/UI/性能…）。与 TaskEditor 的分类库联动。',
+    format: '短文本', example: '体验优化',
+  },
+  {
+    field: 'tags', label: '标签', appliesTo: 'both',
+    what: '自由标签数组，与项目标签库联动；过滤与横切标记用（如 #登录模块 #iOS）。',
+    format: '字符串数组', example: '["登录模块", "iOS"]',
+  },
+  {
+    field: 'projectTypes', label: '适用项目类型', appliesTo: 'both',
+    what: '这条需求/BUG 适用于哪些端：iOS / 安卓 APP / Mac 桌面端 / 安卓桌面端 / Web / Skills / SDK 的子集。全集之外会被拒绝。',
+    format: 'PROJECT_TYPES 子集数组', example: '["iOS", "Mac 桌面端"]',
+  },
+  {
+    field: 'attachments', label: '附件', appliesTo: 'both',
+    what: '截图/录屏附件需在 FishBone 客户端中拖入，MCP 不支持上传；创建后可在客户端补图。',
+    format: '—', example: '—',
+  },
+  {
     field: 'source', label: '来源', appliesTo: 'both',
     what: '这条记录从哪个渠道来（小红书 / App Store 评论 / 用户访谈 / 自测 / 竞品观察…）。',
     format: '短文本，一次一个渠道', example: 'App Store 评论',
@@ -94,7 +120,7 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'fixVersion', label: '修复版本（BUG）', appliesTo: 'bugs',
-    what: '修复版本文本快照（如 0.2.0-b3），用于对外沟通；精确的包关联用界面的「修复于」标记。',
+    what: '修复版本文本快照（如 0.2.0-b3），用于对外沟通与版本维度追溯。',
     format: '版本号文本', example: '0.2.0-b3',
   },
 ]

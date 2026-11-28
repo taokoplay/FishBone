@@ -140,9 +140,14 @@ assert(/先调用 list_documents/.test(ORGANIZATION_RULES_TEXT.split('收拢（�
 
 /* ── 需求/BUG 字段采集指南（mcp-task-guide） ── */
 const guideFields = TASK_FIELD_NOTES.map((note) => note.field)
-for (const required of ['title', 'description', 'severity', 'environment', 'reproSteps', 'expected', 'actual', 'reproRate', 'acceptance', 'priority']) {
+for (const required of ['title', 'description', 'status', 'category', 'tags', 'projectTypes', 'severity', 'environment', 'reproSteps', 'expected', 'actual', 'reproRate', 'acceptance', 'versionId', 'fixVersion']) {
   assert(guideFields.includes(required), `字段指南应覆盖 ${required}`)
 }
+assert(!/修复于/.test(TASK_FIELD_GUIDE_TEXT), '不应残留已移除的「修复于」标记引用')
+const statusNote = TASK_FIELD_NOTES.find((note) => note.field === 'status')
+assert(/inbox/.test(statusNote.format) && /pending_verify/.test(statusNote.format), 'status 注释应覆盖两类枚举')
+const typeNote = TASK_FIELD_NOTES.find((note) => note.field === 'projectTypes')
+assert(/iOS/.test(typeNote.what), 'projectTypes 注释应列出类型全集')
 const envNote = TASK_FIELD_NOTES.find((note) => note.field === 'environment')
 assert(/逐行/.test(envNote.format) && /不要把环境写进/.test(envNote.what), 'environment 应说明逐行键值且不混入复现步骤')
 const stepNote = TASK_FIELD_NOTES.find((note) => note.field === 'reproSteps')
