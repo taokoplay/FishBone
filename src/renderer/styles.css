@@ -1933,8 +1933,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   overflow: hidden;
 }
 .mcp-group-box .set-item { padding-left: 16px; padding-right: 16px; }
-.mcp-group-box .set-item.mcp-tool-detail,
-.mcp-group-box .mcp-tool-detail { margin-left: 16px; margin-right: 16px; width: auto; }
+/* 展开详情与上方内容左右对齐（撑满框宽） */
+.mcp-group-box .mcp-tool-detail { margin: 0; border-top: 1px solid var(--line); }
 .mcp-tool-group {
   position: relative;
   margin-bottom: 14px;
