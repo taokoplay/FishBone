@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ComboBox } from './Select'
+import { ComboBox, Select } from './Select'
 import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
 
 
@@ -202,12 +202,20 @@ export function WorkList({
   const [categoryFilter, setCategoryFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
 
-  // 可选值集合：状态展示该类型的完整状态表（含数据里尚未出现的），其余从数据提取
+  // 状态枚举 ↔ 中文标签（与 TaskEditor 枚举一致，前端为准）
+  const statusPairs = kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS
+  const statusLabelOf = (value?: string | null) =>
+    statusPairs.find(([v]) => v === value)?.[1] ?? value ?? ''
+  // 筛选按枚举值过滤、按中文标签展示；数据里的未知值（旧库残留）原样附带
   const statusOptions = useMemo(() => {
-    const preset = (kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS).map(([, label]) => label as string)
-    const present = rows.map((row) => row.status).filter(Boolean) as string[]
-    return [...new Set([...preset, ...present])]
-  }, [kind, rows])
+    const preset = statusPairs.map(([value, label]) => ({ value, label }))
+    const extra = [...new Set(
+      rows.map((row) => row.status).filter(
+        (value): value is string => Boolean(value) && !statusPairs.some(([v]) => v === value),
+      ),
+    )].map((value) => ({ value, label: value }))
+    return [...preset, ...extra]
+  }, [kind, rows, statusPairs])
   const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
   const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
   const tagOptions = useMemo(
@@ -254,7 +262,7 @@ export function WorkList({
             <button type="button" className="task-search-clear" title="清空" onClick={() => setSearch('')}>×</button>
           )}
         </div>
-        <ComboBox value={statusFilter} options={statusOptions} onChange={setStatusFilter} freeText={false} placeholder="状态" menuWidth={140} />
+        <Select value={statusFilter} options={statusOptions} onChange={setStatusFilter} />
         <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} />
         <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} />
         <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} />
@@ -311,7 +319,7 @@ export function WorkList({
               </div>
             </div>
           </div>
-          <div className="task-col-status"><span className="task-status">{row.status ?? '—'}</span></div>
+          <div className="task-col-status"><span className="task-status">{statusLabelOf(row.status)}</span></div>
           <div className="task-col-created">{cnDate(row.createTime)}</div>
           <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
           <div className="task-col-actions">

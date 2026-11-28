@@ -44,7 +44,8 @@ export interface Requirement {
   /** 详细描述（Markdown） */
   description?: string
   priority: 'P0' | 'P1' | 'P2' | 'P3'
-  status: 'backlog' | 'planned' | 'in_progress' | 'done'
+  /** 与 TaskEditor 的 REQUIREMENT_STATUS 一致（前端为准） */
+  status: 'inbox' | 'evaluating' | 'planned' | 'doing' | 'verifying' | 'done' | 'dropped'
   /** 分类（功能/优化/体验/技术债…） */
   category?: string
   /** 标签（自由输入，JSON 数组） */
@@ -71,7 +72,8 @@ export interface Bug {
   /** 详细描述（Markdown，可含复现步骤模板） */
   description?: string
   severity: 'blocker' | 'critical' | 'major' | 'minor'
-  status: 'open' | 'in_progress' | 'resolved' | 'verified'
+  /** 与 TaskEditor 的 BUG_STATUS 一致（前端为准） */
+  status: 'open' | 'in_progress' | 'pending_verify' | 'verified' | 'cannot_repro' | 'wontfix'
   /** 缺陷类型（崩溃/功能/UI/性能/兼容性/数据…） */
   category?: string
   tags?: string[]

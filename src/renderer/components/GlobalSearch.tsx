@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement, VaultDocEntry } from '../../shared/models'
 import { VERSION_STATUS_LABELS } from '../../shared/models'
+import { REQUIREMENT_STATUS, BUG_STATUS } from './tasks/TaskEditor'
 
 type Scope = 'all' | 'knowledge' | 'requirements' | 'bugs' | 'versions'
 
@@ -91,10 +92,10 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
       list.push({ id: doc.path, scope: 'knowledge', title: doc.title, meta: `${doc.path} · ${new Date(doc.updatedAt).toLocaleDateString('zh-CN')}`, icon: docIcon })
     }
     for (const req of reqs) {
-      list.push({ id: req.id, scope: 'requirements', title: req.title, meta: `需求 · ${req.status ?? '待处理'} · ${req.priority ?? ''}`, icon: taskIcon })
+      list.push({ id: req.id, scope: 'requirements', title: req.title, meta: `需求 · ${REQUIREMENT_STATUS.find(([v]) => v === req.status)?.[1] ?? req.status ?? '—'} · ${req.priority ?? ''}`, icon: taskIcon })
     }
     for (const bug of bugs) {
-      list.push({ id: bug.id, scope: 'bugs', title: bug.title, meta: `BUG · ${bug.status ?? '未解决'} · ${bug.severity ?? ''}`, icon: bugIcon })
+      list.push({ id: bug.id, scope: 'bugs', title: bug.title, meta: `BUG · ${BUG_STATUS.find(([v]) => v === bug.status)?.[1] ?? bug.status ?? '—'} · ${bug.severity ?? ''}`, icon: bugIcon })
     }
     for (const ver of versions) {
       list.push({ id: ver.id, scope: 'versions', title: `v${ver.version}`, meta: `版本 · ${VERSION_STATUS_LABELS[ver.status]} · 需求 ${ver.requirementCount} · BUG ${ver.bugCount}`, icon: versionIcon })

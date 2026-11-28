@@ -21,8 +21,10 @@ const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString()
 legacy.prepare('INSERT INTO db_projects VALUES (?,?,?,?,?,?,?)').run('p1', '漂亮书', '', null, 'active', now, now)
 legacy.prepare('INSERT INTO db_versions VALUES (?,?,?,?,?,?,?,?,?)').run('v1old', 'p1', 'v0.1.0', 'test', '已发布', weekAgo, '首个内测', now, now)
 legacy.prepare('INSERT INTO db_versions VALUES (?,?,?,?,?,?,?,?,?)').run('v2old', 'p1', 'v0.2.0', 'production', 'draft', null, '生产版计划', now, now)
-legacy.prepare('INSERT INTO db_requirements VALUES (?,?,?,?,?,?,?,?,?)').run('r1', 'p1', '需求溯源', 'P1', 'planned', 'v2old', 'v0.2.0', now, now)
-legacy.prepare('INSERT INTO db_bugs VALUES (?,?,?,?,?,?,?,?,?)').run('b1', 'p1', '列表不刷新', 'major', 'open', 'missing-id', 'v0.1.0', now, now)
+legacy.prepare('INSERT INTO db_requirements VALUES (?,?,?,?,?,?,?,?,?)').run('r1', 'p1', '需求溯源', 'P1', 'backlog', 'v2old', 'v0.2.0', now, now)
+legacy.prepare('INSERT INTO db_requirements VALUES (?,?,?,?,?,?,?,?,?)').run('r3', 'p1', '旧中文状态需求', 'P2', '待处理', null, null, now, now)
+legacy.prepare('INSERT INTO db_bugs VALUES (?,?,?,?,?,?,?,?,?)').run('b1', 'p1', '列表不刷新', 'major', 'resolved', 'missing-id', 'v0.1.0', now, now)
+legacy.prepare('INSERT INTO db_bugs VALUES (?,?,?,?,?,?,?,?,?)').run('b2', 'p1', '旧中文状态BUG', 'minor', '待修复', null, null, now, now)
 legacy.close()
 
 // ── 2. 打开（触发迁移 + 备份） ──
@@ -48,6 +50,11 @@ const reqs = app.listRequirements('p1')
 const bugs = app.listBugs('p1')
 assert.equal(reqs[0].versionId, v2.id, 'r1 应重映射到合并后的容器')
 assert.equal(bugs[0].versionId, v1.id, 'b1 应按 version 文本回退匹配到 v0.1.0')
+const statusOf = (list, idValue) => list.find((item) => item.id === idValue)?.status
+assert.equal(statusOf(app.listRequirements('p1'), 'r1'), 'inbox', '旧枚举 backlog → inbox')
+assert.equal(statusOf(app.listRequirements('p1'), 'r3'), 'planned', '中文 待处理 → planned')
+assert.equal(statusOf(app.listBugs('p1'), 'b1'), 'pending_verify', '旧枚举 resolved(BUG) → pending_verify')
+assert.equal(statusOf(app.listBugs('p1'), 'b2'), 'open', '中文 待修复 → open')
 
 // ── 3. CRUD ──
 assert.throws(() => app.createVersionContainer('p1', { version: 'v0.1.0' }), /唯一/, '重复版本号应被拒')

@@ -80,7 +80,7 @@ export function TaskEditor({
     }
     return base
   })
-  const [status, setStatus] = useState(
+  const [status, setStatus] = useState<string>(
     row?.status ?? (isBug ? 'open' : 'inbox'),
   )
   const [priority, setPriority] = useState<string>(() => {

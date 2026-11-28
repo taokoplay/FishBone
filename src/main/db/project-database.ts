@@ -231,6 +231,7 @@ class SqliteStorage implements Storage {
     this.ensureColumns()
     this.migrateVersionsV2(databasePath)
     this.trimBuildColumns()
+    this.migrateTaskStatuses()
     this.createVersionIndexes()
     this.dedupeDirectories()
     this.backfillSampleData()
@@ -288,6 +289,50 @@ class SqliteStorage implements Storage {
     for (const col of ['packageSize', 'fileHash', 'notes', 'knownIssues']) {
       if (names.has(col)) this.db.exec(`ALTER TABLE db_version_builds DROP COLUMN ${col}`)
     }
+  }
+
+  /** 需求/BUG 状态对齐前端枚举（TaskEditor）：旧英文物料与中文种子归一化（幂等） */
+  private migrateTaskStatuses(): void {
+    const REQ_MAP: Record<string, string> = {
+      backlog: 'inbox',
+      in_progress: 'doing',
+      resolved: 'done',
+      '待处理': 'planned',
+      '处理中': 'doing',
+      '进行中': 'doing',
+      '待评估': 'evaluating',
+      '待验证': 'verifying',
+      '已完成': 'done',
+      '已放弃': 'dropped',
+      '已解决': 'done',
+    }
+    const BUG_MAP: Record<string, string> = {
+      resolved: 'pending_verify',
+      '待修复': 'open',
+      '修复中': 'in_progress',
+      '处理中': 'in_progress',
+      '待验证': 'pending_verify',
+      '已验证': 'verified',
+      '已验证关闭': 'verified',
+      '无法复现': 'cannot_repro',
+      '不修复': 'wontfix',
+      '已解决': 'pending_verify',
+    }
+    const normalize = (table: 'db_requirements' | 'db_bugs', map: Record<string, string>): void => {
+      const rows = this.db.prepare(`SELECT id, status FROM ${table}`).all() as Array<{ id: string; status: string }>
+      const update = this.db.prepare(`UPDATE ${table} SET status = ? WHERE id = ?`)
+      let changed = 0
+      for (const row of rows) {
+        const mapped = map[row.status]
+        if (mapped && mapped !== row.status) {
+          update.run(mapped, row.id)
+          changed += 1
+        }
+      }
+      if (changed > 0) console.log(`[db] ${table} 状态归一化 ${changed} 行`)
+    }
+    normalize('db_requirements', REQ_MAP)
+    normalize('db_bugs', BUG_MAP)
   }
 
   /** 唯一索引在迁移合并之后建立，避免旧数据同名版本冲突 */
@@ -588,7 +633,7 @@ class SqliteStorage implements Storage {
       ['版本发布清单', '个人规划', '发布前自动核对关联需求与未解决 BUG，生成发布说明。', '低'],
     ]
     for (const [title, source, description, priority] of sampleReqs) {
-      reqStmt.run(randomUUID(), projectId, title, source, description, priority, '待处理', now, now)
+      reqStmt.run(randomUUID(), projectId, title, source, description, priority, 'planned', now, now)
     }
 
     const bugStmt = this.db.prepare(
@@ -599,7 +644,7 @@ class SqliteStorage implements Storage {
       ['Vault 路径越界提示不明确', '用户反馈', '选择项目目录之外的路径时报错文案不友好，应提示具体原因。', '低'],
     ]
     for (const [title, source, description, severity] of sampleBugs) {
-      bugStmt.run(randomUUID(), projectId, title, source, description, severity, '处理中', now, now)
+      bugStmt.run(randomUUID(), projectId, title, source, description, severity, 'in_progress', now, now)
     }
 
     const verStmt = this.db.prepare(
@@ -640,7 +685,7 @@ class SqliteStorage implements Storage {
       (id, projectId, title, source, contact, description, priority, status, versionId, version, category, tags, projectTypes, acceptance, attachments, createTime, updateTime)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       id, projectId, input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.priority ?? 'P2', input.status ?? 'backlog', input.versionId ?? null, snapshot,
+      input.priority ?? 'P2', input.status ?? 'inbox', input.versionId ?? null, snapshot,
       input.category ?? null,
       jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, now,
@@ -656,7 +701,7 @@ class SqliteStorage implements Storage {
       tags = ?, projectTypes = ?, acceptance = ?, attachments = ?, updateTime = ?
       WHERE id = ?`).run(
       input.title, input.source ?? null, input.contact ?? null, input.description ?? null,
-      input.priority ?? 'P2', input.status ?? 'backlog', input.versionId ?? null, snapshot,
+      input.priority ?? 'P2', input.status ?? 'inbox', input.versionId ?? null, snapshot,
       input.category ?? null,
       jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, id,
