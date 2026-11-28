@@ -139,7 +139,7 @@ export interface DesktopApi {
       enabled: boolean
       allowWrite: boolean
       configPath: string
-      tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string }>
+      tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
       cli: { command: string; args: string[] }
     }>

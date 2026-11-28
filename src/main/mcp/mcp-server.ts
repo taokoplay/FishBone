@@ -57,28 +57,122 @@ export const MCP_TOOL_GROUPS = [
 
 type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
 
-/** 对外暴露的工具清单（同时用于设置页展示） */
+/** 工具参数说明（设置页展开详情用；与 inputSchemaFor 保持一致） */
+export interface McpToolParam {
+  name: string
+  description: string
+  required?: boolean
+}
+
+/** 对外暴露的工具清单（同时用于设置页展示，可展开查看参数说明） */
 export const MCP_TOOLS: ReadonlyArray<{
   name: string
   description: string
   write: boolean
   group: McpToolGroupId
+  params?: ReadonlyArray<McpToolParam>
 }> = [
-  { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic' },
-  { name: 'create_project', description: '新建一个项目（可带简介、本地目录与项目类型；知识库绑定仍需在客户端操作）', write: true, group: 'basic' },
-  { name: 'list_documents', description: '列出指定项目知识库中的文件与目录（整理前先调用，了解现有分组）', write: false, group: 'knowledge' },
-  { name: 'get_organization_rules', description: '获取知识库整理规划规则：放置决策步骤、新建分组政策与当前实际分组列表', write: false, group: 'knowledge' },
-  { name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false, group: 'knowledge' },
-  { name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false, group: 'knowledge' },
-  { name: 'create_document', description: '在知识库中新建 Markdown 文档（path 的分组文件夹要遵循 get_organization_rules 的放置决策）', write: true, group: 'knowledge' },
-  { name: 'write_document', description: '覆盖写入某篇文档的正文', write: true, group: 'knowledge' },
-  { name: 'append_to_document', description: '在文档末尾追加内容', write: true, group: 'knowledge' },
-  { name: 'move_document', description: '移动文档/文件夹到指定分组（知识库收拢整理；批量收拢先按 get_organization_rules 输出移动计划）', write: true, group: 'knowledge' },
-  { name: 'get_task_field_guide', description: '获取需求/BUG 的字段采集指南：每个字段放什么、文本编排格式与采集模板（收集反馈前先获取）', write: false, group: 'tasks' },
-  { name: 'list_tasks', description: '列出项目的任务清单（需求与 BUG）', write: false, group: 'tasks' },
-  { name: 'create_task', description: '新建需求（requirement）或 BUG（bug）；信息拆分与文本编排遵循 get_task_field_guide 字段指南', write: true, group: 'tasks' },
-  { name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段', write: true, group: 'tasks' },
-  { name: 'delete_task', description: '按 id 删除一条需求或 BUG', write: true, group: 'tasks' },
+  { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic', params: [] },
+  {
+    name: 'create_project', description: '新建一个项目（可带简介、本地目录与项目类型；知识库绑定仍需在客户端操作）', write: true, group: 'basic',
+    params: [
+      { name: 'name', description: '项目名称（必填）', required: true },
+      { name: 'description', description: '项目简介' },
+      { name: 'directory', description: '本地目录（全库内不可与其他项目重复）' },
+      { name: 'types', description: '项目类型子集（iOS/安卓 APP/Mac 桌面端/安卓桌面端/Web/Skills/SDK）' },
+    ],
+  },
+  {
+    name: 'get_organization_rules', description: '获取知识库整理规划规则：放置决策步骤、新建分组政策与当前实际分组列表', write: false, group: 'knowledge',
+    params: [{ name: 'project', description: '项目名称或 ID（省略时返回通用规则）' }],
+  },
+  {
+    name: 'list_documents', description: '列出指定项目知识库中的文件与目录（整理前先调用，了解现有分组）', write: false, group: 'knowledge',
+    params: [{ name: 'project', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }],
+  },
+  {
+    name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID（省略时取第一个项目）' },
+      { name: 'path', description: '相对知识库根目录的路径', required: true },
+    ],
+  },
+  {
+    name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID' },
+      { name: 'query', description: '搜索关键词', required: true },
+    ],
+  },
+  {
+    name: 'create_document', description: '在知识库中新建 Markdown 文档（path 的分组文件夹要遵循 get_organization_rules 的放置决策）', write: true, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID' },
+      { name: 'path', description: '相对知识库根目录的路径，分组文件夹遵循整理规则', required: true },
+      { name: 'content', description: '文档初始正文（Markdown）' },
+    ],
+  },
+  {
+    name: 'write_document', description: '覆盖写入某篇文档的正文（注意：整篇覆盖，保留原文请用 append_to_document）', write: true, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID' },
+      { name: 'path', description: '文档路径', required: true },
+      { name: 'content', description: '覆盖后的完整正文（Markdown）', required: true },
+    ],
+  },
+  {
+    name: 'append_to_document', description: '在文档末尾追加内容（自动补空行，不破坏原正文）', write: true, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID' },
+      { name: 'path', description: '文档路径', required: true },
+      { name: 'content', description: '追加的内容', required: true },
+    ],
+  },
+  {
+    name: 'move_document', description: '移动文档/文件夹到指定分组（知识库收拢整理；批量收拢先按 get_organization_rules 输出移动计划）', write: true, group: 'knowledge',
+    params: [
+      { name: 'project', description: '项目名称或 ID' },
+      { name: 'from', description: '源路径（文档或文件夹）', required: true },
+      { name: 'to', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径', required: true },
+    ],
+  },
+  { name: 'get_task_field_guide', description: '获取需求/BUG 的字段采集指南：每个字段放什么、文本编排格式与采集模板（收集反馈前先获取）', write: false, group: 'tasks', params: [] },
+  {
+    name: 'list_tasks', description: '列出项目的任务清单（需求与 BUG）', write: false, group: 'tasks',
+    params: [
+      { name: 'project', description: '项目名称或 ID（省略时取第一个项目）' },
+      { name: 'kind', description: 'requirement 或 bug，省略返回两类' },
+    ],
+  },
+  {
+    name: 'create_task', description: '新建需求（requirement）或 BUG（bug）；信息拆分与文本编排遵循 get_task_field_guide 字段指南', write: true, group: 'tasks',
+    params: [
+      { name: 'kind', description: 'requirement（需求）或 bug（BUG）', required: true },
+      { name: 'title', description: '标题：条件+现象（BUG）或 动词+能力（需求），≤30 字', required: true },
+      { name: 'description', description: '详细描述（Markdown）：BUG 只写现象与影响；需求用 ## 背景 / ## 价值' },
+      { name: 'status', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名；不传按类型默认）' },
+      { name: 'category', description: '分类（自由文本，与客户端分类库联动）' },
+      { name: 'tags', description: '标签数组（与客户端标签库联动）' },
+      { name: 'source', description: '来源渠道（小红书/App Store 评论/用户访谈/自测…）' },
+      { name: 'contact', description: '联系方式：优先能直接联系到的（QQ 填 QQ 号；有昵称用「昵称+QQ号」）' },
+      { name: 'priority', description: '优先级（仅需求）：P0 立即做 / P1 本版本 / P2 常规 / P3 以后再说' },
+      { name: 'severity', description: '严重程度（仅 BUG）：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 有替代 / minor 轻微' },
+      { name: 'version', description: '目标版本号文本（0.2.0，容忍 v 前缀；空串退回未分配池；可先 list_versions 查询）' },
+      { name: 'acceptance', description: '验收标准：可独立验证的条件列表' },
+      { name: 'raw', description: '快速通道：字段拆分不确定时只传原始反馈全文，原样存入 description 待人工整理' },
+    ],
+  },
+  {
+    name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段（字段说明同 create_task）', write: true, group: 'tasks',
+    params: [
+      { name: 'id', description: '任务 id（list_tasks 可查）', required: true },
+      { name: 'title / description / status / category / tags / source / contact / priority / severity / version / acceptance', description: '同 create_task 对应字段，按需传入' },
+    ],
+  },
+  {
+    name: 'delete_task', description: '按 id 删除一条需求或 BUG', write: true, group: 'tasks',
+    params: [{ name: 'id', description: '任务 id（list_tasks 可查）', required: true }],
+  },
 ]
 
 const text = (value: unknown) => ({

@@ -86,11 +86,12 @@ function App(): React.JSX.Element {
     enabled: boolean
     allowWrite: boolean
     configPath: string
-    tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string }>
+    tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
     cli: { command: string; args: string[] }
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
+  const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
 
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
@@ -996,15 +997,49 @@ function App(): React.JSX.Element {
                           <span>{group.label}</span>
                           <span className="mcp-group-count">{tools.length}</span>
                         </div>
-                        {tools.map((tool) => (
-                          <div key={tool.name} className="set-item">
-                            <div>
-                              <div className="t">{tool.name}</div>
-                              <div className="d">{tool.description}</div>
+                        {tools.map((tool) => {
+                          const expanded = mcpToolOpen === tool.name
+                          return (
+                            <div key={tool.name} className="set-item mcp-tool">
+                              <div
+                                className="mcp-tool-head"
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => setMcpToolOpen(expanded ? null : tool.name)}
+                                onKeyDown={(event) => { if (event.key === 'Enter') setMcpToolOpen(expanded ? null : tool.name) }}
+                              >
+                                <div>
+                                  <div className="t">{tool.name}</div>
+                                  <div className="d">{tool.description}</div>
+                                </div>
+                                <span className={`mcp-tag${tool.write ? ' write' : ''}`}>{tool.write ? '写入' : '只读'}</span>
+                              </div>
+                              {expanded && (
+                                <div className="mcp-tool-detail">
+                                  <div className="mcp-tool-detail-row">
+                                    <span className="k">权限</span>
+                                    <span>{tool.write ? '写入：需在上方开启「允许写入」后可用，写操作会实际修改数据' : '只读：仅查询，不修改任何数据'}</span>
+                                  </div>
+                                  <div className="mcp-tool-detail-row">
+                                    <span className="k">参数</span>
+                                    {(tool.params?.length ?? 0) === 0
+                                      ? <span>无参数</span>
+                                      : (
+                                        <div className="mcp-tool-params">
+                                          {tool.params!.map((param) => (
+                                            <div key={param.name} className="mcp-tool-param">
+                                              <code>{param.name}{param.required ? ' *' : ''}</code>
+                                              <span>{param.description}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                  </div>
+                                </div>
+                              )}
                             </div>
-                            <span className={`mcp-tag${tool.write ? ' write' : ''}`}>{tool.write ? '写入' : '只读'}</span>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     )
                   })}
