@@ -103,6 +103,41 @@ export interface Bug {
   updatedAt: string
 }
 
+/* ── 灵感：全局想法收集池（跨项目），评估后可关联项目转成需求 ── */
+
+export type InspirationStatus = 'storage' | 'adopted' | 'dropped'
+
+export interface Inspiration {
+  id: string
+  /** 关联项目 id；空串 = 未关联（全局池中待分配） */
+  projectId: string
+  /** 灵感内容（随手记正文） */
+  content: string
+  /** 归属时间（YYYY-MM-DDTHH:mm:ss；选中日历日期补充记录时传入），缺省为现在 */
+  /** 来源（随手记 / 用户反馈 / 竞品观察…） */
+  source?: string
+  status: InspirationStatus
+  tags?: string[]
+  /** 「转为需求」后生成的需求 id，保留溯源 */
+  requirementId?: string
+  /** 拖入/选择的图片与媒体附件（落盘于 userData/attachments/inspirations/<id>/） */
+  attachments?: TaskAttachment[]
+  /** 卡片顶部图标（tabler 图标名，缺省 lightbulb） */
+  icon?: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 与 TaskEditor 的状态对一致（前端为准，渲染层展示用） */
+export const INSPIRATION_STATUS: ReadonlyArray<readonly [InspirationStatus, string]> = [
+  ['storage', '存储中'],
+  ['adopted', '已采纳'],
+  ['dropped', '已放弃'],
+]
+
+export const INSPIRATION_STATUS_LABELS: Record<InspirationStatus, string> =
+  Object.fromEntries(INSPIRATION_STATUS) as Record<InspirationStatus, string>
+
 /* ── 版本迭代：两层模型（容器 + 发布记录），契约见 04-development/版本迭代-数据字典.md ── */
 
 export type ReleaseVersionStatus = 'planning' | 'testing' | 'released' | 'deprecated'

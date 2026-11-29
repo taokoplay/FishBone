@@ -7,6 +7,8 @@ interface Props {
   /** 锚点元素，用于计算弹层位置 */
   anchor: HTMLElement | null
   children: ReactNode
+  /** 点击弹层与锚点以外区域时回调（用于自动关闭；不传则无此行为） */
+  onOutsideClick?: (event: MouseEvent) => void
   /** 弹层宽度；不传则与锚点等宽 */
   width?: number
   minWidth?: number
@@ -40,9 +42,27 @@ export function Popover({
   offsetX = 0,
   boundary = null,
   boundaryRef,
+  onOutsideClick,
 }: Props) {
   const [style, setStyle] = useState<CSSProperties | null>(null)
   const frameRef = useRef(0)
+  /* 最新回调放 ref，避免监听器频繁重绑 */
+  const outsideCbRef = useRef(onOutsideClick)
+  outsideCbRef.current = onOutsideClick
+
+  /* 点击弹层与锚点以外区域 → 回调（使用方借此自动关闭） */
+  useEffect(() => {
+    if (!open || !onOutsideClick) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (anchor?.contains(t)) return
+      if ((t as Element).closest?.('.popover-layer')) return
+      outsideCbRef.current?.(e)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+    // 依赖 open/anchor：回调走 ref
+  }, [open, anchor])
 
   const measure = useCallback(() => {
     if (!anchor) { setStyle(null); return }

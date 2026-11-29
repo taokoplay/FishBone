@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
 import path from 'node:path'
 import type {
-  Project, Requirement, Bug,
+  Project, Requirement, Bug, Inspiration,
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
   VersionBuild, VersionBuildKind, TaskAttachment,
 } from '../../shared/models'
-import type { VersionBuildInput, VersionContainerInput } from '../../shared/desktop-api'
+import type { VersionBuildInput, VersionContainerInput, InspirationInput } from '../../shared/desktop-api'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -28,6 +28,11 @@ interface Storage {
   createBug(projectId: string, input: BugInput): Bug
   updateBug(id: string, input: BugInput): Bug | null
   deleteBug(id: string): void
+  /** 灵感：全局想法收集池（projectId 空串 = 未关联项目） */
+  listInspirations(projectId?: string): Inspiration[]
+  createInspiration(input: InspirationInput): Inspiration
+  updateInspiration(id: string, input: InspirationInput): Inspiration | null
+  deleteInspiration(id: string): void
   /** 版本容器列表（内嵌发布记录与范围统计） */
   listVersions(projectId: string): ReleaseVersionWithBuilds[]
   getReleaseVersion(id: string): ReleaseVersion | null
@@ -195,6 +200,17 @@ const SCHEMA = `
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS db_inspirations (
+    id TEXT PRIMARY KEY,
+    projectId TEXT NOT NULL,
+    content TEXT,
+    source TEXT,
+    status TEXT NOT NULL DEFAULT 'storage',
+    tags TEXT,
+    requirementId TEXT,
+    createTime TEXT NOT NULL,
+    updateTime TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS db_versions (
     id TEXT PRIMARY KEY,
     projectId TEXT NOT NULL,
@@ -265,6 +281,12 @@ class SqliteStorage implements Storage {
     this.addColumnIfMissing('db_requirements', 'attachments', 'TEXT')
     // 任务清单扩展字段（BUG）
     this.addColumnIfMissing('db_bugs', 'contact', 'TEXT')
+    // 灵感附件（拖入/选择的图片与媒体）
+    this.addColumnIfMissing('db_inspirations', 'attachments', 'TEXT')
+    // 灵感卡片图标（tabler 图标名）
+    this.addColumnIfMissing('db_inspirations', 'icon', 'TEXT')
+    this.migrateInspirationStatuses()
+    this.removeColumnIfPresent("db_inspirations", "title")
     this.addColumnIfMissing('db_bugs', 'acceptance', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'category', 'TEXT')
     this.addColumnIfMissing('db_bugs', 'tags', 'TEXT')
@@ -323,7 +345,7 @@ class SqliteStorage implements Storage {
     const normalize = (table: 'db_requirements' | 'db_bugs', map: Record<string, string>): void => {
       const rows = this.db.prepare(`SELECT id, status FROM ${table}`).all() as Array<{ id: string; status: string }>
       const update = this.db.prepare(`UPDATE ${table} SET status = ? WHERE id = ?`)
-      let changed = 0
+    let changed = 0
       for (const row of rows) {
         const mapped = map[row.status]
         if (mapped && mapped !== row.status) {
@@ -368,7 +390,7 @@ class SqliteStorage implements Storage {
     const normalize = (raw: string) => raw.trim().replace(/^v/i, '')
     const rank = (status: string): number => {
       const mapped = mapLegacyVersionStatus(status)
-      return mapped === 'released' ? 3 : mapped === 'testing' ? 2 : 1
+    return mapped === 'released' ? 3 : mapped === 'testing' ? 2 : 1
     }
 
     // 分组：同项目同（归一化）版本号的旧行合并为一个容器
@@ -376,7 +398,7 @@ class SqliteStorage implements Storage {
     for (const row of legacy) {
       const key = `${row.projectId}|${normalize(row.version).toLowerCase()}`
       const list = groups.get(key)
-      if (list) list.push(row)
+    if (list) list.push(row)
       else groups.set(key, [row])
     }
 
@@ -392,10 +414,10 @@ class SqliteStorage implements Storage {
 
     for (const rows of groups.values()) {
       rows.sort((a, b) => rank(b.status) - rank(a.status) || a.createTime.localeCompare(b.createTime) || a.id.localeCompare(b.id))
-      const head = rows[0]
+    const head = rows[0]
       const version = normalize(head.version)
-      const status = mapLegacyVersionStatus(head.status)
-      const releaseAt = rows
+    const status = mapLegacyVersionStatus(head.status)
+    const releaseAt = rows
         .map((row) => (rank(row.status) === 3 ? row.releaseAt ?? row.updateTime : null))
         .filter((value): value is string => Boolean(value))
         .sort()[0] ?? null
@@ -408,7 +430,7 @@ class SqliteStorage implements Storage {
         createTime: rows.map((row) => row.createTime).sort()[0],
         updateTime: rows.map((row) => row.updateTime).sort().at(-1) as string,
       })
-      for (const row of rows) oldToContainer.set(row.id, containerId)
+    for (const row of rows) oldToContainer.set(row.id, containerId)
       // 有发布痕迹的旧行生成发布记录；草稿行只并入容器
       const published = rows
         .filter((row) => rank(row.status) === 3 || row.releaseAt)
@@ -437,21 +459,20 @@ class SqliteStorage implements Storage {
         createTime TEXT NOT NULL,
         updateTime TEXT NOT NULL
       );`)
-      const insertContainer = this.db.prepare(
+    const insertContainer = this.db.prepare(
         'INSERT INTO db_versions_v2 (id, projectId, version, status, plannedAt, releaseAt, notes, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      for (const item of containers) {
+    for (const item of containers) {
         insertContainer.run(item.id, item.projectId, item.version, item.status, item.plannedAt, item.releaseAt, item.notes, item.createTime, item.updateTime)
       }
       this.db.exec('DROP TABLE db_versions;')
-      this.db.exec('ALTER TABLE db_versions_v2 RENAME TO db_versions;')
-
-      const insertBuild = this.db.prepare(
+    this.db.exec('ALTER TABLE db_versions_v2 RENAME TO db_versions;')
+    const insertBuild = this.db.prepare(
         `INSERT INTO db_version_builds
           (id, projectId, versionId, kind, buildNumber, downloadUrl, releasedAt, createTime, updateTime)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      for (const item of builds) {
+    for (const item of builds) {
         insertBuild.run(item.id, item.projectId, item.versionId, item.kind, item.buildNumber, item.downloadUrl, item.releasedAt, item.createTime, item.updateTime)
       }
 
@@ -461,17 +482,17 @@ class SqliteStorage implements Storage {
         if (!versionIdColumn(table).some((col) => col.name === 'versionId')) return
         const rows = this.db.prepare(`SELECT id, projectId, versionId, version FROM ${table}`).all() as Array<{ id: string; projectId: string; versionId: string | null; version: string | null }>
         const update = this.db.prepare(`UPDATE ${table} SET versionId = ?, version = ? WHERE id = ?`)
-        for (const row of rows) {
+    for (const row of rows) {
           let targetId: string | null = null
           let targetVersion: string | null = null
           if (row.versionId) {
             const mapped = oldToContainer.get(row.versionId)
-            if (mapped) {
+    if (mapped) {
               targetId = mapped
             } else {
               const normalized = normalize(row.version ?? '')
-              const fallback = containers.find((item) => item.projectId === row.projectId && item.version.toLowerCase() === normalized.toLowerCase())
-              if (fallback) targetId = fallback.id
+    const fallback = containers.find((item) => item.projectId === row.projectId && item.version.toLowerCase() === normalized.toLowerCase())
+    if (fallback) targetId = fallback.id
             }
           }
           if (targetId) targetVersion = containers.find((item) => item.id === targetId)?.version ?? null
@@ -480,11 +501,43 @@ class SqliteStorage implements Storage {
       }
       remap('db_requirements')
       remap('db_bugs')
-      this.db.exec('COMMIT')
+    this.db.exec('COMMIT')
       console.log(`[db] 版本两层模型迁移完成：${legacy.length} 行 → ${containers.length} 个容器 / ${builds.length} 条发布记录`)
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
+    }
+  }
+
+  /** 灵感状态旧枚举 → 三态（存储中/已采纳/已放弃），幂等 */
+  private migrateInspirationStatuses(): void {
+    const map: Record<string, string> = {
+      new: 'storage',
+      evaluating: 'storage',
+      parked: 'storage',
+      storage: 'storage',
+      adopted: 'adopted',
+      dropped: 'dropped',
+    }
+    const rows = this.db.prepare('SELECT id, status FROM db_inspirations').all() as Array<{ id: string; status: string }>
+    const upd = this.db.prepare('UPDATE db_inspirations SET status = ? WHERE id = ?')
+    let changed = 0
+    for (const r of rows) {
+      const target = map[r.status]
+      if (target && target !== r.status) {
+        upd.run(target, r.id)
+        changed += 1
+      }
+    }
+    if (changed > 0) console.log(`[db] db_inspirations 状态归一化 ${changed} 行`)
+  }
+
+  /** 表存在指定列时删除（SQLite 3.35+ DROP COLUMN） */
+  private removeColumnIfPresent(table: string, column: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
+    if (cols.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
+      console.log(`[db] ${table}.${column} 列已移除`)
     }
   }
 
@@ -618,6 +671,8 @@ class SqliteStorage implements Storage {
   }
 
   deleteProject(id: string): void {
+    // 灵感是全局资产：项目删除后保留，退回未关联状态
+    this.db.prepare("UPDATE db_inspirations SET projectId = '' WHERE projectId = ?").run(id)
     for (const table of ['db_requirements', 'db_bugs', 'db_version_builds', 'db_versions']) {
       this.db.prepare(`DELETE FROM ${table} WHERE projectId = ?`).run(id)
     }
@@ -660,6 +715,18 @@ class SqliteStorage implements Storage {
         (id, projectId, versionId, kind, buildNumber, downloadUrl, releasedAt, createTime, updateTime)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(randomUUID(), projectId, v1Id, 'internal', 1, null, weekAgo, weekAgo, weekAgo)
+
+    // 灵感是全局池：仅当全库还没有任何灵感时补一条示例（一次性）
+    const hasInspiration = (this.db.prepare('SELECT 1 FROM db_inspirations LIMIT 1').get()) != null
+    if (!hasInspiration) {
+      this.db.prepare(
+        'INSERT INTO db_inspirations (id, projectId, content, source, status, tags, requirementId, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)',
+      ).run(
+        randomUUID(), '',
+        '随手记下产品与功能的点子，评估后关联项目转成需求，避免好想法丢失。',
+        '随手记', 'storage', JSON.stringify(['想法管理']), now, now,
+      )
+    }
   }
 
   listRequirements(projectId: string): Requirement[] {
@@ -714,6 +781,53 @@ class SqliteStorage implements Storage {
 
   deleteRequirement(id: string): void {
     this.db.prepare('DELETE FROM db_requirements WHERE id = ?').run(id)
+  }
+
+  /* ── 灵感：全局想法收集池（projectId 空串 = 未关联项目） ── */
+
+  listInspirations(projectId?: string): Inspiration[] {
+    const rows = projectId
+      ? (this.db.prepare('SELECT * FROM db_inspirations WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Array<Record<string, unknown>>)
+      : (this.db.prepare('SELECT * FROM db_inspirations ORDER BY updateTime DESC').all() as Array<Record<string, unknown>>)
+    return rows.map((row) => ({
+      ...(row as unknown as Inspiration),
+      tags: parseArray(row.tags),
+      attachments: parseAttachments(row.attachments),
+      createdAt: (row.createTime as string) ?? '',
+      updatedAt: (row.updateTime as string) ?? '',
+    }))
+  }
+
+  createInspiration(input: InspirationInput): Inspiration {
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.db.prepare(
+      `INSERT INTO db_inspirations (id, projectId, content, source, status, tags, attachments, requirementId, icon, createTime, updateTime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id, input.projectId ?? '', input.content ?? null, input.source ?? null,
+      input.status ?? 'storage', jsonOrNull(input.tags), jsonOrNull(input.attachments), input.requirementId ?? null,
+      input.icon ?? null, input.occurredAt ?? now, input.occurredAt ?? now,
+    )
+    return this.listInspirations().find((item) => item.id === id) as Inspiration
+  }
+
+  updateInspiration(id: string, input: InspirationInput): Inspiration | null {
+    const now = new Date().toISOString()
+    this.db.prepare(
+      `UPDATE db_inspirations SET
+        content = ?, source = ?, status = ?, tags = ?, projectId = ?, attachments = ?, requirementId = ?, icon = ?, updateTime = ?
+       WHERE id = ?`,
+    ).run(
+      input.content ?? null, input.source ?? null,
+      input.status ?? 'storage', jsonOrNull(input.tags), input.projectId ?? '', jsonOrNull(input.attachments), input.requirementId ?? null,
+      input.icon ?? null, now, id,
+    )
+    return this.listInspirations().find((item) => item.id === id) ?? null
+  }
+
+  deleteInspiration(id: string): void {
+    this.db.prepare('DELETE FROM db_inspirations WHERE id = ?').run(id)
   }
 
   listBugs(projectId: string): Bug[] {
@@ -841,7 +955,7 @@ class SqliteStorage implements Storage {
     // 版本号变化时同步需求/BUG 的文本快照
     if (version !== current.version) {
       this.db.prepare('UPDATE db_requirements SET version = ? WHERE versionId = ?').run(version, id)
-      this.db.prepare('UPDATE db_bugs SET version = ? WHERE versionId = ?').run(version, id)
+    this.db.prepare('UPDATE db_bugs SET version = ? WHERE versionId = ?').run(version, id)
     }
     return this.getReleaseVersion(id)
   }
@@ -891,7 +1005,7 @@ class SqliteStorage implements Storage {
     if (!current) return null
     if (input.buildNumber !== undefined && input.buildNumber !== current.buildNumber) {
       if (!Number.isInteger(input.buildNumber) || input.buildNumber < 1) throw new Error('Build 号必须为正整数')
-      const clash = this.db
+    const clash = this.db
         .prepare('SELECT id FROM db_version_builds WHERE versionId = ? AND buildNumber = ? AND id <> ?')
         .get(current.versionId, input.buildNumber, id) as { id: string } | undefined
       if (clash) throw new Error(`该版本已有 Build ${input.buildNumber}，请改用其他序号`)
@@ -924,13 +1038,13 @@ class SqliteStorage implements Storage {
     const move = (table: 'db_requirements' | 'db_bugs', ids: string[]): void => {
       if (ids.length === 0) return
       const update = this.db.prepare(`UPDATE ${table} SET versionId = ?, version = ?, updateTime = ? WHERE id = ?`)
-      for (const idValue of ids) update.run(target?.id ?? null, snapshot, now, idValue)
+    for (const idValue of ids) update.run(target?.id ?? null, snapshot, now, idValue)
     }
     this.db.exec('BEGIN')
     try {
       move('db_requirements', payload.requirementIds)
       move('db_bugs', payload.bugIds)
-      this.db.exec('COMMIT')
+    this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
@@ -957,7 +1071,7 @@ class SqliteStorage implements Storage {
   }
 
   resetAll(): void {
-    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects;')
+    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects;')
   }
 }
 
@@ -966,6 +1080,7 @@ class MemoryStorage implements Storage {
   private readonly projects: Project[] = []
   private readonly reqs: Requirement[] = []
   private readonly bugs: Bug[] = []
+  private readonly insps: Inspiration[] = []
   private readonly vers: ReleaseVersion[] = []
   private readonly builds: VersionBuild[] = []
 
@@ -1001,6 +1116,14 @@ class MemoryStorage implements Storage {
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
     this.vers.push({ id: v1Id, projectId: project.id, version: '0.1.0', status: 'released', releaseAt: weekAgo, notes: '示例版本。', createdAt: weekAgo, updatedAt: weekAgo })
     this.builds.push({ id: randomUUID(), projectId: project.id, versionId: v1Id, kind: 'internal', buildNumber: 1, releasedAt: weekAgo, createdAt: weekAgo, updatedAt: weekAgo })
+    if (this.insps.length === 0) {
+      this.insps.push({
+        id: randomUUID(), projectId: '',
+        content: '随手记下产品与功能的点子，评估后关联项目转成需求，避免好想法丢失。',
+        source: '随手记', status: 'storage', tags: ['想法管理'],
+        createdAt: now, updatedAt: now,
+      })
+    }
     this.vers.push({ id: randomUUID(), projectId: project.id, version: '0.2.0', status: 'planning', notes: '计划版本。', createdAt: now, updatedAt: now })
     return project
   }
@@ -1010,7 +1133,7 @@ class MemoryStorage implements Storage {
     if (!p) return null
     if (input.directory) {
       const clash = this.findProjectByDirectory(input.directory, id)
-      if (clash) throw new Error(`该文件夹已被项目「${clash.name}」使用`)
+    if (clash) throw new Error(`该文件夹已被项目「${clash.name}」使用`)
     }
     if (input.name !== undefined) p.name = input.name
     if (input.description !== undefined) p.description = input.description
@@ -1038,6 +1161,8 @@ class MemoryStorage implements Storage {
   }
 
   deleteProject(id: string): void {
+    // 灵感是全局资产：项目删除后退回未关联状态
+    for (const row of this.insps) if (row.projectId === id) row.projectId = ''
     const drop = <T extends { projectId?: string }>(arr: T[]) => {
       for (let i = arr.length - 1; i >= 0; i--) if (arr[i].projectId === id) arr.splice(i, 1)
     }
@@ -1174,6 +1299,51 @@ class MemoryStorage implements Storage {
     if (index >= 0) this.bugs.splice(index, 1)
   }
 
+  listInspirations(projectId?: string): Inspiration[] {
+    return projectId
+      ? this.insps.filter((item) => item.projectId === projectId)
+      : [...this.insps].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  createInspiration(input: InspirationInput): Inspiration {
+    const now = input.occurredAt ?? new Date().toISOString()
+    const row: Inspiration = {
+      id: randomUUID(),
+      projectId: input.projectId ?? '',
+      content: input.content,
+      source: input.source,
+      status: (input.status ?? 'storage') as Inspiration['status'],
+      tags: input.tags,
+      requirementId: input.requirementId,
+      createdAt: now,
+      updatedAt: now,
+    }
+    this.insps.push(row)
+    return row
+  }
+
+  updateInspiration(id: string, input: InspirationInput): Inspiration | null {
+    const index = this.insps.findIndex((item) => item.id === id)
+    if (index < 0) return null
+    const next: Inspiration = {
+      ...this.insps[index],
+      content: input.content,
+      source: input.source,
+      status: (input.status ?? this.insps[index].status) as Inspiration['status'],
+      tags: input.tags,
+      projectId: input.projectId ?? '',
+      requirementId: input.requirementId,
+      updatedAt: new Date().toISOString(),
+    }
+    this.insps[index] = next
+    return next
+  }
+
+  deleteInspiration(id: string): void {
+    const index = this.insps.findIndex((item) => item.id === id)
+    if (index >= 0) this.insps.splice(index, 1)
+  }
+
   listVersions(projectId: string): ReleaseVersionWithBuilds[] {
     return this.vers
       .filter((v) => v.projectId === projectId)
@@ -1271,7 +1441,7 @@ class MemoryStorage implements Storage {
     const releasedAt = input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt
     if (buildNumber !== current.buildNumber) {
       if (!Number.isInteger(buildNumber) || buildNumber < 1) throw new Error('Build 号必须为正整数')
-      if (this.builds.some((build) => build.versionId === current.versionId && build.id !== id && build.buildNumber === buildNumber)) {
+    if (this.builds.some((build) => build.versionId === current.versionId && build.id !== id && build.buildNumber === buildNumber)) {
         throw new Error(`该版本已有 Build ${buildNumber}，请改用其他序号`)
       }
     }
@@ -1297,7 +1467,7 @@ class MemoryStorage implements Storage {
     const move = <T extends { id: string; versionId?: string; version?: string; title: string; updatedAt: string }>(rows: T[], ids: string[], label: string) => {
       for (const idValue of ids) {
         const row = rows.find((item) => item.id === idValue)
-        if (!row) continue
+    if (!row) continue
         row.versionId = target?.id
         row.version = target?.version
         row.updatedAt = new Date().toISOString()
@@ -1323,6 +1493,7 @@ class MemoryStorage implements Storage {
     this.projects.length = 0
     this.reqs.length = 0
     this.bugs.length = 0
+    this.insps.length = 0
     this.vers.length = 0
     this.builds.length = 0
   }
@@ -1357,6 +1528,10 @@ export class ProjectDatabase {
   createBug(projectId: string, input: BugInput): Bug { return this.storage.createBug(projectId, input) }
   updateBug(id: string, input: BugInput): Bug | null { return this.storage.updateBug(id, input) }
   deleteBug(id: string): void { this.storage.deleteBug(id) }
+  listInspirations(projectId?: string): Inspiration[] { return this.storage.listInspirations(projectId) }
+  createInspiration(input: InspirationInput): Inspiration { return this.storage.createInspiration(input) }
+  updateInspiration(id: string, input: InspirationInput): Inspiration | null { return this.storage.updateInspiration(id, input) }
+  deleteInspiration(id: string): void { this.storage.deleteInspiration(id) }
   listVersions(projectId: string): ReleaseVersionWithBuilds[] { return this.storage.listVersions(projectId) }
   getReleaseVersion(id: string): ReleaseVersion | null { return this.storage.getReleaseVersion(id) }
   createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion { return this.storage.createVersionContainer(projectId, input) }

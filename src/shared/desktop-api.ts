@@ -2,6 +2,7 @@ import type {
   Project,
   Requirement,
   Bug,
+  Inspiration,
   ReleaseVersion,
   ReleaseVersionStatus,
   ReleaseVersionWithBuilds,
@@ -38,6 +39,25 @@ export interface TaskInput {
   expected?: string
   actual?: string
   closeReason?: string
+  attachments?: TaskAttachment[]
+}
+
+/** 新建/编辑灵感的输入 */
+export interface InspirationInput {
+  content: string
+  /** 归属时间（YYYY-MM-DDTHH:mm:ss；选中日历日期补充记录时传入），缺省为现在 */
+  occurredAt?: string
+  source?: string
+  /** INSPIRATION_STATUS 枚举值，缺省 new */
+  status?: string
+  tags?: string[]
+  /** 关联项目 id（空串 = 未关联，留在全局池） */
+  projectId?: string
+  /** 转为需求后回填的需求 id */
+  requirementId?: string
+  /** 卡片图标（tabler 图标名，缺省 lightbulb） */
+  icon?: string
+  /** 拖入/选择的图片与媒体附件 */
   attachments?: TaskAttachment[]
 }
 
@@ -93,6 +113,19 @@ export interface DesktopApi {
     create(projectId: string, input: TaskInput): Promise<Bug>
     update(id: string, input: TaskInput): Promise<Bug | null>
     remove(id: string): Promise<void>
+  }
+  inspirations: {
+    /** 全局灵感池：不传 projectId 返回全部，传入则按项目过滤 */
+    list(projectId?: string): Promise<Inspiration[]>
+    /** 新建灵感：projectId 在 input 中（空串 = 未关联） */
+    create(input: InspirationInput): Promise<Inspiration>
+    update(id: string, input: InspirationInput): Promise<Inspiration | null>
+    remove(id: string): Promise<void>
+    /** 附件落盘（userData/attachments/inspirations/<id>/），返回附件元数据 */
+    addAttachment(payload: { inspirationId: string; fileName: string; dataBase64: string }):
+      Promise<{ ok: true; attachment: TaskAttachment } | { ok: false; error: string }>
+    /** 打开系统文件选择器（多选，图片/媒体/文件），读取为 base64；>20MB 跳过并在 skipped 报告 */
+    pickFiles(): Promise<{ ok: true; files: Array<{ name: string; dataBase64: string; mime: string }>; skipped: string[] }>
   }
   tasks: {
     addAttachment(payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }):

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
-import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds } from '../shared/models'
+import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration } from '../shared/models'
 import { Modal } from './components/Modal'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
@@ -9,6 +9,8 @@ import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { TaskEditor, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
 import { VersionPanel } from './components/versions/VersionPanel'
+import { InspirationPanel, InspirationIcon } from './components/inspirations/InspirationPanel'
+import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Badge, Empty, WorkList, day, Switch,
@@ -16,7 +18,7 @@ import {
   type WorkRow,
 } from './components/common/ui'
 
-type ModuleId = 'home' | 'knowledge' | 'tasks' | 'versions' | 'activity' | 'settings'
+type ModuleId = 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
 
 interface AppInfo { storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }
@@ -60,6 +62,13 @@ function App(): React.JSX.Element {
   const [reqs, setReqs] = useState<WorkRow[]>([])
   const [bugs, setBugs] = useState<WorkRow[]>([])
   const [vers, setVers] = useState<ReleaseVersionWithBuilds[]>([])
+  /* 灵感：全局池数据与侧栏筛选状态（rows 供侧栏日历/标签共用） */
+  const [insRows, setInsRows] = useState<Inspiration[]>([])
+  const [insDate, setInsDate] = useState<string | null>(null)
+  const [insTag, setInsTag] = useState<string | null>(null)
+  /* 会话内新建的灵感标签（保存前先展示在侧栏） */
+  const [insExtraTags, setInsExtraTags] = useState<string[]>([])
+  const [insDrawerOpen, setInsDrawerOpen] = useState(false)
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -109,6 +118,7 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     window.desktopApi?.localUser().then(setLocalUser).catch(() => undefined)
+    window.desktopApi?.inspirations.list().then(setInsRows).catch(() => undefined)
   }, [])
 
   useEffect(() => {
@@ -480,7 +490,8 @@ function App(): React.JSX.Element {
         const first = next[0] ?? null
         setActiveProject(first?.id ?? null)
         setExpanded(first?.id ?? null)
-        setModule('home')
+        // 全局灵感页与项目无关，删除项目不把用户从这里拽走
+        setModule((m) => (m === 'inspirations' ? m : 'home'))
         if (!first) { setReqs([]); setBugs([]); setVers([]) }
       }
     }).catch(() => undefined)
@@ -521,30 +532,42 @@ function App(): React.JSX.Element {
         : (folderIssue.project.directory ?? ''))
     : ''
 
-  const isProjectWorkspace = module !== 'settings'
+  /* 灵感是全局模块（不依赖当前项目），与设置一样不属于项目工作区 */
+  const isProjectWorkspace = module !== 'settings' && module !== 'inspirations'
   const needProject = active == null && isProjectWorkspace
+  /* 第二栏实际宽度：灵感模块固定 248（日历+标签），需同步进 --rail-w，顶栏分割线才与侧栏右缘对齐 */
+  const railW = module === 'inspirations'
+    ? 268
+    : module === 'settings' || !sidebarCollapsed
+      ? railWidth
+      : 64
 
   return <div
-    className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
-    style={{ '--rail-w': `${sidebarCollapsed ? 64 : railWidth}px` } as React.CSSProperties}
+    className={`app-shell${sidebarCollapsed && isProjectWorkspace ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
+    style={{ '--rail-w': `${railW}px` } as React.CSSProperties}
   >
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
     <header
       className="topbar"
       style={{ '--task-drawer-w': `${taskEditor && module === 'tasks' ? taskDrawerWidth : 0}px` } as React.CSSProperties}
     >
-      <button
-        className="collapse-btn"
-        title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
-        onClick={() => setSidebarCollapsed((v) => {
-          localStorage.setItem('fb.sidebarCollapsed', v ? '0' : '1')
-          return !v
-        })}
-      ><Icon name="panel" size={17} /></button>
+      {/* 灵感/设置页：按钮占位隐藏（visibility）——顶栏标题的流式定位依赖此占位，不可移除节点 */}
+      {isProjectWorkspace ? (
+        <button
+          className="collapse-btn"
+          title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+          onClick={() => setSidebarCollapsed((v) => {
+            localStorage.setItem('fb.sidebarCollapsed', v ? '0' : '1')
+            return !v
+          })}
+        ><Icon name="panel" size={17} /></button>
+      ) : (
+        <span className="collapse-btn" style={{ visibility: 'hidden' }} aria-hidden="true" />
+      )}
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
-          <span className="topbar-project">{active?.name ?? 'FishBone'}</span>
+          <span className="topbar-project">{module === 'inspirations' ? '灵感' : (active?.name ?? 'FishBone')}</span>
         </>
       )}
       {taskEditor && module === 'tasks' && (
@@ -579,6 +602,7 @@ function App(): React.JSX.Element {
             ['home', '首页', 'house'],
             ['knowledge', '知识库', 'compass'],
             ['tasks', '任务清单', 'check'],
+            ['inspirations', '灵感', 'inspiration'],
             ['versions', '版本迭代', 'tag'],
           ] as const).map(([id, label, icon]) => (
             <button
@@ -586,7 +610,9 @@ function App(): React.JSX.Element {
               className={`topbar-tab${module === id ? ' active' : ''}`}
               onClick={() => setModule(id)}
             >
-              {module === id && <Icon name={icon} size={14} />}
+              {module === id && (id === 'inspirations'
+                ? <InspirationIcon size={14} />
+                : <Icon name={icon} size={14} />)}
               {label}
             </button>
           ))}
@@ -606,8 +632,17 @@ function App(): React.JSX.Element {
         >
             <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
               <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
-              <image x="75" y="75" width="850" height="850" href={`./branding/project-home-${isProjectWorkspace ? 'active' : 'idle'}.svg`} />
+              <image x="90.25" y="90.25" width="819.5" height="819.5" href={`./branding/project-home-${isProjectWorkspace ? 'active' : 'idle'}.svg`} />
             </svg>
+        </button>
+        <button
+          className={`fn-btn fn-inspirations${module === 'inspirations' ? ' active' : ''}`}
+          aria-label="灵感"
+          aria-current={module === 'inspirations' ? 'page' : undefined}
+          title="灵感（全局收集池）"
+          onClick={() => setModule('inspirations')}
+        >
+          <span className="fn-inspirations-icon" aria-hidden="true" />
         </button>
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label="设置" aria-current={module === 'settings' ? 'page' : undefined} title="设置" onClick={() => setModule('settings')}>
@@ -618,9 +653,9 @@ function App(): React.JSX.Element {
     {/* ── 工作区：第二栏 + 内容区，一张四角圆角的白色面板 ── */}
     <div
       className="work-area"
-      style={{ gridTemplateColumns: `${sidebarCollapsed ? 64 : railWidth}px minmax(0, 1fr)` }}
+      style={{ gridTemplateColumns: `${railW}px minmax(0, 1fr)` }}
     >
-      {!sidebarCollapsed && module !== 'settings' && (
+      {!sidebarCollapsed && module !== 'settings' && module !== 'inspirations' && (
         <Splitter
           width={railWidth}
           min={165}
@@ -633,7 +668,16 @@ function App(): React.JSX.Element {
           className="splitter-rail"
         />
       )}
-      {module === 'settings' ? (
+      {module === 'inspirations' ? (
+        <InspirationSidebar
+          rows={insRows}
+          extraTags={insExtraTags}
+          selectedDate={insDate}
+          selectedTag={insTag}
+          onSelectDate={setInsDate}
+          onSelectTag={setInsTag}
+        />
+      ) : module === 'settings' ? (
         <aside className="settings-rail">
           <h3>设置</h3>
           <div className="set-search">
@@ -777,8 +821,14 @@ function App(): React.JSX.Element {
     {/* ── 模块内容 ── */}
     <main className="content-area">
       <div
-        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) ? ' body-pushed' : ''}`}
-        style={taskEditor && module === 'tasks' ? { paddingRight: taskDrawerWidth + 30 } : undefined}
+        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || (module === 'inspirations' && insDrawerOpen) ? ' body-pushed' : ''}`}
+        style={
+          taskEditor && module === 'tasks'
+            ? { paddingRight: taskDrawerWidth + 30 }
+            : module === 'inspirations' && insDrawerOpen
+              ? { paddingRight: 515 }
+              : undefined
+        }
         onClick={(event) => {
           // 点击内容区空白处关闭右侧详情面板
           if (!taskEditor || module !== 'tasks') return
@@ -1203,6 +1253,19 @@ function App(): React.JSX.Element {
               onChanged={() => reloadAll(activeProject)}
             />
           )
+        ) : module === 'inspirations' ? (
+          <InspirationPanel
+            projects={projects}
+            rows={insRows}
+            dateFilter={insDate}
+            tagFilter={insTag}
+            extraTags={insExtraTags}
+            onDrawerChange={setInsDrawerOpen}
+            onChanged={() => {
+              window.desktopApi?.inspirations.list().then(setInsRows).catch(() => undefined)
+              if (activeProject) loadTasks(activeProject)
+            }}
+          />
         ) : (
           (() => {
             const items: Array<{ type: string; title?: string; date?: string; status?: string }> = [

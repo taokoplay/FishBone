@@ -1,0 +1,302 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Popover } from '../common/Popover'
+
+/** YYYY-MM-DD（本地时区） */
+const dateKeyOf = (iso?: string | null): string => {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const WEEK_HEAD = ['日', '一', '二', '三', '四', '五', '六']
+
+interface CalendarDay {
+  /** YYYY-MM-DD */
+  key: string
+  label: number
+  count: number
+  isCurrentMonth: boolean
+  isToday: boolean
+  isSelected: boolean
+}
+
+/**
+ * 月份网格：前后用邻月日期补齐成整周，按每周 7 个切成行。
+ * 纯函数，无依赖，保证每行恰好 7 个格子。
+ */
+function buildWeeks(
+  year: number, month: number, counts: Record<string, number>,
+  todayKey: string, selectedDate: string | null,
+): CalendarDay[][] {
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`
+  const days: CalendarDay[] = []
+
+  const makeDay = (year2: number, month2: number, day2: number): CalendarDay => {
+    const key = `${year2}-${String(month2 + 1).padStart(2, '0')}-${String(day2).padStart(2, '0')}`
+    return {
+      key,
+      label: day2,
+      count: counts[key] ?? 0,
+      isCurrentMonth: `${year2}-${String(month2 + 1).padStart(2, '0')}` === monthKey,
+      isToday: key === todayKey,
+      isSelected: key === selectedDate,
+    }
+  }
+
+  const lead = new Date(year, month, 1).getDay() // 周日开头
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+
+  const prevMonth = month === 0 ? 11 : month - 1
+  const prevYear = month === 0 ? year - 1 : year
+  const prevDays = new Date(year, month, 0).getDate()
+  for (let i = lead - 1; i >= 0; i--) days.push(makeDay(prevYear, prevMonth, prevDays - i))
+
+  for (let day = 1; day <= daysInMonth; day++) days.push(makeDay(year, month, day))
+
+  const nextMonth = month === 11 ? 0 : month + 1
+  const nextYear = month === 11 ? year + 1 : year
+  const trailing = (7 - (days.length % 7)) % 7
+  for (let day = 1; day <= trailing; day++) days.push(makeDay(nextYear, nextMonth, day))
+
+  // 恰好整周：切成行
+  const weeks: CalendarDay[][] = []
+  for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7))
+  return weeks
+}
+
+/** 当月最大密度，下限 1（memos calculateMaxCount 同款） */
+const calculateMaxCount = (counts: Record<string, number>): number =>
+  Math.max(1, ...Object.values(counts))
+
+/** 0 = 无灵感；1–4 = 计数占峰值比例的四档热力（GitHub 热力图风格） */
+const activityLevelOf = (count: number, maxCount: number): 0 | 1 | 2 | 3 | 4 => {
+  if (count <= 0) return 0
+  const ratio = count / maxCount
+  if (ratio > 0.75) return 4
+  if (ratio > 0.5) return 3
+  if (ratio > 0.25) return 2
+  return 1
+}
+
+/** chip 状态优先级（memos getFillClass）：跨月淡字 → 选中实心 → 今天描边 → 热力 → 空日退隐 */
+const stateOf = (day: CalendarDay, maxCount: number): string => {
+  if (!day.isCurrentMonth) return 'ical-outside'
+  if (day.isSelected) return 'ical-selected'
+  if (day.isToday) return 'ical-today'
+  const level = activityLevelOf(day.count, maxCount)
+  return level === 0 ? 'ical-empty' : `ical-heat-${level}`
+}
+
+/**
+ * 灵感月历（交互对齐 memos 紧凑月历）：
+ * - flex 行模型：每周一行、每行恰好 7 个等分格子，结构上不可能错行或溢出
+ * - 热力密度 4 级淡染、今天描边、选中实心、Today 三态按钮
+ */
+export function InspirationCalendar({
+  counts, selectedDate, onSelectDate,
+}: {
+  /** YYYY-MM-DD → 当日灵感数（由外层统计） */
+  counts: Record<string, number>
+  /** 当前选中日期（null = 未选） */
+  selectedDate: string | null
+  onSelectDate: (date: string | null) => void
+}) {
+  const now = new Date()
+  const todayKey = dateKeyOf(now.toISOString())
+  const [view, setView] = useState({ year: now.getFullYear(), month: now.getMonth() })
+
+  const weeks = useMemo(
+    () => buildWeeks(view.year, view.month, counts, todayKey, selectedDate),
+    [view.year, view.month, counts, todayKey, selectedDate],
+  )
+  const maxCount = useMemo(() => calculateMaxCount(counts), [counts])
+
+  const viewMonthKey = `${view.year}-${String(view.month + 1).padStart(2, '0')}`
+  const todayMonthKey = todayKey.slice(0, 7)
+  const todaySelected = selectedDate === todayKey
+
+  const shiftMonth = (delta: number) => {
+    const next = new Date(view.year, view.month + delta, 1)
+    setView({ year: next.getFullYear(), month: next.getMonth() })
+  }
+
+  /** Today 三态（memos getTodayPath 语义）：跨月回当月 → 当月选中今天 → 再按取消 */
+  const goToday = () => {
+    if (viewMonthKey !== todayMonthKey) {
+      setView({ year: now.getFullYear(), month: now.getMonth() })
+      return
+    }
+    onSelectDate(todaySelected ? null : todayKey)
+  }
+
+  const tooltipOf = (day: CalendarDay): string =>
+    day.count > 0 ? `${day.count} 条灵感 · ${day.key.slice(5).replace('-', '月')}日` : day.key
+
+  /* ── 年 / 月下拉 ── */
+  const [yearOpen, setYearOpen] = useState(false)
+  const [monthOpen, setMonthOpen] = useState(false)
+  const yearBtnRef = useRef<HTMLButtonElement>(null)
+  const monthBtnRef = useRef<HTMLButtonElement>(null)
+  const yearListRef = useRef<HTMLDivElement>(null)
+
+  const yearOptions = useMemo(() => {
+    const list: Array<{ year: number; count: number }> = []
+    for (let y = now.getFullYear() - 6; y <= now.getFullYear() + 6; y++) {
+      const prefix = `${y}-`
+      let count = 0
+      for (const [key, n] of Object.entries(counts)) if (key.startsWith(prefix)) count += n
+      list.push({ year: y, count })
+    }
+    return list
+  }, [counts, now])
+
+  const monthOptions = useMemo(() => {
+    const list: Array<{ month: number; count: number }> = []
+    for (let m = 0; m < 12; m++) {
+      const prefix = `${view.year}-${String(m + 1).padStart(2, '0')}`
+      let count = 0
+      for (const [key, n] of Object.entries(counts)) if (key.startsWith(prefix)) count += n
+      list.push({ month: m, count })
+    }
+    return list
+  }, [counts, view.year])
+
+  /* 打开年份下拉时滚动到当前选中年 */
+  useEffect(() => {
+    if (!yearOpen) return
+    const t = window.setTimeout(() => {
+      yearListRef.current
+        ?.querySelector('.ical-dd-item.active')
+        ?.scrollIntoView({ block: 'center' })
+    }, 60)
+    return () => window.clearTimeout(t)
+  }, [yearOpen])
+
+  const pickYear = (y: number) => {
+    setView({ year: y, month: view.month })
+    setYearOpen(false)
+  }
+  const pickMonth = (m: number) => {
+    setView({ year: view.year, month: m })
+    setMonthOpen(false)
+  }
+
+  return (
+    <div className="ical" role="group" aria-label={`${view.year}年${view.month + 1}月灵感日历`}>
+      <div className="ical-head">
+        <div className="ical-dd-group">
+          <button
+            ref={yearBtnRef}
+            className={`ical-dd${yearOpen ? ' open' : ''}`}
+            onClick={() => { setYearOpen(v => !v); setMonthOpen(false) }}
+          >
+            {view.year}年<span className="ical-caret" />
+          </button>
+          <button
+            ref={monthBtnRef}
+            className={`ical-dd${monthOpen ? ' open' : ''}`}
+            onClick={() => { setMonthOpen(v => !v); setYearOpen(false) }}
+          >
+            {view.month + 1}月<span className="ical-caret" />
+          </button>
+        </div>
+        <span className="ical-nav">
+          <button title="上个月" onClick={() => shiftMonth(-1)}>
+            <span className="ical-nav-icon" />
+          </button>
+          <button title="下个月" onClick={() => shiftMonth(1)}>
+            <span className="ical-nav-icon flip" />
+          </button>
+          <button
+            className={todaySelected ? 'active' : ''}
+            title="今天"
+            onClick={goToday}
+          >今</button>
+        </span>
+      </div>
+
+      {/* 年份下拉 */}
+      <Popover
+        open={yearOpen}
+        anchor={yearBtnRef.current}
+        width={132}
+        maxHeight={264}
+        onOutsideClick={() => setYearOpen(false)}
+      >
+        <div className="ical-dd-list" ref={yearListRef}>
+          {yearOptions.map(({ year, count }) => (
+            <button
+              key={year}
+              className={`ical-dd-item${year === view.year ? ' active' : ''}`}
+              onClick={() => pickYear(year)}
+            >
+              <span>{year}年</span>
+              {count > 0 && <span className="n">{count}</span>}
+            </button>
+          ))}
+        </div>
+      </Popover>
+
+      {/* 月份下拉 */}
+      <Popover
+        open={monthOpen}
+        anchor={monthBtnRef.current}
+        width={140}
+        maxHeight={300}
+        onOutsideClick={() => setMonthOpen(false)}
+      >
+        <div className="ical-dd-list">
+          {monthOptions.map(({ month, count }) => (
+            <button
+              key={month}
+              className={`ical-dd-item${month === view.month ? ' active' : ''}`}
+              onClick={() => pickMonth(month)}
+            >
+              <span>{month + 1}月</span>
+              {count > 0 && <span className="n">{count}</span>}
+            </button>
+          ))}
+        </div>
+      </Popover>
+
+      <div className="ical-weeks" aria-hidden="true">
+        {WEEK_HEAD.map((label) => <span className="ical-weeklabel" key={label}>{label}</span>)}
+      </div>
+
+      <div className="ical-rows">
+        {weeks.map((week, wi) => (
+          <div className="ical-row" key={`${week[0]?.key ?? wi}`}>
+            {week.map((day) => {
+              const cls = `ical-chip ${stateOf(day, maxCount)}`
+              return (
+                <span className="ical-cell" key={day.key}>
+                  {day.isCurrentMonth ? (
+                    <button
+                      type="button"
+                      className={cls}
+                      title={tooltipOf(day)}
+                      aria-label={`${tooltipOf(day)}${day.isSelected ? '（已选中）' : ''}`}
+                      aria-current={day.isToday ? 'date' : undefined}
+                      onClick={() => onSelectDate(selectedDate === day.key ? null : day.key)}
+                    >
+                      {day.label}
+                    </button>
+                  ) : (
+                    <span className={cls} aria-hidden="true">{day.label}</span>
+                  )}
+                </span>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+
+      {selectedDate && (
+        <button className="ical-clear" onClick={() => onSelectDate(null)}>
+          已选 {selectedDate.slice(5)} · 点击清除
+        </button>
+      )}
+    </div>
+  )
+}

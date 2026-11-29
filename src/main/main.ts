@@ -33,7 +33,10 @@ process.on('unhandledRejection', (reason) => {
 // Windows 任务栏分组与通知需要稳定的 AppUserModelID
 if (process.platform === 'win32') app.setAppUserModelId('com.fishbone.desktop')
 
-const userDataDir = app.getPath('userData')
+/* 可用 FISHBONE_USER_DATA 隔离数据目录（自动化测试用），生产默认走系统 userData */
+const userDataDir = process.env.FISHBONE_USER_DATA
+  ? (fs.mkdirSync(process.env.FISHBONE_USER_DATA, { recursive: true }), process.env.FISHBONE_USER_DATA)
+  : app.getPath('userData')
 const databasePath = path.join(userDataDir, 'fishbone.sqlite')
 
 const imageExt = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.avif', '.bmp'])
@@ -67,7 +70,7 @@ migrateLegacyDatabase()
 const isMcpStdioMode = process.argv.includes('--mcp-stdio')
 
 // 单实例：重复启动时聚焦已有窗口（Windows 上较常见）
-if (!isMcpStdioMode && !app.requestSingleInstanceLock()) {
+if (!isMcpStdioMode && process.env.FISHBONE_ALLOW_MULTI !== '1' && !app.requestSingleInstanceLock()) {
   app.quit()
 } else if (!isMcpStdioMode) {
   app.on('second-instance', () => {
@@ -101,6 +104,79 @@ function registerIpc(): void {
   ipcMain.handle('bugs:create', (_event, projectId: string, input) => database.createBug(projectId, input))
   ipcMain.handle('bugs:update', (_event, id: string, input) => database.updateBug(id, input))
   ipcMain.handle('bugs:remove', (_event, id: string) => database.deleteBug(id))
+  ipcMain.handle('inspirations:list', (_event, projectId?: string) => database.listInspirations(projectId))
+  ipcMain.handle('inspirations:create', (_event, input) => database.createInspiration(input))
+  ipcMain.handle('inspirations:update', (_event, id: string, input) => database.updateInspiration(id, input))
+  ipcMain.handle('inspirations:remove', (_event, id: string) => database.deleteInspiration(id))
+
+  /* 灵感素材选择：文件多选（图片/视频/媒体），主进程读取为 base64 返回 */
+  const INSPIRATION_MIME: Record<string, string> = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.heic': 'image/heic', '.heif': 'image/heif', '.avif': 'image/avif', '.bmp': 'image/bmp',
+    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v', '.webm': 'video/webm',
+    '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.aac': 'audio/aac',
+    '.pdf': 'application/pdf',
+  }
+
+  ipcMain.handle('inspirations:pick-files', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '添加素材（图片 / 媒体 / 文件）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '图片与媒体', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'heif', 'avif', 'bmp', 'mp4', 'mov', 'm4v', 'webm', 'mp3', 'm4a', 'wav', 'aac', 'pdf'] },
+        { name: '全部文件', extensions: ['*'] },
+      ],
+    })
+    if (result.canceled) return { ok: true as const, files: [], skipped: [] as string[] }
+    const files: Array<{ name: string; dataBase64: string; mime: string }> = []
+    const skipped: string[] = []
+    for (const filePath of result.filePaths) {
+      const stat = await fsp.stat(filePath).catch(() => null)
+      if (!stat) { skipped.push(path.basename(filePath)); continue }
+      if (stat.size > 20 * 1024 * 1024) { skipped.push(path.basename(filePath)); continue }
+      const ext = path.extname(filePath).toLowerCase()
+      const buffer = await fsp.readFile(filePath)
+      files.push({
+        name: path.basename(filePath),
+        dataBase64: buffer.toString('base64'),
+        mime: INSPIRATION_MIME[ext] ?? 'application/octet-stream',
+      })
+    }
+    return { ok: true as const, files, skipped }
+  })
+
+  /* 灵感附件：落盘到 userData/attachments/inspirations/<insId>/，库里只存元数据 */
+  ipcMain.handle('inspirations:add-attachment', async (_event, payload: { inspirationId: string; fileName: string; dataBase64: string }) => {
+    try {
+      const { inspirationId, fileName, dataBase64 } = payload
+      const dir = path.join(userDataDir, 'attachments', 'inspirations', sanitizeSegment(inspirationId))
+      await fsp.mkdir(dir, { recursive: true })
+      const safeName = sanitizeSegment(fileName || 'file')
+      const buffer = Buffer.from(dataBase64, 'base64')
+      let target = path.join(dir, safeName)
+      let index = 1
+      const ext = path.extname(safeName)
+      const base = path.basename(safeName, ext)
+      while (await fsp.stat(target).then(() => true).catch(() => false)) {
+        target = path.join(dir, `${base}-${index}${ext}`)
+        index += 1
+      }
+      await fsp.writeFile(target, buffer)
+      const kind = imageExt.has(ext.toLowerCase()) ? 'image' : videoExt.has(ext.toLowerCase()) ? 'video' : 'file'
+      return {
+        ok: true as const,
+        attachment: {
+          id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+          name: path.basename(target),
+          kind,
+          size: buffer.byteLength,
+          path: path.relative(path.join(userDataDir, 'attachments'), target).split(path.sep).join('/'),
+        },
+      }
+    } catch (error) {
+      return { ok: false as const, error: (error as Error).message }
+    }
+  })
 
   /* 任务附件：落盘到 userData/attachments/<projectId>/<taskId>/，库里只存元数据 */
   ipcMain.handle('tasks:add-attachment', async (_event, payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }) => {

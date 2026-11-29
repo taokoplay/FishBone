@@ -24,6 +24,14 @@ const api: DesktopApi = {
     update: (id, input) => ipcRenderer.invoke('bugs:update', id, input),
     remove: (id) => ipcRenderer.invoke('bugs:remove', id),
   },
+  inspirations: {
+    list: (projectId?: string) => ipcRenderer.invoke('inspirations:list', projectId),
+    create: (input) => ipcRenderer.invoke('inspirations:create', input),
+    update: (id, input) => ipcRenderer.invoke('inspirations:update', id, input),
+    remove: (id) => ipcRenderer.invoke('inspirations:remove', id),
+    addAttachment: (payload) => ipcRenderer.invoke('inspirations:add-attachment', payload),
+    pickFiles: () => ipcRenderer.invoke('inspirations:pick-files'),
+  },
   versions: {
     list: (projectId) => ipcRenderer.invoke('versions:list', projectId),
     createContainer: (projectId, input) => ipcRenderer.invoke('versions:create-container', projectId, input),

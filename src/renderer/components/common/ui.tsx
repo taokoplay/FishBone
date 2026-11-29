@@ -206,6 +206,7 @@ export function WorkList({
   const statusLabelOf = (value?: string | null) =>
     statusPairs.find(([v]) => v === value)?.[1] ?? value ?? ''
   // 筛选按枚举值过滤、按中文标签展示；数据里的未知值（旧库残留）原样附带
+  // 首项固定「全部」：空值 = 不按状态过滤，选中具体值后可悬停按钮 × 取消
   const statusOptions = useMemo(() => {
     const preset = statusPairs.map(([value, label]) => ({ value, label }))
     const extra = [...new Set(
@@ -213,7 +214,7 @@ export function WorkList({
         (value): value is string => Boolean(value) && !statusPairs.some(([v]) => v === value),
       ),
     )].map((value) => ({ value, label: value }))
-    return [...preset, ...extra]
+    return [{ value: '', label: '全部' }, ...preset, ...extra]
   }, [kind, rows, statusPairs])
   const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
   const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
@@ -261,10 +262,10 @@ export function WorkList({
             <button type="button" className="task-search-clear" title="清空" onClick={() => setSearch('')}>×</button>
           )}
         </div>
-        <Select value={statusFilter} options={statusOptions} onChange={setStatusFilter} />
-        <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} />
-        <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} />
-        <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} />
+        <Select value={statusFilter} options={statusOptions} onChange={setStatusFilter} align="left" clearable />
+        <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} clearable />
+        <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} clearable />
+        <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} clearable />
         {hasFilter && (
           <button type="button" className="task-filter-clear" onClick={() => {
             setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter('')
