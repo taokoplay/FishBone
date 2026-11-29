@@ -323,8 +323,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .fn-settings-icon {
-  width: 22px;
-  height: 22px;
+  width: 18.64px;  /* 齿轮 glyph 高 18px：SVG 563×544 满幅 → 18 × 563/544，contain 撑满 */
+  height: 18px;
   background: currentColor;
   mask: url('/branding/settings.svg') center / contain no-repeat;
 }
