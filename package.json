@@ -23,7 +23,7 @@
     "pack:win:zip": "pnpm run build && electron-builder --win zip --x64 --publish never -c.npmRebuild=false",
     "verify:versions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-version-model.js",
     "verify:inspirations": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-inspiration-model.js",
-    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js"
+    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && node scripts/verify-mcp-stdio.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

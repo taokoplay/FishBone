@@ -52,8 +52,8 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'attachments', label: '附件', appliesTo: 'both',
-    what: '截图/录屏附件需在 FishBone 客户端中拖入，MCP 不支持上传；创建后可在客户端补图。',
-    format: '—', example: '—',
+    what: '任务详情 get_task 返回附件的 id、name、kind 和 size；附件操作使用专用工具或 FishBone 客户端。普通任务字段更新保留现有附件。',
+    format: '只读元数据', example: '{"id":"…","name":"截图.png","kind":"image","size":1024}',
   },
   {
     field: 'source', label: '来源', appliesTo: 'both',
@@ -115,8 +115,28 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'versionId', label: '目标/所属版本', appliesTo: 'both',
-    what: '需求/BUG 归属的版本容器 id（先 list_versions 查看现有版本）。未确定就不传，留在未分配池。',
-    format: '容器 id', example: '（list_versions 返回的 id）',
+    what: '用 list_versions 查询同项目的版本容器。versionId 与版本号文本 version 二选一。创建时省略则进入未分配池，更新时省略则保留。清空或改到其他容器会断开原测试包。',
+    format: '容器 ID，或 null 清空', example: '（list_versions 返回的 id）',
+  },
+  {
+    field: 'version', label: '所属版本号', appliesTo: 'both',
+    what: '按同项目的版本号关联，支持 v 前缀。与 versionId 二选一。',
+    format: '版本号文本，空串清空', example: 'v0.2.0',
+  },
+  {
+    field: 'buildId', label: '关联测试包', appliesTo: 'both',
+    what: '传测试包 ID 时自动关联其版本。若同时指定版本，两者必须匹配。仅清空 buildId 会保留当前版本。',
+    format: '发布记录 ID，或 null 清空', example: '（list_versions 返回的 builds[].id）',
+  },
+  {
+    field: 'inspirationIds', label: '关联灵感', appliesTo: 'requirements',
+    what: '可以关联同项目或尚未分配项目的灵感。绑定将灵感标为已采纳。提供的数组会替换现有关联，空数组清空，省略保留。删除需求会解除关联。',
+    format: '灵感 ID 数组', example: '["（list_inspirations 返回的 id）"]',
+  },
+  {
+    field: 'closeReason', label: '关闭原因（BUG）', appliesTo: 'bugs',
+    what: '记录关闭结论，桌面会在复现信息中展示。',
+    format: '短文本', example: '重复反馈',
   },
   {
     field: 'fixVersion', label: '修复版本（BUG）', appliesTo: 'bugs',
@@ -168,6 +188,11 @@ export const TASK_FIELD_GUIDE_TEXT = [
   '',
   '### 字段放置与格式',
   ...TASK_FIELD_NOTES.map((note) => `- **${note.label}（${note.field}，${note.appliesTo === 'both' ? '需求+BUG' : note.appliesTo === 'requirements' ? '仅需求' : '仅BUG'}）**：${note.what} 格式：${note.format}。例：${note.example}`),
+  '',
+  '### 查找与维护',
+  '- 用 list_tasks 按标题、状态、版本、分类、标签和关联灵感筛选。先取任务 ID，再用 get_task 查看完整字段和关联。',
+  '- update_task 只修改明确传入的字段。普通文本传空串，标签和类型传空数组可清空。',
+  '- 桌面 BUG 编辑器集中展示复现信息。MCP 可写运行环境，也保留复现步骤、期望/实际结果等细分字段，供已有记录和结构化反馈使用。',
   '',
   '### 合法枚举',
   `- 需求状态：${REQUIREMENT_STATUS_OPTIONS.map(([v, l]) => `${v}=${l}`).join('；')}`,

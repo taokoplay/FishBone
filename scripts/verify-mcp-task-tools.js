@@ -1,10 +1,12 @@
 /* MCP 新增能力冒烟：项目创建 + 任务清单字段校验/CRUD + WAL 双进程前提 */
 const assert = require('node:assert')
 const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const Database = require('../node_modules/better-sqlite3')
 const { ProjectDatabase } = require('../dist/main/db/project-database.js')
 const {
-  normalizeTaskKind, parseTaskPatch, validateProjectTypes,
+  normalizeTaskKind, parseTaskPatch, validateProjectTypes, matchesTaskFilters,
 } = require('../dist/main/mcp/mcp-task-fields.js')
 const { ORGANIZATION_RULES, ORGANIZATION_RULES_TEXT, KNOWLEDGE_DEFAULT_GROUPS } = require('../dist/main/mcp/mcp-rules.js')
 const { TASK_FIELD_NOTES, TASK_FIELD_GUIDE_TEXT, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE } = require('../dist/main/mcp/mcp-task-guide.js')
@@ -46,18 +48,26 @@ const typesCheck = validateProjectTypes(['iOS', 'Web'])
 assert.equal(typesCheck.ok, true, '合法项目类型应通过')
 assert.deepEqual(typesCheck.types, ['iOS', 'Web'])
 
+bad(parseTaskPatch({ title: 42 }, 'requirements', { partial: false }), /字符串/, '非字符串标题')
+bad(parseTaskPatch({ tags: ['ios', 1] }, 'requirements', { partial: true }), /字符串数组/, '非法标签数组')
+bad(parseTaskPatch({ buildId: {} }, 'requirements', { partial: true }), /buildId/, '非字符串测试包 ID')
+bad(parseTaskPatch({ version: '0.2.0', versionId: 'v-id' }, 'requirements', { partial: true }), /只能提供一个/, '冲突版本参数')
+bad(parseTaskPatch({ inspirationIds: ['i1'] }, 'bugs', { partial: true }), /仅需求/, 'BUG 关联灵感')
+assert.deepEqual(ok(parseTaskPatch({ versionId: null, buildId: null, inspirationIds: [] }, 'requirements', { partial: true })), { versionId: null, buildId: null, inspirationIds: [] })
+assert.deepEqual(ok(parseTaskPatch({ tags: [' 即时 ', '即时', ''] }, 'requirements', { partial: true })).tags, ['即时'])
+
 /* ── 2. 项目创建与守卫（MCP create_project 调用的 DB 方法） ── */
-const dbPath = '/tmp/mcp-smoke/task-tools.sqlite'
-for (const suffix of ['', '-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true })
-fs.mkdirSync('/tmp/mcp-smoke', { recursive: true })
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-mcp-task-'))
+const dbPath = path.join(tmp, 'task-tools.sqlite')
 
 const app = new ProjectDatabase(dbPath)
 assert.equal(app.kind, 'sqlite', '应为 sqlite 存储')
 const p = app.createProject({ name: 'MCP 冒烟项目', description: 'MCP 新能力验证', types: ['iOS', 'Web'] })
 assert.ok(p.id, '项目应有 id')
 assert.deepEqual(p.types, ['iOS', 'Web'])
-app.createProject({ name: '占用目录的项目', directory: '/tmp/mcp-smoke/dir1' })
-assert.throws(() => app.createProject({ name: '冲突项目', directory: '/tmp/mcp-smoke/dir1' }), /使用/, '目录占用应被拒')
+const occupiedDirectory = path.join(tmp, 'already-used')
+app.createProject({ name: '占用目录的项目', directory: occupiedDirectory })
+assert.throws(() => app.createProject({ name: '冲突项目', directory: occupiedDirectory }), /使用/, '目录占用应被拒')
 
 /* WAL：MCP stdio 进程与 GUI 进程共写的前提 */
 const probe = new Database(dbPath)
@@ -94,10 +104,41 @@ assert.deepEqual(reqUpdated.tags, ['mcp', '冒烟'], '未触及的 tags 应保�
 // （字段裁剪重构后种子数据只含 0.1.0，这里显式建一个 0.2.0 容器）
 const v020 = app.createVersionContainer(p.id, { version: 'v0.2.0' })
 assert.equal(v020.version, '0.2.0', '容器版本号应归一化去 v 前缀')
-const withVersion = app.createRequirement(p.id, { title: '带版本需求', priority: 'P2', status: 'inbox', versionId: v020.id })
+const attachment = { id: 'a1', name: 'screenshot.png', kind: 'image', size: 4, path: 'requirements/a1.png' }
+const build = app.addVersionBuild({ versionId: v020.id, kind: 'internal', buildNumber: '13', releasedAt: '2026-01-02T00:00:00.000Z' })
+const other = app.createVersionContainer(p.id, { version: '0.3.0' })
+const withVersion = app.createRequirement(p.id, { title: '带版本需求', priority: 'P2', status: 'inbox', versionId: v020.id, buildId: build.id, attachments: [attachment] })
 assert.equal(withVersion.version, '0.2.0', 'versionId 应回填版本快照')
+assert.equal(withVersion.buildId, build.id, '创建应保留指定测试包')
+assert.deepEqual(app.updateRequirement(withVersion.id, { ...withVersion, buildId: undefined, status: 'done' }).attachments, [attachment])
+assert.equal(app.updateRequirement(withVersion.id, { ...withVersion, buildId: undefined }).buildId, build.id, '未变更版本应保留测试包')
+const detached = app.updateRequirement(withVersion.id, { ...withVersion, buildId: null })
+assert.equal(detached.versionId, v020.id, '单独解除测试包应保留版本归属')
+assert.equal(detached.buildId ?? null, null)
+app.updateRequirement(withVersion.id, withVersion)
+const moved = app.updateRequirement(withVersion.id, { ...withVersion, versionId: other.id, buildId: undefined })
+assert.equal(moved.version, '0.3.0')
+assert.equal(moved.buildId ?? null, null, '变更版本时应解除旧测试包关联')
 const cleared = app.updateRequirement(withVersion.id, { ...reqMerged, title: '带版本需求', versionId: undefined })
 assert.equal(cleared.versionId ?? null, null, 'versionId 置空应退回未分配池')
+assert.equal(cleared.buildId ?? null, null, '清空版本时应解除测试包关联')
+const inspiration = app.createInspiration({ content: '灵感正文', source: '回访', requirementId: withVersion.id, status: 'adopted' })
+assert(matchesTaskFilters(cleared, 'requirements', { query: '带版本', hasInspiration: true, versionId: null }, 1))
+assert(!matchesTaskFilters(cleared, 'requirements', { hasInspiration: false }, 1))
+assert(!matchesTaskFilters(cleared, 'requirements', { buildId: build.id }, 1))
+assert(matchesTaskFilters(withVersion, 'requirements', { buildId: build.id, status: '收集箱', version: 'v0.2.0' }, 0))
+app.deleteRequirement(withVersion.id)
+const unlinked = app.listInspirations().find((item) => item.id === inspiration.id)
+assert.equal(unlinked.requirementId ?? null, null, '删除需求需解除灵感关联')
+assert.equal(unlinked.status, 'adopted')
+assert.equal(unlinked.source, '回访')
+assert.throws(() => app.withTaskWrite(() => {
+  app.createRequirement(p.id, { title: '事务回滚用需求' })
+  app.updateInspiration(inspiration.id, { ...unlinked, status: 'storage' })
+  throw new Error('模拟关联写入失败')
+}), /模拟关联写入失败/)
+assert(!app.listRequirements(p.id).some((item) => item.title === '事务回滚用需求'))
+assert.equal(app.listInspirations().find((item) => item.id === inspiration.id).status, 'adopted')
 
 // BUG：默认 open/major + 专属字段与中文状态归一化
 const bug = app.createBug(p.id, { title: '冒烟 BUG', severity: 'critical', status: 'open', reproSteps: '1. 打开 2. 点击', reproRate: 'always', environment: 'macOS 15' })

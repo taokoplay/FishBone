@@ -76,13 +76,21 @@ export interface VersionContainerInput {
   /** 三段数字版本号（0.2.0），输入容忍 v 前缀，存库归一化 */
   version: string
   plannedAt?: string
+  /** 下载地址（正式版也可填写） */
+  downloadUrl?: string
 }
 
 /** 新增发布记录的输入 */
 export interface VersionBuildInput {
   versionId: string
   kind: VersionBuildKind
+  /** Build 号（字符串，缺省自动生成 "1"、"2"…） */
+  buildNumber?: string
   downloadUrl?: string
+  /** 内容介绍（版本信息） */
+  notes?: string
+  /** 版本状态（缺省：内测/公测=测试中，正式=已发布） */
+  status?: ReleaseVersionStatus
   /** 缺省为当前时间 */
   releasedAt?: string
 }
@@ -115,8 +123,8 @@ export interface DesktopApi {
     remove(id: string): Promise<void>
   }
   inspirations: {
-    /** 全局灵感池：不传 projectId 返回全部，传入则按项目过滤 */
-    list(projectId?: string): Promise<Inspiration[]>
+    /** 全局灵感池：不传 projectId 返回全部，传入则按项目过滤；分页可选 */
+    list(projectId?: string, paging?: { limit?: number; offset?: number }): Promise<Inspiration[]>
     /** 新建灵感：projectId 在 input 中（空串 = 未关联） */
     create(input: InspirationInput): Promise<Inspiration>
     update(id: string, input: InspirationInput): Promise<Inspiration | null>
@@ -135,12 +143,14 @@ export interface DesktopApi {
     /** 版本容器列表（内嵌发布记录与范围统计） */
     list(projectId: string): Promise<ReleaseVersionWithBuilds[]>
     createContainer(projectId: string, input: VersionContainerInput): Promise<ReleaseVersion>
-    updateContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }): Promise<ReleaseVersion | null>
+    updateContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): Promise<ReleaseVersion | null>
     removeContainer(id: string): Promise<void>
     addBuild(input: VersionBuildInput): Promise<VersionBuild>
     /** 内测/公测包可修正类型、Build 号与发布时间；正式包与锁定版本不可改 */
-    updateBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: number }>): Promise<VersionBuild | null>
+    updateBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): Promise<VersionBuild | null>
     removeBuild(id: string): Promise<void>
+    /** 把需求/BUG 关联到具体发布记录（测试包）；buildId 为空则取消关联（同时断开版本归属） */
+    linkBuildItems(payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }): Promise<void>
     /** 结转：把选中需求/BUG 的版本关联改到目标容器（null = 退回未分配池） */
     transferItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): Promise<void>
     /** 按容器关联项生成三段式 changelog 草稿 */

@@ -58,6 +58,8 @@ export interface Requirement {
   acceptance?: string
   attachments?: TaskAttachment[]
   versionId?: string
+  /** 关联的具体发布记录（测试包 id）；空 = 仅归属版本未分配到测试包 */
+  buildId?: string
   createdAt: string
   updatedAt: string
 }
@@ -99,6 +101,8 @@ export interface Bug {
   attachments?: TaskAttachment[]
   /** 所属版本容器（db_versions.id）；为空即在未分配池 */
   versionId?: string
+  /** 关联的具体发布记录（测试包 id）；空 = 仅归属版本未分配到测试包 */
+  buildId?: string
   createdAt: string
   updatedAt: string
 }
@@ -140,7 +144,7 @@ export const INSPIRATION_STATUS_LABELS: Record<InspirationStatus, string> =
 
 /* ── 版本迭代：两层模型（容器 + 发布记录），契约见 04-development/版本迭代-数据字典.md ── */
 
-export type ReleaseVersionStatus = 'planning' | 'testing' | 'released' | 'deprecated'
+export type ReleaseVersionStatus = 'planning' | 'developing' | 'testing' | 'released' | 'deprecated'
 
 /** 版本容器：一个正式版本号一条记录，承载范围（需求/BUG）与生命周期 */
 export interface ReleaseVersion {
@@ -155,6 +159,8 @@ export interface ReleaseVersion {
   releaseAt?: string
   /** 汇总更新内容（面向用户 changelog，自动生成后可手动修改） */
   notes?: string
+  /** 正式发布下载地址（App Store / 直装包 URL 等） */
+  downloadUrl?: string
   createdAt: string
   updatedAt: string
 }
@@ -168,10 +174,14 @@ export interface VersionBuild {
   /** 所属版本容器（db_versions.id） */
   versionId: string
   kind: VersionBuildKind
-  /** 容器内自 1 递增；展示为 0.2.0-b3（正式包展示纯版本号） */
-  buildNumber: number
+  /** Build 号：字符串（各终端版号规则不同，如 Android versionCode / iOS build / 自定义） */
+  buildNumber: string
   /** 下载地址：App Store 链接 / 直装包 URL / 本地文件路径 */
   downloadUrl?: string
+  /** 该包内容介绍（版本信息） */
+  notes?: string
+  /** 该包的版本状态（与正式版同一套状态枚举） */
+  status?: ReleaseVersionStatus
   /** 该包发布时间 */
   releasedAt: string
   createdAt: string
@@ -187,6 +197,7 @@ export interface ReleaseVersionWithBuilds extends ReleaseVersion {
 
 export const VERSION_STATUS_LABELS: Record<ReleaseVersionStatus, string> = {
   planning: '规划中',
+  developing: '开发中',
   testing: '测试中',
   released: '已发布',
   deprecated: '已废弃',
@@ -198,9 +209,9 @@ export const VERSION_BUILD_KIND_LABELS: Record<VersionBuildKind, string> = {
   production: '正式',
 }
 
-/** 发布记录展示名：内测/公测带 build 号（0.2.0-b3），正式展示纯版本号 */
-export const buildDisplayName = (version: string, kind: VersionBuildKind, buildNumber: number): string =>
-  kind === 'production' ? version : `${version}-b${buildNumber}`
+/** 发布记录展示名：内测/公测 = v0.2.0-1d（版本号-Build 号）；正式 = v0.2.0（仅版本号） */
+export const buildDisplayName = (version: string, kind: VersionBuildKind, buildNumber: string): string =>
+  kind === 'production' ? `v${version}` : `v${version}-${buildNumber}`
 
 export interface VaultDocument {
   path: string

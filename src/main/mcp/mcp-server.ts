@@ -4,14 +4,19 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { app } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import type { Bug, Project, Requirement } from '../../shared/models'
+import type { Bug, Inspiration, Project, Requirement } from '../../shared/models'
 import { PROJECT_TYPES } from '../../shared/models'
-import type { ProjectDatabase, RequirementInput, BugInput } from '../db/project-database'
+import type { ProjectDatabase, BugInput } from '../db/project-database'
 import type { VaultService } from '../vault/vault-service'
 import {
-  normalizeTaskKind, parseTaskPatch, validateProjectTypes,
-  REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
+  normalizeTaskKind, normalizeTaskVersion, parseTaskPatch, validateProjectTypes, matchesTaskFilters,
+  resolveStatus, REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS, type TaskKind, type TaskPatch,
 } from './mcp-task-fields'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js'
+import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation/types.js'
+import { attachmentTools } from './mcp-attachments'
+import { inspirationTools } from './mcp-inspirations'
+import { versionTools } from './mcp-versions'
 import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES, KNOWLEDGE_DEFAULT_GROUPS } from './mcp-rules'
 import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE, TASK_FIELD_NOTES } from './mcp-task-guide'
 
@@ -52,26 +57,71 @@ export async function writeMcpConfig(next: Partial<McpConfig>): Promise<McpConfi
 export const MCP_TOOL_GROUPS = [
   { id: 'basic', label: '基础' },
   { id: 'knowledge', label: '知识库' },
-  { id: 'tasks', label: '任务清单' },
+  { id: 'tasks', label: '需求 / BUG' },
+  { id: 'inspirations', label: '灵感' },
+  { id: 'versions', label: '版本迭代' },
 ] as const
 
 type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
 
-/** 任务字段的采集说明（create_task / update_task 共用；update 按需传入，不传不修改） */
-const TASK_FIELD_PARAMS: ReadonlyArray<McpToolParam> = [
-  { name: 'title', description: '标题：条件+现象（BUG，如「iOS 18 打开知识库列表闪退」）或 动词+能力（需求，如「支持导出 Markdown」），≤30 字；create 必填' },
-  { name: 'description', description: '详细描述（Markdown）：BUG 只写现象与影响；需求用 ## 背景 / ## 价值' },
-  { name: 'status', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名；不传按类型默认）' },
-  { name: 'category', description: '分类（自由文本，与客户端分类库联动）' },
-  { name: 'tags', description: '标签数组（与客户端标签库联动）' },
-  { name: 'source', description: '来源渠道（小红书/App Store 评论/用户访谈/自测…）' },
-  { name: 'contact', description: '联系方式：优先能直接联系到的（QQ 填 QQ 号；有昵称用「昵称+QQ号」）' },
-  { name: 'priority', description: '优先级（仅需求）：P0 立即做 / P1 本版本 / P2 常规 / P3 以后再说' },
-  { name: 'severity', description: '严重程度（仅 BUG）：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 有替代 / minor 轻微' },
-  { name: 'version', description: '目标版本号文本（0.2.0，容忍 v 前缀；空串退回未分配池；可先 list_versions 查询）' },
-  { name: 'acceptance', description: '验收标准：可独立验证的条件列表' },
-  { name: 'raw', description: '快速通道（仅 create）：字段拆分不确定时只传原始反馈全文，原样存入 description 待人工整理' },
-]
+const TASK_PROJECT = { type: 'string', minLength: 1, description: '项目名称或 ID（list_projects 可查；列表省略时取第一个项目）' }
+const TASK_KIND = { type: 'string', description: '任务类型：requirement（需求）或 bug（BUG）；兼容复数和中文' }
+const TASK_ID = { type: 'string', minLength: 1, description: '任务 ID（可用 list_tasks 查询）' }
+const TASK_STATUS = { type: 'string', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名）' }
+const TASK_VERSION_ID = { type: ['string', 'null'], description: '同项目版本容器 ID（list_versions 可查），null 或空串表示无版本' }
+const TASK_BUILD_ID = { type: ['string', 'null'], description: '同项目版本发布记录 ID（list_versions 可查），null 或空串表示无测试包' }
+const TASK_PRIORITY = { type: 'string', description: '优先级（仅需求）：P0/P1/P2/P3；兼容 紧急/高/中/低' }
+const TASK_SEVERITY = { type: 'string', description: '严重程度（仅 BUG）：blocker/critical/major/minor；兼容 致命/严重/一般/轻微' }
+const TASK_CATEGORY = { type: 'string', description: '项目任务分类（自由文本）' }
+const TASK_RAW = { type: 'string', description: '仅新建可用。未传 description 时，原始反馈全文原样存入 description；仍需提供标题' }
+const TASK_WRITE_SCHEMA = {
+  title: { type: 'string', minLength: 1, description: '标题（必填），建议不超过 30 字；BUG 写条件与现象，需求写能力' },
+  description: { type: 'string', description: '详细描述（Markdown）；字段拆分与格式见 get_task_field_guide' },
+  status: TASK_STATUS,
+  category: TASK_CATEGORY,
+  tags: { type: 'array', items: { type: 'string' }, description: '标签数组；传 [] 清空' },
+  source: { type: 'string', description: '来源渠道（如 App Store 评论、用户访谈、自测）' },
+  contact: { type: 'string', description: '可直接联络的帐号或邮件地址；有昵称可用「昵称+帐号」' },
+  priority: TASK_PRIORITY,
+  severity: TASK_SEVERITY,
+  projectTypes: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '适用项目类型子集；传 [] 清空' },
+  version: { type: 'string', description: '同项目版本号，如 v0.2.0；空串清空；不能与 versionId 同传' },
+  versionId: TASK_VERSION_ID,
+  buildId: { ...TASK_BUILD_ID, description: `${TASK_BUILD_ID.description}；单传 ID 时自动归属对应版本，单传 null 时保留版本` },
+  inspirationIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '仅需求：完整灵感 ID 列表（list_inspirations 可查）；绑定会标记为已采纳，传 [] 取消关联，省略保留' },
+  acceptance: { type: 'string', description: '可独立验证的验收条件' },
+  fixVersion: { type: 'string', description: '修复版本文本（仅 BUG）；与版本容器和测试包关系独立' },
+  reproRate: { type: 'string', description: '复现概率（仅 BUG）：always/high/low/once，兼容中文名；空串清空' },
+  environment: { type: 'string', description: '运行环境或综合复现信息（仅 BUG），建议分行记录设备、系统、版本与网络' },
+  reproSteps: { type: 'string', description: '复现步骤（仅 BUG），编号一行一步' },
+  expected: { type: 'string', description: '期望结果（仅 BUG）' },
+  actual: { type: 'string', description: '实际结果（仅 BUG）' },
+  closeReason: { type: 'string', description: '关闭原因（仅 BUG）' },
+}
+const TASK_LIST_SCHEMA = {
+  project: TASK_PROJECT,
+  kind: TASK_KIND,
+  query: { type: 'string', description: '搜索任务标题（不区分大小写）' },
+  status: TASK_STATUS,
+  category: TASK_CATEGORY,
+  tag: { type: 'string', description: '按单个标签精确筛选' },
+  projectType: { type: 'string', enum: [...PROJECT_TYPES], description: '按适用项目类型筛选' },
+  version: { type: 'string', description: '按所属版本或 BUG 修复版本筛选（兼容 v 前缀）' },
+  versionId: TASK_VERSION_ID,
+  buildId: TASK_BUILD_ID,
+  priority: TASK_PRIORITY,
+  severity: TASK_SEVERITY,
+  hasInspiration: { type: 'boolean', description: '仅筛选需求：是否有关联灵感' },
+  sort: { type: 'string', enum: ['updated_desc', 'updated_asc'], description: '按更新时间排序，默认 updated_desc' },
+  limit: { type: 'integer', minimum: 1, maximum: 200, description: '本页最大总条数，省略时返回全部匹配项' },
+  offset: { type: 'integer', minimum: 0, description: '排序后跳过的条数，默认 0' },
+}
+
+function taskParams(properties: Record<string, { description: string }>, required: string[] = []): McpToolParam[] {
+  return Object.entries(properties).map(([name, { description }]) => ({ name, description, required: required.includes(name) || undefined }))
+}
+
+const TASK_FIELD_PARAMS = taskParams(TASK_WRITE_SCHEMA)
 
 /** 工具参数说明（设置页展开详情用；与 inputSchemaFor 保持一致） */
 export interface McpToolParam {
@@ -79,6 +129,9 @@ export interface McpToolParam {
   description: string
   required?: boolean
 }
+
+const domainTools = [...inspirationTools, ...versionTools, ...attachmentTools]
+const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
 
 /** 对外暴露的工具清单（同时用于设置页展示，可展开查看参数说明） */
 export const MCP_TOOLS: ReadonlyArray<{
@@ -88,6 +141,12 @@ export const MCP_TOOLS: ReadonlyArray<{
   group: McpToolGroupId
   params?: ReadonlyArray<McpToolParam>
 }> = [
+  ...domainTools.map(({ name, description, write, group, inputSchema }) => ({
+    name, description, write, group,
+    params: Object.entries(inputSchema.properties).map(([key, field]) => ({
+      name: key, description: String(field.description ?? key), required: inputSchema.required?.includes(key) ?? false,
+    })),
+  })),
   { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic', params: [] },
   {
     name: 'create_project', description: '新建一个项目（可带简介、本地目录与项目类型；知识库绑定仍需在客户端操作）', write: true, group: 'basic',
@@ -152,33 +211,27 @@ export const MCP_TOOLS: ReadonlyArray<{
       { name: 'to', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径', required: true },
     ],
   },
-  { name: 'get_task_field_guide', description: '获取需求/BUG 的字段采集指南：每个字段放什么、文本编排格式与采集模板（收集反馈前先获取）', write: false, group: 'tasks', params: [] },
+  { name: 'get_task_field_guide', description: '获取需求/BUG 字段、任务关系及反馈采集模板', write: false, group: 'tasks', params: [] },
   {
-    name: 'list_tasks', description: '列出项目的任务清单（需求与 BUG）', write: false, group: 'tasks',
-    params: [
-      { name: 'project', description: '项目名称或 ID（省略时取第一个项目）' },
-      { name: 'kind', description: 'requirement 或 bug，省略返回两类' },
-    ],
+    name: 'list_tasks', description: '搜索、筛选和分页列出项目的需求与 BUG，详情请用 get_task', write: false, group: 'tasks',
+    params: taskParams(TASK_LIST_SCHEMA),
   },
   {
-    name: 'create_task', description: '新建需求（requirement）或 BUG（bug）；信息拆分与文本编排遵循 get_task_field_guide 字段指南', write: true, group: 'tasks',
-    params: [
-      { name: 'kind', description: 'requirement（需求）或 bug（BUG）', required: true },
-      ...TASK_FIELD_PARAMS.filter((p) => p.name !== 'title'),
-      { name: 'title', description: '标题：条件+现象（BUG）或 动词+能力（需求），≤30 字', required: true },
-    ],
+    name: 'get_task', description: '按 ID 读取需求或 BUG 的所有字段、版本与测试包、关联灵感和附件元数据', write: false, group: 'tasks',
+    params: taskParams({ id: TASK_ID }, ['id']),
   },
   {
-    name: 'update_task', description: '按 id 更新一条需求或 BUG，只传需要修改的字段（字段说明同 create_task）', write: true, group: 'tasks',
-    params: [
-      { name: 'id', description: '任务 id（list_tasks 可查）', required: true },
-      { name: 'title', description: '新标题（按需修改）' },
-      ...TASK_FIELD_PARAMS.filter((p) => p.name !== 'title'),
-    ],
+    name: 'create_task', description: '新建需求或 BUG，并可关联版本、测试包或灵感；返回任务详情', write: true, group: 'tasks',
+    params: [...taskParams({ project: TASK_PROJECT, kind: TASK_KIND, title: TASK_WRITE_SCHEMA.title }, ['project', 'kind', 'title']),
+      ...TASK_FIELD_PARAMS.filter((param) => param.name !== 'title'), ...taskParams({ raw: TASK_RAW })],
   },
   {
-    name: 'delete_task', description: '按 id 删除一条需求或 BUG', write: true, group: 'tasks',
-    params: [{ name: 'id', description: '任务 id（list_tasks 可查）', required: true }],
+    name: 'update_task', description: '按 ID 更新需求或 BUG，只修改提供的字段并返回详情', write: true, group: 'tasks',
+    params: [...taskParams({ id: TASK_ID }, ['id']), ...TASK_FIELD_PARAMS],
+  },
+  {
+    name: 'delete_task', description: '按 ID 删除需求或 BUG；删除需求会解除灵感关联', write: true, group: 'tasks',
+    params: taskParams({ id: TASK_ID }, ['id']),
   },
 ]
 
@@ -199,20 +252,27 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
   const config = await readMcpConfig()
   if (!config.enabled) {
     process.stderr.write('MCP 未在 FishBone 设置中启用，已退出。\n')
-    process.exit(1)
+    app.exit(1)
+    return
   }
 
   const server = new Server(
     { name: 'fishbone', version: app.getVersion() },
-    { capabilities: { tools: {} }, instructions: `${ORGANIZATION_RULES_TEXT}\n\n${TASK_FIELD_GUIDE_SUMMARY}` },
+    { capabilities: { tools: {} }, instructions: [
+      'list_projects 返回项目 ID。通过 list_inspirations、list_tasks 和 list_versions 查找记录；关联需求、灵感、版本和测试包时使用返回的 ID。',
+      ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY,
+    ].join('\n\n') },
   )
 
+  const validator = new AjvJsonSchemaValidator()
+  const tools = MCP_TOOLS.map(tool => {
+    const inputSchema = domainByName.get(tool.name)?.inputSchema ?? inputSchemaFor(tool.name)
+    return { name: tool.name, description: tool.description, inputSchema,
+      annotations: { readOnlyHint: !tool.write, openWorldHint: false } }
+  })
+  const validators = new Map(tools.map(tool => [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)]))
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: MCP_TOOLS.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: inputSchemaFor(tool.name),
-    })),
+    tools,
   }))
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -220,11 +280,17 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
     const args = (request.params.arguments ?? {}) as Record<string, unknown>
     const tool = MCP_TOOLS.find((item) => item.name === name)
     if (!tool) return fail(`未知工具：${name}`)
-    if (tool.write && !config.allowWrite) {
+    const permissions = await readMcpConfig()
+    if (!permissions.enabled) return fail('MCP 服务已关闭，请在 FishBone 设置中启用')
+    if (tool.write && !permissions.allowWrite) {
       return fail('当前为只读模式：请在 FishBone → 设置 → MCP 中开启「允许写入」')
     }
 
     try {
+      const validation = validators.get(name)!(args)
+      if (!validation.valid) return fail(`${name} 参数不符合要求：${validation.errorMessage}`)
+      const domain = domainByName.get(name)
+      if (domain) return text(await domain.run(database, args, process.env.FISHBONE_USER_DATA || app.getPath('userData')))
       switch (name) {
         case 'list_projects': {
           const projects = database.listProjects()
@@ -345,137 +411,39 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           const result = await vault.writeDocument(project.id, target, next)
           return text({ path: result.path, updatedAt: result.updatedAt })
         }
-        case 'list_tasks': {
-          const project = resolveProject(database, args, { requireVault: false })
-          if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
-          const kind = args.kind !== undefined ? normalizeTaskKind(args.kind) : null
-          if (args.kind !== undefined && !kind) return fail('kind 只支持 requirement 或 bug')
-          const requirements = kind !== 'bugs' ? database.listRequirements(project.id) : []
-          const bugs = kind !== 'requirements' ? database.listBugs(project.id) : []
-          return text({
-            project: { id: project.id, name: project.name },
-            counts: { requirements: requirements.length, bugs: bugs.length },
-            requirements: requirements.map((row) => serializeTask('requirement', row)),
-            bugs: bugs.map((row) => serializeTask('bug', row)),
-          })
+        case 'get_task_field_guide':
+          return text({ guide: TASK_FIELD_GUIDE_TEXT, fields: TASK_FIELD_NOTES, templates: { requirement: REQUIREMENT_COLLECT_TEMPLATE, bug: BUG_COLLECT_TEMPLATE } })
+        case 'list_tasks':
+          return listTaskResults(database, args)
+        case 'get_task':
+        case 'delete_task': {
+          const id = (args.id as string).trim()
+          const found = findTaskRow(database, id)
+          if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 ID')
+          const { kind, project, row } = found
+          if (name === 'get_task') return text({ project: taskProject(project), task: taskDetail(database, project, kind, row) })
+          if (kind === 'requirements') database.deleteRequirement(id)
+          else database.deleteBug(id)
+          return text({ deleted: true, id, kind: taskKindName(kind), title: row.title, project: taskProject(project) })
         }
+        case 'update_task':
+          return database.withTaskWrite(() => {
+            const found = findTaskRow(database, (args.id as string).trim())
+            if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 ID')
+            return writeTask(database, found.project, found.kind, args, found.row)
+          })
         case 'create_task': {
           const kind = normalizeTaskKind(args.kind)
           if (!kind) return fail('请提供 kind：requirement 或 bug')
-          const project = resolveProject(database, args, { requireVault: false })
-          if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
-          // 字段拆分不确定时允许只传 raw 原始反馈：原样存入 description，待人工整理
-          const effectiveArgs =
-            typeof args.description !== 'string' && typeof args.raw === 'string' && args.raw.trim()
-              ? { ...args, description: args.raw.trim() }
-              : args
-          const parsed = parseTaskPatch(effectiveArgs, kind, { partial: false })
-          if (!parsed.ok) return fail(parsed.error)
-          const patch = parsed.patch
-          const versionId = await resolveVersionArg(database, project, patch.version)
-          if (typeof versionId !== 'string') return fail(versionId.error)
-          if (kind === 'requirements') {
-            const created = database.createRequirement(project.id, {
-              title: patch.title as string,
-              source: patch.source,
-              contact: patch.contact,
-              description: patch.description,
-              priority: patch.priority ?? 'P2',
-              status: patch.status ?? 'inbox',
-              category: patch.category,
-              tags: patch.tags,
-              versionId: versionId || undefined,
-              projectTypes: patch.projectTypes,
-              acceptance: patch.acceptance,
-            })
-            return text({ created: true, kind: 'requirement', id: created.id, project: project.name, title: created.title, status: created.status })
-          }
-          const created = database.createBug(project.id, {
-            title: patch.title as string,
-            source: patch.source,
-            contact: patch.contact,
-            description: patch.description,
-            severity: patch.severity ?? 'major',
-            status: patch.status ?? 'open',
-            category: patch.category,
-            tags: patch.tags,
-            versionId: versionId || undefined,
-            projectTypes: patch.projectTypes,
-            acceptance: patch.acceptance,
-            fixVersion: patch.fixVersion,
-            reproRate: patch.reproRate,
-            environment: patch.environment,
-            reproSteps: patch.reproSteps,
-            expected: patch.expected,
-            actual: patch.actual,
-            closeReason: patch.closeReason,
+          if (typeof args.project !== 'string' || !args.project.trim()) return fail('请提供 project（项目名称或 ID）')
+          const fields = args.description === undefined && typeof args.raw === 'string' && args.raw.trim()
+            ? { ...args, description: args.raw }
+            : args
+          return database.withTaskWrite(() => {
+            const project = resolveProject(database, args, { requireVault: false })
+            if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
+            return writeTask(database, project, kind, fields)
           })
-          return text({ created: true, kind: 'bug', id: created.id, project: project.name, title: created.title, status: created.status })
-        }
-        case 'update_task': {
-          const id = String(args.id ?? '').trim()
-          if (!id) return fail('请提供 id（任务 ID，可先 list_tasks 获取）')
-          const found = findTaskRow(database, id)
-          if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 id')
-          const parsed = parseTaskPatch(args, found.kind, { partial: true })
-          if (!parsed.ok) return fail(parsed.error)
-          const patch = parsed.patch
-          if (found.kind === 'requirements') {
-            const current = found.row as Requirement
-            const versionId = await resolveVersionArg(database, found.project, patch.version, current.versionId ?? undefined)
-            if (typeof versionId !== 'string') return fail(versionId.error)
-            const input: RequirementInput = {
-              title: patch.title !== undefined ? patch.title : current.title,
-              source: patch.source !== undefined ? patch.source : current.source,
-              contact: patch.contact !== undefined ? patch.contact : current.contact,
-              description: patch.description !== undefined ? patch.description : current.description,
-              priority: patch.priority !== undefined ? patch.priority : current.priority,
-              status: patch.status !== undefined ? patch.status : current.status,
-              category: patch.category !== undefined ? patch.category : current.category,
-              tags: patch.tags !== undefined ? patch.tags : current.tags,
-              versionId: versionId || undefined,
-              projectTypes: patch.projectTypes !== undefined ? patch.projectTypes : current.projectTypes,
-              acceptance: patch.acceptance !== undefined ? patch.acceptance : current.acceptance,
-            }
-            const updated = database.updateRequirement(id, input)
-            if (!updated) return fail('更新失败：任务不存在')
-            return text({ updated: true, kind: 'requirement', id, title: updated.title, status: updated.status })
-          }
-          const current = found.row as Bug
-          const versionId = await resolveVersionArg(database, found.project, patch.version, current.versionId ?? undefined)
-          if (typeof versionId !== 'string') return fail(versionId.error)
-          const input: BugInput = {
-            title: patch.title !== undefined ? patch.title : current.title,
-            source: patch.source !== undefined ? patch.source : current.source,
-            contact: patch.contact !== undefined ? patch.contact : current.contact,
-            description: patch.description !== undefined ? patch.description : current.description,
-            status: patch.status !== undefined ? patch.status : current.status,
-            category: patch.category !== undefined ? patch.category : current.category,
-            tags: patch.tags !== undefined ? patch.tags : current.tags,
-            versionId: versionId || undefined,
-            projectTypes: patch.projectTypes !== undefined ? patch.projectTypes : current.projectTypes,
-            acceptance: patch.acceptance !== undefined ? patch.acceptance : current.acceptance,
-            severity: patch.severity !== undefined ? patch.severity : current.severity,
-            fixVersion: patch.fixVersion !== undefined ? patch.fixVersion : current.fixVersion,
-            reproRate: patch.reproRate !== undefined ? patch.reproRate : current.reproRate,
-            environment: patch.environment !== undefined ? patch.environment : current.environment,
-            reproSteps: patch.reproSteps !== undefined ? patch.reproSteps : current.reproSteps,
-            expected: patch.expected !== undefined ? patch.expected : current.expected,
-            actual: patch.actual !== undefined ? patch.actual : current.actual,
-            closeReason: patch.closeReason !== undefined ? patch.closeReason : current.closeReason,
-          }
-          const updated = database.updateBug(id, input)
-          if (!updated) return fail('更新失败：任务不存在')
-          return text({ updated: true, kind: 'bug', id, title: updated.title, status: updated.status })
-        }
-        case 'delete_task': {
-          const id = String(args.id ?? '').trim()
-          if (!id) return fail('请提供 id（任务 ID，可先 list_tasks 获取）')
-          const found = findTaskRow(database, id)
-          if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 id')
-          if (found.kind === 'requirements') database.deleteRequirement(id)
-          else database.deleteBug(id)
-          return text({ deleted: true, kind: found.kind === 'requirements' ? 'requirement' : 'bug', id, title: found.row.title })
         }
         default:
           return fail(`工具未实现：${name}`)
@@ -508,26 +476,6 @@ function resolveProject(database: ProjectDatabase, args: Record<string, unknown>
 function inputSchemaFor(name: string) {
   const projectProp = { type: 'string', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }
   const projectRequiredProp = { type: 'string', description: '项目名称或 ID（必填，可用 list_projects 查询）' }
-  const taskKindProp = { type: 'string', description: '任务类型：requirement（需求）或 bug（BUG）' }
-  const taskPatchProps = {
-    title: { type: 'string', description: '标题：条件+现象（BUG，如「iOS 18 打开知识库列表闪退」）或 动词+能力（需求，如「支持导出 Markdown」），≤30 字' },
-    description: { type: 'string', description: '详细描述（Markdown）：BUG 只写现象与影响（用户原话用 > 引用），不要塞复现步骤/环境；需求用 ## 背景 / ## 价值' },
-    status: { type: 'string', description: '需求：inbox 收集箱 / evaluating 待评估 / planned 待排期 / doing 进行中 / verifying 待验证 / done 已完成 / dropped 已放弃；BUG：open 待修复 / in_progress 修复中 / pending_verify 待验证 / verified 已验证关闭 / cannot_repro 无法复现 / wontfix 不修复（兼容中文名）' },
-    category: { type: 'string', description: '分类（自由文本，与客户端分类库联动）：需求如 新功能/体验优化；BUG 如 崩溃/UI/性能' },
-    tags: { type: 'array', items: { type: 'string' }, description: '标签数组（自由标签，如「登录模块」「iOS」，与客户端标签库联动）' },
-    projectTypes: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '适用项目类型子集（iOS/安卓 APP/Mac 桌面端/安卓桌面端/Web/Skills/SDK）' },
-    acceptance: { type: 'string', description: '验收标准：可独立验证的条件列表，每条怎么算完成' },
-    source: { type: 'string', description: '来源渠道：小红书/App Store 评论/用户访谈/自测/竞品观察等' },
-    contact: { type: 'string', description: '联系方式：优先填能直接联系到的方式：QQ 填 QQ 号（不是昵称）；有昵称时写「昵称+QQ号」；邮箱填邮箱地址。公开渠道匿名可留空' },
-    version: { type: 'string', description: '目标版本号文本（如 0.2.0，容忍 v 前缀；空串 = 退回未分配池；可先 list_versions 查看现有版本）' },
-    fixVersion: { type: 'string', description: '修复版本文本快照（如 0.2.0-b3，仅 BUG，用于对外沟通）' },
-    reproRate: { type: 'string', description: '复现概率（仅 BUG）：always 必现100% / high 高频>50% / low 偶现<50% / once 仅一次（兼容中文）' },
-    environment: { type: 'string', description: '运行环境（仅 BUG）：逐行键值——设备：… / 系统：… / 版本：… / 网络：…；不要写进复现步骤' },
-    reproSteps: { type: 'string', description: '复现步骤（仅 BUG）：编号一行一步，从打开 App 到现象出现；前置条件写第 1 步；不要混入环境与期望' },
-    expected: { type: 'string', description: '期望结果（仅 BUG）：按步骤执行后应该发生什么，一句话' },
-    actual: { type: 'string', description: '实际结果（仅 BUG）：实际发生了什么，一句话' },
-    closeReason: { type: 'string', description: '关闭原因（仅 BUG，如 设计如此/重复/外部原因）' },
-  }
   switch (name) {
     case 'list_projects':
       return { type: 'object', properties: {}, additionalProperties: false }
@@ -571,52 +519,19 @@ function inputSchemaFor(name: string) {
     case 'get_task_field_guide':
       return { type: 'object', properties: {}, additionalProperties: false }
     case 'list_tasks':
-      return {
-        type: 'object',
-        properties: { project: { type: 'string', description: '项目名称或 ID（省略时取第一个项目）' }, kind: { type: 'string', description: 'requirement 或 bug，省略返回两类' } },
-        additionalProperties: false,
-      }
+      return { type: 'object', properties: TASK_LIST_SCHEMA, additionalProperties: false }
+    case 'get_task':
+    case 'delete_task':
+      return { type: 'object', properties: { id: TASK_ID }, required: ['id'], additionalProperties: false }
     case 'create_task':
       return {
-        type: 'object',
-        properties: {
-          ...taskPatchProps,
-          raw: { type: 'string', description: '采集到的原始反馈全文：字段拆分不确定时可只传 raw，会原样存入 description 待人工整理' },
-        },
-        required: ['title'],
-        additionalProperties: false,
-      }
-    case 'create_task':
-      return {
-        type: 'object',
-        properties: {
-          project: projectRequiredProp,
-          kind: taskKindProp,
-          priority: { type: 'string', description: '优先级 P0-P3（仅需求，兼容 紧急/高/中/低；BUG 用 severity）' },
-          severity: { type: 'string', description: '严重程度 blocker/critical/major/minor（仅 BUG，兼容 致命/严重/一般/轻微）' },
-          ...taskPatchProps,
-        },
-        required: ['project', 'kind', 'title'],
-        additionalProperties: false,
+        type: 'object', properties: { project: TASK_PROJECT, kind: TASK_KIND, ...TASK_WRITE_SCHEMA, raw: TASK_RAW },
+        required: ['project', 'kind', 'title'], additionalProperties: false,
       }
     case 'update_task':
       return {
-        type: 'object',
-        properties: {
-          id: { type: 'string', description: '任务 ID（list_tasks 获取，必填）' },
-          priority: { type: 'string', description: '优先级 P0-P3（仅需求，兼容 紧急/高/中/低；BUG 用 severity）' },
-          severity: { type: 'string', description: '严重程度 blocker/critical/major/minor（仅 BUG，兼容 致命/严重/一般/轻微）' },
-          ...taskPatchProps,
-        },
-        required: ['id'],
-        additionalProperties: false,
-      }
-    case 'delete_task':
-      return {
-        type: 'object',
-        properties: { id: { type: 'string', description: '任务 ID（list_tasks 获取，必填）' } },
-        required: ['id'],
-        additionalProperties: false,
+        type: 'object', properties: { id: TASK_ID, ...TASK_WRITE_SCHEMA },
+        required: ['id'], minProperties: 2, additionalProperties: false,
       }
     default:
       return { type: 'object', properties: {}, additionalProperties: false }
@@ -635,30 +550,158 @@ function findTaskRow(database: ProjectDatabase, id: string): { kind: 'requiremen
   return null
 }
 
-/**
- * 把 version 文本参数解析为版本容器 ID。
- * - undefined：保持现值（fallback 传入）
- * - ''：退回未分配池（返回空串）
- * - 找不到对应容器：返回错误对象
- */
-async function resolveVersionArg(
-  database: ProjectDatabase,
-  project: Project,
-  raw: string | undefined,
-  fallback?: string,
-): Promise<string | { error: string }> {
-  if (raw === undefined) return fallback ?? ''
-  if (raw === '') return ''
-  const hit = database.listVersions(project.id).find((item) => item.version.toLowerCase() === raw.toLowerCase())
-  if (!hit) {
-    const known = database.listVersions(project.id).map((item) => `v${item.version}`).join('、') || '无'
-    return { error: `项目「${project.name}」没有版本 v${raw}（可用版本：${known}）` }
+const taskProject = ({ id, name }: Project) => ({ id, name })
+const taskKindName = (kind: TaskKind) => kind === 'requirements' ? 'requirement' : 'bug'
+
+function taskTimes(row: Requirement | Bug) {
+  const legacy = row as typeof row & { createTime?: string; updateTime?: string }
+  return {
+    createdAt: row.createdAt || legacy.createTime || '',
+    updatedAt: row.updatedAt || legacy.updateTime || '',
   }
-  return hit.id
 }
 
-/** 列表输出：去掉附件元数据，补 kind 标记；JSON 序列化会自动省略未定义字段 */
-function serializeTask(kind: 'requirement' | 'bug', row: Requirement | Bug) {
+function taskListRow(kind: TaskKind, row: Requirement | Bug, version = row.version) {
   const { attachments, ...rest } = row
-  return { kind, ...rest }
+  return { kind: taskKindName(kind), ...rest, version, ...taskTimes(row) }
+}
+
+function taskDetail(database: ProjectDatabase, project: Project, kind: TaskKind, row: Requirement | Bug) {
+  const version = row.versionId ? database.listVersions(project.id).find((item) => item.id === row.versionId) : undefined
+  const build = version?.builds.find((item) => item.id === row.buildId)
+  const inspirations = kind === 'requirements'
+    ? database.listInspirations().filter((item) => item.requirementId === row.id)
+    : []
+  return {
+    ...taskListRow(kind, row, version?.version ?? row.version),
+    versionId: row.versionId || null,
+    buildId: row.buildId || null,
+    versionContainer: version ? { id: version.id, version: version.version, status: version.status } : null,
+    build: build ? { id: build.id, kind: build.kind, buildNumber: build.buildNumber, status: build.status } : null,
+    inspirationIds: inspirations.map(({ id }) => id),
+    inspirations: inspirations.map(({ id, projectId, content, source, status, tags }) => ({ id, projectId, content, source, status, tags })),
+    attachments: (row.attachments ?? []).map(({ id, name, kind, size }) => ({ id, name, kind, size })),
+  }
+}
+
+function listTaskResults(database: ProjectDatabase, args: Record<string, unknown>) {
+  const project = resolveProject(database, args, { requireVault: false })
+  if (!project || (typeof args.project === 'string' && !args.project.trim())) {
+    return fail('找不到该项目，请先用 list_projects 查看项目名称')
+  }
+  const kind = args.kind === undefined ? undefined : normalizeTaskKind(args.kind)
+  if (kind === null) return fail('kind 只支持 requirement 或 bug')
+  if (args.priority !== undefined) {
+    const parsed = parseTaskPatch({ priority: args.priority }, kind ?? 'requirements', { partial: true })
+    if (!parsed.ok) return fail(parsed.error)
+  }
+  if (args.severity !== undefined) {
+    const parsed = parseTaskPatch({ severity: args.severity }, kind ?? 'bugs', { partial: true })
+    if (!parsed.ok) return fail(parsed.error)
+  }
+  if (args.priority !== undefined && args.severity !== undefined) return fail('priority 和 severity 分别用于不同类型，不能组合筛选')
+  if (kind === 'bugs' && args.hasInspiration !== undefined) return fail('hasInspiration 仅用于筛选需求')
+  const rows = [
+    ...(kind !== 'bugs' ? database.listRequirements(project.id).map((row) => ({ row, kind: 'requirements' as const })) : []),
+    ...(kind !== 'requirements' ? database.listBugs(project.id).map((row) => ({ row, kind: 'bugs' as const })) : []),
+  ]
+  if (typeof args.status === 'string') {
+    const status = args.status.trim()
+    const supported = (kind !== 'bugs' && resolveStatus('requirements', status)) ||
+      (kind !== 'requirements' && resolveStatus('bugs', status)) || rows.some(({ row }) => row.status === status)
+    if (!supported) return fail('status 与所选类型不符，可用 get_task_field_guide 查看状态')
+  }
+  const versionNames = new Map(database.listVersions(project.id).map(({ id, version }) => [id, version]))
+  const inspirationCounts = new Map<string, number>()
+  if (typeof args.hasInspiration === 'boolean') {
+    for (const { requirementId } of database.listInspirations()) {
+      if (requirementId) inspirationCounts.set(requirementId, (inspirationCounts.get(requirementId) ?? 0) + 1)
+    }
+  }
+  const matching = rows
+    .map(({ row, kind }) => ({ row, kind, version: versionNames.get(row.versionId ?? '') ?? row.version }))
+    .filter(({ row, kind, version }) => matchesTaskFilters(row, kind, args, inspirationCounts.get(row.id) ?? 0, version))
+    .sort((left, right) => {
+      const order = taskTimes(left.row).updatedAt.localeCompare(taskTimes(right.row).updatedAt)
+      return (args.sort === 'updated_asc' ? order : -order) || left.row.id.localeCompare(right.row.id)
+    })
+  const offset = typeof args.offset === 'number' ? args.offset : 0
+  const limit = typeof args.limit === 'number' ? args.limit : undefined
+  const page = matching.slice(offset, limit === undefined ? undefined : offset + limit)
+  const requirements = page.filter((item) => item.kind === 'requirements').map(({ row, kind, version }) => taskListRow(kind, row, version))
+  const bugs = page.filter((item) => item.kind === 'bugs').map(({ row, kind, version }) => taskListRow(kind, row, version))
+  const requirementCount = matching.filter((item) => item.kind === 'requirements').length
+  const hasMore = offset + page.length < matching.length
+  return text({
+    project: taskProject(project), counts: { requirements: requirementCount, bugs: matching.length - requirementCount },
+    total: matching.length, offset, limit: limit ?? null, hasMore, nextOffset: hasMore ? offset + page.length : null,
+    requirements, bugs,
+  })
+}
+
+function taskAssignment(database: ProjectDatabase, project: Project, patch: TaskPatch, current?: Requirement | Bug) {
+  if (patch.version === undefined && patch.versionId === undefined && patch.buildId === undefined) {
+    return { versionId: current?.versionId || undefined, buildId: undefined }
+  }
+  const versions = database.listVersions(project.id)
+  const resolvesVersion = patch.version !== undefined || patch.versionId !== undefined
+  let versionId = patch.versionId === undefined ? current?.versionId || undefined : patch.versionId || undefined
+  if (patch.version !== undefined) {
+    versionId = versions.find((item) => normalizeTaskVersion(item.version).toLowerCase() === patch.version!.toLowerCase())?.id
+    if (patch.version && !versionId) return { error: `该项目没有版本「${patch.version}」，可用 list_versions 查看` }
+  }
+  if (resolvesVersion && versionId && !versions.some((item) => item.id === versionId)) return { error: 'versionId 不属于该项目，可用 list_versions 查看' }
+  if (patch.buildId) {
+    const owner = versions.find((item) => item.builds.some((build) => build.id === patch.buildId))
+    if (!owner) return { error: 'buildId 不属于该项目，可用 list_versions 查看' }
+    if (resolvesVersion && owner.id !== versionId) return { error: 'buildId 与指定版本不匹配' }
+    versionId = owner.id
+  }
+  return { versionId, buildId: patch.buildId }
+}
+
+function taskInspirations(database: ProjectDatabase, project: Project, ids: string[], taskId?: string) {
+  const all = database.listInspirations()
+  const links = new Set(ids)
+  const found = all.filter((item) => links.has(item.id))
+  if (found.length !== links.size) return { error: 'inspirationIds 含不存在的灵感，可用 list_inspirations 查看' }
+  for (const item of found) {
+    if (item.projectId && item.projectId !== project.id) return { error: `灵感 ${item.id} 属于其他项目` }
+    if (item.requirementId && item.requirementId !== taskId) return { error: `灵感 ${item.id} 已关联其他需求，请先解除关联` }
+  }
+  return {
+    attach: found.filter((item) => item.requirementId !== taskId || !taskId),
+    detach: taskId ? all.filter((item) => item.requirementId === taskId && !links.has(item.id)) : [],
+  }
+}
+
+function applyTaskInspirations(database: ProjectDatabase, requirementId: string, attach: Inspiration[], detach: Inspiration[]) {
+  for (const item of attach) database.updateInspiration(item.id, { ...item, requirementId, status: 'adopted' })
+  for (const item of detach) database.updateInspiration(item.id, { ...item, requirementId: undefined })
+}
+
+function writeTask(database: ProjectDatabase, project: Project, kind: TaskKind, args: Record<string, unknown>, current?: Requirement | Bug) {
+  const parsed = parseTaskPatch(args, kind, { partial: Boolean(current) })
+  if (!parsed.ok) return fail(parsed.error)
+  const { version, versionId, buildId, inspirationIds, ...fields } = parsed.patch
+  const assignment = taskAssignment(database, project, { version, versionId, buildId }, current)
+  if (assignment.error) return fail(assignment.error)
+  const inspirationChange = inspirationIds === undefined ? undefined : taskInspirations(database, project, inspirationIds, current?.id)
+  if (inspirationChange?.error) return fail(inspirationChange.error)
+  const input: BugInput = {
+    ...current, ...fields, versionId: assignment.versionId, buildId: assignment.buildId,
+    title: fields.title ?? current?.title ?? '',
+  }
+  const saved = kind === 'requirements'
+    ? (current ? database.updateRequirement(current.id, input) : database.createRequirement(project.id, input))
+    : (current ? database.updateBug(current.id, input) : database.createBug(project.id, input))
+  if (!saved) return fail('写入失败：任务不存在')
+  if (inspirationChange?.attach && inspirationChange.detach) {
+    applyTaskInspirations(database, saved.id, inspirationChange.attach, inspirationChange.detach)
+  }
+  return text({
+    ...(current ? { updated: true } : { created: true, project: project.name }),
+    id: saved.id, kind: taskKindName(kind), title: saved.title, status: saved.status,
+    task: taskDetail(database, project, kind, saved),
+  })
 }

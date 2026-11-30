@@ -278,7 +278,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
     if (drawer.build) {
       api().versions.updateBuild(drawer.build.id, {
         kind: bKind,
-        buildNumber: Math.max(1, Math.round(parseFloat(bNumber) || 1)),
+        buildNumber: bNumber.trim() || '1',
         releasedAt: bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined,
         downloadUrl: bUrl.trim() || undefined,
       })

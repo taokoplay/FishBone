@@ -960,8 +960,8 @@ function App(): React.JSX.Element {
                 <>
                   <h4>MCP 开放</h4>
                   <p className="set-hint">
-                    开启后，Agent（Claude Desktop、Cursor 等）可以通过 MCP 协议读取与编辑本机知识库。
-                    服务以 stdio 方式由客户端拉起，不监听任何端口，数据不出本机。
+                    开启后，Agent（Claude Desktop、Cursor 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
+                    服务通过 stdio 与客户端通信。
                   </p>
 
                   <div className="set-caption">开关</div>
@@ -969,7 +969,7 @@ function App(): React.JSX.Element {
                     <div className="set-item">
                       <div>
                         <div className="t">启用 MCP 服务</div>
-                        <div className="d">关闭后客户端启动 MCP 会被直接拒绝</div>
+                        <div className="d">关闭后，新的连接和已有连接的工具调用都会被拒绝</div>
                       </div>
                       <Switch
                         checked={mcpInfo?.enabled ?? false}
@@ -981,7 +981,7 @@ function App(): React.JSX.Element {
                     <div className="set-item">
                       <div>
                         <div className="t">允许写入</div>
-                        <div className="d">开启后 Agent 可新建文档、覆盖写入与追加内容；关闭时仅只读</div>
+                        <div className="d">允许 Agent 创建、修改或删除业务记录，以及写入知识库文档</div>
                       </div>
                       <Switch
                         checked={mcpInfo?.allowWrite ?? false}
@@ -1006,13 +1006,6 @@ function App(): React.JSX.Element {
                         className="set-btn"
                         onClick={() => { navigator.clipboard?.writeText(mcpConfigJson).catch(() => undefined) }}
                       >复制 JSON</button>
-                    </div>
-                    <div className="set-item">
-                      <div>
-                        <div className="t">配置文件</div>
-                        <div className="d">开关状态保存在此处，Agent 启动时读取</div>
-                      </div>
-                      <code className="set-path" title={mcpInfo?.configPath}>{mcpInfo?.configPath ?? '—'}</code>
                     </div>
                   </div>
 

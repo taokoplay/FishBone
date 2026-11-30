@@ -1,5 +1,5 @@
 import { PROJECT_TYPES } from '../../shared/models'
-import type { ProjectType } from '../../shared/models'
+import type { Bug, ProjectType, Requirement } from '../../shared/models'
 
 /**
  * 任务清单（需求 / BUG）MCP 写入字段的校验与归一化。
@@ -55,7 +55,8 @@ export const REPRO_RATE_OPTIONS: ReadonlyArray<readonly [string, string]> = [
 export function validateProjectTypes(raw: unknown): { ok: true; types: ProjectType[] } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true, types: [] }
   if (!Array.isArray(raw)) return { ok: false, error: 'types 应为字符串数组' }
-  const types = raw.map((item) => String(item)) as ProjectType[]
+  if (raw.some((item) => typeof item !== 'string')) return { ok: false, error: 'types 应为字符串数组' }
+  const types = [...new Set(raw)] as ProjectType[]
   const invalid = types.filter((item) => !(PROJECT_TYPES as readonly string[]).includes(item))
   if (invalid.length > 0) {
     return { ok: false, error: `项目类型不支持：${invalid.join('、')}（可选：${PROJECT_TYPES.join('、')}）` }
@@ -94,7 +95,7 @@ const REPRO_RATE_INDEX = statusIndex(REPRO_RATE_OPTIONS)
 const PRIORITY_ALIASES: Record<string, string> = { 紧急: 'P0', 高: 'P1', 中: 'P2', 低: 'P3' }
 const SEVERITY_ALIASES: Record<string, string> = { 致命: 'blocker', 严重: 'critical', 一般: 'major', 轻微: 'minor' }
 
-function resolveStatus(kind: TaskKind, raw: string): string | null {
+export function resolveStatus(kind: TaskKind, raw: string): string | null {
   const value = raw.trim()
   if (!value) return null
   const { byValue, byLabel } = STATUS_INDEX[kind]
@@ -141,6 +142,9 @@ export interface TaskPatch {
   closeReason?: string
   /** 版本文本（归一化去 v 前缀）：'' = 退回未分配池，'0.2.0' = 按文本关联版本容器 */
   version?: string
+  versionId?: string | null
+  buildId?: string | null
+  inspirationIds?: string[]
 }
 
 export type TaskPatchResult = { ok: true; patch: TaskPatch } | { ok: false; error: string }
@@ -163,7 +167,8 @@ export function parseTaskPatch(
 
   const titleRaw = args.title
   if (titleRaw !== undefined) {
-    const title = String(titleRaw).trim()
+    if (typeof titleRaw !== 'string') return { ok: false, error: 'title 应为字符串' }
+    const title = titleRaw.trim()
     if (!title) return { ok: false, error: 'title 不能为空' }
     patch.title = title
   } else if (!opts.partial) {
@@ -173,16 +178,19 @@ export function parseTaskPatch(
   for (const field of COMMON_STRING_FIELDS) {
     const raw = args[field]
     if (raw === undefined) continue
-    patch[field] = String(raw)
+    if (typeof raw !== 'string') return { ok: false, error: `${field} 应为字符串` }
+    patch[field] = raw
   }
   for (const field of BUG_ONLY_STRING_FIELDS) {
     const raw = args[field]
     if (raw === undefined) continue
     if (!isBug) return { ok: false, error: `需求不支持字段「${field}」（仅 BUG 可用）` }
-    patch[field] = String(raw)
+    if (typeof raw !== 'string') return { ok: false, error: `${field} 应为字符串` }
+    patch[field] = raw
   }
 
   if (args.status !== undefined) {
+    if (typeof args.status !== 'string') return { ok: false, error: 'status 应为字符串' }
     const status = resolveStatus(kind, String(args.status))
     if (!status) {
       const allowed = (isBug ? BUG_STATUS_OPTIONS : REQUIREMENT_STATUS_OPTIONS)
@@ -194,6 +202,7 @@ export function parseTaskPatch(
   }
 
   if (args.priority !== undefined) {
+    if (typeof args.priority !== 'string') return { ok: false, error: 'priority 应为字符串' }
     if (isBug) return { ok: false, error: 'BUG 没有 priority，请改用 severity（blocker/critical/major/minor）' }
     const priority = resolvePriority(String(args.priority))
     if (!priority) return { ok: false, error: `priority 不支持：${args.priority}（可选 P0-P3，兼容 紧急/高/中/低）` }
@@ -201,6 +210,7 @@ export function parseTaskPatch(
   }
 
   if (args.severity !== undefined) {
+    if (typeof args.severity !== 'string') return { ok: false, error: 'severity 应为字符串' }
     if (!isBug) return { ok: false, error: '需求没有 severity，请改用 priority（P0-P3）' }
     const severity = resolveSeverity(String(args.severity))
     if (!severity) return { ok: false, error: `severity 不支持：${args.severity}（可选 blocker/critical/major/minor，兼容 致命/严重/一般/轻微）` }
@@ -208,15 +218,16 @@ export function parseTaskPatch(
   }
 
   if (args.reproRate !== undefined) {
+    if (typeof args.reproRate !== 'string') return { ok: false, error: 'reproRate 应为字符串' }
     if (!isBug) return { ok: false, error: '需求不支持字段「reproRate」（仅 BUG 可用）' }
-    const rate = resolveReproRate(String(args.reproRate))
-    if (!rate) return { ok: false, error: `reproRate 不支持：${args.reproRate}（可选 always/high/low/once，兼容 必现 100%/高频 >50%/偶现 <50%/仅出现一次）` }
+    const rate = args.reproRate === '' ? '' : resolveReproRate(args.reproRate)
+    if (rate === null) return { ok: false, error: `reproRate 不支持：${args.reproRate}（可选 always/high/low/once，兼容 必现 100%/高频 >50%/偶现 <50%/仅出现一次）` }
     patch.reproRate = rate
   }
 
   if (args.tags !== undefined) {
-    if (!Array.isArray(args.tags)) return { ok: false, error: 'tags 应为字符串数组' }
-    patch.tags = args.tags.map((item) => String(item).trim()).filter(Boolean)
+    if (!isStringArray(args.tags)) return { ok: false, error: 'tags 应为字符串数组' }
+    patch.tags = [...new Set(args.tags.map((item) => item.trim()).filter(Boolean))]
   }
 
   if (args.projectTypes !== undefined) {
@@ -227,8 +238,64 @@ export function parseTaskPatch(
 
   if (args.version !== undefined) {
     // 容忍 v 前缀；空串表示退回未分配池（清空版本关联）
-    patch.version = String(args.version).trim().replace(/^v/i, '')
+    if (typeof args.version !== 'string') return { ok: false, error: 'version 应为字符串' }
+    patch.version = normalizeTaskVersion(args.version)
+  }
+
+  if (args.version !== undefined && args.versionId !== undefined) {
+    return { ok: false, error: 'version 与 versionId 只能提供一个' }
+  }
+  for (const field of ['versionId', 'buildId'] as const) {
+    const raw = args[field]
+    if (raw === undefined) continue
+    if (raw !== null && typeof raw !== 'string') return { ok: false, error: `${field} 应为字符串或 null` }
+    patch[field] = raw?.trim() || null
+  }
+  if (args.inspirationIds !== undefined) {
+    if (isBug) return { ok: false, error: 'inspirationIds 仅需求可用' }
+    if (!isStringArray(args.inspirationIds) || args.inspirationIds.some((id) => !id.trim())) {
+      return { ok: false, error: 'inspirationIds 应为非空灵感 ID 字符串组成的数组' }
+    }
+    patch.inspirationIds = [...new Set(args.inspirationIds.map((id) => id.trim()))]
   }
 
   return { ok: true, patch }
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
+export function normalizeTaskVersion(value: string) {
+  return value.trim().replace(/^v(?=\d)/i, '')
+}
+
+/** 与任务清单使用相同的标题、分类、标签和版本筛选规则。 */
+export function matchesTaskFilters(
+  row: Requirement | Bug,
+  kind: TaskKind,
+  args: Record<string, unknown>,
+  linkedInspirationCount: number,
+  version: string | undefined = row.version,
+): boolean {
+  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : ''
+  if (query && !row.title.toLowerCase().includes(query)) return false
+  if (typeof args.status === 'string') {
+    const expected = resolveStatus(kind, args.status) ?? args.status.trim()
+    if ((resolveStatus(kind, row.status) ?? row.status) !== expected) return false
+  }
+  if (typeof args.version === 'string') {
+    const expected = normalizeTaskVersion(args.version).toLowerCase()
+    const versions = [version, 'severity' in row ? row.fixVersion : undefined]
+    if (!versions.some((value) => value && normalizeTaskVersion(value).toLowerCase() === expected)) return false
+  }
+  if (args.versionId !== undefined && (row.versionId || null) !== (args.versionId || null)) return false
+  if (args.buildId !== undefined && (row.buildId || null) !== (args.buildId || null)) return false
+  if (typeof args.category === 'string' && row.category !== args.category.trim()) return false
+  if (typeof args.tag === 'string' && !row.tags?.includes(args.tag.trim())) return false
+  if (typeof args.projectType === 'string' && !row.projectTypes?.includes(args.projectType)) return false
+  if (typeof args.priority === 'string' && (!('priority' in row) || resolvePriority(row.priority) !== resolvePriority(args.priority))) return false
+  if (typeof args.severity === 'string' && (!('severity' in row) || resolveSeverity(row.severity) !== resolveSeverity(args.severity))) return false
+  if (typeof args.hasInspiration === 'boolean' && (kind !== 'requirements' || (linkedInspirationCount > 0) !== args.hasInspiration)) return false
+  return true
 }

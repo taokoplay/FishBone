@@ -25,7 +25,7 @@ const api: DesktopApi = {
     remove: (id) => ipcRenderer.invoke('bugs:remove', id),
   },
   inspirations: {
-    list: (projectId?: string) => ipcRenderer.invoke('inspirations:list', projectId),
+    list: (projectId?: string, paging?: { limit?: number; offset?: number }) => ipcRenderer.invoke('inspirations:list', projectId, paging),
     create: (input) => ipcRenderer.invoke('inspirations:create', input),
     update: (id, input) => ipcRenderer.invoke('inspirations:update', id, input),
     remove: (id) => ipcRenderer.invoke('inspirations:remove', id),
@@ -41,6 +41,7 @@ const api: DesktopApi = {
     updateBuild: (id, input) => ipcRenderer.invoke('versions:update-build', id, input),
     removeBuild: (id) => ipcRenderer.invoke('versions:remove-build', id),
     transferItems: (payload) => ipcRenderer.invoke('versions:transfer-items', payload),
+    linkBuildItems: (payload) => ipcRenderer.invoke('versions:link-build-items', payload),
     generateChangelog: (versionId) => ipcRenderer.invoke('versions:generate-changelog', versionId),
   },
   vault: {

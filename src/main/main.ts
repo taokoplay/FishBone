@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { ProjectDatabase } from './db/project-database'
+import { storeAttachment } from './attachment-storage'
 import { VaultService } from './vault/vault-service'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
@@ -39,14 +40,6 @@ const userDataDir = process.env.FISHBONE_USER_DATA
   : app.getPath('userData')
 const databasePath = path.join(userDataDir, 'fishbone.sqlite')
 
-const imageExt = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic', '.heif', '.avif', '.bmp'])
-const videoExt = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
-
-/** 路径片段清洗：去掉分隔符与危险字符，避免越权写入 */
-function sanitizeSegment(input: string): string {
-  return input.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+/, '_').trim() || 'file'
-}
-
 /**
  * 旧版本（开发版数据目录 fishbone-desktop-client）迁移到正式目录。
  * 只在目标库缺失时复制，不删除也不覆盖旧文件，避免任何数据丢失。
@@ -64,10 +57,13 @@ function migrateLegacyDatabase(): void {
   }
 }
 
+const isMcpStdioMode = process.argv.includes('--mcp-stdio')
+// stdout is reserved for MCP messages, including during database initialization.
+if (isMcpStdioMode) console.log = console.error.bind(console)
+
 migrateLegacyDatabase()
 
 // MCP stdio 模式由 Agent 客户端拉起：不开窗口、不抢单实例锁
-const isMcpStdioMode = process.argv.includes('--mcp-stdio')
 
 // 单实例：重复启动时聚焦已有窗口（Windows 上较常见）
 if (!isMcpStdioMode && process.env.FISHBONE_ALLOW_MULTI !== '1' && !app.requestSingleInstanceLock()) {
@@ -104,7 +100,7 @@ function registerIpc(): void {
   ipcMain.handle('bugs:create', (_event, projectId: string, input) => database.createBug(projectId, input))
   ipcMain.handle('bugs:update', (_event, id: string, input) => database.updateBug(id, input))
   ipcMain.handle('bugs:remove', (_event, id: string) => database.deleteBug(id))
-  ipcMain.handle('inspirations:list', (_event, projectId?: string) => database.listInspirations(projectId))
+  ipcMain.handle('inspirations:list', (_event, projectId?: string, paging?: { limit?: number; offset?: number }) => database.listInspirations(projectId, paging))
   ipcMain.handle('inspirations:create', (_event, input) => database.createInspiration(input))
   ipcMain.handle('inspirations:update', (_event, id: string, input) => database.updateInspiration(id, input))
   ipcMain.handle('inspirations:remove', (_event, id: string) => database.deleteInspiration(id))
@@ -149,30 +145,8 @@ function registerIpc(): void {
   ipcMain.handle('inspirations:add-attachment', async (_event, payload: { inspirationId: string; fileName: string; dataBase64: string }) => {
     try {
       const { inspirationId, fileName, dataBase64 } = payload
-      const dir = path.join(userDataDir, 'attachments', 'inspirations', sanitizeSegment(inspirationId))
-      await fsp.mkdir(dir, { recursive: true })
-      const safeName = sanitizeSegment(fileName || 'file')
-      const buffer = Buffer.from(dataBase64, 'base64')
-      let target = path.join(dir, safeName)
-      let index = 1
-      const ext = path.extname(safeName)
-      const base = path.basename(safeName, ext)
-      while (await fsp.stat(target).then(() => true).catch(() => false)) {
-        target = path.join(dir, `${base}-${index}${ext}`)
-        index += 1
-      }
-      await fsp.writeFile(target, buffer)
-      const kind = imageExt.has(ext.toLowerCase()) ? 'image' : videoExt.has(ext.toLowerCase()) ? 'video' : 'file'
-      return {
-        ok: true as const,
-        attachment: {
-          id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-          name: path.basename(target),
-          kind,
-          size: buffer.byteLength,
-          path: path.relative(path.join(userDataDir, 'attachments'), target).split(path.sep).join('/'),
-        },
-      }
+      const attachment = await storeAttachment(userDataDir, { inspirationId }, fileName, Buffer.from(dataBase64, 'base64'))
+      return { ok: true as const, attachment }
     } catch (error) {
       return { ok: false as const, error: (error as Error).message }
     }
@@ -182,42 +156,21 @@ function registerIpc(): void {
   ipcMain.handle('tasks:add-attachment', async (_event, payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }) => {
     try {
       const { projectId, taskId, fileName, dataBase64 } = payload
-      const dir = path.join(userDataDir, 'attachments', sanitizeSegment(projectId), sanitizeSegment(taskId))
-      await fsp.mkdir(dir, { recursive: true })
-      const safeName = sanitizeSegment(fileName || 'file')
-      const buffer = Buffer.from(dataBase64, 'base64')
-      let target = path.join(dir, safeName)
-      let index = 1
-      const ext = path.extname(safeName)
-      const base = path.basename(safeName, ext)
-      while (await fsp.stat(target).then(() => true).catch(() => false)) {
-        target = path.join(dir, `${base}-${index}${ext}`)
-        index += 1
-      }
-      await fsp.writeFile(target, buffer)
-      const kind = imageExt.has(ext.toLowerCase()) ? 'image' : videoExt.has(ext.toLowerCase()) ? 'video' : 'file'
-      return {
-        ok: true as const,
-        attachment: {
-          id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-          name: path.basename(target),
-          kind,
-          size: buffer.byteLength,
-          path: path.relative(path.join(userDataDir, 'attachments'), target).split(path.sep).join('/'),
-        },
-      }
+      const attachment = await storeAttachment(userDataDir, { projectId, taskId }, fileName, Buffer.from(dataBase64, 'base64'))
+      return { ok: true as const, attachment }
     } catch (error) {
       return { ok: false as const, error: (error as Error).message }
     }
   })
   ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
   ipcMain.handle('versions:create-container', (_event, projectId: string, input: VersionContainerInput) => database.createVersionContainer(projectId, input))
-  ipcMain.handle('versions:update-container', (_event, id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string }) => database.updateVersionContainer(id, input))
+  ipcMain.handle('versions:update-container', (_event, id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }) => database.updateVersionContainer(id, input))
   ipcMain.handle('versions:remove-container', (_event, id: string) => database.removeVersionContainer(id))
   ipcMain.handle('versions:add-build', (_event, input: VersionBuildInput) => database.addVersionBuild(input))
-  ipcMain.handle('versions:update-build', (_event, id: string, input: Partial<VersionBuildInput & { buildNumber: number }>) => database.updateVersionBuild(id, input))
+  ipcMain.handle('versions:update-build', (_event, id: string, input: Partial<VersionBuildInput & { buildNumber: string }>) => database.updateVersionBuild(id, input))
   ipcMain.handle('versions:remove-build', (_event, id: string) => database.removeVersionBuild(id))
   ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
+  ipcMain.handle('versions:link-build-items', (_event, payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }) => database.linkBuildItems(payload))
   ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))
   ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
   ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
