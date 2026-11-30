@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
@@ -8,7 +8,12 @@ import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
-import { TaskEditor, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
+import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
+import { Dropdown } from './components/common/Dropdown'
+import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
+import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
+import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './components/inspirations/InspirationPanel'
+import { InspirationEditable } from './components/inspirations/InspirationEditable'
 import { VersionPanel } from './components/versions/VersionPanel'
 import { InspirationPanel, InspirationIcon } from './components/inspirations/InspirationPanel'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
@@ -46,10 +51,6 @@ function App(): React.JSX.Element {
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
   const [taskBusy, setTaskBusy] = useState(false)
-  const [taskDrawerWidth, setTaskDrawerWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('fb.taskDrawerWidth'))
-    return Number.isFinite(saved) && saved >= 360 && saved <= 900 ? saved : 520
-  })
   const [taskMeta, setTaskMeta] = useState<TaskMeta>(() => loadTaskMeta('default'))
   // 切换项目时同步标签库/分类库
   useEffect(() => {
@@ -65,8 +66,89 @@ function App(): React.JSX.Element {
   const [vers, setVers] = useState<ReleaseVersionWithBuilds[]>([])
   /* 灵感：全局池数据与侧栏筛选状态（rows 供侧栏日历/标签共用） */
   const [insRows, setInsRows] = useState<Inspiration[]>([])
+  /** 需求 id → 标题（灵感卡片菜单显示 @需求名） */
+  const [requirementNames, setRequirementNames] = useState<Record<string, string>>({})
+  /* 项目概况页：当前项目灵感 */
+  const [projectIns, setProjectIns] = useState<Inspiration[]>([])
+  const [insDraft, setInsDraft] = useState('')
+  const [insSaving, setInsSaving] = useState(false)
+  const [insEditorRow, setInsEditorRow] = useState<Inspiration | null>(null)
+  /* 抽屉标签与宽度（任务/版本/灵感统一由 DrawerTabContext 提供） */
+  const [drawerTab, setDrawerTab] = useState<DrawerTabInfo | null>(null)
+  const [drawerTabWidth, setDrawerTabWidth] = useState(0)
+  /* 项目概况灵感输入（公共富文本组件） */
+  const homeInsComposingRef = useRef(false)
+  const homeInsAnchorRef = useRef<HTMLSpanElement>(null)
+  const [homeInsIcon, setHomeInsIcon] = useState('bulb')
+  /* 项目概况·灵感 tab：状态筛选 */
+  const [homeInsFilter, setHomeInsFilter] = useState<'all' | 'adopted' | 'storage' | 'dropped'>('all')
+  const homeInsIconBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [homeInsIconOpen, setHomeInsIconOpen] = useState(false)
+  /* 项目概况：甘特时间范围（月 / 季） */
+  const [ganttRange, setGanttRange] = useState<'month' | 'quarter' | 'year'>('month')
+  /* 甘特当前查看的月份/季度锚点（默认今天） */
+  const [ganttAnchor, setGanttAnchor] = useState<Date>(() => new Date())
+  const g2ScrollRef = useRef<HTMLDivElement>(null)
+  /* 甘特状态过滤（多选，空 = 全部） */
+  const [ganttReqFilter, setGanttReqFilter] = useState<string[]>(() => REQUIREMENT_STATUS.map(([value]) => value))
+  const [ganttBugFilter, setGanttBugFilter] = useState<string[]>(() => BUG_STATUS.map(([value]) => value))
+  const [ganttVerFilter, setGanttVerFilter] = useState<string[]>(['planned', 'released'])
+
+  /** 把今天所在列滚动到甘特视口中间（列宽按实际渲染宽度计算，兼容月/季/年视图） */
+  const centerGanttOnToday = () => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const el = g2ScrollRef.current
+        if (!el) return
+        const board = el.querySelector('.g2-board') as HTMLElement | null
+        const cols = ganttData.dayCells.length
+        if (!board || cols === 0) return
+        const colW = board.clientWidth / cols
+        const today = new Date()
+        const winStart = ganttRange === 'year'
+          ? new Date(today.getFullYear(), 0, 1)
+          : ganttRange === 'quarter'
+            ? new Date(today.getFullYear(), Math.floor(today.getMonth() / 3) * 3, 1)
+            : new Date(today.getFullYear(), today.getMonth(), 1)
+        const dayIdx = Math.floor(
+          (new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - winStart.getTime()) / 86400000,
+        )
+        el.scrollLeft = Math.max(0, dayIdx * colW - el.clientWidth / 2 + colW / 2)
+      })
+    })
+  }
+
+  /** 回到今天：重置锚点并横向滚动，让今天所在列居中显示 */
+  const scrollGanttToToday = () => {
+    setGanttAnchor(new Date())
+    centerGanttOnToday()
+  }
+
+
+  /* 项目概况：视图切换（数据 / 灵感 / 甘特图） */
+  const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt'>('data')
+  /* 打开甘特视图时默认滚动到今天（锚点在当月/当季时） */
+  useEffect(() => {
+    if (homeTab !== 'gantt') return
+    const anchorIsToday =
+      ganttAnchor.getFullYear() === new Date().getFullYear()
+      && (ganttRange === 'year'
+        ? true
+        : ganttRange === 'quarter'
+          ? Math.floor(ganttAnchor.getMonth() / 3) === Math.floor(new Date().getMonth() / 3)
+          : ganttAnchor.getMonth() === new Date().getMonth())
+    if (anchorIsToday) centerGanttOnToday()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [homeTab, ganttAnchor, ganttRange])
+  /* 灵感分页（每页 100 条，滚动触底加载） */
+  const insPageSize = 100
+  const insOffsetRef = useRef(0)
+  const [insHasMore, setInsHasMore] = useState(false)
+  const [insLoadingMore, setInsLoadingMore] = useState(false)
   const [insDate, setInsDate] = useState<string | null>(null)
   const [insTag, setInsTag] = useState<string | null>(null)
+  /** 灵感卡片跳转需求：等目标项目需求列表加载完成后打开对应需求编辑抽屉 */
+  const [reqJump, setReqJump] = useState<{ projectId: string; requirementId: string } | null>(null)
   /* 会话内新建的灵感标签（保存前先展示在侧栏） */
   const [insExtraTags, setInsExtraTags] = useState<string[]>([])
   const [insDrawerOpen, setInsDrawerOpen] = useState(false)
@@ -119,8 +201,57 @@ function App(): React.JSX.Element {
 
   useEffect(() => {
     window.desktopApi?.localUser().then(setLocalUser).catch(() => undefined)
-    window.desktopApi?.inspirations.list().then(setInsRows).catch(() => undefined)
+    reloadInspirations()
   }, [])
+
+  function reloadInspirations() {
+    const api = window.desktopApi
+    if (!api) return
+    insOffsetRef.current = 0
+    api.inspirations.list(undefined, { limit: insPageSize, offset: 0 }).then((rows) => {
+      setInsRows(rows)
+      insOffsetRef.current = rows.length
+      setInsHasMore(rows.length === insPageSize)
+      /* 跨项目拉取被关联需求的标题 */
+      const projectIds = [...new Set(rows.filter((r) => r.requirementId).map((r) => r.projectId).filter(Boolean))]
+      if (projectIds.length === 0) { setRequirementNames({}); return }
+      Promise.all(projectIds.map((pid) => api.requirements.list(pid).catch(() => [])))
+        .then((lists) => {
+          const map: Record<string, string> = {}
+          for (const list of lists) for (const req of list) map[req.id] = req.title
+          setRequirementNames(map)
+        })
+        .catch(() => undefined)
+    }).catch(() => undefined)
+  }
+
+  /** 灵感滚动触底：追加下一页 */
+  function loadMoreInspirations() {
+    const api = window.desktopApi
+    if (!api || insLoadingMore || !insHasMore) return
+    setInsLoadingMore(true)
+    api.inspirations.list(undefined, { limit: insPageSize, offset: insOffsetRef.current })
+      .then((rows) => {
+        insOffsetRef.current += rows.length
+        setInsRows((prev) => [...prev, ...rows.filter((r) => !prev.some((p) => p.id === r.id))])
+        setInsHasMore(rows.length === insPageSize)
+        /* 新页里的需求标题补充 */
+        const projectIds = [...new Set(rows.filter((r) => r.requirementId).map((r) => r.projectId).filter(Boolean))]
+        if (projectIds.length) {
+          Promise.all(projectIds.map((pid) => api.requirements.list(pid).catch(() => [])))
+            .then((lists) => {
+              setRequirementNames((prev) => {
+                const map = { ...prev }
+                for (const list of lists) for (const req of list) map[req.id] = req.title
+                return map
+              })
+            })
+            .catch(() => undefined)
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => setInsLoadingMore(false))
+  }
 
   useEffect(() => {
     if (module === 'settings' && setSection === 'mcp') loadMcp()
@@ -230,12 +361,23 @@ function App(): React.JSX.Element {
     if (!activeProject) return
     const api = window.desktopApi
     if (!api) return
+    /* 项目概况页：加载当前项目灵感 */
+    api.inspirations.list(activeProject, { limit: 200, offset: 0 })
+      .then((rows) => setProjectIns(rows))
+      .catch(() => undefined)
     Promise.all([
       api.requirements.list(activeProject).catch(() => []),
       api.bugs.list(activeProject).catch(() => []),
       api.versions.list(activeProject).catch(() => []),
     ]).then(([r, b, v]) => {
-      setReqs(r as WorkRow[]); setBugs(b as WorkRow[]); setVers(v)
+      const rows = r as WorkRow[]
+      setReqs(rows); setBugs(b as WorkRow[]); setVers(v)
+      setReqJump((jump) => {
+        if (!jump || jump.projectId !== activeProject) return jump
+        const target = rows.find((row) => row.id === jump.requirementId)
+        if (target) setTaskEditor({ kind: 'requirements', row: target as TaskRow })
+        return null
+      })
     })
   }, [activeProject])
 
@@ -260,7 +402,241 @@ function App(): React.JSX.Element {
     api?.versions.list(projectId).then((list) => setVers(list)).catch(() => undefined)
   }
 
-  function saveTask(kind: TaskKind, row: TaskRow | null, input: Parameters<NonNullable<React.ComponentProps<typeof TaskEditor>['onSubmit']>>[0]) {
+  /* ── 项目概况：分析数据 ── */
+  const homeStats = useMemo(() => {
+    const now = Date.now()
+    const reqDone = reqs.filter((r) => r.status === 'done').length
+    const bugFixed = bugs.filter((b) => b.status === 'verified').length
+    const insAdopted = projectIns.filter((i) => i.status === 'adopted').length
+    /* 需求状态推进管道（全枚举含 0） */
+    const reqPipeline = REQUIREMENT_STATUS.map(([value, label]) => ({
+      key: value, label, count: reqs.filter((r) => r.status === value).length,
+    }))
+    /* BUG 状态推进管道 */
+    const bugPipeline = BUG_STATUS.map(([value, label]) => ({
+      key: value, label, count: bugs.filter((b) => b.status === value).length,
+    }))
+    /* 需求状态分布 */
+    const reqStatus = REQUIREMENT_STATUS.map(([value, label]) => ({
+      label, count: reqs.filter((r) => r.status === value).length,
+    })).filter((item) => item.count > 0)
+    /* 需求优先级 */
+    const priorities = ['P0', 'P1', 'P2', 'P3'].map((p) => ({
+      label: p, count: reqs.filter((r) => r.priority === p).length,
+    }))
+    /* BUG 状态 */
+    const bugStatus = BUG_STATUS.map(([value, label]) => ({
+      label, count: bugs.filter((b) => b.status === value).length,
+    })).filter((item) => item.count > 0)
+    /* BUG 严重度 */
+    const severities = [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({
+      label, count: bugs.filter((b) => b.severity === value).length,
+    }))
+    /* 版本完成率 */
+    const versionProgress = vers.map((v) => {
+      const vReqs = reqs.filter((r) => r.versionId === v.id)
+      const done = vReqs.filter((r) => r.status === 'done').length
+      return { id: v.id, version: v.version, done, total: vReqs.length }
+    })
+    /* 14 天趋势（需求/BUG/灵感新增） */
+    const dayKey = (iso?: string) => {
+      if (!iso) return ''
+      const d = new Date(iso)
+      return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}`
+    }
+    const trend: Array<{ label: string; req: number; bug: number; ins: number }> = []
+    for (let i = 13; i >= 0; i -= 1) {
+      const d = new Date(now - i * 86400000)
+      const key = `${d.getMonth() + 1}/${d.getDate()}`
+      trend.push({
+        label: key,
+        req: reqs.filter((r) => dayKey(r.createTime) === key).length,
+        bug: bugs.filter((b) => dayKey(b.createTime) === key).length,
+        ins: projectIns.filter((x) => dayKey(x.createdAt) === key).length,
+      })
+    }
+    /* 灵感标签 TOP5 */
+    const tagCounts = new Map<string, number>()
+    for (const ins of projectIns) for (const tag of ins.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
+    const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([tag, count]) => ({ tag, count }))
+    /* 7 天迷你趋势（KPI 卡片 sparkline） */
+    const last7 = trend.slice(-7)
+    return {
+      reqPipeline, bugPipeline,
+      spark7: {
+        req: last7.map((d) => d.req),
+        bug: last7.map((d) => d.bug),
+        ins: last7.map((d) => d.ins),
+      },
+      reqTotal: reqs.length, reqDone,
+      bugTotal: bugs.length, bugFixed,
+      insTotal: projectIns.length, insAdopted,
+      reqStatus, priorities, bugStatus, severities, versionProgress, trend, topTags,
+      reqRate: reqs.length ? Math.round((reqDone / reqs.length) * 100) : 0,
+      bugRate: bugs.length ? Math.round((bugFixed / bugs.length) * 100) : 0,
+      insRate: projectIns.length ? Math.round((insAdopted / projectIns.length) * 100) : 0,
+    }
+  }, [reqs, bugs, vers, projectIns])
+
+  /* 甘特数据：月 / 季窗口（跨窗口任务两端加延续标记） */
+  const ganttData = useMemo(() => {
+    const base = ganttAnchor
+    let winStart: Date
+    let winEnd: Date
+    let rangeLabel: string
+    if (ganttRange === 'year') {
+      winStart = new Date(base.getFullYear(), 0, 1)
+      winEnd = new Date(base.getFullYear() + 1, 0, 1)
+      rangeLabel = `${base.getFullYear()} 年`
+    } else if (ganttRange === 'quarter') {
+      const quarter = Math.floor(base.getMonth() / 3)
+      winStart = new Date(base.getFullYear(), quarter * 3, 1)
+      winEnd = new Date(base.getFullYear(), quarter * 3 + 3, 1)
+      rangeLabel = `${base.getFullYear()} 年 Q${quarter + 1}（${quarter * 3 + 1} - ${quarter * 3 + 3} 月）`
+    } else {
+      winStart = new Date(base.getFullYear(), base.getMonth(), 1)
+      winEnd = new Date(base.getFullYear(), base.getMonth() + 1, 1)
+      rangeLabel = `${base.getFullYear()} 年 ${base.getMonth() + 1} 月`
+    }
+    const startMs = winStart.getTime()
+    const endMs = winEnd.getTime()
+    const spanMs = Math.max(1, endMs - startMs)
+    const days = Math.round(spanMs / 86400000)
+    const today = Date.now()
+    const barOf = (startIso?: string, endIso?: string) => {
+      const rawStartFull = startIso ? new Date(startIso).getTime() : NaN
+      if (Number.isNaN(rawStartFull)) return null
+      /* 归一到当天 0 点：条形从日期格的左边缘起算，CSS 再右移半格 → 正好落在格子中心 */
+      const startDay = new Date(rawStartFull)
+      startDay.setHours(0, 0, 0, 0)
+      const rawStart = startDay.getTime()
+      const rawEndFull = endIso ? new Date(endIso).getTime() : today
+      const endDay = new Date(rawEndFull)
+      endDay.setHours(0, 0, 0, 0)
+      /* 结束取结束日 0 点：跨天任务宽度=天数差，当天任务至少 1 格（今天中心→明天中心） */
+      const rawEnd = Math.max(endDay.getTime(), rawStart)
+      const start = Math.max(startMs, Math.min(rawStart, endMs))
+      const end = Math.max(start + 3600000, Math.min(rawEnd, endMs))
+      const spanDays = (end - start) / 86400000
+      const span = Math.max((end - start) / spanMs, 1 / days)
+      return {
+        spanDays,
+        left: ((start - startMs) / spanMs) * 100,
+        /* 起止两端都落在日期中心竖线上；当天任务占 1 整格 */
+        width: span * 100,
+        clippedStart: rawStart < startMs,
+        clippedEnd: rawEnd > endMs,
+      }
+    }
+    /* 月份分组：按窗口内各月天数（供表头最上方月度行） */
+    const monthGroups: Array<{ label: string; days: number }> = []
+    {
+      let cursor = new Date(startMs)
+      while (cursor.getTime() < endMs) {
+        const m = cursor.getMonth()
+        const segEnd = Math.min(new Date(cursor.getFullYear(), m + 1, 1).getTime(), endMs)
+        const segDays = Math.round((segEnd - cursor.getTime()) / 86400000)
+        monthGroups.push({ label: `${m + 1} 月`, days: segDays })
+        cursor = new Date(segEnd)
+      }
+    }
+    /* 日期头：每列 = 周几 + 日号，今天高亮 */
+    const todayDate = new Date()
+    const isSameDay = (d: Date) =>
+      d.getFullYear() === todayDate.getFullYear()
+      && d.getMonth() === todayDate.getMonth()
+      && d.getDate() === todayDate.getDate()
+    const dayCells = Array.from({ length: days }, (_, i) => {
+      const d = new Date(startMs + i * 86400000)
+      return {
+        dayNum: d.getDate(),
+        weekday: '日一二三四五六'[d.getDay()],
+        dateLabel: `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`,
+        isToday: isSameDay(d),
+      }
+    })
+    return {
+      rangeLabel,
+      days,
+      dayCells,
+      monthGroups,
+      vers: vers.map((v) => ({
+        id: v.id,
+        version: v.version,
+        released: Boolean(v.releaseAt),
+        bar: barOf(v.plannedAt ?? v.createdAt, v.releaseAt),
+      })).filter((item) => item.bar !== null) as Array<{ id: string; version: string; released: boolean; bar: NonNullable<ReturnType<typeof barOf>> }>,
+      reqRows: [...reqs]
+        .sort((a, b) => (a.status === 'done' ? 1 : 0) - (b.status === 'done' ? 1 : 0))
+        .map((row) => ({
+          id: row.id,
+          title: row.title,
+          status: row.status,
+          bar: barOf(row.createTime, row.status === 'done' ? row.updateTime : undefined),
+        })),
+      bugRows: [...bugs]
+        .sort((a, b) => (a.status === 'verified' ? 1 : 0) - (b.status === 'verified' ? 1 : 0))
+        .map((row) => ({
+          id: row.id,
+          title: row.title,
+          status: row.status,
+          bar: barOf(row.createTime, row.status === 'verified' ? row.updateTime : undefined),
+        })),
+    }
+  }, [ganttRange, ganttAnchor, reqs, bugs, vers])
+
+  /** 甘特状态过滤：空 = 全部 */
+  const toggleFilterValue = (current: string[], setter: (v: string[]) => void, value: string) => {
+    setter(current.includes(value) ? current.filter((item) => item !== value) : [...current, value])
+  }
+  const visibleGanttReqs = useMemo(
+    () => ganttData.reqRows.filter((row) => ganttReqFilter.length === 0 || ganttReqFilter.includes(row.status ?? '')),
+    [ganttData.reqRows, ganttReqFilter],
+  )
+  const visibleGanttBugs = useMemo(
+    () => ganttData.bugRows.filter((row) => ganttBugFilter.length === 0 || ganttBugFilter.includes(row.status ?? '')),
+    [ganttData.bugRows, ganttBugFilter],
+  )
+  const visibleGanttVers = useMemo(
+    () => ganttData.vers.filter((v) => ganttVerFilter.length === 0 || ganttVerFilter.includes(v.released ? 'released' : 'planned')),
+    [ganttData.vers, ganttVerFilter],
+  )
+
+  /** 项目概况页：快速添加本项目灵感 */
+  function addProjectInspiration() {
+    const api = window.desktopApi
+    const pid = activeProject
+    const text = insDraft.trim()
+    if (!api || !pid || !text || insSaving) return
+    setInsSaving(true)
+    api.inspirations.create({ content: text, projectId: pid, status: 'storage', tags: parseInlineTags(text), icon: homeInsIcon })
+      .then((ins) => {
+        setProjectIns((prev) => [ins, ...prev])
+        setInsDraft('')
+        reloadInspirations()
+      })
+      .catch((err: Error) => window.alert(err.message || '保存失败'))
+      .finally(() => setInsSaving(false))
+  }
+
+  /** 项目概况页：删除本项目灵感 */
+  function removeProjectInspiration(ins: Inspiration) {
+    const api = window.desktopApi
+    if (!api) return
+    api.inspirations.remove(ins.id)
+      .then(() => {
+        setProjectIns((prev) => prev.filter((item) => item.id !== ins.id))
+        reloadInspirations()
+      })
+      .catch((err: Error) => window.alert(err.message || '删除失败'))
+  }
+
+  function saveTask(
+    kind: TaskKind,
+    row: TaskRow | null,
+    input: Parameters<NonNullable<React.ComponentProps<typeof TaskEditor>['onSubmit']>>[0],
+    linkedInspirationIds: string[] = [],
+  ) {
     const projectId = activeProject
     const api = window.desktopApi
     if (!projectId || !api) return
@@ -269,7 +645,34 @@ function App(): React.JSX.Element {
       ? (kind === 'bugs' ? api.bugs.update(row.id, input) : api.requirements.update(row.id, input))
       : (kind === 'bugs' ? api.bugs.create(projectId, input) : api.requirements.create(projectId, input))
     action
-      .then(() => { setTaskEditor(null); loadTasks(projectId) })
+      .then(async (savedRow) => {
+        /* 关联灵感：把选中的灵感标记为已采纳并写入 requirementId；取消关联的清空 */
+        if (kind === 'requirements') {
+          const requirementId = (savedRow as TaskRow).id
+          const prevLinked = insRows.filter((ins) => ins.requirementId === requirementId).map((ins) => ins.id)
+          const toLink = linkedInspirationIds.filter((id) => !prevLinked.includes(id))
+          const toUnlink = prevLinked.filter((id) => !linkedInspirationIds.includes(id))
+          for (const id of toLink) {
+            const ins = insRows.find((item) => item.id === id)
+            if (!ins) continue
+            await api.inspirations.update(id, {
+              content: ins.content ?? '', tags: ins.tags ?? [], projectId: ins.projectId ?? projectId,
+              status: 'adopted', attachments: ins.attachments, requirementId, icon: ins.icon,
+            }).catch(() => undefined)
+          }
+          for (const id of toUnlink) {
+            const ins = insRows.find((item) => item.id === id)
+            if (!ins) continue
+            await api.inspirations.update(id, {
+              content: ins.content ?? '', tags: ins.tags ?? [], projectId: ins.projectId ?? '',
+              status: ins.status, attachments: ins.attachments, requirementId: null as unknown as string, icon: ins.icon,
+            }).catch(() => undefined)
+          }
+          if (toLink.length || toUnlink.length) reloadInspirations()
+        }
+        setTaskEditor(null)
+        loadTasks(projectId)
+      })
       .catch((err: Error) => window.alert(err.message || '保存失败'))
       .finally(() => setTaskBusy(false))
   }
@@ -543,14 +946,17 @@ function App(): React.JSX.Element {
       ? railWidth
       : 64
 
-  return <div
+  return <DrawerTabContext.Provider
+    value={{ tab: drawerTab, setTab: setDrawerTab, width: drawerTabWidth, setWidth: setDrawerTabWidth }}
+  >
+  <div
     className={`app-shell${sidebarCollapsed && isProjectWorkspace ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
     style={{ '--rail-w': `${railW}px` } as React.CSSProperties}
   >
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
     <header
       className="topbar"
-      style={{ '--task-drawer-w': `${taskEditor && module === 'tasks' ? taskDrawerWidth : 0}px` } as React.CSSProperties}
+      style={{ '--task-drawer-w': `${drawerTabWidth}px` } as React.CSSProperties}
     >
       {/* 灵感/设置页：按钮占位隐藏（visibility）——顶栏标题的流式定位依赖此占位，不可移除节点 */}
       {isProjectWorkspace ? (
@@ -571,32 +977,7 @@ function App(): React.JSX.Element {
           <span className="topbar-project">{module === 'inspirations' ? '灵感' : (active?.name ?? 'FishBone')}</span>
         </>
       )}
-      {taskEditor && module === 'tasks' && (
-        <div className="topbar-task-wrap">
-          <span className="topbar-divider topbar-task-divider" aria-hidden="true" />
-          <div
-            className="topbar-task"
-            title={`${taskEditor.kind === 'bugs' ? 'BUG' : '需求'} · ${taskEditor.row?.title ?? '未命名'}`}
-          >
-            <span className={`topbar-task-kind ${taskEditor.kind}`}>
-              {taskEditor.kind === 'bugs' ? 'BUG' : '需求'}
-            </span>
-            <span className="topbar-task-title">
-              {taskEditor.row?.title ?? (taskEditor.kind === 'bugs' ? '新建 BUG' : '新建需求')}
-            </span>
-            <button
-              type="button"
-              className="topbar-task-close"
-              title="关闭详情"
-              onClick={() => setTaskEditor(null)}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m6 6 12 12M18 6 6 18" />
-              </svg>
-            </button>
-          </div>
-        </div>
-      )}
+      <TopbarDrawerTab variant="chip" />
       {sidebarCollapsed && active && module !== 'settings' && (
         <nav className="topbar-tabs">
           {([
@@ -808,6 +1189,7 @@ function App(): React.JSX.Element {
             )}
             {!sidebarCollapsed && expanded === p.id && (
               <div className="module-tree">
+                <button className={`tree-row${module === 'home' ? ' active' : ''}`} onClick={() => setModule('home')}>项目概况</button>
                 <button className={`tree-row${module === 'knowledge' ? ' active' : ''}`} onClick={() => setModule('knowledge')}>知识库</button>
                 <button className={`tree-row${module === 'tasks' ? ' active' : ''}`} onClick={() => setModule('tasks')}>任务清单</button>
                 <button className={`tree-row${module === 'versions' ? ' active' : ''}`} onClick={() => setModule('versions')}>版本迭代</button>
@@ -825,7 +1207,7 @@ function App(): React.JSX.Element {
         className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || (module === 'inspirations' && insDrawerOpen) ? ' body-pushed' : ''}`}
         style={
           taskEditor && module === 'tasks'
-            ? { paddingRight: taskDrawerWidth + 30 }
+            ? { paddingRight: drawerTabWidth + 30 }
             : module === 'inspirations' && insDrawerOpen
               ? { paddingRight: 515 }
               : undefined
@@ -1138,37 +1520,394 @@ function App(): React.JSX.Element {
         ) : needProject ? (
           <Empty title="还没有项目" hint="点击左侧「＋ 新项目」开始" />
         ) : module === 'home' ? (
-          <div className="home">
-            <div className="home-head">
-              <div className="home-icon">
-                {active?.icon?.startsWith('data:')
-                  ? <img src={active.icon} alt="" />
-                  : ((active?.icon?.trim() || active?.name.slice(0, 1)) || '项')}
+          <div className="home dash">
+            {/* HERO：项目身份 + 关键元信息 */}
+            <header className="dash-hero">
+              <div className="dash-identity">
+                <div className="dash-logo">
+                  {active?.icon?.startsWith('data:')
+                    ? <img src={active.icon} alt="" />
+                    : ((active?.icon?.trim() || active?.name.slice(0, 1)) || '项')}
+                </div>
+                <div className="dash-title">
+                  <h2>{active?.name}</h2>
+                  <p>{active?.description?.trim() || '暂无简介'}</p>
+                </div>
               </div>
-              <div className="home-title">
-                <h2>{active?.name}</h2>
-                <p>{active?.description?.trim() || '暂无简介'}</p>
+
+            </header>
+
+            {/* 视图切换 Tabs */}
+            <div className="dash-tabs">
+              <button type="button" className={homeTab === 'data' ? 'active' : ''} onClick={() => setHomeTab('data')}>数据</button>
+              <button type="button" className={homeTab === 'inspiration' ? 'active' : ''} onClick={() => setHomeTab('inspiration')}>
+                灵感
+              </button>
+              <button type="button" className={homeTab === 'gantt' ? 'active' : ''} onClick={() => setHomeTab('gantt')}>甘特图</button>
+            </div>
+
+            {homeTab === 'data' && (
+              <>
+            {/* KPI 行：大数字 + 副文案 + 7 天迷你柱 */}
+            <section className="dash-kpis">
+              {[
+                { key: 'req', label: '需求', total: homeStats.reqTotal, sub: `${homeStats.reqTotal - homeStats.reqDone} 条待处理`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
+                { key: 'bug', label: 'BUG', total: homeStats.bugTotal, sub: `${homeStats.bugTotal - homeStats.bugFixed} 条未解决`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
+                { key: 'ver', label: '版本', total: vers.length, sub: vers[0] ? `最新 v${vers[0].version}` : '尚未创建', spark: null, go: () => setModule('versions') },
+                { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setModule('inspirations') },
+              ].map((kpi) => (
+                <button className={`dash-kpi dash-kpi--${kpi.key}`} key={kpi.key} onClick={kpi.go}>
+                  <span className="dash-kpi-label">{kpi.label}</span>
+                  <strong className="dash-kpi-num">{kpi.total}</strong>
+                  <em className="dash-kpi-sub">{kpi.sub}</em>
+                  {kpi.spark && kpi.spark.some((v) => v > 0) && (
+                    <div className="dash-spark">
+                      {kpi.spark.map((v, idx) => (
+                        <i key={idx} style={{ height: `${Math.max(8, (v / Math.max(1, ...kpi.spark!)) * 100)}%` }} />
+                      ))}
+                    </div>
+                  )}
+                </button>
+              ))}
+            </section>
+
+            {/* 主工作面：左 14 天趋势大图 + 右侧栏（版本/标签） */}
+            <section className="dash-main">
+              <div className="dash-panel dash-panel--wide">
+                <div className="dash-panel-head">
+                  <span>最近 14 天新增</span>
+                  <span className="dash-legend">
+                    <i className="req" />需求 <i className="bug" />BUG <i className="ins" />灵感
+                  </span>
+                </div>
+                <div className="home-trend dash-trend">
+                  {homeStats.trend.map((day) => {
+                    const max = Math.max(1, ...homeStats.trend.map((d) => Math.max(d.req, d.bug, d.ins)))
+                    return (
+                      <div className="home-trend-col" key={day.label} title={`${day.label} · 需求 ${day.req} / BUG ${day.bug} / 灵感 ${day.ins}`}>
+                        <div className="home-trend-bars">
+                          <i className="req" style={{ height: `${(day.req / max) * 100}%` }} />
+                          <i className="bug" style={{ height: `${(day.bug / max) * 100}%` }} />
+                          <i className="ins" style={{ height: `${(day.ins / max) * 100}%` }} />
+                        </div>
+                        <span>{day.label}</span>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-            <div className="stat-row">
-              <button className="stat-card" onClick={() => { setModule('tasks'); setTaskTab('requirements') }}>
-                <strong>{reqs.length}</strong><span>需求</span>
-                <em>{reqs.filter((r) => !/已完成|done/i.test(r.status ?? '')).length} 条待处理</em>
-              </button>
-              <button className="stat-card" onClick={() => { setModule('tasks'); setTaskTab('bugs') }}>
-                <strong>{bugs.length}</strong><span>BUG</span>
-                <em>{bugs.filter((b) => !/已解决|resolved|verified/i.test(b.status ?? '')).length} 条未解决</em>
-              </button>
-              <button className="stat-card" onClick={() => setModule('versions')}>
-                <strong>{vers.length}</strong><span>版本</span>
-                <em>{vers[0] ? `最新 v${vers[0].version}` : '尚未创建'}</em>
-              </button>
-            </div>
-            <div className="home-quick">
-              <button onClick={() => setModule('knowledge')}>打开知识库</button>
-              <button onClick={() => setModule('tasks')}>打开任务清单</button>
-              <button onClick={() => setModule('versions')}>查看版本迭代</button>
-            </div>
+              <div className="dash-side">
+                <div className="dash-panel">
+                  <div className="dash-panel-head"><span>版本进度</span></div>
+                  <div className="home-vers dash-vers">
+                    {homeStats.versionProgress.map((v) => (
+                      <div className="home-ver-row" key={v.id}>
+                        <span className="home-ver-name">v{v.version}</span>
+                        <div className="home-ver-bar"><i style={{ width: `${v.total ? (v.done / v.total) * 100 : 0}%` }} /></div>
+                        <span className="home-ver-num">{v.done}/{v.total}</span>
+                      </div>
+                    ))}
+                    {homeStats.versionProgress.length === 0 && <div className="home-ins-empty">暂无版本</div>}
+                  </div>
+                </div>
+                <div className="dash-panel">
+                  <div className="dash-panel-head"><span>灵感标签 TOP5</span></div>
+                  <div className="home-tags dash-tags">
+                    {homeStats.topTags.map(({ tag, count }) => (
+                      <span className="home-tag" key={tag}>#{tag}<em>{count}</em></span>
+                    ))}
+                    {homeStats.topTags.length === 0 && <div className="home-ins-empty">暂无标签</div>}
+                  </div>
+                </div>
+              </div>
+            </section>
+              </>
+            )}
+
+            {/* 甘特图：顶部日期 + 每条需求/BUG 行 + 竖向分割线（参考图样式） */}
+            {homeTab === 'gantt' && (
+            <section className="g2-list">
+              <div className="g2-toolbar">
+                <div className="g2-toolbar-left">
+                  <div className="dash-gantt-range">
+                    <button type="button" className={ganttRange === 'month' ? 'active' : ''} onClick={() => setGanttRange('month')}>月</button>
+                    <button type="button" className={ganttRange === 'quarter' ? 'active' : ''} onClick={() => setGanttRange('quarter')}>季</button>
+                    <button type="button" className={ganttRange === 'year' ? 'active' : ''} onClick={() => setGanttRange('year')}>年</button>
+                  </div>
+                  {(() => {
+                    const year = ganttAnchor.getFullYear()
+                    const month = ganttAnchor.getMonth()
+                    const monthOptions = Array.from({ length: 12 }, (_, i) => {
+                      const d = new Date(year, month - 11 + i, 1)
+                      return { value: `${d.getFullYear()}-${d.getMonth() + 1}`, label: `${d.getFullYear()} 年 ${d.getMonth() + 1} 月` }
+                    })
+                    const quarterOptions = Array.from({ length: 8 }, (_, i) => {
+                      const q = Math.floor(month / 3) - 7 + i
+                      const y = year + Math.floor(q / 4)
+                      const qq = ((q % 4) + 4) % 4
+                      return { value: `${y}-Q${qq + 1}`, label: `${y} 年 Q${qq + 1}` }
+                    })
+                    const yearOptions = Array.from({ length: 5 }, (_, i) => {
+                      const y = year - 4 + i
+                      return { value: `${y}`, label: `${y} 年` }
+                    })
+                    const options = ganttRange === 'year' ? yearOptions : ganttRange === 'month' ? monthOptions : quarterOptions
+                    const currentValue = ganttRange === 'year'
+                      ? `${year}`
+                      : ganttRange === 'month'
+                        ? `${year}-${month + 1}`
+                        : `${year}-Q${Math.floor(month / 3) + 1}`
+                    return (
+                      <span className="g2-period-select">
+                      <Select
+                        value={currentValue}
+                        options={options}
+                        align="left"
+                        menuMaxWidth={200}
+                        onChange={(v) => {
+                          if (ganttRange === 'year') {
+                            const y = Number(v)
+                            setGanttAnchor(new Date(y, 0, 1))
+                          } else if (ganttRange === 'month') {
+                            const [y, m] = v.split('-').map(Number)
+                            setGanttAnchor(new Date(y, m - 1, 1))
+                          } else {
+                            const [ys, qs] = v.split('-Q')
+                            const y = Number(ys)
+                            const q = Number(qs)
+                            setGanttAnchor(new Date(y, (q - 1) * 3, 1))
+                          }
+                        }}
+                      />
+                      </span>
+                    )
+                  })()}
+                  <Dropdown
+                    trigger={<button type="button" className={`g2-filter-btn${ganttReqFilter.length > 0 ? ' active' : ''}`}><i className="req" />需求{ganttReqFilter.length > 0 ? `(${ganttReqFilter.length})` : ''}<span className="g2-filter-caret"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></span></button>}
+                    width={172}
+                    maxHeight={280}
+                    items={REQUIREMENT_STATUS.map(([value, label]) => ({
+                      key: value,
+                      label: `${ganttReqFilter.includes(value) ? '✓ ' : ''}${label}`,
+                      checked: ganttReqFilter.includes(value),
+                      keepOpen: true,
+                      onSelect: () => toggleFilterValue(ganttReqFilter, setGanttReqFilter, value),
+                    }))}
+                  />
+                  <Dropdown
+                    trigger={<button type="button" className={`g2-filter-btn${ganttBugFilter.length > 0 ? ' active' : ''}`}><i className="bug" />BUG{ganttBugFilter.length > 0 ? `(${ganttBugFilter.length})` : ''}<span className="g2-filter-caret"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></span></button>}
+                    width={172}
+                    maxHeight={280}
+                    items={BUG_STATUS.map(([value, label]) => ({
+                      key: value,
+                      label: `${ganttBugFilter.includes(value) ? '✓ ' : ''}${label}`,
+                      checked: ganttBugFilter.includes(value),
+                      keepOpen: true,
+                      onSelect: () => toggleFilterValue(ganttBugFilter, setGanttBugFilter, value),
+                    }))}
+                  />
+                  <Dropdown
+                    trigger={<button type="button" className={`g2-filter-btn${ganttVerFilter.length > 0 ? ' active' : ''}`}><i className="ver" />版本{ganttVerFilter.length > 0 ? `(${ganttVerFilter.length})` : ''}<span className="g2-filter-caret"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></span></button>}
+                    width={150}
+                    items={[
+                      { key: 'planned', label: `${ganttVerFilter.includes('planned') ? '✓ ' : ''}计划中`, checked: ganttVerFilter.includes('planned'), keepOpen: true, onSelect: () => toggleFilterValue(ganttVerFilter, setGanttVerFilter, 'planned') },
+                      { key: 'released', label: `${ganttVerFilter.includes('released') ? '✓ ' : ''}已发布`, checked: ganttVerFilter.includes('released'), keepOpen: true, onSelect: () => toggleFilterValue(ganttVerFilter, setGanttVerFilter, 'released') },
+                    ]}
+                  />
+
+                </div>
+                <div className="g2-toolbar-right">
+                  <button
+                    type="button"
+                    className="g2-today-btn"
+                    onClick={scrollGanttToToday}
+                  >回到今天</button>
+                </div>
+              </div>
+
+              <div
+                ref={g2ScrollRef}
+                className="g2-scroll"
+                style={{ '--g2-days': String(ganttData.dayCells.length) } as React.CSSProperties}
+              >
+                <div className="g2-board" data-range={ganttRange}>
+                  {/* 顶部日期行 */}
+                  <div className="g2-head">
+                    {ganttData.dayCells.map((cell, idx) => (
+                      <div className={`g2-day${cell.isToday ? ' today' : ''}`} key={idx}>
+                        <span className="g2-day-week">{cell.isToday ? '今天' : (ganttRange === 'year' ? '' : `周${cell.weekday}`)}</span>
+                        <span className="g2-day-date">{cell.dateLabel}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* 甘特行：版本 / 需求 / BUG */}
+                  <div className="g2-rows">
+                    {visibleGanttVers.map((v) => (
+                      <div className="g2-row" key={v.id}>
+                        {v.bar && (
+                          <div
+                            className={`g2-bar ver${v.released ? ' released' : ''}${v.bar.clippedStart ? ' clip-start' : ''}${v.bar.clippedEnd ? ' clip-end' : ''}`}
+                            style={{ left: `${v.bar.left}%`, width: `${v.bar.width}%` }}
+                            title={`v${v.version}`}
+                          >
+                            <span className="g2-bar-label">v{v.version}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {visibleGanttReqs.map((row) => (
+                      <div className="g2-row" key={row.id}>
+                        {row.bar && (
+                          <div
+                            className={`g2-bar req req-${row.status}${row.bar.clippedStart ? ' clip-start' : ''}${row.bar.clippedEnd ? ' clip-end' : ''}`}
+                            style={{ left: `${row.bar.left}%`, width: `${row.bar.width}%` }}
+                            title={row.title}
+                          >
+                            <span className="g2-bar-label">{row.title}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {visibleGanttBugs.map((row) => (
+                      <div className="g2-row" key={row.id}>
+                        {row.bar && (
+                          <div
+                            className={`g2-bar bug bug-${row.status}${row.bar.clippedStart ? ' clip-start' : ''}${row.bar.clippedEnd ? ' clip-end' : ''}`}
+                            style={{ left: `${row.bar.left}%`, width: `${row.bar.width}%` }}
+                            title={row.title}
+                          >
+                            <span className="g2-bar-label">{row.title}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    {visibleGanttVers.length === 0 && visibleGanttReqs.length === 0 && visibleGanttBugs.length === 0 && (
+                      <div className="g2-empty">本月暂无排期</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </section>
+            )}
+
+            {homeTab === 'inspiration' && (
+              <div className="home-ins">
+                <div className="ins-composer home-ins-composer">
+                  <InspirationEditable
+                    text={insDraft}
+                    onTextChange={(v) => setInsDraft(v)}
+                    placeholder="记个点子，#标签 自动识别（⌘Enter 记下）"
+                    minHeight={66}
+                    composingRef={homeInsComposingRef}
+                    onHashTrigger={() => undefined}
+                    onSubmit={() => addProjectInspiration()}
+                    menuAnchorRef={homeInsAnchorRef}
+                  />
+                  <div className="ins-composer-foot">
+                    <InspirationIconPicker
+                      value={homeInsIcon}
+                      onChange={setHomeInsIcon}
+                      btnRef={homeInsIconBtnRef}
+                      open={homeInsIconOpen}
+                      setOpen={setHomeInsIconOpen}
+                    />
+                    {active?.name && <span className="ins-card-project" title="保存到当前项目">@{active.name}</span>}
+                    <span className="ins-card-spacer" style={{ flex: 1 }} />
+                    <button
+                      type="button"
+                      className="ins-composer-send"
+                      disabled={!insDraft.trim() || insSaving}
+                      onClick={addProjectInspiration}
+                    >{insSaving ? '保存中…' : '记下'}</button>
+                  </div>
+                </div>
+                {(() => {
+                  const counts = {
+                    all: projectIns.length,
+                    adopted: projectIns.filter((ins) => ins.status === 'adopted').length,
+                    storage: projectIns.filter((ins) => ins.status === 'storage').length,
+                    dropped: projectIns.filter((ins) => ins.status === 'dropped').length,
+                  }
+                  const filteredIns = homeInsFilter === 'all'
+                    ? projectIns
+                    : projectIns.filter((ins) => ins.status === homeInsFilter)
+                  return (
+                    <>
+                      <div className="home-ins-status-tabs">
+                        {([
+                          ['all', '全部', counts.all],
+                          ['adopted', '已采纳', counts.adopted],
+                          ['storage', '存储中', counts.storage],
+                          ['dropped', '已放弃', counts.dropped],
+                        ] as const).map(([key, label, count]) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={homeInsFilter === key ? 'active' : ''}
+                            onClick={() => setHomeInsFilter(key)}
+                          >
+                            {label}<em>{count}</em>
+                          </button>
+                        ))}
+                      </div>
+                      {filteredIns.length === 0 ? (
+                        <Empty
+                          title={projectIns.length === 0 ? '这个项目还没有灵感' : '该状态下暂无灵感'}
+                          hint={projectIns.length === 0 ? '在上方随手记一条，想到什么就发什么' : '切换上方状态查看其他灵感'}
+                        />
+                      ) : (
+                        <div className="ins-date-group home-ins-cards">
+                          {filteredIns.slice(0, 12).map((ins) => (
+                            <InspirationCard
+                              key={ins.id}
+                              row={ins}
+                              projectName={active?.name ?? ''}
+                              busy={false}
+                              onEdit={() => setInsEditorRow(ins)}
+                              onDelete={() => removeProjectInspiration(ins)}
+                              requirementTitleOf={(id) => requirementNames[id] ?? ''}
+                              onOpenRequirement={(pid, rid) => {
+                                setActiveProject(pid)
+                                setModule('tasks')
+                                setTaskTab('requirements')
+                                setTaskEditor(null)
+                                setReqJump({ projectId: pid, requirementId: rid })
+                              }}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
+              </div>
+            )}
+
+            {insEditorRow && (
+              <InspirationEditor
+                key={insEditorRow.id}
+                projects={projects}
+                tagCandidates={[...new Set([...projectIns.flatMap((item) => item.tags ?? []), ...parseInlineTags(insDraft)])].sort()}
+                row={insEditorRow}
+                busy={false}
+                onTagCreated={() => undefined}
+                onDrawerChange={() => undefined}
+                onClose={() => setInsEditorRow(null)}
+                onSaved={(changed) => {
+                  setInsEditorRow(null)
+                  if (changed) {
+                    const api = window.desktopApi
+                    if (api && activeProject) {
+                      api.inspirations.list(activeProject, { limit: 200, offset: 0 })
+                        .then((list) => setProjectIns(list))
+                        .catch(() => undefined)
+                    }
+                    reloadInspirations()
+                  }
+                }}
+              />
+            )}
           </div>
         ) : module === 'knowledge' ? (
           active ? (
@@ -1206,6 +1945,8 @@ function App(): React.JSX.Element {
               rows={taskTab === 'requirements' ? reqs : bugs}
               kind={taskTab}
               tagLibrary={taskMeta.tags}
+            inspirationCountOf={(rid) => insRows.filter((item) => item.requirementId === rid).length}
+            inspirationsOf={(rid) => insRows.filter((item) => item.requirementId === rid)}
               owner={localUser?.name}
               ownerInitial={localUser?.initial}
               onEdit={(row) => setTaskEditor({ kind: taskTab, row: row as TaskRow })}
@@ -1225,11 +1966,9 @@ function App(): React.JSX.Element {
                 versions={vers.map((v) => ({ id: v.id, version: v.version, statusLabel: VERSION_STATUS_LABELS[v.status] }))}
                 projectTypes={active?.types ?? []}
                 busy={taskBusy}
-                width={taskDrawerWidth}
-                onWidthChange={setTaskDrawerWidth}
-                onWidthCommit={(w) => localStorage.setItem('fb.taskDrawerWidth', String(w))}
                 onClose={() => setTaskEditor(null)}
-                onSubmit={(input) => saveTask(taskEditor.kind, taskEditor.row, input)}
+                onSubmit={(input, linkedIds) => saveTask(taskEditor.kind, taskEditor.row, input, linkedIds)}
+              inspirations={insRows}
               />
             )}
           </>
@@ -1252,7 +1991,19 @@ function App(): React.JSX.Element {
             dateFilter={insDate}
             tagFilter={insTag}
             extraTags={insExtraTags}
+            hasMore={insHasMore}
+            loadingMore={insLoadingMore}
+            onLoadMore={loadMoreInspirations}
             onDrawerChange={setInsDrawerOpen}
+            onOpenProject={(pid) => { setActiveProject(pid); setModule('home') }}
+            requirementTitleOf={(id) => requirementNames[id] ?? ''}
+            onOpenRequirement={(pid, rid) => {
+              setActiveProject(pid)
+              setModule('tasks')
+              setTaskTab('requirements')
+              setTaskEditor(null)
+              setReqJump({ projectId: pid, requirementId: rid })
+            }}
             onChanged={() => {
               window.desktopApi?.inspirations.list().then(setInsRows).catch(() => undefined)
               if (activeProject) loadTasks(activeProject)
@@ -1451,6 +2202,7 @@ function App(): React.JSX.Element {
       {formError && <div className="form-error">{formError}</div>}
     </Modal>
   </div>
+  </DrawerTabContext.Provider>
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

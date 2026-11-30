@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Bug, Requirement, TaskAttachment } from '../../../shared/models'
+import type { Bug, Inspiration, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import type { VersionOption } from '../versions/VersionPanel'
 import { PROJECT_TYPES } from '../../../shared/models'
 import { ComboBox, Select } from '../common/Select'
+import { useDrawerResize } from '../common/useDrawerResize'
+import { DrawerShell } from '../common/DrawerShell'
+import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { Popover } from '../common/Popover'
 
 export type TaskKind = 'requirements' | 'bugs'
@@ -56,17 +59,16 @@ interface Props {
   versions: VersionOption[]
   projectTypes?: string[]
   busy: boolean
-  width: number
-  onWidthChange: (width: number) => void
-  onWidthCommit: (width: number) => void
   onClose: () => void
-  onSubmit: (input: TaskInput) => void
+  /** 全局灵感池（用于关联灵感选择器） */
+  inspirations?: Inspiration[]
+  onSubmit: (input: TaskInput, linkedInspirationIds: string[]) => void
 }
 
 /** 需求 / BUG 的新建与编辑弹窗 */
 export function TaskEditor({
   open, kind, meta, onMetaChange, row, versions, projectTypes, busy,
-  width, onWidthChange, onWidthCommit, onClose, onSubmit,
+  onClose, inspirations, onSubmit,
 }: Props) {
   const isBug = kind === 'bugs'
   const bug = row as Bug | null
@@ -99,6 +101,13 @@ export function TaskEditor({
     return isBug ? meta.bugCategories[0] : meta.reqCategories[0]
   })
   const [tags, setTags] = useState<string[]>(row?.tags ?? [])
+  /* 关联灵感：初始为已关联到当前需求的灵感 id 列表 */
+  const [linkedInsp, setLinkedInsp] = useState<string[]>(
+    () => (inspirations ?? []).filter((ins) => row && ins.requirementId === row.id).map((ins) => ins.id),
+  )
+  const [inspPickerOpen, setInspPickerOpen] = useState(false)
+  const [inspSearch, setInspSearch] = useState('')
+  const inspPickerRef = useRef<HTMLDivElement>(null)
   const [tagDraft, setTagDraft] = useState('')
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   const tagPickerRef = useRef<HTMLDivElement>(null)
@@ -167,6 +176,19 @@ export function TaskEditor({
     window.addEventListener('mousedown', onDown)
     return () => window.removeEventListener('mousedown', onDown)
   }, [tagPickerOpen])
+
+  // 点击外部收起「关联灵感」选择器
+  useEffect(() => {
+    if (!inspPickerOpen) return
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement
+      if (inspPickerRef.current?.contains(target)) return
+      if (target.closest?.('[data-popover]')) return
+      setInspPickerOpen(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [inspPickerOpen])
 
   // 点击空白处或按 Esc 收起分类菜单
   useEffect(() => {
@@ -276,73 +298,30 @@ export function TaskEditor({
         ? { severity, environment, acceptance }
         : { priority, acceptance }),
     }
-    onSubmit(input)
+    onSubmit(input, linkedInsp)
   }
 
   if (!open) return null
 
   /** 面板宽度上下限：最窄 400px；同时保证左侧列表至少保留 400px */
-  const widthBounds = () => {
-    const body = document.querySelector('.module-body') as HTMLElement | null
-    const available = body ? body.getBoundingClientRect().width : window.innerWidth - 320
-    // module-body 左右各 30px，列表最小 400px
-    const max = Math.max(400, Math.round(available - 30 - 30 - 400))
-    return { min: 400, max }
-  }
-
-  const startDrag = (event: React.PointerEvent) => {
-    event.preventDefault()
-    const bounds = widthBounds()
-    dragRef.current = { startX: event.clientX, startWidth: width, latest: width, frame: 0, bounds }
-    setDragging(true)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-
-    const move = (moveEvent: PointerEvent) => {
-      const drag = dragRef.current
-      if (!drag) return
-      drag.latest = Math.round(Math.min(drag.bounds.max, Math.max(drag.bounds.min, drag.startWidth - (moveEvent.clientX - drag.startX))))
-      // 用 rAF 合并高频指针事件，保证拖动跟手且不丢帧
-      if (drag.frame) return
-      drag.frame = requestAnimationFrame(() => {
-        const current = dragRef.current
-        if (!current) return
-        current.frame = 0
-        onWidthChange(current.latest)
-      })
-    }
-
-    const up = () => {
-      const drag = dragRef.current
-      if (drag?.frame) cancelAnimationFrame(drag.frame)
-      setDragging(false)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      window.removeEventListener('pointercancel', up)
-      if (drag) {
-        onWidthChange(drag.latest)
-        onWidthCommit(drag.latest)
-      }
-      dragRef.current = null
-    }
-
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-    window.addEventListener('pointercancel', up)
-  }
+  /* 抽屉宽度：公共 hook（拖拽 + localStorage 持久化） */
+  const { width: drawerWidth, resizing, startResize } = useDrawerResize({
+    storageKey: 'fb.taskDrawerWidth',
+    defaultWidth: 520,
+  })
+  /* 顶栏抽屉标签（需求标题 / BUG 标题） */
+  useDrawerTabReporter(
+    {
+      label: row?.title?.trim() || (kind === 'bugs' ? '新建 BUG' : '新建需求'),
+      kind: kind === 'bugs' ? 'BUG' : '需求',
+      close: onClose,
+    },
+    drawerWidth,
+  )
 
   return (
     <>
-      <div
-        className={`task-drawer-grip${dragging ? ' dragging' : ''}`}
-        style={{ right: `calc(var(--task-drawer-gap, 5px) + ${width}px)` }}
-        onPointerDown={startDrag}
-        role="separator"
-        aria-orientation="vertical"
-      />
-      <aside className={`task-drawer${dragging ? ' dragging' : ''}`} style={{ width }}>
+      <DrawerShell width={drawerWidth} resizing={resizing} onResizeStart={startResize}>
         <div
           className={`task-drawer-body${dragging ? ' dragging' : ''}`}
           ref={drawerBodyRef}
@@ -658,6 +637,76 @@ export function TaskEditor({
             </Popover>
           </div>
         </div>
+        <div className="field">
+          <span>关联灵感</span>
+          <div className="tag-picker" ref={inspPickerRef}>
+            {linkedInsp.map((id) => {
+              const ins = (inspirations ?? []).find((item) => item.id === id)
+              if (!ins) return null
+              return (
+                <button key={id} type="button" className="chip active" onClick={() => setLinkedInsp((cur) => cur.filter((x) => x !== id))}>
+                  {(ins.content ?? '').replace(/\n/g, ' ').slice(0, 18)}{(ins.content ?? '').length > 18 ? '…' : ''} ×
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className="chip ghost tag-add"
+              onClick={() => setInspPickerOpen((v) => !v)}
+            >+ 添加</button>
+            <Popover
+              open={inspPickerOpen}
+              anchor={inspPickerRef.current}
+              width={280}
+              estimatedHeight={320}
+              maxHeight={320}
+              boundaryRef={drawerBodyRef}
+            >
+              <input
+                className="tag-picker-search"
+                autoFocus
+                value={inspSearch}
+                placeholder="搜索灵感内容…"
+                onChange={(e) => setInspSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') setInspPickerOpen(false) }}
+              />
+              <div className="tag-picker-list">
+                {(inspirations ?? [])
+                  .filter((ins) => ins.projectId === (row?.projectId ?? ''))
+                  .filter((ins) => !linkedInsp.includes(ins.id))
+                  .filter((ins) => {
+                    const q = inspSearch.trim().toLowerCase()
+                    if (!q) return true
+                    return (ins.content ?? '').toLowerCase().includes(q)
+                  })
+                  .slice(0, 50)
+                  .map((ins) => (
+                    <button
+                      key={ins.id}
+                      type="button"
+                      className="tag-picker-item"
+                      onClick={() => setLinkedInsp((cur) => (cur.includes(ins.id) ? cur : [...cur, ins.id]))}
+                    >
+                      {(ins.content ?? '').replace(/\n/g, ' ').slice(0, 34) || '（空灵感）'}
+                    </button>
+                  ))}
+                {(inspirations ?? [])
+                  .filter((ins) => ins.projectId === (row?.projectId ?? ''))
+                  .filter((ins) => !linkedInsp.includes(ins.id))
+                  .filter((ins) => {
+                    const q = inspSearch.trim().toLowerCase()
+                    if (!q) return true
+                    return (ins.content ?? '').toLowerCase().includes(q)
+                  }).length === 0 && (
+                  <div className="tag-picker-empty">
+                    {inspSearch.trim() ? '没有匹配的灵感' : '没有可关联的灵感'}
+                  </div>
+                )}
+              </div>
+            </Popover>
+          </div>
+        </div>
+
 
         <label className="field">
           <span>验收标准</span>
@@ -684,7 +733,7 @@ export function TaskEditor({
             <span>松开即可添加截图 / 录屏</span>
           </div>
         )}
-      </aside>
+      </DrawerShell>
       {preview && (
         <div className="task-attachment-lightbox" onClick={() => setPreview(null)}>
           {preview.kind === 'video'

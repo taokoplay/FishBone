@@ -1,3 +1,4 @@
+import type { Inspiration } from '../../../shared/models'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ComboBox, Select } from './Select'
 import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
@@ -13,6 +14,8 @@ export interface WorkRow {
   tags?: string[]
   /** 所属版本容器 id（为空即在未分配池） */
   versionId?: string
+  /** 关联的具体发布记录（测试包 id） */
+  buildId?: string
   /** 版本文本快照 */
   version?: string
   fixVersion?: string
@@ -95,7 +98,13 @@ export function Badge({ text }: { text?: string }) {
 }
 
 export function Empty({ title, hint }: { title: string; hint?: string }) {
-  return <div className="empty"><p>{title}</p>{hint && <span>{hint}</span>}</div>
+  return (
+    <div className="empty">
+      <img className="empty-art" src="./branding/empty-state.png" alt="" draggable={false} />
+      <p>{title}</p>
+      {hint && <span>{hint}</span>}
+    </div>
+  )
 }
 
 /** 统一成 P0–P3 徽标：严重程度与历史中文优先级都映射过来 */
@@ -121,10 +130,14 @@ const cnDate = (iso?: string | null) => {
 }
 
 /** 行尾「⋯」菜单：复制标题 / 来源 / ID */
-function RowMenu({ row, kind, onDelete }: {
+function RowMenu({ row, kind, onDelete, linkedInspirations, onPreviewInspiration }: {
   row: WorkRow
   kind: 'requirements' | 'bugs'
   onDelete?: (row: WorkRow) => void
+  /** 该需求已关联的灵感（菜单顶部展示） */
+  linkedInspirations?: Inspiration[]
+  /** 点击灵感 / 查看灵感 → 预览弹窗（传入要展示的所有灵感） */
+  onPreviewInspiration?: (list: Inspiration[]) => void
 }) {
   const [open, setOpen] = useState(false)
   const [arming, setArming] = useState(false)
@@ -133,9 +146,17 @@ function RowMenu({ row, kind, onDelete }: {
   useEffect(() => {
     if (!open) return
     const onDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
+      if (!wrapRef.current?.contains(event.target as Node)) {
+        setOpen(false)
+        setArming(false)
+      }
     }
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        setArming(false)
+      }
+    }
     window.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
     return () => {
@@ -159,11 +180,27 @@ function RowMenu({ row, kind, onDelete }: {
         </svg>
       </button>
       {open && (
-        <div className="menu task-row-menu-panel">
+        <div className="menu task-row-menu-panel" onClick={(event) => event.stopPropagation()}>
+          {(linkedInspirations ?? []).length > 0 && (
+            <>
+              <button
+                className="menu-item menu-item-ins"
+                onClick={() => {
+                  closeMenu()
+                  onPreviewInspiration?.(linkedInspirations ?? [])
+                }}
+              >
+                查看灵感
+              </button>
+              <div className="menu-divider" />
+            </>
+          )}
           <button className="menu-item" onClick={() => copy(row.title)}>复制标题</button>
           <button className="menu-item" onClick={() => copy(row.source)}>复制来源</button>
           <button className="menu-item" onClick={() => copy(row.id)}>复制 ID</button>
           {onDelete && (
+            <>
+            <div className="menu-divider" />
             <button
               className={`menu-item danger${arming ? ' arming' : ''}`}
               onClick={() => {
@@ -174,6 +211,7 @@ function RowMenu({ row, kind, onDelete }: {
             >
               <Icon name="trash" size={15} />{arming ? '确认删除' : '删除'}
             </button>
+            </>
           )}
         </div>
       )}
@@ -183,7 +221,7 @@ function RowMenu({ row, kind, onDelete }: {
 
 /** 任务清单表格：标题(含描述与标签) / 状态 / 创建时间 / 更新时间 */
 export function WorkList({
-  rows, kind, owner, ownerInitial, onEdit, onDelete, tagLibrary,
+  rows, kind, owner, ownerInitial, onEdit, onDelete, tagLibrary, inspirationCountOf, inspirationsOf,
 }: {
   rows: WorkRow[]
   kind: 'requirements' | 'bugs'
@@ -193,6 +231,10 @@ export function WorkList({
   onDelete?: (row: WorkRow) => void
   /** 标签库：标签筛选候选 = 标签库 + 数据中出现的标签 */
   tagLibrary?: string[]
+  /** 某需求已关联的灵感数量（关联灵感筛选） */
+  inspirationCountOf?: (requirementId: string) => number
+  /** 某需求已关联的灵感列表（行菜单展示 + 预览） */
+  inspirationsOf?: (requirementId: string) => Inspiration[]
 }) {
   const [newestFirst, setNewestFirst] = useState(true)
   const [search, setSearch] = useState('')
@@ -200,6 +242,9 @@ export function WorkList({
   const [versionFilter, setVersionFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
+  const [inspFilter, setInspFilter] = useState('')
+  /** 行菜单点击灵感 / 查看灵感 → 只读预览弹窗（列表） */
+  const [previewList, setPreviewList] = useState<Inspiration[] | null>(null)
 
   // 状态枚举 ↔ 中文标签（与 TaskEditor 枚举一致，前端为准）
   const statusPairs = kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS
@@ -229,6 +274,11 @@ export function WorkList({
     if (versionFilter && row.version !== versionFilter && row.fixVersion !== versionFilter) return false
     if (categoryFilter && row.category !== categoryFilter) return false
     if (tagFilter && !(row.tags ?? []).includes(tagFilter)) return false
+    if (inspFilter && inspirationCountOf) {
+      const count = inspirationCountOf(row.id)
+      if (inspFilter === '有关联灵感' && count === 0) return false
+      if (inspFilter === '无关联灵感' && count > 0) return false
+    }
     return true
   })
 
@@ -238,7 +288,7 @@ export function WorkList({
     return newestFirst ? right - left : left - right
   })
 
-  const hasFilter = Boolean(search || statusFilter || versionFilter || categoryFilter || tagFilter)
+  const hasFilter = Boolean(search || statusFilter || versionFilter || categoryFilter || tagFilter || inspFilter)
 
   if (rows.length === 0) {
     return kind === 'requirements'
@@ -247,6 +297,7 @@ export function WorkList({
   }
 
   return (
+    <div className="task-list">
     <div className="task-table">
       <div className="task-filters">
         <div className="task-search">
@@ -266,11 +317,20 @@ export function WorkList({
         <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} clearable />
         <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} clearable />
         <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} clearable />
-        {hasFilter && (
-          <button type="button" className="task-filter-clear" onClick={() => {
-            setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter('')
-          }}>清空筛选</button>
+        {inspirationCountOf && (
+          <ComboBox
+            value={inspFilter}
+            options={['有关联灵感', '无关联灵感']}
+            onChange={setInspFilter}
+            freeText={false}
+            placeholder="关联灵感"
+            menuWidth={140}
+            clearable
+          />
         )}
+        <button type="button" className="task-filter-clear" onClick={() => {
+          setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter(''); setInspFilter('')
+        }}>清空筛选</button>
       </div>
 
       <div className="task-head">
@@ -316,6 +376,9 @@ export function WorkList({
                 {row.attachments && row.attachments.length > 0 && (
                   <span className="task-chip attach">📎 {row.attachments.length}</span>
                 )}
+                {(inspirationCountOf?.(row.id) ?? 0) > 0 && (
+                  <span className="task-chip attach" title="已关联灵感数量">灵感 {inspirationCountOf?.(row.id)}</span>
+                )}
               </div>
             </div>
           </div>
@@ -323,12 +386,50 @@ export function WorkList({
           <div className="task-col-created">{cnDate(row.createTime)}</div>
           <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
           <div className="task-col-actions">
-            <RowMenu row={row} kind={kind} onDelete={onDelete} />
+            <RowMenu
+              row={row}
+              kind={kind}
+              onDelete={onDelete}
+              linkedInspirations={inspirationsOf?.(row.id)}
+              onPreviewInspiration={setPreviewList}
+            />
           </div>
         </div>
       ))}
 
-      <div className="task-end"><i /><span>已经到底了</span><i /></div>
+      {sorted.length > 0 && <div className="task-end"><i /><span>已经到底了</span><i /></div>}
+
+      {previewList && previewList.length > 0 && (
+        <div className="ins-preview-mask" onClick={() => setPreviewList(null)}>
+          <div className="ins-preview-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="ins-preview-head">
+              <span>关联灵感（{previewList.length}）</span>
+              <button type="button" className="ins-preview-close" onClick={() => setPreviewList(null)}>×</button>
+            </div>
+            <div className="ins-preview-body">
+              {previewList.map((ins) => (
+                <div key={ins.id} className="ins-preview-item">
+                  <div className="ins-preview-text">{ins.content || '（空灵感）'}</div>
+                  {(ins.tags ?? []).length > 0 && (
+                    <div className="ins-preview-tags">
+                      {(ins.tags ?? []).map((tag) => <span key={tag} className="ins-chip">#{tag}</span>)}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+
+      {sorted.length === 0 && (
+        <Empty
+          title={kind === 'requirements' ? '没有符合条件的需求' : '没有符合条件的 BUG'}
+          hint="调整筛选条件，或清空筛选"
+        />
+      )}
     </div>
   )
 }

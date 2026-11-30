@@ -173,7 +173,18 @@ export const InspirationEditable = forwardRef<InspirationEditableHandle, Props>(
       onTagPicked?.(tag)
     },
     focus() {
-      editRef.current?.focus()
+      const el = editRef.current
+      if (!el) return
+      el.focus()
+      /* 光标默认落在文本末尾（打开抽屉时继续上次输入位置） */
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const selection = window.getSelection()
+      if (selection) {
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
     },
     clear() {
       const el = editRef.current

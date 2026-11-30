@@ -390,7 +390,7 @@ function windowAppearance(): Partial<ConstructorParameters<typeof BrowserWindow>
     }
   }
   return {
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f4f4f4',
     titleBarStyle: 'default',
     autoHideMenuBar: true,
   }

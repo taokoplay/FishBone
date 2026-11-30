@@ -35,16 +35,31 @@ interface Props {
   align?: 'left' | 'right'
   /** 可取消选中：已选具体值时悬停按钮显示 ×，点击清空（onChange('')） */
   clearable?: boolean
+  /** 弹层顶部显示搜索框（选项多时使用） */
+  searchable?: boolean
+  /** 弹层附加类名（局部调整菜单行高等样式） */
+  menuClassName?: string
+  /** 未选中任何值时按钮显示的占位文案（不写入候选列表） */
+  placeholder?: string
+  /** 选中后右侧常显 ×（不使用 hover 才出现），点击清空 */
+  showClearAlways?: boolean
 }
 
 /** 统一的下拉组件：自绘按钮 + 自定义弹层，不使用系统 select */
 export function Select({
-  value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false,
+  value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false, searchable = false,
+  menuClassName, placeholder, showClearAlways = false,
 }: Props) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
-  const current = options.find((option) => option.value === value) ?? options[0]
+  const current = options.find((option) => option.value === value)
+  const label = current?.label ?? placeholder ?? options[0]?.label ?? ''
   const showClear = clearable && !disabled && value !== ''
+  const clearAlways = showClearAlways && showClear
+
+  /* 关闭时重置搜索词 */
+  useEffect(() => { if (!open) setQuery('') }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -67,12 +82,12 @@ export function Select({
     <div className="set-select-wrap" ref={wrapRef}>
       <button
         type="button"
-        className={`set-select${open ? ' open' : ''}${showClear ? ' clearable' : ''}`}
+        className={`set-select${open ? ' open' : ''}${showClear ? ' clearable' : ''}${clearAlways ? ' clear-always' : ''}${current ? '' : ' is-empty'}`}
         disabled={disabled}
-        title={title ?? current?.label}
+        title={title ?? label}
         onClick={() => { if (!disabled) setOpen((v) => !v) }}
       >
-        <span className="set-select-label">{current?.label}</span>
+        <span className="set-select-label">{label}</span>
         {showClear && (
           <svg
             className="set-select-clear"
@@ -94,11 +109,27 @@ export function Select({
         width={menuMaxWidth}
         minWidth={menuWidth}
         align={align}
-        estimatedHeight={Math.min(300, 40 + options.length * 30)}
-        maxHeight={300}
-        className="set-select-popover"
+        estimatedHeight={Math.min(340, 40 + options.length * 30 + (searchable ? 44 : 0))}
+        maxHeight={searchable ? 340 : 300}
+        className={`set-select-popover${menuClassName ? ` ${menuClassName}` : ''}`}
       >
-        {options.map((option) => (
+        {searchable && (
+          <input
+            className="set-select-search"
+            autoFocus
+            value={query}
+            placeholder="搜索…"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation()
+              if (event.key === 'Escape') setOpen(false)
+            }}
+          />
+        )}
+        {(query
+          ? options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()))
+          : options
+        ).map((option) => (
           <button
             key={option.value}
             type="button"
@@ -117,6 +148,9 @@ export function Select({
             )}
           </button>
         ))}
+        {searchable && query.trim() && options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())).length === 0 && (
+          <div className="set-select-empty">没有匹配项</div>
+        )}
       </Popover>
     </div>
   )

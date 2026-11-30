@@ -2,16 +2,20 @@ import React, { useEffect, useMemo, useRef, useState, type MutableRefObject } fr
 import { INSPIRATION_STATUS, INSPIRATION_STATUS_LABELS, type Inspiration, type InspirationStatus, type Project, type TaskAttachment } from '../../../shared/models'
 import { Select, ComboBox } from '../common/Select'
 import { Popover } from '../common/Popover'
+import { Dropdown } from '../common/Dropdown'
+import { useDrawerResize } from '../common/useDrawerResize'
+import { DrawerShell } from '../common/DrawerShell'
+import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { TABLER_CATEGORIES, TABLER_ICON_MAP, TABLER_ICON_BY_KEY } from './tabler-categories.gen'
 import { Empty, Icon } from '../common/ui'
 import {
   IconBulb, IconCircleCheck, IconArchiveOff, IconSparkles, IconBookmark, IconStar, IconHeart, IconBolt,
-  IconBook, IconPencil, IconTarget, IconFlag, IconGift, IconCoffee,
+  IconBook, IconPencil, IconTarget, IconFlag, IconGift, IconCoffee, IconArrowRight, IconListCheck,
 } from '@tabler/icons-react'
 import type { ComponentType } from 'react'
 
 /** 图标组件通用类型（Tabler 图标 props：size / strokeWidth / className） */
-type TablerIconComponent = ComponentType<{ size?: number | string; strokeWidth?: number; className?: string }>
+type TablerIconComponent = ComponentType<{ size?: number | string; strokeWidth?: number; className?: string; style?: React.CSSProperties }>
 
 /** 灵感卡片可选图标（名字 → Tabler 组件），icon 字段存名字 */
 export const INSPIRATION_ICONS: Record<string, TablerIconComponent> = {
@@ -43,7 +47,7 @@ export function inspirationIcon(name?: string): TablerIconComponent {
 }
 
 /** 图标选择器（随手发/抽屉共用）：当前图标按钮 + 类别分组菜单（Tabler 全库分类） */
-function InspirationIconPicker({
+export function InspirationIconPicker({
   value, onChange, btnRef, open, setOpen,
 }: {
   value: string
@@ -99,7 +103,7 @@ function InspirationIconPicker({
                   title={key}
                   onClick={() => { onChange(key); setOpen(false) }}
                 >
-                  <Ic size={17} strokeWidth={1.8} />
+                  <Ic size={20} strokeWidth={1.8} />
                 </button>
               )
             })}
@@ -147,7 +151,9 @@ const timeOf = (iso?: string | null): string => {
   if (!iso) return '—'
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return '—'
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  const md = `${date.getMonth() + 1}月${date.getDate()}日`
+  const hm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return `${md} ${hm}`
 }
 
 /** 日期分组：今天 / 昨天 / M月D日（跨年带年份） */
@@ -259,7 +265,7 @@ function renderHighlighted(text: string) {
 }
 
 export function InspirationPanel({
-  projects, rows, dateFilter, tagFilter: activeTag, onChanged, onSelectDate, onSelectTag, onDrawerChange,
+  projects, rows, dateFilter, tagFilter: activeTag, onChanged, onSelectDate, onSelectTag, onDrawerChange, onOpenProject, onOpenRequirement, requirementTitleOf, hasMore, loadingMore, onLoadMore,
   /** 会话内新建的灵感标签（保存前也展示在侧栏） */
   extraTags,
   /** 新建标签回调（向上同步到侧栏） */
@@ -278,6 +284,18 @@ export function InspirationPanel({
   onSelectDate?: (date: string | null) => void
   /** 侧栏选中的灵感标签（null = 不限） */
   tagFilter: string | null
+  /** 跳转到关联项目 */
+  onOpenProject?: (projectId: string) => void
+  /** 跳转到关联需求 */
+  onOpenRequirement?: (projectId: string, requirementId: string) => void
+  /** 需求 id → 标题（跨项目查表，用于菜单显示 @需求名） */
+  requirementTitleOf?: (id: string) => string
+  /** 是否还有更多灵感（分页） */
+  hasMore?: boolean
+  /** 正在加载更多 */
+  loadingMore?: boolean
+  /** 滚动触底加载更多 */
+  onLoadMore?: () => void
   /** 会话内新建的灵感标签 */
   extraTags?: string[]
   /** 新建标签回调（向上同步到侧栏） */
@@ -372,10 +390,23 @@ export function InspirationPanel({
     return projects.find((p) => p.id === projectId)?.name ?? ''
   }
 
+  /* 滚动触底加载更多（滚动容器为外层 .module-body） */
+  useEffect(() => {
+    if (!onLoadMore) return
+    const scroller = document.querySelector('.module-body') as HTMLElement | null
+    if (!scroller) return
+    const onScroll = () => {
+      if (!hasMore || loadingMore) return
+      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 400) onLoadMore()
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [hasMore, loadingMore, onLoadMore])
+
   const remove = (row: Inspiration) => {
     if (!api) return
     api.inspirations.remove(row.id)
-      .then(() => notify(false))
+      .then(() => notify(true))
       .catch((err: Error) => window.alert(err.message || '删除失败'))
   }
 
@@ -629,25 +660,29 @@ export function InspirationPanel({
       {rows.length === 0 ? (
         <Empty title="还没有灵感" hint="在上面随手记一条，想到什么就发什么" />
       ) : sorted.length === 0 ? (
-        <div className="ins-none">没有符合筛选条件的灵感</div>
+        <Empty title="没有符合筛选条件的灵感" hint="调整筛选条件，或清空筛选" />
       ) : (
         <div className="ins-timeline">
-          {groups.map((group) => (
-            <section className="ins-date-group" key={group.key}>
-              <div className="ins-date-label">{group.label}</div>
-              {group.items.map((row) => (
-                <InspirationCard
-                  key={row.id}
-                  row={row}
-                  projectName={projectNameOf(row.projectId)}
-                  busy={busy}
-                  onEdit={() => setEditor({ row })}
-                  onDelete={() => remove(row)}
-                />
-              ))}
-            </section>
-          ))}
-          <div className="task-end"><i /><span>已经到底了</span><i /></div>
+          <div className="ins-date-group">
+            {sorted.map((row) => (
+              <InspirationCard
+                key={row.id}
+                row={row}
+                projectName={projectNameOf(row.projectId)}
+                busy={busy}
+                onEdit={() => setEditor({ row })}
+                onDelete={() => remove(row)}
+                  onOpenProject={onOpenProject}
+                  onOpenRequirement={onOpenRequirement}
+                  requirementTitleOf={requirementTitleOf}
+              />
+            ))}
+          </div>
+          <div className="task-end">
+            <i />
+            <span>{hasMore ? (loadingMore ? '加载中…' : '滚动加载更多') : '已经到底了'}</span>
+            <i />
+          </div>
         </div>
       )}
 
@@ -669,6 +704,13 @@ export function InspirationPanel({
 }
 
 /* ── 单张灵感卡片：时间 + 状态 + 归属 + 正文 + 标签 + 行菜单 ── */
+/** 灵感 icon 颜色：按灵感 id 稳定散列到色环（柔和饱和度） */
+function iconTone(id: string): { color: string; backgroundColor: string } {
+  let h = 0
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) % 360
+  return { color: `hsl(${h} 52% 42%)`, backgroundColor: `hsl(${h} 52% 42% / 0.12)` }
+}
+
 /* 标签彩色色调：按标签名稳定散列到 4 色板 */
 function chipTone(tag: string): string {
   const tones = ['red', 'blue', 'amber', 'green']
@@ -677,17 +719,21 @@ function chipTone(tag: string): string {
   return tones[h % 4]
 }
 
-function InspirationCard({
-  row, projectName, busy, onEdit, onDelete,
+export function InspirationCard({
+  row, projectName, busy, onEdit, onDelete, onOpenProject, onOpenRequirement, requirementTitleOf,
 }: {
   row: Inspiration
   projectName: string
   busy: boolean
   onEdit: () => void
   onDelete: () => void
+  onOpenProject?: (projectId: string) => void
+  onOpenRequirement?: (projectId: string, requirementId: string) => void
+  requirementTitleOf?: (id: string) => string
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [arming, setArming] = useState(false)
+  const [imgPreview, setImgPreview] = useState<string | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -704,6 +750,10 @@ function InspirationCard({
     }
   }, [menuOpen])
 
+  const IconComp = inspirationIcon(row.icon)
+  const cardTags = (row.tags ?? []).slice(0, 3)
+  const visibleAtt = (row.attachments ?? []).slice(0, 3)
+  const extraAtt = Math.max((row.attachments?.length ?? 0) - 3, 0)
   return (
     <article
       className="ins-card"
@@ -712,82 +762,104 @@ function InspirationCard({
       tabIndex={0}
       onKeyDown={(event) => { if (event.key === 'Enter') onEdit() }}
     >
-      {(() => {
-        const Ic = inspirationIcon(row.icon)
-        return <Ic className="ins-card-ic" size={18} strokeWidth={1.8} aria-hidden />
-      })()}
-      <div className="ins-card-top">
+      <div className="ins-card-head">
+        <IconComp
+          className="ins-card-ic"
+          size={20}
+          strokeWidth={2}
+          aria-hidden
+          style={iconTone(row.id)}
+        />
         <span className="ins-card-time">{timeOf(row.updatedAt ?? row.createdAt)}</span>
-        <div className="ins-card-tags">
-          {(row.tags ?? []).map((tag) => (
-            <span key={tag} className={`ins-chip ${chipTone(tag)}`}>#{tag}</span>
-          ))}
-        </div>
         <span className="ins-card-spacer" />
-        <div className="task-row-menu" ref={wrapRef} onClick={(event) => event.stopPropagation()}>
-          <button
-            className="task-more"
-            title="更多"
-            onClick={(event) => { event.stopPropagation(); setMenuOpen((v) => !v) }}
-          >
+        <span className="ins-status" data-status={statusKey(row.status)}>
+          {INSPIRATION_STATUS_LABELS[row.status as InspirationStatus] ?? row.status}
+        </span>
+      </div>
+      <div className="ins-card-body">{row.content}</div>
+      {visibleAtt.length > 0 && (
+        <div className="ins-card-attach">
+          {visibleAtt.map((a) => a.kind === 'image'
+            ? (
+              <img
+                key={a.id}
+                className="ins-attach-thumb ins-card-thumb"
+                src={`fishbone-media://file?path=${encodeURIComponent(a.path)}`}
+                alt={a.name}
+                loading="lazy"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setImgPreview(`fishbone-media://file?path=${encodeURIComponent(a.path)}`)
+                }}
+              />
+            )
+            : <span className="ins-attach-file" key={a.id}>{a.name}</span>)}
+          {extraAtt > 0 && <span className="ins-attach-more">+{extraAtt}</span>}
+        </div>
+      )}
+      <div className="ins-card-foot">
+        {cardTags.length > 0 ? (
+          <div className="ins-card-tags">
+            {cardTags.map((tag) => (
+              <span key={tag} className="ins-chip">#{tag}</span>
+            ))}
+          </div>
+        ) : (
+          <span className="ins-no-tags">无标签</span>
+        )}
+        <span className="ins-card-spacer" />
+        {projectName && <span className="ins-card-project" title={`归属于「${projectName}」`}>@{projectName}</span>}
+      </div>
+      {imgPreview && (
+        <div className="ins-lightbox" onClick={(event) => { event.stopPropagation(); setImgPreview(null) }}>
+          <img src={imgPreview} alt="素材预览" />
+        </div>
+      )}
+      <Dropdown
+        trigger={
+          <button className="task-more" title="更多" onClick={(event) => event.stopPropagation()}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
               <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
             </svg>
           </button>
-          {menuOpen && (
-            <div className="menu task-row-menu-panel" onClick={(event) => event.stopPropagation()}>
-              <button className="menu-item" onClick={() => { setMenuOpen(false); onEdit() }}>
-                <Icon name="sliders" size={15} />编辑灵感
-              </button>
-              <button
-                className={`menu-item danger${arming ? ' arming' : ''}`}
-                onClick={() => {
-                  if (!arming) { setArming(true); return }
-                  setMenuOpen(false)
-                  onDelete()
-                }}
-              >
-                <Icon name="trash" size={15} />{arming ? '确认删除' : '删除'}
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-      {(() => {
-        const bodyLines = (row.content ?? '').split('\n')
-        const mainLine = bodyLines[0] ?? ''
-        const restLines = bodyLines.slice(1).join('\n')
-        return (
-          <>
-            {mainLine && <div className="ins-card-main">{mainLine}</div>}
-            {restLines && <div className="ins-card-rest">{restLines}</div>}
-          </>
-        )
-      })()}
-
-      {(row.attachments?.length ?? 0) > 0 && (
-        <div className="ins-card-attach">
-          {row.attachments!.map((a) => a.kind === 'image'
-            ? <img key={a.id} className="ins-attach-thumb" src={`fishbone-media://file?path=${encodeURIComponent(a.path)}`} alt={a.name} loading="lazy" />
-            : <span className="ins-attach-file" key={a.id}>{a.name}</span>)}
-        </div>
-      )}
-      <div className="ins-card-foot">
-        <span className="ins-status" data-status={statusKey(row.status)}>
-          {INSPIRATION_STATUS_LABELS[row.status as InspirationStatus] ?? row.status}
-        </span>
-        {row.requirementId && <span className="ins-linked">已关联需求</span>}
-        <span className="ins-card-spacer" />
-        {projectName
-          ? <span className="task-chip project" title={`归属于「${projectName}」`}>{projectName}</span>
-          : <span className="ins-unassigned">未关联</span>}
-      </div>
+        }
+        triggerTitle="更多"
+        triggerClassName="ins-card-more"
+        anchorRef={wrapRef}
+        onOpenChange={(v) => { if (!v) setArming(false) }}
+        width={160}
+        items={[
+          projectName && onOpenProject
+            ? {
+                key: 'project',
+                label: '@' + (projectName.length > 5 ? `${projectName.slice(0, 5)}…` : projectName),
+                onSelect: () => onOpenProject(row.projectId),
+              }
+            : null,
+          row.requirementId && onOpenRequirement
+            ? (() => {
+                const rid = row.requirementId as string
+                const reqName = requirementTitleOf?.(rid) ?? ''
+                const shortName = reqName.length > 5 ? `${reqName.slice(0, 5)}…` : reqName
+                return {
+                  key: 'req', label: '@' + (shortName || '需求'),
+                  onSelect: () => onOpenRequirement(row.projectId, rid),
+                }
+              })()
+            : null,
+          { key: 'edit', label: '编辑灵感', onSelect: onEdit },
+          {
+            key: 'del', label: arming ? '确认删除灵感' : '删除灵感', danger: true, keepOpen: !arming, dividerBefore: true,
+            onSelect: () => { if (!arming) { setArming(true); return } onDelete() },
+          },
+        ]}
+      />
     </article>
   )
 }
 
 /* ── 灵感编辑抽屉：标题 / 内容 / 关联项目 / 关联需求 / 标签 / 状态 ── */
-function InspirationEditor({
+export function InspirationEditor({
   projects, tagCandidates, row, onClose, onSaved, busy, onDrawerChange, onTagCreated,
 }: {
   projects: Project[]
@@ -802,6 +874,20 @@ function InspirationEditor({
   onTagCreated?: (tag: string) => void
 }) {
   const api = window.desktopApi
+  /* 抽屉宽度：公共 hook（拖拽 + 持久化） */
+  const { width: inspDrawerWidth, resizing: inspResizing, startResize: startInspResize } = useDrawerResize({
+    storageKey: 'fb.inspirationDrawerWidth',
+    defaultWidth: 480,
+    min: 380,
+  })
+  /* 顶栏抽屉标签 */
+  useDrawerTabReporter(
+    {
+      label: (row?.content ?? '').replace(/\n/g, ' ').trim().slice(0, 24) || '灵感',
+      close: onClose,
+    },
+    inspDrawerWidth,
+  )
   const drawerApi = useRef<InspirationEditableHandle>(null)
   const drawerAnchorRef = useRef<HTMLSpanElement>(null)
   const drawerBodyRef = useRef<HTMLDivElement>(null)
@@ -966,7 +1052,7 @@ function InspirationEditor({
 
   return (
     <>
-      <aside className="task-drawer" style={{ width: 480 }}>
+      <DrawerShell width={inspDrawerWidth} resizing={inspResizing} onResizeStart={startInspResize}>
         <div
           className={`task-drawer-body${dragging ? ' dragging' : ''}`}
           ref={drawerBodyRef}
@@ -1115,6 +1201,7 @@ function InspirationEditor({
                 value={requirementId}
                 align="left"
                 clearable
+                searchable
                 menuMaxWidth={220}
                 disabled={!projectId}
                 title={projectId ? '选择该项目下的需求进行关联' : '先关联项目后再选择需求'}
@@ -1154,7 +1241,7 @@ function InspirationEditor({
             <img src={preview} alt="素材预览" />
           </div>
         )}
-      </aside>
+      </DrawerShell>
     </>
   )
 }
