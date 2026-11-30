@@ -874,18 +874,16 @@ function App(): React.JSX.Element {
                   <div className="set-group">
                     <div className="set-item">
                       <div><div className="t">模式</div></div>
-                      <div className="mode-cards">
+                      <div className="task-tabs" role="group" aria-label="外观模式">
                         {([['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']] as const).map(([id, label]) => (
                           <button
                             key={id}
-                            className={`mode-card${appearance === id ? ' active' : ''}`}
+                            type="button"
+                            className={appearance === id ? 'active' : undefined}
+                            aria-pressed={appearance === id}
                             onClick={() => setAppearance(id)}
-                            title={label}
                           >
-                            <span className="mode-thumb" data-mode={id}>
-                              <i className="t-rail" /><i className="t-panel" /><i className="t-body" />
-                            </span>
-                            <span className="mode-label">{label}</span>
+                            {label}
                           </button>
                         ))}
                       </div>

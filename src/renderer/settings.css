@@ -161,50 +161,6 @@
   color: var(--muted);
 }
 
-/* ── 外观预览 ── */
-.mode-cards { display: flex; gap: 10px; }
-
-.mode-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-}
-
-.mode-thumb {
-  display: grid;
-  grid-template-columns: 9px 14px 1fr;
-  width: 64px;
-  height: 40px;
-  border-radius: 7px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  transition: box-shadow 0.12s ease;
-}
-
-.mode-thumb i { display: block; height: 100%; }
-
-.mode-card.active .mode-thumb { box-shadow: 0 0 0 2px var(--ink); }
-.mode-card:hover .mode-thumb { box-shadow: 0 0 0 2px var(--line); }
-.mode-card.active:hover .mode-thumb { box-shadow: 0 0 0 2px var(--ink); }
-
-.mode-label { font-size: 11px; color: var(--muted); }
-.mode-card.active .mode-label { color: var(--ink); font-weight: 600; }
-
-/* 浅色 / 深色 / 跟随系统 三种预览 */
-.mode-thumb[data-mode='light'] .t-rail { background: #f5f5f5; }
-.mode-thumb[data-mode='light'] .t-panel { background: #fafafa; }
-.mode-thumb[data-mode='light'] .t-body { background: #ffffff; }
-
-.mode-thumb[data-mode='dark'] .t-rail { background: #171719; }
-.mode-thumb[data-mode='dark'] .t-panel { background: #1c1c1e; }
-.mode-thumb[data-mode='dark'] .t-body { background: #232325; }
-
-.mode-thumb[data-mode='system'] .t-rail { background: linear-gradient(90deg, #f5f5f5 50%, #171719 50%); }
-.mode-thumb[data-mode='system'] .t-panel { background: linear-gradient(90deg, #fafafa 50%, #1c1c1e 50%); }
-.mode-thumb[data-mode='system'] .t-body { background: linear-gradient(90deg, #ffffff 50%, #232325 50%); }
-
 /* 颜色值显示 */
 .set-value { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
 
