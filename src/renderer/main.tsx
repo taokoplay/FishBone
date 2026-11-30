@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
+import './settings.css'
 import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration } from '../shared/models'
 import { Modal } from './components/Modal'
 import { KnowledgePanel } from './components/KnowledgePanel'
@@ -1042,7 +1043,7 @@ function App(): React.JSX.Element {
                     const tools = (mcpInfo?.tools ?? []).filter((tool) => tool.group === group.id)
                     if (tools.length === 0) return null
                     return (
-                      <div className="set-group mcp-tool-group" key={group.id}>
+                      <div className="mcp-tool-group" key={group.id}>
                         <div className="mcp-group-head">
                           <span>{group.label}</span>
                           <span className="mcp-group-count">{tools.length}</span>
