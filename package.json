@@ -31,7 +31,8 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "@tabler/icons": "3.53.0",
-    "@tabler/icons-react": "3.53.0"
+    "@tabler/icons-react": "3.53.0",
+    "@taokoplay/sdk-node": "file:../TaokoPlay-SDK/TaokoPlay-Node-SDK"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

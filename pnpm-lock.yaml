@@ -11,6 +11,15 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.7)
+      '@tabler/icons':
+        specifier: 3.53.0
+        version: 3.53.0
+      '@tabler/icons-react':
+        specifier: 3.53.0
+        version: 3.53.0(react@19.3.1)
+      '@taokoplay/sdk-node':
+        specifier: file:../TaokoPlay-SDK/TaokoPlay-Node-SDK
+        version: file:../TaokoPlay-SDK/TaokoPlay-Node-SDK
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0
@@ -575,6 +584,18 @@ packages:
   '@szmarczak/http-timer@4.0.6':
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
+
+  '@tabler/icons-react@3.53.0':
+    resolution: {integrity: sha512-uaj3Pne8ULNIOhYYHCX1kK6q1AVzxB2qCoyRnb67Q36YTA+1ctSmrrzZS/VptG/OQWOsXYz4prA7lQMTG2llcw==}
+    peerDependencies:
+      react: '>= 16'
+
+  '@tabler/icons@3.53.0':
+    resolution: {integrity: sha512-7V77PESErZob7+Ie4ibDs9tjRoMmZyjr3RpxRK3KLJejwggzxrkhVunbQ7xGYewjwdUyPc6dHpMvvft0prkkzQ==}
+
+  '@taokoplay/sdk-node@file:../TaokoPlay-SDK/TaokoPlay-Node-SDK':
+    resolution: {directory: ../TaokoPlay-SDK/TaokoPlay-Node-SDK, type: directory}
+    engines: {node: '>=18.17'}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -2467,6 +2488,15 @@ snapshots:
   '@szmarczak/http-timer@4.0.6':
     dependencies:
       defer-to-connect: 2.0.1
+
+  '@tabler/icons-react@3.53.0(react@19.3.1)':
+    dependencies:
+      '@tabler/icons': 3.53.0
+      react: 19.3.1
+
+  '@tabler/icons@3.53.0': {}
+
+  '@taokoplay/sdk-node@file:../TaokoPlay-SDK/TaokoPlay-Node-SDK': {}
 
   '@types/babel__core@7.20.5':
     dependencies:
