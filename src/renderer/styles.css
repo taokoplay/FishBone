@@ -22,6 +22,8 @@
   --rail-icon-active: #1a1c1f;
   --divider: rgba(0, 0, 0, 0.14); /* 顶栏分割线：浅色模式 */
   --danger: #c93a3a;
+  /* 开关打开色：取 iOS 系统绿的浅色值 */
+  --switch-on: #34c759;
   --danger-soft: rgba(201, 58, 58, 0.12);
   --danger-soft-hover: rgba(201, 58, 58, 0.2);
   --font: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
@@ -52,6 +54,8 @@
   --rail-icon-active: #f2f2f2;
   --divider: rgba(255, 255, 255, 0.16); /* 顶栏分割线：深色模式 */
   --danger: #ff6b6b;
+  /* 深色下用 iOS 深色模式的绿色 */
+  --switch-on: #30d158;
   --danger-soft: rgba(255, 107, 107, 0.16);
   --danger-soft-hover: rgba(255, 107, 107, 0.26);
 }
@@ -1736,7 +1740,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   transition: background-color 0.16s ease;
 }
 
-.switch.on { background: var(--ink); }
+.switch.on { background: var(--switch-on); }
 .switch:disabled { opacity: 0.45; cursor: default; }
 
 .switch-knob {
