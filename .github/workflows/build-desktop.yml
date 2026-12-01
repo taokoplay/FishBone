@@ -38,18 +38,23 @@ jobs:
           - name: macOS arm64
             os: macos-15
             artifact: macos-arm64
+            config: ''
             args: --mac dmg zip --arm64
           - name: macOS x64
             os: macos-15-intel
             artifact: macos-x64
+            config: ''
             args: --mac dmg zip --x64
           - name: Windows x64
             os: windows-latest
             artifact: windows-x64
+            # Windows 的 MCP 入口依赖 runAsNode fuse，必须使用专用打包配置
+            config: --config electron-builder.win.cjs
             args: --win --x64
           - name: Linux x64
             os: ubuntu-latest
             artifact: linux-x64
+            config: ''
             args: --linux --x64
 
     defaults:
@@ -104,7 +109,7 @@ jobs:
         run: pnpm build
 
       - name: 打包
-        run: pnpm exec electron-builder ${{ matrix.args }} --publish never
+        run: pnpm exec electron-builder ${{ matrix.config }} ${{ matrix.args }} --publish never
 
       - name: 收集产物清单
         run: |
