@@ -40,6 +40,15 @@ process.on('unhandledRejection', (reason) => {
 // Windows 任务栏分组与通知需要稳定的 AppUserModelID
 if (process.platform === 'win32') app.setAppUserModelId('com.fishbone.desktop')
 
+/* 开发模式（VITE_DEV_SERVER_URL）默认使用独立 userData：DB、附件、localStorage 与正式版完全分开，
+   避免 pnpm dev 打开甚至写坏正式数据。FISHBONE_DEV_PROFILE 可指定目录；
+   需要连正式数据时设 FISHBONE_SHARED_PROFILE=1，或用 FISHBONE_USER_DATA 指定一个目录 */
+if (process.env.VITE_DEV_SERVER_URL && !process.env.FISHBONE_SHARED_PROFILE && !process.env.FISHBONE_USER_DATA) {
+  const devUserData = process.env.FISHBONE_DEV_PROFILE || path.join(app.getPath('appData'), 'FishBone Dev')
+  fs.mkdirSync(devUserData, { recursive: true })
+  app.setPath('userData', devUserData)
+}
+
 /* 可用 FISHBONE_USER_DATA 隔离数据目录（自动化测试用），生产默认走系统 userData */
 const userDataDir = process.env.FISHBONE_USER_DATA
   ? (fs.mkdirSync(process.env.FISHBONE_USER_DATA, { recursive: true }), process.env.FISHBONE_USER_DATA)

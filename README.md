@@ -129,6 +129,10 @@ pnpm run build
 pnpm start
 ```
 
+`pnpm dev` 默认使用**独立数据目录**（macOS 为 `~/Library/Application Support/FishBone Dev`），
+不会读写正式版的数据库、附件和本地设置，两者可以同时开着。需要连正式数据时加 `FISHBONE_SHARED_PROFILE=1`，
+或临时指定目录：`FISHBONE_DEV_PROFILE=/tmp/fishbone-dev pnpm dev`。
+
 ### 打包分发（零环境安装）
 
 已内置 [electron-builder](https://www.electron.build/) 配置，产物在 `release/`：
@@ -264,6 +268,7 @@ Windows 下由同一段代码自动生成，形如：
 |---|---|
 | macOS | `~/Library/Application Support/FishBone/fishbone.sqlite` |
 | Windows | `%APPDATA%\FishBone\fishbone.sqlite` |
+| 开发模式（`pnpm dev`） | `~/Library/Application Support/FishBone Dev/fishbone.sqlite`（Windows 为 `%APPDATA%\FishBone Dev`），可用 `FISHBONE_DEV_PROFILE` 改 |
 
 旧开发版数据目录 `fishbone-desktop-client` 会在首次启动时**自动复制**到新目录（不删除旧文件）。
 
