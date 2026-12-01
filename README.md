@@ -11,21 +11,20 @@
 
 ## 界面预览
 
-| 工作台总览 | 深色主题 |
+| 项目概况 | 知识库（Obsidian Vault） |
 |---|---|
-| ![工作台总览](docs/screenshots/01-overview.jpg) | ![深色主题](docs/screenshots/05-dark.jpg) |
+| ![项目概况](docs/screenshots/01-overview.png) | ![知识库](docs/screenshots/02-knowledge.png) |
 
-| 知识库（Obsidian Vault） | 全局搜索（⌘K） |
+| 任务清单 | 版本迭代 |
 |---|---|
-| ![知识库](docs/screenshots/02-knowledge.jpg) | ![全局搜索](docs/screenshots/03-search.jpg) |
+| ![任务清单](docs/screenshots/03-tasks.png) | ![版本迭代](docs/screenshots/04-version.png) |
 
-![新建项目](docs/screenshots/04-project-modal.jpg)
+| 全局搜索（⌘K） | 深色主题 |
+|---|---|
+| ![全局搜索](docs/screenshots/05-search.png) | ![深色主题](docs/screenshots/06-dark.png) |
 
-| 编辑与媒体插入 |
-|---|
-| ![编辑与媒体](docs/screenshots/06-editor.jpg) |
-
-> 截图为 macOS 2x Retina 实际运行画面，已压缩至 1440px 宽。
+> 截图为 macOS 2x Retina 实际运行画面（2880 × 1800），只含应用窗口本身，不含桌面与其他窗口；
+> 画面内项目为演示数据。
 
 ---
 
