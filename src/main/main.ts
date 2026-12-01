@@ -5,6 +5,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import os from 'node:os'
+import { registerTaokoPlay } from './taokoplay'
+import { DesktopPet } from './desktop-pet'
+import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService } from './vault/vault-service'
@@ -65,26 +68,36 @@ migrateLegacyDatabase()
 
 // MCP stdio 模式由 Agent 客户端拉起：不开窗口、不抢单实例锁
 
-// 单实例：重复启动时聚焦已有窗口（Windows 上较常见）
-if (!isMcpStdioMode && process.env.FISHBONE_ALLOW_MULTI !== '1' && !app.requestSingleInstanceLock()) {
-  app.quit()
-} else if (!isMcpStdioMode) {
-  app.on('second-instance', () => {
-    const win = BrowserWindow.getAllWindows()[0]
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
-    }
-  })
+let mainWindow: BrowserWindow | null = null
+let pet: DesktopPet
+function openMainWindow(): void {
+  if (!app.isReady()) return
+  if (!mainWindow) { createWindow(); return }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
 }
+
+const isPrimary = isMcpStdioMode || process.env.FISHBONE_ALLOW_MULTI === '1' || app.requestSingleInstanceLock()
+if (!isPrimary) app.quit()
+else if (!isMcpStdioMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
 const vault = new VaultService(database)
 const mcp = new McpService()
 
 function registerIpc(): void {
+  ipcMain.handle('pet:get', () => pet.enabled)
+  ipcMain.handle('pet:set', (event, enabled: boolean) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('设置来源无效')
+    return pet.setEnabled(enabled)
+  })
+  ipcMain.handle('projectCategories:list', () => database.listProjectCategories())
+  ipcMain.handle('projectCategories:create', (_event, name: string) => database.createProjectCategory(name))
+  ipcMain.handle('projectCategories:rename', (_event, oldName: string, newName: string) => database.renameProjectCategory(oldName, newName))
+  ipcMain.handle('projectCategories:remove', (_event, name: string) => database.removeProjectCategory(name))
   ipcMain.handle('projects:list', () => database.listProjects())
+  ipcMain.handle('projects:folder-size', (_event, id: string) => measureProjectFolder(database.getProject(id)?.directory))
   ipcMain.handle('projects:create', (_event, input) => database.createProject(input))
   ipcMain.handle('projects:update', (_event, id: string, input) => database.updateProject(id, input))
   ipcMain.handle('projects:delete', (_event, id: string) => database.deleteProject(id))
@@ -93,7 +106,11 @@ function registerIpc(): void {
     return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
   })
   ipcMain.handle('requirements:list', (_event, projectId: string) => database.listRequirements(projectId))
-  ipcMain.handle('requirements:create', (_event, projectId: string, input) => database.createRequirement(projectId, input))
+  ipcMain.handle('requirements:create', (_event, projectId: string, input) => {
+    const result = database.createRequirement(projectId, input)
+    pet.feedback('requirement')
+    return result
+  })
   ipcMain.handle('requirements:update', (_event, id: string, input) => database.updateRequirement(id, input))
   ipcMain.handle('requirements:remove', (_event, id: string) => database.deleteRequirement(id))
   ipcMain.handle('bugs:list', (_event, projectId: string) => database.listBugs(projectId))
@@ -101,7 +118,11 @@ function registerIpc(): void {
   ipcMain.handle('bugs:update', (_event, id: string, input) => database.updateBug(id, input))
   ipcMain.handle('bugs:remove', (_event, id: string) => database.deleteBug(id))
   ipcMain.handle('inspirations:list', (_event, projectId?: string, paging?: { limit?: number; offset?: number }) => database.listInspirations(projectId, paging))
-  ipcMain.handle('inspirations:create', (_event, input) => database.createInspiration(input))
+  ipcMain.handle('inspirations:create', (_event, input) => {
+    const result = database.createInspiration(input)
+    pet.feedback('inspiration')
+    return result
+  })
   ipcMain.handle('inspirations:update', (_event, id: string, input) => database.updateInspiration(id, input))
   ipcMain.handle('inspirations:remove', (_event, id: string) => database.deleteInspiration(id))
 
@@ -210,12 +231,19 @@ function registerIpc(): void {
       return { name: '本机用户', initial: '本' }
     }
   })
-  ipcMain.handle('app:info', () => ({
-    storage: database.kind,
-    dbPath: databasePath,
-    version: app.getVersion(),
-    electron: process.versions.electron ?? '',
-  }))
+  ipcMain.handle('app:info', async () => {
+    const metadata: unknown = await fsp.readFile(path.join(app.getAppPath(), 'package.json'), 'utf8')
+      .then((text) => JSON.parse(text))
+      .catch(() => null)
+    const testBuild = (metadata as { testBuildNumber?: unknown } | null)?.testBuildNumber
+    return {
+      storage: database.kind,
+      dbPath: databasePath,
+      version: app.getVersion(),
+      testBuildNumber: typeof testBuild === 'string' ? testBuild.trim() || undefined : undefined,
+      electron: process.versions.electron ?? '',
+    }
+  })
   ipcMain.handle('app:open-data-folder', () => { void shell.openPath(userDataDir) })
   ipcMain.handle('app:reveal-data-file', async () => {
     const exists = await fsp.stat(databasePath).then(() => true).catch(() => false)
@@ -367,9 +395,7 @@ function registerIpc(): void {
   ipcMain.handle('app:set-appearance', (_event, mode: 'system' | 'light' | 'dark') => {
     nativeTheme.themeSource = mode
     if (!isMac) {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7')
-      }
+      mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7')
     }
     return nativeTheme.shouldUseDarkColors
   })
@@ -413,6 +439,8 @@ function createWindow(): void {
     },
   })
 
+  mainWindow = window
+  window.once('closed', () => { mainWindow = null })
   window.webContents.on('did-finish-load', () => {
     console.log('[window] did-finish-load', window.getBounds(), 'visible=', window.isVisible())
   })
@@ -533,6 +561,7 @@ function registerMediaProtocol(): void {
 }
 
 app.whenReady().then(async () => {
+  if (!isPrimary) return
   if (isMcpStdioMode) {
     await startMcpStdioServer(database, vault)
     return
@@ -540,9 +569,15 @@ app.whenReady().then(async () => {
   app.dock?.setIcon(APP_ICON)
   registerAppProtocol()
   registerMediaProtocol()
+  pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow)
   registerIpc()
+  registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+  app.on('activate', openMainWindow)
+  app.on('before-quit', () => pet.dispose())
+  if (pet.enabled) {
+    try { await pet.setEnabled(true) } catch (error) { console.error('[pet] 启动失败', error); await pet.setEnabled(false) }
+  }
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

@@ -1,0 +1,302 @@
+import { app, BrowserWindow, Menu, nativeImage, screen, Tray } from 'electron'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const WIDTH = 180
+const HEIGHT = 220
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
+
+export class DesktopPet {
+  private window: BrowserWindow | null = null
+  private tray: Tray | null = null
+  private timer?: ReturnType<typeof setInterval>
+  private loading?: Promise<void>
+  private trackingAllowed = false
+  private stroll = false
+  private nextWalkAt = 0
+  private walk?: { from: number; to: number; starts: number; direction: -1 | 1 }
+  private follow = false
+  private dock?: Electron.Point
+  private press?: { cursor: Electron.Point; origin: Electron.Point; moved: boolean }
+  private interactive = false
+  private readonly forwardedMouse = process.platform === 'darwin' || process.platform === 'win32'
+  private readonly supportsCursor = !(process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland')
+  private readonly prefs: string
+  enabled = false
+
+  constructor(userData: string, private icon: string, private openMain: () => void) {
+    this.prefs = path.join(userData, 'desktop-pet.json')
+    if (fs.existsSync(this.prefs)) {
+      try {
+        const settings = JSON.parse(fs.readFileSync(this.prefs, 'utf8'))
+        this.enabled = settings.enabled === true
+        this.follow = settings.follow === true
+        this.stroll = settings.stroll === true && !this.follow
+        if (Number.isSafeInteger(settings.position?.x) && Number.isSafeInteger(settings.position?.y)) {
+          this.dock = settings.position
+        }
+      } catch (error) { console.warn('[pet] 读取设置失败', error) }
+    }
+  }
+
+  private persist(): void {
+    fs.mkdirSync(path.dirname(this.prefs), { recursive: true })
+    fs.writeFileSync(this.prefs, JSON.stringify({ enabled: this.enabled, follow: this.follow, stroll: this.stroll, position: this.dock }))
+  }
+
+  async setEnabled(value: boolean): Promise<boolean> {
+    if (typeof value !== 'boolean') throw new TypeError('Invalid pet setting')
+    if (!value) {
+      this.dispose()
+      this.enabled = false
+      this.persist()
+      return false
+    }
+    const loaded = this.show()
+    await loaded
+    // A disable/re-enable may have superseded this navigation.
+    if (this.loading !== loaded) return this.enabled
+    this.enabled = true
+    this.persist()
+    return true
+  }
+
+  private show(): Promise<void> {
+    if (this.loading) return this.loading
+    try {
+      this.tray = new Tray(nativeImage.createFromPath(this.icon).resize({ width: 18, height: 18 }))
+      this.tray.setToolTip('FishBone 桌宠')
+      this.refreshMenu()
+      const area = screen.getPrimaryDisplay().workArea
+      const position = this.clampDock(this.dock ?? { x: area.x + area.width - WIDTH - 24, y: area.y + area.height - HEIGHT - 16 })
+      const win = new BrowserWindow({
+        title: 'FishBone 桌宠', width: WIDTH, height: HEIGHT,
+        ...position,
+        transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
+        show: false, alwaysOnTop: true, focusable: false, resizable: false, skipTaskbar: true,
+        webPreferences: { preload: path.join(__dirname, '../preload/pet.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      })
+      this.window = win
+      this.dock = position
+      this.restBetweenWalks()
+      this.setInteractive(win, false)
+      win.webContents.ipc.on('pet:hit', (_event, hit: boolean) => {
+        if (this.window === win && !this.press && this.supportsCursor && typeof hit === 'boolean' && hit !== this.interactive) {
+          this.setInteractive(win, hit)
+        }
+      })
+      win.webContents.ipc.on('pet:drag', (_event, phase: string, x: number, y: number) => {
+        if (this.window === win) this.drag(win, phase, x, y)
+      })
+      const relocate = () => {
+        if (!this.supportsCursor) return
+        this.pauseWalk()
+        if (this.dock) this.dock = this.clampDock(this.dock)
+        const current = win.getBounds(), next = this.clampDock(current)
+        if (next.x !== current.x || next.y !== current.y) win.setPosition(next.x, next.y)
+      }
+      screen.on('display-removed', relocate)
+      screen.on('display-metrics-changed', relocate)
+      win.once('closed', () => {
+        screen.removeListener('display-removed', relocate)
+        screen.removeListener('display-metrics-changed', relocate)
+      })
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      win.webContents.on('will-navigate', event => event.preventDefault())
+      win.webContents.ipc.on('pet:tracking-allowed', (_event, allowed: boolean) => {
+        this.trackingAllowed = allowed === true
+        if (!this.trackingAllowed) this.pauseWalk()
+        this.syncTracking(win)
+      })
+      win.on('show', () => this.syncTracking(win))
+      win.on('hide', () => { this.press = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
+      win.once('closed', () => {
+        if (this.window !== win) return
+        this.window = null
+        this.dispose()
+        this.enabled = false
+        this.persist()
+      })
+      const dev = process.env.VITE_DEV_SERVER_URL
+      this.loading = win.loadURL(dev ? new URL('/pet.html', dev).href : 'app://bundle/pet.html').then(() => {
+        if (this.window === win) { win.showInactive(); this.syncTracking(win) }
+      }).catch(error => {
+        if (this.window !== win) return
+        this.dispose()
+        this.enabled = false
+        this.persist()
+        throw error
+      })
+      return this.loading
+    } catch (error) { this.dispose(); throw error }
+  }
+
+  private refreshMenu(): void {
+    this.tray?.setContextMenu(Menu.buildFromTemplate([
+        { label: '打开 FishBone', click: this.openMain },
+        { label: '跟随鼠标', type: 'checkbox', checked: this.follow && this.supportsCursor, enabled: this.supportsCursor,
+          click: item => {
+            this.follow = item.checked
+            if (this.follow) this.stroll = false
+            this.pauseWalk()
+            this.refreshMenu()
+            this.persist()
+          } },
+        { label: '附近散步', type: 'checkbox', checked: this.stroll && this.supportsCursor, enabled: this.supportsCursor,
+          click: item => {
+            this.stroll = item.checked
+            if (this.stroll && this.window) {
+              this.follow = false
+              const { x, y } = this.window.getBounds()
+              this.dock = { x, y }
+            }
+            this.pauseWalk(); this.refreshMenu(); this.persist()
+          } },
+        { type: 'separator' },
+        { label: '退出 FishBone', click: () => app.quit() },
+      ]))
+  }
+
+  private clampDock(point: Electron.Point, cursor?: Electron.Point): Electron.Point {
+    const { workArea } = screen.getDisplayNearestPoint(cursor ?? { x: point.x + WIDTH / 2, y: point.y + HEIGHT / 2 })
+    return {
+      x: Math.round(clamp(point.x, workArea.x, workArea.x + workArea.width - WIDTH)),
+      y: Math.round(clamp(point.y, workArea.y, workArea.y + workArea.height - HEIGHT)),
+    }
+  }
+
+  private setInteractive(win: BrowserWindow, interactive: boolean): void {
+    this.interactive = interactive
+    if (interactive) this.pauseWalk()
+    if (!interactive && this.forwardedMouse) win.setIgnoreMouseEvents(true, { forward: true })
+    else win.setIgnoreMouseEvents(!interactive)
+  }
+
+  private drag(win: BrowserWindow, phase: string, x: number, y: number): void {
+    if (!this.supportsCursor || !Number.isFinite(x) || !Number.isFinite(y)) return
+    if (phase === 'press' && this.interactive) {
+      this.pauseWalk()
+      this.press = { cursor: { x, y }, origin: win.getBounds(), moved: false }
+      return
+    }
+    const press = this.press
+    if (!press) return
+    if (phase === 'move') {
+      const dx = x - press.cursor.x, dy = y - press.cursor.y
+      if (!press.moved && Math.hypot(dx, dy) < 5) return
+      if (!press.moved && this.follow) { this.follow = false; this.refreshMenu() }
+      press.moved = true
+      const point = this.clampDock({ x: press.origin.x + dx, y: press.origin.y + dy }, { x, y })
+      win.setPosition(point.x, point.y)
+    } else if (phase === 'end') {
+      if (press.moved) {
+        const bounds = win.getBounds()
+        this.dock = { x: bounds.x, y: bounds.y }
+        this.persist()
+      }
+      this.press = undefined
+      this.restBetweenWalks()
+    }
+  }
+
+  private restBetweenWalks(): void {
+    this.nextWalkAt = performance.now() + 8000 + Math.random() * 10000
+  }
+
+  private pauseWalk(): void {
+    if (this.walk && this.window && !this.window.isDestroyed()) {
+      this.window.webContents.send('pet:walk', { direction: this.walk.direction, active: false, phase: 0 })
+    }
+    this.walk = undefined
+    this.restBetweenWalks()
+  }
+
+  private strollNearby(win: BrowserWindow, bounds: Electron.Rectangle): void {
+    if (!this.dock || this.interactive || this.press || !this.stroll) return
+    const now = performance.now()
+    if (!this.walk) {
+      if (now < this.nextWalkAt) return
+      const anchorCenter = { x: this.dock.x + WIDTH / 2, y: this.dock.y + HEIGHT / 2 }
+      const min = this.clampDock({ x: this.dock.x - 64, y: this.dock.y }, anchorCenter).x
+      const max = this.clampDock({ x: this.dock.x + 64, y: this.dock.y }, anchorCenter).x
+      const directions = ([-1, 1] as const).filter(d => d < 0 ? bounds.x - min >= 24 : max - bounds.x >= 24)
+      if (!directions.length) { this.restBetweenWalks(); return }
+      const direction = directions[Math.floor(Math.random() * directions.length)]
+      // Finish on a footfall (12 DIP), and keep every outing close to the user's anchor.
+      const available = direction < 0 ? bounds.x - min : max - bounds.x
+      const steps = Math.min(Math.floor(available / 12), 2 + Math.floor(Math.random() * 2))
+      this.walk = { from: bounds.x, to: bounds.x + steps * 12 * direction, starts: now + 280, direction }
+      win.webContents.send('pet:walk', { direction, active: true, phase: 0 })
+      return
+    }
+    const { from, to, starts, direction } = this.walk
+    if (now < starts) return
+    const distance = Math.min(Math.abs(to - from), Math.floor((now - starts) * 0.026))
+    const x = from + direction * distance
+    if (x !== bounds.x) {
+      win.setPosition(x, bounds.y)
+      win.webContents.send('pet:walk', { direction, active: true, phase: distance % 24 / 24 })
+    }
+    if (x === to) this.pauseWalk()
+  }
+
+  private stopTracking(): void {
+    clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  private syncTracking(win: BrowserWindow): void {
+    if ((!this.trackingAllowed && this.forwardedMouse) || !this.supportsCursor || !win.isVisible()) { this.stopTracking(); return }
+    if (this.timer) return
+    let lastGaze = ''
+    let lastPointer = ''
+    this.timer = setInterval(() => {
+      if (!win.isVisible()) return
+      const point = screen.getCursorScreenPoint()
+      const bounds = win.getBounds()
+      if (!this.forwardedMouse && !this.press) {
+        // X11 does not forward moves through an ignored window. Poll only the local hit position.
+        const local = { x: point.x - bounds.x, y: point.y - bounds.y }
+        const key = `${local.x},${local.y}`
+        if (key !== lastPointer) { win.webContents.send('pet:pointer', local); lastPointer = key }
+      }
+      if (!this.trackingAllowed || this.press) return
+      this.strollNearby(win, bounds)
+      if (this.follow && !this.interactive) {
+        const area = screen.getDisplayNearestPoint(point).workArea
+        const right = area.x + area.width
+        const targetX = clamp(point.x + WIDTH + 24 <= right ? point.x + 24 : point.x - WIDTH - 24, area.x, right - WIDTH)
+        const targetY = clamp(point.y - HEIGHT / 2, area.y, area.y + area.height - HEIGHT)
+        // Advance monotonically, including the final pixel, without taking focus.
+        const approach = (from: number, to: number) => from + Math.sign(to - from) * Math.ceil(Math.abs(to - from) * 0.24)
+        const x = approach(bounds.x, targetX), y = approach(bounds.y, targetY)
+        if (x !== bounds.x || y !== bounds.y) win.setPosition(x, y)
+      }
+      const normalize = (value: number) => Math.round(clamp(value / 200, -1, 1) * 30) / 30
+      const gaze = { x: normalize(point.x - bounds.x - WIDTH / 2), y: normalize(point.y - bounds.y - HEIGHT * 0.35) }
+      const key = `${gaze.x},${gaze.y}`
+      if (key !== lastGaze) { win.webContents.send('pet:gaze', gaze); lastGaze = key }
+    }, 75)
+  }
+
+  feedback(kind: 'requirement' | 'inspiration'): void {
+    if (this.window?.isVisible()) {
+      this.pauseWalk()
+      this.window.webContents.send('pet:feedback', kind)
+    }
+  }
+
+  dispose(): void {
+    this.walk = undefined
+    this.stopTracking()
+    this.trackingAllowed = false
+    this.press = undefined
+    this.interactive = false
+    this.loading = undefined
+    this.tray?.destroy()
+    this.tray = null
+    const win = this.window
+    this.window = null
+    win?.destroy()
+  }
+}

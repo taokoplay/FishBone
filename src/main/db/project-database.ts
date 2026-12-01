@@ -6,7 +6,7 @@ import type {
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
   VersionBuild, VersionBuildKind, TaskAttachment,
 } from '../../shared/models'
-import type { VersionBuildInput, VersionContainerInput, InspirationInput } from '../../shared/desktop-api'
+import type { VersionBuildInput, VersionContainerInput, InspirationInput, ProjectDraft } from '../../shared/desktop-api'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -14,7 +14,7 @@ import type { VersionBuildInput, VersionContainerInput, InspirationInput } from 
  * 若原生模块不可用（ABI 不匹配或尚未编译），回退到内存存储，
  * 保证客户端窗口和界面仍可正常运行，并在日志中明确提示。
  */
-export type ProjectInput = Partial<Pick<Project, 'name' | 'description' | 'icon' | 'directory' | 'types'>>
+export type ProjectInput = ProjectDraft
 export type AttachmentOwnerKind = 'inspiration' | 'requirement' | 'bug'
 type AttachmentMutation = (current: readonly TaskAttachment[]) => TaskAttachment[]
 
@@ -24,7 +24,20 @@ const attachmentTables: Record<AttachmentOwnerKind, string> = {
   bug: 'db_bugs',
 }
 
+const reservedCategoryNames = new Set(['全部项目', '未分类'])
+
+function categoryName(value: string, allowEmpty = false): string {
+  if (typeof value !== 'string') throw new Error('分类名称必须为文字')
+  const name = value.trim()
+  if (!name && !allowEmpty) throw new Error('请输入分类名称')
+  if (reservedCategoryNames.has(name)) throw new Error('此名称为系统保留分类')
+  return name
+}
+
 interface Storage {
+  listProjectCategories(): string[]
+  insertCategory(name: string): void
+  replaceCategory(oldName: string, newName: string): void
   mutateAttachments(kind: AttachmentOwnerKind, projectId: string, id: string, mutate: AttachmentMutation): TaskAttachment[] | null
   readonly kind: 'sqlite' | 'memory'
   listProjects(): Project[]
@@ -164,6 +177,7 @@ const SCHEMA = `
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
     icon TEXT,
     directory TEXT,
     types TEXT,
@@ -263,6 +277,7 @@ class SqliteStorage implements Storage {
     this.db = new DatabaseCtor(databasePath)
     this.db.exec(SCHEMA)
     this.ensureColumns()
+    this.migrateProjectCategories()
     this.migrateVersionsV2(databasePath)
     this.trimBuildColumns()
     this.migrateTaskStatuses()
@@ -283,10 +298,40 @@ class SqliteStorage implements Storage {
     this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
   }
 
+  private migrateProjectCategories(): void {
+    this.db.transaction(() => {
+      if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_project_categories'").get()) return
+      this.db.exec('CREATE TABLE db_project_categories (name TEXT NOT NULL PRIMARY KEY)')
+      const rows = this.db.prepare("SELECT DISTINCT category FROM db_projects WHERE category <> ''").all() as { category: string }[]
+      for (const { category } of rows) {
+        const trimmed = category.trim()
+        const name = reservedCategoryNames.has(trimmed) ? '' : trimmed
+        if (name) this.insertCategory(name)
+        if (name !== category) this.db.prepare('UPDATE db_projects SET category = ? WHERE category = ?').run(name, category)
+      }
+    }).immediate()
+  }
+
+  listProjectCategories(): string[] {
+    const rows = this.db.prepare('SELECT name FROM db_project_categories ORDER BY rowid').all() as { name: string }[]
+    return rows.map(row => row.name)
+  }
+
+  insertCategory(name: string): void {
+    this.db.prepare('INSERT INTO db_project_categories(name) VALUES (?) ON CONFLICT(name) DO NOTHING').run(name)
+  }
+
+  replaceCategory(oldName: string, newName: string): void {
+    if (newName) this.db.prepare('UPDATE db_project_categories SET name = ? WHERE name = ?').run(newName, oldName)
+    else this.db.prepare('DELETE FROM db_project_categories WHERE name = ?').run(oldName)
+    this.db.prepare('UPDATE db_projects SET category = ?, updateTime = ? WHERE category = ?').run(newName, new Date().toISOString(), oldName)
+  }
+
   /** 老库补齐新增列 */
   private ensureColumns(): void {
     const cols = this.db.prepare('PRAGMA table_info(db_projects)').all() as Array<{ name: string }>
     const names = new Set(cols.map((c) => c.name))
+    if (!names.has('category')) this.db.exec("ALTER TABLE db_projects ADD COLUMN category TEXT NOT NULL DEFAULT ''")
     if (!names.has('directory')) this.db.exec('ALTER TABLE db_projects ADD COLUMN directory TEXT')
     if (!names.has('types')) this.db.exec('ALTER TABLE db_projects ADD COLUMN types TEXT')
     if (!names.has('vaultRoot')) this.db.exec('ALTER TABLE db_projects ADD COLUMN vaultRoot TEXT')
@@ -598,7 +643,7 @@ class SqliteStorage implements Storage {
 
   getProject(id: string): Project | null {
     const row = this.db
-      .prepare('SELECT id, name, description, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE id = ?')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE id = ?')
       .get(id) as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
@@ -607,7 +652,7 @@ class SqliteStorage implements Storage {
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     if (!directory) return null
     const row = this.db
-      .prepare('SELECT id, name, description, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE directory = ? AND id <> ? LIMIT 1')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE directory = ? AND id <> ? LIMIT 1')
       .get(directory, excludeId ?? '') as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
@@ -641,6 +686,7 @@ class SqliteStorage implements Storage {
       id: row.id as string,
       name: row.name as string,
       description: (row.description ?? '') as string,
+      category: row.category ?? '',
       icon: (row.icon ?? undefined) as string | undefined,
       directory: (row.directory || undefined) as string | undefined,
       vaultRoot: (row.vaultRoot || undefined) as string | undefined,
@@ -653,7 +699,7 @@ class SqliteStorage implements Storage {
 
   listProjects(): Project[] {
     const rows = this.db
-      .prepare('SELECT id, name, description, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects ORDER BY updateTime DESC')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects ORDER BY updateTime DESC')
       .all() as Array<Record<string, string | null>>
     return rows.map((row) => this.mapProject(row))
   }
@@ -665,6 +711,7 @@ class SqliteStorage implements Storage {
       id: randomUUID(),
       name: input.name ?? '',
       description: input.description ?? '',
+      category: input.category?.trim() ?? '',
       icon: input.icon,
       directory: input.directory,
       types: input.types,
@@ -673,9 +720,9 @@ class SqliteStorage implements Storage {
       updatedAt: now,
     }
     this.db
-      .prepare('INSERT INTO db_projects (id, name, description, icon, directory, types, status, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO db_projects (id, name, description, category, icon, directory, types, status, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(
-        project.id, project.name, project.description, project.icon ?? null,
+        project.id, project.name, project.description, project.category, project.icon ?? null,
         project.directory ?? null, project.types ? JSON.stringify(project.types) : null,
         project.status, now, now,
       )
@@ -689,9 +736,9 @@ class SqliteStorage implements Storage {
     }
     const now = new Date().toISOString()
     this.db
-      .prepare('UPDATE db_projects SET name = COALESCE(?, name), description = COALESCE(?, description), icon = COALESCE(?, icon), directory = COALESCE(?, directory), types = COALESCE(?, types), updateTime = ? WHERE id = ?')
+      .prepare('UPDATE db_projects SET name = COALESCE(?, name), description = COALESCE(?, description), category = COALESCE(?, category), icon = COALESCE(?, icon), directory = COALESCE(?, directory), types = COALESCE(?, types), updateTime = ? WHERE id = ?')
       .run(
-        input.name ?? null, input.description ?? null, input.icon ?? null,
+        input.name ?? null, input.description ?? null, input.category?.trim() ?? null, input.icon ?? null,
         input.directory ?? null, input.types ? JSON.stringify(input.types) : null,
         now, id,
       )
@@ -1175,13 +1222,34 @@ class SqliteStorage implements Storage {
   }
 
   resetAll(): void {
-    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects;')
+    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects; DELETE FROM db_project_categories;')
   }
 }
 
 class MemoryStorage implements Storage {
   readonly kind = 'memory' as const
+  private readonly categories: string[] = []
   private readonly projects: Project[] = []
+
+  listProjectCategories(): string[] { return [...this.categories] }
+
+  insertCategory(name: string): void {
+    if (!this.categories.includes(name)) this.categories.push(name)
+  }
+
+  replaceCategory(oldName: string, newName: string): void {
+    const index = this.categories.indexOf(oldName)
+    if (newName) this.categories[index] = newName
+    else this.categories.splice(index, 1)
+    const now = new Date().toISOString()
+    for (const project of this.projects) {
+      if (project.category === oldName) {
+        project.category = newName
+        project.updatedAt = now
+      }
+    }
+  }
+
   private readonly reqs: Requirement[] = []
   private readonly bugs: Bug[] = []
   private readonly insps: Inspiration[] = []
@@ -1206,6 +1274,7 @@ class MemoryStorage implements Storage {
       id: randomUUID(),
       name: input.name ?? '',
       description: input.description ?? '',
+      category: input.category?.trim() ?? '',
       icon: input.icon,
       directory: input.directory,
       types: input.types,
@@ -1214,8 +1283,8 @@ class MemoryStorage implements Storage {
       updatedAt: now,
     }
     this.projects.push(project)
-    this.reqs.push({ ...project, id: randomUUID(), projectId: project.id, title: '接入 Obsidian 知识库', source: '用户访谈', description: '示例需求：绑定 Vault 目录并索引文档。', priority: 'P1' as Requirement['priority'], status: 'planned' as Requirement['status'], versionId: undefined, createdAt: now, updatedAt: now })
-    this.bugs.push({ ...project, id: randomUUID(), projectId: project.id, title: '示例 BUG：列表偶发不刷新', source: '自测', description: '内存存储示例数据。', severity: 'major' as Bug['severity'], status: 'open' as Bug['status'], versionId: undefined, createdAt: now, updatedAt: now })
+    this.reqs.push({ id: randomUUID(), projectId: project.id, title: '接入 Obsidian 知识库', source: '用户访谈', description: '示例需求：绑定 Vault 目录并索引文档。', priority: 'P1' as Requirement['priority'], status: 'planned' as Requirement['status'], versionId: undefined, createdAt: now, updatedAt: now })
+    this.bugs.push({ id: randomUUID(), projectId: project.id, title: '示例 BUG：列表偶发不刷新', source: '自测', description: '内存存储示例数据。', severity: 'major' as Bug['severity'], status: 'open' as Bug['status'], versionId: undefined, createdAt: now, updatedAt: now })
     const v1Id = randomUUID()
     const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
     this.vers.push({ id: v1Id, projectId: project.id, version: '0.1.0', status: 'released', releaseAt: weekAgo, notes: '示例版本。', createdAt: weekAgo, updatedAt: weekAgo })
@@ -1241,6 +1310,7 @@ class MemoryStorage implements Storage {
     }
     if (input.name !== undefined) p.name = input.name
     if (input.description !== undefined) p.description = input.description
+    if (input.category != null) p.category = input.category.trim()
     if (input.icon !== undefined) p.icon = input.icon
     if (input.directory !== undefined) p.directory = input.directory
     if (input.types !== undefined) p.types = input.types
@@ -1668,6 +1738,7 @@ class MemoryStorage implements Storage {
   }
 
   resetAll(): void {
+    this.categories.length = 0
     this.projects.length = 0
     this.reqs.length = 0
     this.bugs.length = 0
@@ -1697,7 +1768,43 @@ export class ProjectDatabase {
   get kind(): 'sqlite' | 'memory' { return this.storage.kind }
 
   listProjects(): Project[] { return this.storage.listProjects() }
-  createProject(input: ProjectInput): Project { return this.storage.createProject(input) }
+  listProjectCategories(): string[] { return this.storage.listProjectCategories() }
+
+  createProjectCategory(value: string): string[] {
+    const name = categoryName(value)
+    return this.storage.withTaskWrite(() => {
+      if (this.listProjectCategories().includes(name)) throw new Error('分类名称已存在')
+      this.storage.insertCategory(name)
+      return this.listProjectCategories()
+    })
+  }
+
+  private changeCategory(oldName: string, newName: string): string[] {
+    return this.storage.withTaskWrite(() => {
+      const names = this.listProjectCategories()
+      if (!names.includes(oldName)) throw new Error('分类不存在')
+      if (newName !== oldName && names.includes(newName)) throw new Error('分类名称已存在')
+      if (oldName !== newName) this.storage.replaceCategory(oldName, newName)
+      return this.listProjectCategories()
+    })
+  }
+
+  renameProjectCategory(oldName: string, newName: string): string[] {
+    return this.changeCategory(categoryName(oldName), categoryName(newName))
+  }
+
+  removeProjectCategory(name: string): string[] {
+    return this.changeCategory(categoryName(name), '')
+  }
+
+  createProject(input: ProjectInput): Project {
+    const category = categoryName(input.category ?? '', true)
+    return this.storage.withTaskWrite(() => {
+      const project = this.storage.createProject({ ...input, category })
+      if (category) this.storage.insertCategory(category)
+      return project
+    })
+  }
   mutateAttachments(kind: AttachmentOwnerKind, projectId: string, id: string, mutate: AttachmentMutation): TaskAttachment[] | null {
     return this.storage.mutateAttachments(kind, projectId, id, mutate)
   }
@@ -1735,7 +1842,15 @@ export class ProjectDatabase {
   generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] } {
     return this.storage.generateVersionChangelog(versionId)
   }
-  updateProject(id: string, input: ProjectInput): Project | null { return this.storage.updateProject(id, input) }
+  updateProject(id: string, input: ProjectInput): Project | null {
+    if (input.category == null) return this.storage.updateProject(id, input)
+    const category = categoryName(input.category, true)
+    return this.storage.withTaskWrite(() => {
+      const project = this.storage.updateProject(id, { ...input, category })
+      if (project && category) this.storage.insertCategory(category)
+      return project
+    })
+  }
   deleteProject(id: string): void { this.storage.deleteProject(id) }
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     return this.storage.findProjectByDirectory(directory, excludeId)

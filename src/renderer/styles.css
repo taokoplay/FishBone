@@ -348,7 +348,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 12px 16px;
+  padding: 16px 12px 12px;
   min-width: 0;
   /* 侧栏底色再淡一些（半透明，透出底板） */
   background: color-mix(in srgb, var(--panel-glass) 55%, transparent);

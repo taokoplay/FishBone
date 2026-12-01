@@ -1,0 +1,22 @@
+.category-settings .set-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 80px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.category-settings-actions { display: flex; gap: 6px; flex: none; }
+.category-settings-row { display: grid; flex: 1; min-width: 0; align-items: center; }
+.category-settings-row > * { grid-area: 1 / 1; }
+.category-settings-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+/* 重命名时保留原内容占位，让编辑框沿用原行高。 */
+.category-settings-summary[aria-hidden="true"] { visibility: hidden; }
+.category-settings-name { min-width: 0; overflow-wrap: anywhere; }
+.category-settings-editor { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.category-settings-editor > .field, .category-settings-editor > .d { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.category-settings-editor .form-error { flex-basis: 100%; }
+.category-settings .category-settings-danger { color: var(--danger); }
+.category-settings button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }

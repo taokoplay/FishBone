@@ -22,6 +22,7 @@ export interface SelectOption {
 }
 
 interface Props {
+  id?: string
   value: string
   options: SelectOption[]
   onChange?: (value: string) => void
@@ -47,7 +48,7 @@ interface Props {
 
 /** 统一的下拉组件：自绘按钮 + 自定义弹层，不使用系统 select */
 export function Select({
-  value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false, searchable = false,
+  id, value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false, searchable = false,
   menuClassName, placeholder, showClearAlways = false,
 }: Props) {
   const [open, setOpen] = useState(false)
@@ -82,6 +83,8 @@ export function Select({
     <div className="set-select-wrap" ref={wrapRef}>
       <button
         type="button"
+        id={id}
+        aria-expanded={open}
         className={`set-select${open ? ' open' : ''}${showClear ? ' clearable' : ''}${clearAlways ? ' clear-always' : ''}${current ? '' : ' is-empty'}`}
         disabled={disabled}
         title={title ?? label}

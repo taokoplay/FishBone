@@ -69,7 +69,11 @@ export interface ProjectManifest {
   types?: string[]
 }
 
-export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'icon' | 'directory' | 'types'>>
+export type ProjectFolderSize =
+  | { status: 'ok' | 'partial'; bytes: number }
+  | { status: 'missing' | 'unavailable'; bytes: null }
+
+export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types'>>
 
 /** 新建/编辑版本容器的输入 */
 export interface VersionContainerInput {
@@ -103,8 +107,27 @@ export interface VersionChangelog {
 }
 
 export interface DesktopApi {
+  taokoplay: {
+    reportingEnabled(): Promise<boolean>
+    setReportingEnabled(enabled: boolean): Promise<boolean>
+    articles(page?: number): Promise<import('@taokoplay/sdk-node').ArticlePage>
+    article(slug: string): Promise<import('@taokoplay/sdk-node').ArticleDetail>
+    recommendations(): Promise<import('@taokoplay/sdk-node').OtherProduct[]>
+    feedback(input: { content: string; authorName: string; authorEmail?: string }): Promise<void>
+  }
+  pet: {
+    get(): Promise<boolean>
+    set(enabled: boolean): Promise<boolean>
+  }
+  projectCategories: {
+    list(): Promise<string[]>
+    create(name: string): Promise<string[]>
+    rename(oldName: string, newName: string): Promise<string[]>
+    remove(name: string): Promise<string[]>
+  }
   projects: {
     list(): Promise<Project[]>
+    folderSize(id: string): Promise<ProjectFolderSize>
     create(input: ProjectDraft): Promise<Project>
     update(id: string, input: ProjectDraft): Promise<Project | null>
     remove(id: string): Promise<void>
@@ -209,7 +232,7 @@ export interface DesktopApi {
   }
   app: {
     openUrl(url: string): Promise<{ ok: true } | { error: string }>
-    info(): Promise<{ storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }>
+    info(): Promise<{ storage: 'sqlite' | 'memory'; dbPath: string; version: string; testBuildNumber?: string; electron: string }>
     openDataFolder(): Promise<void>
     revealDataFile(): Promise<void>
     resetData(): Promise<void>

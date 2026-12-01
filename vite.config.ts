@@ -8,7 +8,9 @@ export default defineConfig({
   build: {
     outDir: '../../dist/renderer',
     emptyOutDir: true,
-    rollupOptions: { output: { format: 'iife', inlineDynamicImports: true } },
+    rollupOptions: {
+      input: ['src/renderer/index.html', 'src/renderer/pet.html'],
+    },
   },
   server: { port: 5173, strictPort: true },
 })

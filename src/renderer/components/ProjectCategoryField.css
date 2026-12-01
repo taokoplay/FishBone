@@ -1,0 +1,19 @@
+.project-category-field .set-select-wrap,
+.project-category-field .set-select {
+  width: 100%;
+}
+
+.project-category-field .set-select {
+  height: 34px;
+  font-size: 13px;
+}
+
+.project-category-field .set-select.open,
+.project-category-field .set-select.open:hover {
+  background: var(--surface);
+}
+
+/* 下拉浮层挂在 body，需位于项目弹窗遮罩之上。 */
+.popover-layer.project-category-menu {
+  z-index: 101;
+}

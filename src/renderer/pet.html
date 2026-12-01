@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:5173 ws://127.0.0.1:5173">
+  <title>FishBone 桌宠</title>
+  <style>
+    * { box-sizing: border-box }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; user-select: none }
+    main { position: absolute; top: 23px; left: 50%; transform: translateX(-50%); height: calc(100% - 25px); aspect-ratio: 420 / 720; }
+    main { cursor: grab; touch-action: none; }
+    main:active { cursor: grabbing; }
+    .layers img { -webkit-user-drag: none; }
+    canvas, .layers, .layers img { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .response { position: absolute; z-index: 1; top: 3px; left: 50%; transform: translateX(-50%); white-space: nowrap; padding: 3px 9px; border-radius: 12px; color: #282428; background: #fffaf2; border: 1px solid #cec4b7; font: 500 11px/1.35 system-ui, sans-serif; opacity: 0; transition: opacity 150ms ease; }
+    body[data-feedback] .response { opacity: 1 }
+    .spark { position: absolute; left: 13%; top: 30%; font: 18px/1 system-ui; color: #ffdc8b; text-shadow: 0 1px 2px #765627; opacity: 0 }
+    body[data-feedback="inspiration"] .spark { opacity: 1 }
+    @media (prefers-reduced-motion: reduce) { .response { transition: none } }
+  </style>
+</head>
+<body><div class="response" role="status"></div><main role="img" aria-label="FishBone 桌面伙伴"><div class="layers"></div><span class="spark" aria-hidden="true">✦</span></main><script type="module" src="./pet/scene.ts"></script><script type="module" src="./pet/interaction.ts"></script></body>
+</html>

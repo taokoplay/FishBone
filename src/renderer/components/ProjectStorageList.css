@@ -1,0 +1,16 @@
+.set-group + .project-storage-list { margin-top: 26px; }
+
+.project-storage-list .t { overflow-wrap: anywhere; }
+.project-storage-list .form-error { overflow-wrap: anywhere; }
+.project-storage-list .project-storage-size {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.project-storage-list .set-btn { flex: none; }
+.project-storage-list .set-btn:disabled { opacity: .5; }
+@media (max-width: 850px) {
+  .project-storage-list .set-item-path { flex-wrap: wrap; gap: 8px 12px; }
+  .project-storage-list .set-item-path-main { flex-basis: 100%; }
+}

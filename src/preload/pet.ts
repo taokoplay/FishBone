@@ -1,0 +1,28 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload)
+  ipcRenderer.on(channel, listener)
+  return () => { ipcRenderer.removeListener(channel, listener) }
+}
+
+// Direct manipulation stays available when automatic movement is disabled.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+function publishTrackingPreference(): void {
+  ipcRenderer.send('pet:tracking-allowed', !reducedMotion.matches && document.visibilityState === 'visible')
+}
+reducedMotion.addEventListener('change', publishTrackingPreference)
+document.addEventListener('visibilitychange', publishTrackingPreference)
+window.addEventListener('DOMContentLoaded', publishTrackingPreference, { once: true })
+
+contextBridge.exposeInMainWorld('fishbonePet', {
+  onWalk: (callback: (event: { phase: number; direction: -1 | 1; active: boolean }) => void) => subscribe('pet:walk', callback),
+  onGaze: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:gaze', callback),
+  onFeedback: (callback: (kind: 'requirement' | 'inspiration') => void) => subscribe('pet:feedback', callback),
+})
+
+contextBridge.exposeInMainWorld('petInput', {
+  setHit: (hit: boolean) => ipcRenderer.send('pet:hit', hit),
+  drag: (phase: 'press' | 'move' | 'end', x: number, y: number) => ipcRenderer.send('pet:drag', phase, x, y),
+  onPointer: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:pointer', callback),
+})

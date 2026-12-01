@@ -7,6 +7,8 @@ export interface Project {
   id: string
   name: string
   description: string
+  /** 项目分类；空字符串或缺省表示未分类 */
+  category?: string
   icon?: string
   directory?: string
   /** Obsidian Vault 根目录（绑定后持久化到数据库） */

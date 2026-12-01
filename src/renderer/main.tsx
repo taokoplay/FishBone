@@ -4,8 +4,15 @@ import './styles.css'
 import './settings.css'
 import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration } from '../shared/models'
 import { Modal } from './components/Modal'
+import { ProjectStorageList } from './components/ProjectStorageList'
+import { ProjectCategorySettings } from './components/ProjectCategorySettings'
+import { ProjectCategoryField } from './components/ProjectCategoryField'
+import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
+import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
+import { ObsidianStatusRow } from './components/ObsidianStatusRow'
+import { PetSetting } from './pet/PetSetting'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
@@ -27,11 +34,12 @@ import {
 type ModuleId = 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
 
-interface AppInfo { storage: 'sqlite' | 'memory'; dbPath: string; version: string; electron: string }
+type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
 
 /** 设置页左侧导航：按用途分组 */
 const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
+  { label: '项目', items: [['categories', '项目分类', 'folder']] },
   { label: '集成', items: [['mcp', 'MCP', 'mcp']] },
   { label: '其他', items: [['about', '关于', 'info']] },
 ] as const
@@ -40,6 +48,38 @@ const SET_NAV_GROUPS = [
 function App(): React.JSX.Element {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProject, setActiveProject] = useState<string | null>(null)
+  // null 表示全部，空字符串表示未分类。
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
+  const [categories, setCategories] = useState<string[]>([])
+  function categoryApi() {
+    const api = window.desktopApi?.projectCategories
+    if (!api) throw new Error('项目分类暂时不可用，请重新打开应用')
+    return api
+  }
+  async function updateCategory(name: string, replacement: string | null) {
+    const api = categoryApi()
+    const list = replacement === null ? await api.remove(name) : await api.rename(name, replacement)
+    setCategories(list)
+    setProjects(rows => rows.map(p => p.category === name ? { ...p, category: replacement ?? '' } : p))
+    if (replacement === null && categoryFilter === name && !activeProject && projects[0]) {
+      setActiveProject(projects[0].id)
+      setExpanded(projects[0].id)
+    }
+    setCategoryFilter(filter => filter === name ? replacement : filter)
+    setForm(f => f.category === name ? { ...f, category: replacement ?? '' } : f)
+  }
+  const categoryProjects = categoryFilter === null ? projects : projects.filter(p => (p.category || '') === categoryFilter)
+  const filterLabel = categoryFilter === null ? '全部项目' : categoryFilter || '未分类'
+  function changeCategory(category: string | null) {
+    setCategoryFilter(category)
+    setMenuFor(null)
+    const matches = projects.filter(p => category === null || (p.category || '') === category)
+    if (!matches.some(p => p.id === activeProject)) {
+      setActiveProject(matches[0]?.id ?? null)
+      setExpanded(matches[0]?.id ?? null)
+      setModule('home')
+    }
+  }
   const [expanded, setExpanded] = useState<string | null>(null)
   const [module, setModule] = useState<ModuleId>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
@@ -157,7 +197,7 @@ function App(): React.JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [form, setForm] = useState({
-    name: '', iconImage: '', desc: '', directory: '', types: [] as string[],
+    name: '', category: '', iconImage: '', desc: '', directory: '', types: [] as string[],
   })
   const [dragOver, setDragOver] = useState(false)
   const [defaultDir, setDefaultDir] = useState('')
@@ -173,7 +213,7 @@ function App(): React.JSX.Element {
   const dismissedFolders = useRef<Set<string>>(new Set())
   const [formError, setFormError] = useState('')
   const [info, setInfo] = useState<AppInfo | null>(null)
-  const [setSection, setSetSection] = useState<'general' | 'appearance' | 'storage' | 'mcp' | 'about'>('general')
+  const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
     allowWrite: boolean
@@ -310,7 +350,7 @@ function App(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [searchOpen])
+  }, [searchOpen, defaultDir, categoryFilter])
 
   /* 点击空白处关闭项目菜单 */
   useEffect(() => {
@@ -325,6 +365,7 @@ function App(): React.JSX.Element {
   activeRef.current = activeProject
 
   useEffect(() => {
+    window.desktopApi?.projectCategories?.list().then(setCategories).catch(() => undefined)
     window.desktopApi?.projects.list().then((list) => {
       setProjects(list)
       if (list.length > 0) {
@@ -380,6 +421,12 @@ function App(): React.JSX.Element {
       })
     })
   }, [activeProject])
+
+  function revealProject(id: string) {
+    if (categoryFilter !== null && !categoryProjects.some(p => p.id === id)) setCategoryFilter(null)
+    setActiveProject(id)
+    setExpanded(id)
+  }
 
   function selectProject(id: string) {
     if (activeProject === id && expanded === id) { setExpanded(null); return }
@@ -688,7 +735,7 @@ function App(): React.JSX.Element {
   }
 
   function openCreate() {
-    setForm({ name: '', iconImage: '', desc: '', directory: defaultDir, types: [] })
+    setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [] })
     setFormError('')
     setEditingId(null)
     setModalMode('create')
@@ -698,6 +745,7 @@ function App(): React.JSX.Element {
     const isImage = p.icon?.startsWith('data:')
     setForm({
       name: p.name,
+      category: p.category ?? '',
       iconImage: isImage ? (p.icon ?? '') : '',
       desc: p.description ?? '',
       directory: p.directory ?? '',
@@ -734,6 +782,7 @@ function App(): React.JSX.Element {
   function finishSubmit(name: string, directory: string) {
     const payload = {
       name,
+      category: form.category.trim(),
       description: form.desc.trim(),
       icon: form.iconImage || undefined,
       directory: directory || undefined,
@@ -745,6 +794,11 @@ function App(): React.JSX.Element {
           .then((updated) => {
             if (updated) {
               setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+              if (categoryFilter !== null && categoryFilter !== (updated.category || '')) {
+                const remaining = categoryProjects.filter(p => p.id !== updated.id)
+                if (!remaining.length) setCategoryFilter(null)
+                else if (activeProject === updated.id) selectProject(remaining[0].id)
+              }
               writeManifest(updated)
             }
             setModalMode(null)
@@ -754,6 +808,7 @@ function App(): React.JSX.Element {
       }
       window.desktopApi?.projects.create(payload)
         .then((p) => {
+          if (categoryFilter !== null) setCategoryFilter(p.category || '')
           setProjects((all) => [p, ...all])
           setActiveProject(p.id)
           setExpanded(p.id)
@@ -889,9 +944,11 @@ function App(): React.JSX.Element {
     if (!skipConfirm && !window.confirm(`删除项目「${target?.name ?? ''}」及其全部需求、BUG 与版本？此操作不可恢复。`)) return
     window.desktopApi?.projects.remove(id).then(() => {
       const next = projects.filter((p) => p.id !== id)
+      const matches = next.filter(p => categoryFilter === null || (p.category || '') === categoryFilter)
+      if (!matches.length) setCategoryFilter(null)
       setProjects(next)
       if (activeProject === id) {
-        const first = next[0] ?? null
+        const first = matches[0] ?? next[0] ?? null
         setActiveProject(first?.id ?? null)
         setExpanded(first?.id ?? null)
         // 全局灵感页与项目无关，删除项目不把用户从这里拽走
@@ -903,22 +960,10 @@ function App(): React.JSX.Element {
   }
 
   function goHome() {
-    if (projects.length === 0) return
-    const first = projects[0]
-    setActiveProject(first.id)
-    setExpanded(first.id)
+    const first = categoryProjects[0]
+    setActiveProject(first?.id ?? null)
+    setExpanded(first?.id ?? null)
     setModule('home')
-  }
-
-  function resetAllData() {
-    if (!window.confirm('确定清空全部项目数据？此操作不可恢复。')) return
-    window.desktopApi?.app.resetData().then(() => {
-      setProjects([])
-      setActiveProject(null)
-      setExpanded(null)
-      setReqs([]); setBugs([]); setVers([])
-      setModule('home')
-    }).catch(() => undefined)
   }
 
   const dirBase = (form.directory || defaultDir).replace(/[\\/]+$/, '')
@@ -1010,7 +1055,7 @@ function App(): React.JSX.Element {
           className={`fn-btn fn-home${isProjectWorkspace ? ' active' : ''}`}
           aria-current={isProjectWorkspace ? 'page' : undefined}
           title="项目首页"
-          onClick={() => { if (active) setModule('home') }}
+          onClick={() => setModule('home')}
         >
             <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
               <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
@@ -1112,8 +1157,8 @@ function App(): React.JSX.Element {
         )}
       <div className="rail-label">项目</div>
       <div className="project-list">
-        {projects.length === 0 && <div className="rail-hint">暂无项目<br />点击上方按钮创建</div>}
-        {projects.filter((p) => !projectQuery || p.name.toLowerCase().includes(projectQuery.toLowerCase())).map((p) => (
+        {categoryProjects.length === 0 && <div className="rail-hint">暂无项目<br />点击上方按钮创建</div>}
+        {categoryProjects.filter((p) => !projectQuery || p.name.toLowerCase().includes(projectQuery.toLowerCase())).map((p) => (
           <div key={p.id} className="project-node">
             {sidebarCollapsed ? (
               <button
@@ -1198,6 +1243,20 @@ function App(): React.JSX.Element {
           </div>
         ))}
       </div>
+        <Dropdown
+          triggerClassName="kb-vault-bar project-category-bar"
+          trigger={<button type="button" className="kb-vault-switch" aria-label={`切换项目分类，当前：${filterLabel}`} title={`切换项目分类：${filterLabel}`}>
+            <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
+            {!sidebarCollapsed && <span className="kb-vault-switch-name">{filterLabel}</span>}
+          </button>}
+          width={sidebarCollapsed ? 176 : railWidth - 24}
+          items={[null, '', ...categories].map(category => ({
+            key: category === null ? 'all' : `category:${category}`,
+            label: category === null ? '全部项目' : category || '未分类',
+            checked: category === categoryFilter,
+            onSelect: () => changeCategory(category),
+          }))}
+        />
         </aside>
       )}
 
@@ -1247,7 +1306,14 @@ function App(): React.JSX.Element {
                       <Select value="zh-CN" options={[{ value: 'zh-CN', label: '简体中文' }]} disabled title="更多语言后续支持" />
                     </div>
                   </div>
+                  <PetSetting />
                 </>
+              )}
+              {setSection === 'categories' && (
+                <ProjectCategorySettings categories={categories} projects={projects}
+                  onCreate={async name => setCategories(await categoryApi().create(name))}
+                  onRename={(name, replacement) => updateCategory(name, replacement.trim())}
+                  onRemove={name => updateCategory(name, null)} />
               )}
               {setSection === 'appearance' && (
                 <>
@@ -1327,13 +1393,7 @@ function App(): React.JSX.Element {
                       <button className="set-btn" onClick={() => window.desktopApi?.app.openDataFolder().catch(() => undefined)}>打开</button>
                     </div>
                   </div>
-                  <div className="set-caption">危险操作</div>
-                  <div className="set-group">
-                    <div className="set-item">
-                      <div><div className="t">清空全部项目数据</div><div className="d">删除所有项目、需求、BUG 与版本记录，不可恢复</div></div>
-                      <button className="set-btn" onClick={resetAllData}>清空</button>
-                    </div>
-                  </div>
+                  <ProjectStorageList projects={projects} />
                 </>
               )}
               {setSection === 'mcp' && (
@@ -1479,18 +1539,17 @@ function App(): React.JSX.Element {
                   <div className="set-group">
                     <div className="set-item">
                       <div><div className="t">应用</div><div className="d">FishBone · 个人开发项目管理</div></div>
-                      <strong className="v">v{info?.version ?? '0.1.0'}</strong>
+                      <strong className="v">v{info?.version ?? '0.1.0'}{info?.testBuildNumber && `（${info.testBuildNumber}）`}</strong>
                     </div>
                     <div className="set-item">
                       <div><div className="t">运行时</div><div className="d">Electron + React</div></div>
                       <strong className="v">Electron {info?.electron ?? '—'}</strong>
                     </div>
-                    <div className="set-item">
-                      <div><div className="t">知识库</div><div className="d">Obsidian Vault 在各项目的知识库页连接</div></div>
-                      <button className="set-btn" onClick={() => { setModule('knowledge') }}>前往</button>
-                    </div>
+                    <ObsidianStatusRow />
+                    <OfficialWebsite />
                   </div>
 
+                  <TaokoPlaySettings />
                   <div className="set-caption">开源信息</div>
                   <div className="set-group">
                     <div className="set-item">
@@ -1518,7 +1577,7 @@ function App(): React.JSX.Element {
               )}
             </div>
         ) : needProject ? (
-          <Empty title="还没有项目" hint="点击左侧「＋ 新项目」开始" />
+          <Empty title={categoryFilter === null ? "还没有项目" : "此分类还没有项目"} hint="点击左侧「＋ 新项目」开始" />
         ) : module === 'home' ? (
           <div className="home dash">
             {/* HERO：项目身份 + 关键元信息 */}
@@ -1868,7 +1927,7 @@ function App(): React.JSX.Element {
                               onDelete={() => removeProjectInspiration(ins)}
                               requirementTitleOf={(id) => requirementNames[id] ?? ''}
                               onOpenRequirement={(pid, rid) => {
-                                setActiveProject(pid)
+                                revealProject(pid)
                                 setModule('tasks')
                                 setTaskTab('requirements')
                                 setTaskEditor(null)
@@ -1995,10 +2054,10 @@ function App(): React.JSX.Element {
             loadingMore={insLoadingMore}
             onLoadMore={loadMoreInspirations}
             onDrawerChange={setInsDrawerOpen}
-            onOpenProject={(pid) => { setActiveProject(pid); setModule('home') }}
+            onOpenProject={(pid) => { revealProject(pid); setModule('home') }}
             requirementTitleOf={(id) => requirementNames[id] ?? ''}
             onOpenRequirement={(pid, rid) => {
-              setActiveProject(pid)
+              revealProject(pid)
               setModule('tasks')
               setTaskTab('requirements')
               setTaskEditor(null)
@@ -2118,6 +2177,8 @@ function App(): React.JSX.Element {
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitForm() }}
         />
       </div>
+
+      <ProjectCategoryField value={form.category} categories={categories} onChange={category => setForm(f => ({ ...f, category }))} />
 
       <div className="field">
         <label>保存目录</label>

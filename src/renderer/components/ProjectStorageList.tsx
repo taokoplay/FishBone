@@ -1,0 +1,76 @@
+import { useEffect, useId, useState } from 'react'
+import type { Project } from '../../shared/models'
+import './ProjectStorageList.css'
+
+type FolderSize = Awaited<ReturnType<NonNullable<Window['desktopApi']>['projects']['folderSize']>>
+
+function sizeLabel(result?: FolderSize): string {
+  if (!result) return '计算中…'
+  if (result.status === 'missing') return '目录不存在'
+  if (result.status === 'unavailable' || result.bytes === null) return '无法统计'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+  let amount = result.bytes
+  let unit = 0
+  while (amount >= 1000 && unit < units.length - 1) { amount /= 1000; unit++ }
+  const size = `${Number(amount.toFixed(1))} ${units[unit]}`
+  return result.status === 'partial' ? `${size}（部分统计）` : size
+}
+
+function StorageRow({ project, size }: { project: Project; size?: FolderSize }) {
+  const [error, setError] = useState('')
+  const [opening, setOpening] = useState(false)
+  const { directory, name } = project
+  async function openFolder() {
+    if (!directory || opening) return
+    setOpening(true)
+    setError('')
+    try {
+      const result = await window.desktopApi?.fs.openPath(directory)
+      if (!result) setError('当前无法打开文件夹。')
+      else if ('error' in result) setError(`无法打开文件夹：${result.error}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? `无法打开文件夹：${cause.message}` : '无法打开文件夹。')
+    } finally { setOpening(false) }
+  }
+  return <div className="set-item set-item-path">
+    <div className="set-item-path-main">
+      <div className="t" title={name}>{name}</div>
+      {directory ? <code className="set-path set-path-inline" title={directory}>{directory}</code> : <span className="d">未设置项目目录</span>}
+      {error && <span className="form-error" role="alert">{error}</span>}
+    </div>
+    <span className="project-storage-size">{directory ? sizeLabel(size) : '—'}</span>
+    <button type="button" className="set-btn" disabled={!directory || opening || size?.status === 'missing'} aria-label={`打开「${name}」的文件夹`} onClick={openFolder}>打开文件夹</button>
+  </div>
+}
+
+export function ProjectStorageList({ projects }: { projects: Project[] }) {
+  const heading = useId()
+  const [sizes, setSizes] = useState<Map<string, FolderSize>>(new Map())
+  useEffect(() => {
+    let cancelled = false
+    const folders = projects.filter(project => project.directory)
+    let next = 0
+    setSizes(new Map())
+    async function worker() {
+      while (!cancelled && next < folders.length) {
+        const { id } = folders[next++]
+        let result: FolderSize
+        try {
+          result = await window.desktopApi?.projects.folderSize(id) ?? { bytes: null, status: 'unavailable' }
+        } catch { result = { bytes: null, status: 'unavailable' } }
+        if (!cancelled) setSizes(current => new Map(current).set(id, result))
+      }
+    }
+    // Defer dispatch until after effect cleanup in React Strict Mode.
+    queueMicrotask(() => { void worker(); void worker() })
+    return () => { cancelled = true }
+  }, [projects])
+
+  return <section className="project-storage-list" aria-labelledby={heading}>
+    <div id={heading} className="set-caption">项目管理</div>
+    <div className="set-group">
+      {projects.length === 0 && <div className="set-item"><span className="d">暂无项目</span></div>}
+      {projects.map(project => <StorageRow key={JSON.stringify([project.id, project.directory])} project={project} size={sizes.get(project.id)} />)}
+    </div>
+  </section>
+}

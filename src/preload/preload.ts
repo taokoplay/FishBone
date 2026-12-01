@@ -2,8 +2,27 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopApi } from '../shared/desktop-api'
 
 const api: DesktopApi = {
+  taokoplay: {
+    reportingEnabled: () => ipcRenderer.invoke('taokoplay:reporting-enabled'),
+    setReportingEnabled: (enabled) => ipcRenderer.invoke('taokoplay:set-reporting-enabled', enabled),
+    articles: (page) => ipcRenderer.invoke('taokoplay:articles', page),
+    article: (slug) => ipcRenderer.invoke('taokoplay:article', slug),
+    recommendations: () => ipcRenderer.invoke('taokoplay:recommendations'),
+    feedback: (input) => ipcRenderer.invoke('taokoplay:feedback', input),
+  },
+  pet: {
+    get: () => ipcRenderer.invoke('pet:get'),
+    set: (enabled) => ipcRenderer.invoke('pet:set', enabled),
+  },
+  projectCategories: {
+    list: () => ipcRenderer.invoke('projectCategories:list'),
+    create: (name) => ipcRenderer.invoke('projectCategories:create', name),
+    rename: (oldName, newName) => ipcRenderer.invoke('projectCategories:rename', oldName, newName),
+    remove: (name) => ipcRenderer.invoke('projectCategories:remove', name),
+  },
   projects: {
     list: () => ipcRenderer.invoke('projects:list'),
+    folderSize: (id) => ipcRenderer.invoke('projects:folder-size', id),
     create: (input) => ipcRenderer.invoke('projects:create', input),
     update: (id, input) => ipcRenderer.invoke('projects:update', id, input),
     remove: (id) => ipcRenderer.invoke('projects:delete', id),
