@@ -16,8 +16,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pack:dir": "pnpm run build && electron-builder --dir --publish never",
     "pack:mac": "pnpm run build && electron-builder --mac --publish never",
-    "pack:mas": "pnpm run build && electron-builder --config electron-builder.mas.cjs --mac mas --publish never",
-    "pack:mas:x64": "pnpm run build && electron-builder --config electron-builder.mas.cjs --mac mas --x64 --publish never",
+    "pack:mas": "ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/} pnpm run build && electron-builder --config electron-builder.mas.cjs --mac mas --publish never",
+    "pack:mas:x64": "ELECTRON_MIRROR=${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/} pnpm run build && electron-builder --config electron-builder.mas.cjs --mac mas --x64 --publish never",
     "pack:win": "pnpm run build && electron-builder --win --x64 --publish never -c.npmRebuild=false",
     "pack:linux": "pnpm run build && electron-builder --linux --publish never",
     "pack": "pnpm run build && electron-builder --publish never",
@@ -87,6 +87,9 @@
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**"
     ],
+    "electronDownload": {
+      "mirror": "https://npmmirror.com/mirrors/electron/"
+    },
     "mac": {
       "target": [
         {

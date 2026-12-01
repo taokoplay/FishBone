@@ -17,6 +17,7 @@ module.exports = {
   productName: build.productName,
   copyright: build.copyright,
   directories: { ...build.directories, output: 'release/mas-store' },
+  electronDownload: build.electronDownload,
   files: build.files,
   asar: build.asar,
   asarUnpack: build.asarUnpack,

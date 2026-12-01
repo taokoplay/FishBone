@@ -47,12 +47,30 @@ APP=release/mas-store/mas-arm64/FishBone.app
 codesign --verify --deep --strict "$APP" && codesign -d --entitlements :- "$APP" | plutil -p -
 # 期望看到 app-sandbox=true、network.client=true、files.user-selected.read-write=true、files.bookmarks.app-scope=true
 codesign -d --entitlements :- "$APP" | grep -c application-identifier   # 应 ≥1：来自嵌入的 Profile
-open "$APP"   # 必须能正常起窗口；若秒退，看 ~/Library/Logs/DiagnosticReports 是否有 FishBone-*.ips
+security cms -D -i "$APP/Contents/embedded.provisionprofile" | plutil -extract Entitlements.application-identifier raw -  # 应为 2PX9496FD6.com.fishbone.desktop
 ```
 
+> **不要用 `open` 自检分发包。** App Store 分发 Profile（Production）签出的沙箱包本机启动会被 AMFI 拒绝：
+> `Disallowing com.fishbone.desktop because no eligible provisioning profiles found` / `Only Development Provisioning Profiles can be installed`，
+> 表现为 `open` 报 `RBSRequestErrorDomain Code=5 / POSIX 163`。这是 Apple 的设计：Production Profile 只能经 App Store 安装。
+> 2026-12-01 实测，签名链/entitlements/Profile 全部正确时也一样。
+> 要在本机跑沙箱包做功能冒烟，用 `mas-dev` + Development Profile（见第 3b 节）；或直接上传后用 TestFlight 装到本机验证。
+
+### 3b. 本地冒烟包（可选，mas-dev）
+
+需要另一个 **macOS App Development** Profile（Profiles → + → macOS App Development，App ID 同样选 com.fishbone.desktop，勾上本机），
+保存为 `build/embedded-dev.provisionprofile`，然后：
+
+```bash
+MAS_PROVISIONING_PROFILE=build/embedded-dev.provisionprofile \
+  pnpm exec electron-builder --config electron-builder.mas.cjs --mac mas-dev --arm64 --publish never \
+  -c.mas.type=development -c.mas.identity=null
+```
+
+`mas-dev` 产物不生成 .pkg，直接 `open release/mas-store/mas-dev-arm64/FishBone.app` 跑功能（目录选择、Vault、宠物、MCP）。Development Profile 的包可以本机启动，但**不能上传** App Store Connect。
+
 > 干跑经验：ad-hoc 签名（没有 Profile、没有 application-identifier）的沙包包会在启动时报
-> `FATAL mach_port_rendezvous_mac.cc ... bootstrap_check_in ... Permission denied` 并 SIGTRAP。
-> 这只是 ad-hoc 的现象；用 Apple Distribution + Profile 签出来的真机包请以第 3 步 `open` 的结果为准。
+> `FATAL mach_port_rendezvous_mac.cc ... bootstrap_check_in ... Permission denied` 并 SIGTRAP；这同样不能作为 MAS 可用与否的判据。
 
 ## 4. 上传到 App Store Connect
 
@@ -103,4 +121,5 @@ open "$APP"   # 必须能正常起窗口；若秒退，看 ~/Library/Logs/Diagno
 | 打包卡在 `signing` 不动 | 钥匙串弹窗在等「始终允许」 |
 | Electron 下载超时 | `.npmrc` 已配 npmmirror；仍失败可 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 显式指定 |
 | 上传后被拒：`Invalid signature / entitlements` | 检查 Profile 的 App ID 是否 `com.fishbone.desktop` 且平台为 macOS；entitlements 不能多于 Profile 允许的范围 |
-| 启动秒退 | 看 `~/Library/Logs/DiagnosticReports/FishBone-*.ips` 与 `log show --last 2m --predicate 'process == "kernel" AND eventMessage CONTAINS "FishBone"'` 里的 Sandbox deny |
+| `open` 报 `RBSRequestErrorDomain Code=5 / POSIX 163` | 正常：App Store 分发 Profile 的包本机不能跑（见第 3 节）。用 mas-dev 打冒烟包或走 TestFlight |
+| mas-dev 包启动秒退 | 看 `~/Library/Logs/DiagnosticReports/FishBone-*.ips` 与 `log show --last 2m --predicate 'process == "kernel" AND eventMessage CONTAINS "FishBone"'` 里的 Sandbox deny |
