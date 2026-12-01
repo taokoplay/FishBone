@@ -5,10 +5,12 @@ import { Modal } from './Modal'
 import { baseName, day, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
 import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
+import { collectMarkdownHeadings } from '../../shared/markdown-outline'
+import { resolveMediaCandidates } from '../../shared/media-path'
 import { TreeView } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
-  denyReadGlyph, denyWriteGlyph, resetSmall,
+  denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { MediaLightbox } from './knowledge/MediaLightbox'
@@ -58,6 +60,9 @@ export function KnowledgePanel({
   const docPathRef = useRef<string | null>(null)
   /** 正文滚动容器（跳转锚点与切文档回顶用） */
   const bodyRef = useRef<HTMLElement | null>(null)
+  /** 文档导航：按标题生成的侧栏；开关状态持久化 */
+  const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('fb.kbOutlineOpen') !== '0')
+  const [activeHeading, setActiveHeading] = useState<string | null>(null)
   /** 双链带 #标题 时待跳转的锚点（path 保证只作用于目标文档） */
   const anchorRef = useRef<{ path: string; anchor: string } | null>(null)
   /** 同文档内跳转时用来触发一次滚动 */
@@ -194,6 +199,59 @@ export function KnowledgePanel({
   }, [doc])
 
   const dirty = Boolean(doc) && draft !== doc?.content
+  const headings = useMemo(
+    () => (doc && !docLoading ? collectMarkdownHeadings(doc.content) : []),
+    [doc, docLoading],
+  )
+
+  useEffect(() => {
+    localStorage.setItem('fb.kbOutlineOpen', outlineOpen ? '1' : '0')
+  }, [outlineOpen])
+
+  /* 正文滚动时高亮当前标题：取最后一个已经滚到顶部的标题 */
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body || mode !== 'preview' || !outlineOpen || headings.length === 0) {
+      setActiveHeading(null)
+      return
+    }
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const top = body.getBoundingClientRect().top
+      /* 滚到底时最后一个标题无法再到达顶部，直接把最后一个标题标为当前 */
+      const scrollable = body.scrollHeight > body.clientHeight + 2
+      if (scrollable && body.scrollTop + body.clientHeight >= body.scrollHeight - 3) {
+        setActiveHeading(headings[headings.length - 1].id)
+        return
+      }
+      let current = headings[0].id
+      for (const heading of headings) {
+        const element = body.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`)
+        if (!element) continue
+        if (element.getBoundingClientRect().top - top <= 30) current = heading.id
+        else break
+      }
+      setActiveHeading(current)
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update) }
+    update()
+    body.addEventListener('scroll', schedule, { passive: true })
+    return () => {
+      body.removeEventListener('scroll', schedule)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [headings, mode, outlineOpen, doc?.path])
+
+  const jumpToHeading = useCallback((id: string) => {
+    const body = bodyRef.current
+    if (!body) return
+    const target = body.querySelector<HTMLElement>(`#${CSS.escape(id)}`)
+    if (!target) return
+    const top = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 16
+    body.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    setActiveHeading(id)
+  }, [])
 
   /* 外部写入同步：编辑中且有未保存修改时跳过，避免覆盖草稿 */
   const lastRefreshSignalRef = useRef(refreshSignal ?? 0)
@@ -204,13 +262,17 @@ export function KnowledgePanel({
     load()
   }, [refreshSignal, mode, dirty, load])
 
-  /* 文档内相对路径 → 自定义协议 URL */
+  /* 文档内相对路径 → 自定义协议 URL：
+     优先按文档所在目录解析（Obsidian 语义），再回退到 Vault 根（编辑器插入的 assets/...）。 */
+  const knownMediaPaths = useMemo(() => new Set(entries.map((entry) => entry.path)), [entries])
   const mediaUrl = useCallback((relativePath: string) => {
-    const clean = relativePath.replace(/^\.\//, '')
     const root = (vaultRoot ?? '').replace(/\/+$/, '')
     if (!root) return relativePath
-    return `fishbone-media://file?path=${encodeURIComponent(`${root}/${clean}`)}`
-  }, [vaultRoot])
+    const candidates = resolveMediaCandidates(doc?.path, relativePath)
+    const chosen = candidates.find((candidate) => knownMediaPaths.has(candidate)) ?? candidates[0]
+    if (!chosen) return relativePath
+    return `fishbone-media://file?path=${encodeURIComponent(`${root}/${chosen}`)}`
+  }, [vaultRoot, doc?.path, knownMediaPaths])
 
   /* 选中文档后按需读取正文 */
   useEffect(() => {
@@ -775,18 +837,31 @@ export function KnowledgePanel({
                     <button className="btn-primary" onClick={exitEditMode}>预览</button>
                   </>
                 ) : (
-                  <button
-                    className="btn-ghost"
-                    onClick={() => {
-                      setDraft(doc.content)
-                      setMode('edit')
-                      // 进入编辑态时把光标放到文末，避免拖入内容插到开头
-                      requestAnimationFrame(() => {
-                        const el = editorRef.current
-                        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) }
-                      })
-                    }}
-                  >编辑</button>
+                  <>
+                    {headings.length > 0 && (
+                      <button
+                        className={`btn-ghost kb-outline-toggle${outlineOpen ? ' on' : ''}`}
+                        title={outlineOpen ? '隐藏文档导航' : '显示文档导航'}
+                        aria-pressed={outlineOpen}
+                        onClick={() => setOutlineOpen((open) => !open)}
+                      >
+                        {outlineGlyph}
+                        <span>导航</span>
+                      </button>
+                    )}
+                    <button
+                      className="btn-ghost"
+                      onClick={() => {
+                        setDraft(doc.content)
+                        setMode('edit')
+                        // 进入编辑态时把光标放到文末，避免拖入内容插到开头
+                        requestAnimationFrame(() => {
+                          const el = editorRef.current
+                          if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) }
+                        })
+                      }}
+                    >编辑</button>
+                  </>
                 )}
               </div>
             </header>
@@ -834,40 +909,66 @@ export function KnowledgePanel({
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </div>
             ) : (
-              <article
-                ref={bodyRef}
-                className={`md-body${dropActive ? ' drop-active' : ''}`}
-                onDragOver={(event) => {
-                  if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
+              <div className={`kb-reader${outlineOpen && headings.length > 0 ? ' with-outline' : ''}`}>
+                <article
+                  ref={bodyRef}
+                  className={`md-body${dropActive ? ' drop-active' : ''}`}
+                  onDragOver={(event) => {
+                    if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
+                      event.preventDefault()
+                      setDropActive(true)
+                    }
+                  }}
+                  onDragLeave={() => setDropActive(false)}
+                  onDrop={(event) => {
                     event.preventDefault()
-                    setDropActive(true)
-                  }
-                }}
-                onDragLeave={() => setDropActive(false)}
-                onDrop={(event) => {
-                  event.preventDefault()
-                  setDropActive(false)
-                  void insertFiles([...event.dataTransfer.files])
-                }}
-              >
-                {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, {
-                  resolveMedia: mediaUrl,
-                  resolveWikiLink: (target) => ({ resolved: Boolean(resolveWikiPath(target)) }),
-                  onWikiLinkClick: openWikiLink,
-                  onMediaClick: (path, kind) => setLightbox({ path, kind }),
-                  onMediaContextMenu: (path, _kind, event) => {
-                    event.preventDefault()
-                    const width = 200
-                    const height = 150
-                    setMediaMenu({
-                      path,
-                      x: Math.min(event.clientX, window.innerWidth - width - 12),
-                      y: Math.min(event.clientY, window.innerHeight - height - 12),
-                    })
-                  },
-                })}
-                {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
-              </article>
+                    setDropActive(false)
+                    void insertFiles([...event.dataTransfer.files])
+                  }}
+                >
+                  {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, {
+                    resolveMedia: mediaUrl,
+                    resolveWikiLink: (target) => ({ resolved: Boolean(resolveWikiPath(target)) }),
+                    onWikiLinkClick: openWikiLink,
+                    onMediaClick: (path, kind) => setLightbox({ path, kind }),
+                    onMediaContextMenu: (path, _kind, event) => {
+                      event.preventDefault()
+                      const width = 200
+                      const height = 150
+                      setMediaMenu({
+                        path,
+                        x: Math.min(event.clientX, window.innerWidth - width - 12),
+                        y: Math.min(event.clientY, window.innerHeight - height - 12),
+                      })
+                    },
+                  })}
+                  {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
+                </article>
+
+                {outlineOpen && headings.length > 0 && (
+                  <aside className="kb-outline" aria-label="文档导航">
+                    <div className="kb-outline-head">
+                      <span>文档导航</span>
+                      <span className="kb-outline-count">{headings.length}</span>
+                    </div>
+                    <nav className="kb-outline-list">
+                      {headings.map((heading) => (
+                        <button
+                          key={heading.id}
+                          type="button"
+                          className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
+                          style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
+                          title={heading.text}
+                          aria-current={activeHeading === heading.id ? 'location' : undefined}
+                          onClick={() => jumpToHeading(heading.id)}
+                        >
+                          {heading.text}
+                        </button>
+                      ))}
+                    </nav>
+                  </aside>
+                )}
+              </div>
             )}
           </>
         ) : (

@@ -36,6 +36,14 @@ export const denyWriteGlyph = (size = 14) => (
   </svg>
 )
 
+/** 文档导航：带缩进层级的列表 */
+export const outlineGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 6h11M9 12h11M9 18h11" />
+    <path d="M4 6h.01M6.5 12h.01M4 18h.01" />
+  </svg>
+)
+
 /** 清除访问限制：回转箭头 */
 export const resetSmall = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">

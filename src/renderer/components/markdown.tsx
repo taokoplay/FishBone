@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { collectMarkdownHeadings } from '../../shared/markdown-outline'
 
 interface RenderOptions {
   /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
@@ -19,6 +20,8 @@ const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i
 export function renderMarkdown(source: string, options: RenderOptions = {}): React.ReactNode[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n')
   const blocks: React.ReactNode[] = []
+  const headings = collectMarkdownHeadings(source)
+  let headingIndex = 0
   let i = 0
   let key = 0
 
@@ -67,8 +70,14 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
     if (heading) {
       pushParagraph(paragraph)
       const level = heading[1].length
+      const meta = headings[headingIndex]
+      headingIndex += 1
       blocks.push(
-        React.createElement(`h${level}`, { key: `t${key++}`, className: `md-h md-h${level}` }, inline(heading[2], 0, options)),
+        React.createElement(
+          `h${level}`,
+          { key: `t${key++}`, id: meta?.id, className: `md-h md-h${level}` },
+          inline(heading[2], 0, options),
+        ),
       )
       i += 1
       continue
