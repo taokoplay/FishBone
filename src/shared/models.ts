@@ -241,6 +241,25 @@ export interface VaultDocEntry {
   ext?: string
 }
 
+/** 知识库访问限制的粒度：文件 / 文件夹（文件夹对子项继承） */
+export type VaultPermissionKind = 'file' | 'dir'
+
+/**
+ * 知识库文件对 MCP 的访问限制。
+ * 只存显式配置；两把锁独立，继承结果由 resolveVaultAccess 在读取时计算。
+ */
+export interface VaultPermission {
+  projectId: string
+  /** 相对 Vault 根目录的 POSIX 路径（无前导 /，无尾 /） */
+  path: string
+  kind: VaultPermissionKind
+  denyRead: boolean
+  denyWrite: boolean
+  /** 记录创建时的 Vault 根快照；与项目当前根不同即视为失效 */
+  vaultRoot: string
+  updateTime: string
+}
+
 export interface AgentChangePreview {
   id: string
   agentName: string

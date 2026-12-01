@@ -13,6 +13,7 @@ import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
+import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
@@ -27,7 +28,7 @@ import { InspirationPanel, InspirationIcon } from './components/inspirations/Ins
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
-  Icon, Logo, Badge, Empty, WorkList, day, Switch,
+  Icon, Logo, Empty, WorkList, day, Switch,
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
   type WorkRow,
 } from './components/common/ui'
@@ -41,7 +42,7 @@ type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
 const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
   { label: '项目', items: [['categories', '项目分类', 'folder']] },
-  { label: '集成', items: [['mcp', 'MCP', 'mcp']] },
+  { label: '集成', items: [['mcp', 'MCP', 'mcp'], ['vault-permissions', '知识库权限', 'lock']] },
   { label: '其他', items: [['update', '更新', 'refresh'], ['about', '关于', 'info']] },
 ] as const
 
@@ -221,7 +222,7 @@ function App(): React.JSX.Element {
     configPath: string
     tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
-    cli: { command: string; args: string[] }
+    cli: { command: string; args: string[]; env?: Record<string, string> }
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
   const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
@@ -232,7 +233,10 @@ function App(): React.JSX.Element {
   // 含空格的路径在展示时加引号（Windows 下 C:\Program Files\... 常见），复制走 JSON 不受影响
   const quoteIfNeeded = (value: string) => (/\s/.test(value) ? `"${value}"` : value)
   const mcpCommandText = mcpInfo
-    ? [mcpInfo.cli.command, ...mcpInfo.cli.args].map(quoteIfNeeded).join(' ')
+    ? [
+        ...Object.entries(mcpInfo.cli.env ?? {}).map(([key, value]) => `${key}=${value}`),
+        mcpInfo.cli.command, ...mcpInfo.cli.args,
+      ].map(quoteIfNeeded).join(' ')
     : ''
   const mcpConfigJson = mcpInfo
     ? JSON.stringify({ mcpServers: { fishbone: mcpInfo.cli } }, null, 2)
@@ -302,6 +306,9 @@ function App(): React.JSX.Element {
   const [searchOpen, setSearchOpen] = useState(false)
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
   const [focusDocPath, setFocusDocPath] = useState<string | null>(null)
+  /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
+  const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
+  const lastFocusRefreshRef = useRef(0)
   const [projectQuery, setProjectQuery] = useState('')
   const [appearance, setAppearance] = useState<'system' | 'light' | 'dark'>(
     () => {
@@ -422,6 +429,53 @@ function App(): React.JSX.Element {
       })
     })
   }, [activeProject])
+
+  /* 窗口重新获得焦点时同步外部写入（MCP 是独立进程，写库不会触发渲染层事件）：
+     项目列表、当前项目的任务/版本/灵感、知识库目录与文档。 */
+  function refreshProjectsFromDisk() {
+    const api = window.desktopApi
+    if (!api) return
+    api.projects.list().then((list) => {
+      const current = activeRef.current
+      setProjects(list)
+      if (current && list.some((p) => p.id === current)) return
+      const next = list[0]?.id ?? null
+      setActiveProject(next)
+      if (next) setExpanded(next)
+    }).catch(() => undefined)
+  }
+
+  function refreshActiveProjectFromDisk() {
+    const api = window.desktopApi
+    const projectId = activeRef.current
+    if (!api) return
+    if (projectId) {
+      reloadAll(projectId)
+      api.inspirations.list(projectId, { limit: 200, offset: 0 })
+        .then((rows) => setProjectIns(rows))
+        .catch(() => undefined)
+    }
+    reloadInspirations()
+    setKnowledgeRefreshTick((tick) => tick + 1)
+  }
+
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return
+      const now = Date.now()
+      if (now - lastFocusRefreshRef.current < 1500) return
+      lastFocusRefreshRef.current = now
+      refreshProjectsFromDisk()
+      refreshActiveProjectFromDisk()
+    }
+    const onVisibility = () => { if (document.visibilityState === 'visible') refresh() }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   function revealProject(id: string) {
     if (categoryFilter !== null && !categoryProjects.some(p => p.id === id)) setCategoryFilter(null)
@@ -1533,6 +1587,10 @@ function App(): React.JSX.Element {
                 </>
               )}
 
+              {setSection === 'vault-permissions' && (
+                <VaultPermissionSettings projects={projects} />
+              )}
+
               {setSection === 'update' && <UpdateSettings />}
               {setSection === 'about' && (
                 <>
@@ -1974,6 +2032,7 @@ function App(): React.JSX.Element {
           active ? (
             <KnowledgePanel
               project={active}
+              refreshSignal={knowledgeRefreshTick}
               onProjectPatch={(patch) => {
                 setProjects((all) => all.map((p) => (p.id === active.id ? { ...p, ...patch } : p)))
               }}

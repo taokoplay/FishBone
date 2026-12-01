@@ -1,28 +1,59 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { app } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import type { Bug, Inspiration, Project, Requirement } from '../../shared/models'
+import type { Bug, Project, Requirement } from '../../shared/models'
 import { PROJECT_TYPES } from '../../shared/models'
-import type { ProjectDatabase, BugInput } from '../db/project-database'
+import { normalizeVaultPath, resolveVaultAccess } from '../../shared/vault-permissions'
+import type { ProjectDatabase } from '../db/project-database'
 import type { VaultService } from '../vault/vault-service'
+import type { VaultPermissionService } from '../vault/vault-permissions'
+import { TaskService } from '../tasks/task-service'
+import { findTaskRow, taskDetail, taskKindName, taskListRow, taskProject, taskTimes } from '../tasks/task-presenter'
 import {
-  normalizeTaskKind, normalizeTaskVersion, parseTaskPatch, validateProjectTypes, matchesTaskFilters,
-  resolveStatus, REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS, type TaskKind, type TaskPatch,
-} from './mcp-task-fields'
+  normalizeTaskKind, parseTaskPatch, validateProjectTypes, matchesTaskFilters,
+  resolveStatus, type TaskKind,
+} from '../tasks/task-fields'
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js'
 import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation/types.js'
 import { attachmentTools } from './mcp-attachments'
 import { inspirationTools } from './mcp-inspirations'
 import { versionTools } from './mcp-versions'
-import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES, KNOWLEDGE_DEFAULT_GROUPS } from './mcp-rules'
+import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES } from './mcp-rules'
 import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE, TASK_FIELD_NOTES } from './mcp-task-guide'
+
+/**
+ * MCP 运行环境。GUI / --mcp-stdio 进程用 Electron app 懒加载得到；
+ * ELECTRON_RUN_AS_NODE 的独立入口（Windows）没有 electron 模块，启动时由 mcp-entry 注入。
+ */
+export interface McpRuntime {
+  version: string
+  userDataDir: string
+  exit(code: number): void
+}
+
+let mcpRuntime: McpRuntime | null = null
+
+export function setMcpRuntime(runtime: McpRuntime): void {
+  mcpRuntime = runtime
+}
+
+function currentRuntime(): McpRuntime {
+  if (!mcpRuntime) {
+    const { app } = require('electron') as typeof import('electron')
+    mcpRuntime = {
+      version: app.getVersion(),
+      userDataDir: process.env.FISHBONE_USER_DATA || app.getPath('userData'),
+      exit: (code) => app.exit(code),
+    }
+  }
+  return mcpRuntime
+}
 
 /** MCP 开放配置存放位置：<userData>/mcp.json */
 export function mcpConfigPath(): string {
-  return path.join(app.getPath('userData'), 'mcp.json')
+  return path.join(currentRuntime().userDataDir, 'mcp.json')
 }
 
 export interface McpConfig {
@@ -117,122 +148,129 @@ const TASK_LIST_SCHEMA = {
   offset: { type: 'integer', minimum: 0, description: '排序后跳过的条数，默认 0' },
 }
 
-function taskParams(properties: Record<string, { description: string }>, required: string[] = []): McpToolParam[] {
-  return Object.entries(properties).map(([name, { description }]) => ({ name, description, required: required.includes(name) || undefined }))
-}
-
-const TASK_FIELD_PARAMS = taskParams(TASK_WRITE_SCHEMA)
-
-/** 工具参数说明（设置页展开详情用；与 inputSchemaFor 保持一致） */
+/** 工具参数说明（设置页展开详情用；直接从 inputSchema 推导，避免与校验 schema 漂移） */
 export interface McpToolParam {
   name: string
   description: string
   required?: boolean
 }
 
-const domainTools = [...inspirationTools, ...versionTools, ...attachmentTools]
-const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
-
-/** 对外暴露的工具清单（同时用于设置页展示，可展开查看参数说明） */
-export const MCP_TOOLS: ReadonlyArray<{
+export interface McpToolEntry {
   name: string
   description: string
   write: boolean
   group: McpToolGroupId
   params?: ReadonlyArray<McpToolParam>
-}> = [
+}
+
+function schemaParams(schema: {
+  properties?: Record<string, unknown>
+  required?: readonly string[]
+}): McpToolParam[] {
+  return Object.entries(schema.properties ?? {}).map(([name, value]) => {
+    const field = (value ?? {}) as { description?: unknown }
+    return {
+      name,
+      description: typeof field.description === 'string' ? field.description : name,
+      required: schema.required?.includes(name) || undefined,
+    }
+  })
+}
+
+const domainTools = [...inspirationTools, ...versionTools, ...attachmentTools]
+const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
+
+/** 非领域工具：知识库 + 项目 + 任务。参数说明统一由 inputSchemaFor 生成 */
+const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
+  { name: 'list_projects', description: '列出所有项目及其分类、类型与知识库（Vault）路径', write: false, group: 'basic' },
+  {
+    name: 'create_project',
+    description: '新建一个项目（可带简介、分类、本地目录与项目类型；不写入示例需求/BUG/版本；知识库绑定仍需在客户端操作）',
+    write: true, group: 'basic',
+  },
+  {
+    name: 'get_organization_rules',
+    description: '获取知识库整理规划规则：放置决策步骤、新建分组政策与当前可见分组列表（读锁分组不会列出）',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'list_documents',
+    description: '列出指定项目知识库中的文件与目录（受知识库权限限制；writable=false 表示 MCP 不可写）',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'read_document',
+    description: '读取知识库中某篇 Markdown 文档的正文（读锁文件按不存在处理）',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'search_documents',
+    description: '在知识库 Markdown 正文中搜索关键词（读锁文件不会出现在结果里）',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'create_folder',
+    description: '在知识库中新建文件夹（支持多级路径；目标分组写锁会拒绝；先按 get_organization_rules 决策）',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'create_document',
+    description: '在知识库中新建 Markdown 文档（目标分组写锁会拒绝；分组文件夹遵循整理规则）',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'write_document',
+    description: '覆盖写入某篇文档的正文（整篇覆盖；写锁会拒绝；保留原文请用 append_to_document）',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'append_to_document',
+    description: '在文档末尾追加内容（自动补空行；写锁会拒绝）',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'move_document',
+    description: '移动文档/文件夹到指定分组（源或目标写锁会拒绝；批量收拢先按 get_organization_rules 输出移动计划）',
+    write: true, group: 'knowledge',
+  },
+  { name: 'get_task_field_guide', description: '获取需求/BUG 字段、任务关系及反馈采集模板', write: false, group: 'tasks' },
+  {
+    name: 'list_tasks',
+    description: '搜索、筛选和分页列出项目的需求与 BUG，详情请用 get_task',
+    write: false, group: 'tasks',
+  },
+  {
+    name: 'get_task',
+    description: '按 ID 读取需求或 BUG 的所有字段、版本与测试包、关联灵感和附件元数据',
+    write: false, group: 'tasks',
+  },
+  {
+    name: 'create_task',
+    description: '新建需求或 BUG，并可关联版本、测试包或灵感；返回任务详情',
+    write: true, group: 'tasks',
+  },
+  {
+    name: 'update_task',
+    description: '按 ID 更新需求或 BUG，只修改提供的字段并返回详情',
+    write: true, group: 'tasks',
+  },
+  {
+    name: 'delete_task',
+    description: '按 ID 删除需求或 BUG；删除需求会解除灵感关联',
+    write: true, group: 'tasks',
+  },
+]
+
+/** 对外暴露的工具清单（设置页展示；params 与 inputSchema 同源） */
+export const MCP_TOOLS: ReadonlyArray<McpToolEntry> = [
   ...domainTools.map(({ name, description, write, group, inputSchema }) => ({
     name, description, write, group,
-    params: Object.entries(inputSchema.properties).map(([key, field]) => ({
-      name: key, description: String(field.description ?? key), required: inputSchema.required?.includes(key) ?? false,
-    })),
+    params: schemaParams(inputSchema),
   })),
-  { name: 'list_projects', description: '列出所有项目及其知识库（Vault）路径', write: false, group: 'basic', params: [] },
-  {
-    name: 'create_project', description: '新建一个项目（可带简介、本地目录与项目类型；知识库绑定仍需在客户端操作）', write: true, group: 'basic',
-    params: [
-      { name: 'name', description: '项目名称（必填）', required: true },
-      { name: 'description', description: '项目简介' },
-      { name: 'directory', description: '本地目录（全库内不可与其他项目重复）' },
-      { name: 'types', description: '项目类型子集（iOS/安卓 APP/Mac 桌面端/安卓桌面端/Web/Skills/SDK）' },
-    ],
-  },
-  {
-    name: 'get_organization_rules', description: '获取知识库整理规划规则：放置决策步骤、新建分组政策与当前实际分组列表', write: false, group: 'knowledge',
-    params: [{ name: 'project', description: '项目名称或 ID（省略时返回通用规则）' }],
-  },
-  {
-    name: 'list_documents', description: '列出指定项目知识库中的文件与目录（整理前先调用，了解现有分组）', write: false, group: 'knowledge',
-    params: [{ name: 'project', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }],
-  },
-  {
-    name: 'read_document', description: '读取知识库中某篇 Markdown 文档的正文', write: false, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID（省略时取第一个项目）' },
-      { name: 'path', description: '相对知识库根目录的路径', required: true },
-    ],
-  },
-  {
-    name: 'search_documents', description: '在知识库文档正文中搜索关键词', write: false, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID' },
-      { name: 'query', description: '搜索关键词', required: true },
-    ],
-  },
-  {
-    name: 'create_document', description: '在知识库中新建 Markdown 文档（path 的分组文件夹要遵循 get_organization_rules 的放置决策）', write: true, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID' },
-      { name: 'path', description: '相对知识库根目录的路径，分组文件夹遵循整理规则', required: true },
-      { name: 'content', description: '文档初始正文（Markdown）' },
-    ],
-  },
-  {
-    name: 'write_document', description: '覆盖写入某篇文档的正文（注意：整篇覆盖，保留原文请用 append_to_document）', write: true, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID' },
-      { name: 'path', description: '文档路径', required: true },
-      { name: 'content', description: '覆盖后的完整正文（Markdown）', required: true },
-    ],
-  },
-  {
-    name: 'append_to_document', description: '在文档末尾追加内容（自动补空行，不破坏原正文）', write: true, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID' },
-      { name: 'path', description: '文档路径', required: true },
-      { name: 'content', description: '追加的内容', required: true },
-    ],
-  },
-  {
-    name: 'move_document', description: '移动文档/文件夹到指定分组（知识库收拢整理；批量收拢先按 get_organization_rules 输出移动计划）', write: true, group: 'knowledge',
-    params: [
-      { name: 'project', description: '项目名称或 ID' },
-      { name: 'from', description: '源路径（文档或文件夹）', required: true },
-      { name: 'to', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径', required: true },
-    ],
-  },
-  { name: 'get_task_field_guide', description: '获取需求/BUG 字段、任务关系及反馈采集模板', write: false, group: 'tasks', params: [] },
-  {
-    name: 'list_tasks', description: '搜索、筛选和分页列出项目的需求与 BUG，详情请用 get_task', write: false, group: 'tasks',
-    params: taskParams(TASK_LIST_SCHEMA),
-  },
-  {
-    name: 'get_task', description: '按 ID 读取需求或 BUG 的所有字段、版本与测试包、关联灵感和附件元数据', write: false, group: 'tasks',
-    params: taskParams({ id: TASK_ID }, ['id']),
-  },
-  {
-    name: 'create_task', description: '新建需求或 BUG，并可关联版本、测试包或灵感；返回任务详情', write: true, group: 'tasks',
-    params: [...taskParams({ project: TASK_PROJECT, kind: TASK_KIND, title: TASK_WRITE_SCHEMA.title }, ['project', 'kind', 'title']),
-      ...TASK_FIELD_PARAMS.filter((param) => param.name !== 'title'), ...taskParams({ raw: TASK_RAW })],
-  },
-  {
-    name: 'update_task', description: '按 ID 更新需求或 BUG，只修改提供的字段并返回详情', write: true, group: 'tasks',
-    params: [...taskParams({ id: TASK_ID }, ['id']), ...TASK_FIELD_PARAMS],
-  },
-  {
-    name: 'delete_task', description: '按 ID 删除需求或 BUG；删除需求会解除灵感关联', write: true, group: 'tasks',
-    params: taskParams({ id: TASK_ID }, ['id']),
-  },
+  ...LITERAL_TOOLS.map((tool) => ({
+    ...tool,
+    params: schemaParams(inputSchemaFor(tool.name)),
+  })),
 ]
 
 const text = (value: unknown) => ({
@@ -244,26 +282,62 @@ const fail = (message: string) => ({
   content: [{ type: 'text' as const, text: message }],
 })
 
+/** 知识库权限话术：读锁与"文件不存在"保持同一句，避免 Agent 确认被隐藏文件的存在 */
+const HIDDEN_DOCUMENT = '找不到该文档，请先调用 list_documents 查看当前可访问的路径'
+const WRITE_LOCKED = '该文件已设置「MCP 禁止写入」，请在 FishBone → 设置 → 集成 → 知识库权限 中解除后重试'
+const CREATE_LOCKED = '目标分组已设置「MCP 禁止写入」，无法在其中新建文档'
+const CREATE_FOLDER_LOCKED = '目标分组已设置「MCP 禁止写入」，无法在其中新建文件夹'
+const MOVE_SOURCE_LOCKED = '该文件已设置「MCP 禁止写入」，无法移动'
+const MOVE_TARGET_LOCKED = '目标位置已设置「MCP 禁止写入」，无法移动到该分组'
+
+/** 归一化 MCP 传入的知识库路径；create 时按 VaultService 规则补 .md */
+function knowledgePath(value: unknown, options: { addMarkdownExtension?: boolean } = {}): string {
+  const raw = String(value ?? '').trim()
+  if (/^(?:[A-Za-z]:|\\\\|\/)/.test(raw)) {
+    throw new Error('path 必须是相对知识库根目录的路径')
+  }
+  let clean = normalizeVaultPath(raw)
+  if (options.addMarkdownExtension && clean && !clean.toLowerCase().endsWith('.md')) clean = `${clean}.md`
+  return clean
+}
+
+/** 单次工具调用内的权限视图：读锁隐藏、写锁只挡写入 */
+function knowledgeAccess(permissions: VaultPermissionService, project: Project) {
+  const rows = permissions.list(project.id)
+  const root = project.vaultRoot ?? ''
+  return {
+    readDenied: (target: string) => resolveVaultAccess(rows, root, target).denyRead,
+    writeDenied: (target: string) => resolveVaultAccess(rows, root, target).denyWrite,
+  }
+}
+
 /**
  * 以 stdio 方式启动 MCP 服务，供 Claude Desktop / Cursor / 其他 Agent 调用。
- * 进程由客户端拉起（FishBone --mcp-stdio），不打开窗口。
+ * 进程由客户端拉起：macOS / Linux 走 `FishBone --mcp-stdio`；
+ * Windows 走 ELECTRON_RUN_AS_NODE + `dist/main/mcp/mcp-entry.js`。两种方式都不打开窗口。
  */
-export async function startMcpStdioServer(database: ProjectDatabase, vault: VaultService): Promise<void> {
+export async function startMcpStdioServer(
+  database: ProjectDatabase,
+  vault: VaultService,
+  vaultPermissions: VaultPermissionService,
+): Promise<void> {
   const config = await readMcpConfig()
   if (!config.enabled) {
     process.stderr.write('MCP 未在 FishBone 设置中启用，已退出。\n')
-    app.exit(1)
+    currentRuntime().exit(1)
     return
   }
 
   const server = new Server(
-    { name: 'fishbone', version: app.getVersion() },
+    { name: 'fishbone', version: currentRuntime().version },
     { capabilities: { tools: {} }, instructions: [
       'list_projects 返回项目 ID。通过 list_inspirations、list_tasks 和 list_versions 查找记录；关联需求、灵感、版本和测试包时使用返回的 ID。',
+      '知识库文件可能被用户设置为「禁止读取」或「禁止写入」：被禁止读取的文件不会出现在 list_documents 与 search_documents 中，不要猜测路径或反复重试；list_documents 返回的 writable=false 表示该文件不可写。',
       ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY,
     ].join('\n\n') },
   )
 
+  const taskService = new TaskService(database)
   const validator = new AjvJsonSchemaValidator()
   const tools = MCP_TOOLS.map(tool => {
     const inputSchema = domainByName.get(tool.name)?.inputSchema ?? inputSchemaFor(tool.name)
@@ -290,13 +364,15 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
       const validation = validators.get(name)!(args)
       if (!validation.valid) return fail(`${name} 参数不符合要求：${validation.errorMessage}`)
       const domain = domainByName.get(name)
-      if (domain) return text(await domain.run(database, args, process.env.FISHBONE_USER_DATA || app.getPath('userData')))
+      if (domain) return text(await domain.run(database, args, currentRuntime().userDataDir))
       switch (name) {
         case 'list_projects': {
           const projects = database.listProjects()
           return text(projects.map((project) => ({
             id: project.id,
             name: project.name,
+            category: project.category || null,
+            types: project.types ?? [],
             directory: project.directory ?? null,
             vaultRoot: project.vaultRoot ?? null,
             intro: project.description ?? null,
@@ -308,16 +384,19 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           const typesCheck = validateProjectTypes(args.types)
           if (!typesCheck.ok) return fail(typesCheck.error)
           const directory = typeof args.directory === 'string' ? args.directory.trim() : ''
+          const category = typeof args.category === 'string' ? args.category.trim() : ''
           const project = database.createProject({
             name,
             description: typeof args.description === 'string' ? args.description : undefined,
+            category: category || undefined,
             directory: directory || undefined,
             types: typesCheck.types.length > 0 ? typesCheck.types : undefined,
-          })
+          }, { seedSampleData: false })
           return text({
             created: true,
             id: project.id,
             name: project.name,
+            category: project.category || null,
             directory: project.directory ?? null,
             types: project.types ?? [],
             note: '新项目尚未绑定知识库：文档类工具暂不可用于该项目，绑定 Vault 请在客户端中操作',
@@ -326,37 +405,61 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
         case 'list_documents': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const access = knowledgeAccess(vaultPermissions, project)
           const [entries, folders] = await Promise.all([
             vault.listDocuments(project.id),
             vault.listFolders(project.id),
           ])
-          return text({ folders, documents: entries })
+          const documents = entries
+            .filter((entry) => !access.readDenied(entry.path))
+            .map((entry) => ({ ...entry, writable: !access.writeDenied(entry.path) }))
+          return text({
+            folders: folders.filter((folder) => !access.readDenied(folder)),
+            documents,
+          })
         }
         case 'get_organization_rules': {
           const project = resolveProject(database, args)
           const folders = project ? await vault.listFolders(project.id).catch(() => []) : []
+          const access = project ? knowledgeAccess(vaultPermissions, project) : null
+          const visibleFolders = access ? folders.filter((folder) => !access.readDenied(folder)) : folders
           return text({
             rules: ORGANIZATION_RULES,
             rulesText: ORGANIZATION_RULES_TEXT,
-            currentFolders: folders,
+            currentFolders: visibleFolders,
             note: folders.length === 0
               ? '该项目尚未绑定知识库：规则仍适用，绑定后可再用 list_documents 查看实际分组'
-              : '以上 currentFolders 是该知识库当前的分组文件夹；放置/收拢时以它为准',
+              : visibleFolders.length !== folders.length
+                ? '以上 currentFolders 是该知识库当前可见的分组文件夹；部分分组因知识库权限不可见，放置时不要落在不可见分组'
+                : '以上 currentFolders 是该知识库当前的分组文件夹；放置/收拢时以它为准',
           })
         }
         case 'move_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
-          const from = String(args.from ?? '').trim()
-          const to = String(args.to ?? '').trim()
+          const from = knowledgePath(args.from)
+          const to = knowledgePath(args.to)
           if (!from || !to) return fail('请提供 from 与 to')
-          const result = await vault.moveDocument(project.id, from, to)
+          const trailingSlash = /[\\/]\s*$/.test(String(args.to ?? ''))
+          const destination = trailingSlash ? `${to}/` : to
+          const access = knowledgeAccess(vaultPermissions, project)
+          if (access.writeDenied(from)) return fail(MOVE_SOURCE_LOCKED)
+          if (access.writeDenied(to)) return fail(MOVE_TARGET_LOCKED)
+          const result = await vault.moveDocument(project.id, from, destination)
+          vaultPermissions.moved(project.id, from, result.path)
           return text({ moved: true, from, to: result.path })
         }
         case 'read_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
-          const doc = await vault.read(project.id, String(args.path ?? ''))
+          const target = knowledgePath(args.path)
+          if (!target) return fail('请提供 path')
+          if (knowledgeAccess(vaultPermissions, project).readDenied(target)) return fail(HIDDEN_DOCUMENT)
+          const doc = await vault.read(project.id, target).catch((error: NodeJS.ErrnoException) => {
+            if (error?.code === 'ENOENT') return null
+            throw error
+          })
+          if (!doc) return fail(HIDDEN_DOCUMENT)
           return text({ path: doc.path, updatedAt: doc.updatedAt, size: doc.size, content: doc.content })
         }
         case 'search_documents': {
@@ -364,10 +467,12 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
           const keyword = String(args.query ?? '').trim().toLowerCase()
           if (!keyword) return fail('请提供 query 关键词')
+          const access = knowledgeAccess(vaultPermissions, project)
           const entries = await vault.listDocuments(project.id)
           const hits: Array<{ path: string; title: string; snippet: string }> = []
           for (const entry of entries) {
             if (entry.ext !== '.md') continue
+            if (access.readDenied(entry.path)) continue
             const content = await vault.read(project.id, entry.path).then((doc) => doc.content).catch(() => '')
             const index = content.toLowerCase().indexOf(keyword)
             if (index >= 0) {
@@ -381,11 +486,21 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           }
           return text({ query: keyword, count: hits.length, hits })
         }
+        case 'create_folder': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const target = knowledgePath(args.path)
+          if (!target) return fail('请提供 path（相对知识库根目录，如 "02 设计/组件"）')
+          if (knowledgeAccess(vaultPermissions, project).writeDenied(target)) return fail(CREATE_FOLDER_LOCKED)
+          const folder = await vault.createFolder(project.id, target)
+          return text({ created: folder })
+        }
         case 'create_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
-          const target = String(args.path ?? '').trim()
+          const target = knowledgePath(args.path, { addMarkdownExtension: true })
           if (!target) return fail('请提供 path（相对知识库根目录，如 "01 需求/登录.md"）')
+          if (knowledgeAccess(vaultPermissions, project).writeDenied(target)) return fail(CREATE_LOCKED)
           const entry = await vault.createDocument(project.id, target)
           const content = typeof args.content === 'string' ? args.content : ''
           if (content) await vault.writeDocument(project.id, entry.path, content)
@@ -394,17 +509,19 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
         case 'write_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
-          const target = String(args.path ?? '').trim()
+          const target = knowledgePath(args.path)
           if (!target) return fail('请提供 path')
           if (typeof args.content !== 'string') return fail('请提供 content')
+          if (knowledgeAccess(vaultPermissions, project).writeDenied(target)) return fail(WRITE_LOCKED)
           const result = await vault.writeDocument(project.id, target, args.content)
           return text({ path: result.path, updatedAt: result.updatedAt, size: result.size })
         }
         case 'append_to_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
-          const target = String(args.path ?? '').trim()
+          const target = knowledgePath(args.path)
           if (!target) return fail('请提供 path')
+          if (knowledgeAccess(vaultPermissions, project).writeDenied(target)) return fail(WRITE_LOCKED)
           const existing = await vault.read(project.id, target)
           const addition = String(args.content ?? '')
           const next = `${existing.content.replace(/\s*$/, '')}\n\n${addition}\n`
@@ -426,12 +543,11 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           else database.deleteBug(id)
           return text({ deleted: true, id, kind: taskKindName(kind), title: row.title, project: taskProject(project) })
         }
-        case 'update_task':
-          return database.withTaskWrite(() => {
-            const found = findTaskRow(database, (args.id as string).trim())
-            if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 ID')
-            return writeTask(database, found.project, found.kind, args, found.row)
-          })
+        case 'update_task': {
+          const found = findTaskRow(database, (args.id as string).trim())
+          if (!found) return fail('找不到该任务，请先用 list_tasks 获取任务 ID')
+          return writeTask(database, taskService, found.project, found.kind, args, found.row)
+        }
         case 'create_task': {
           const kind = normalizeTaskKind(args.kind)
           if (!kind) return fail('请提供 kind：requirement 或 bug')
@@ -439,11 +555,9 @@ export async function startMcpStdioServer(database: ProjectDatabase, vault: Vaul
           const fields = args.description === undefined && typeof args.raw === 'string' && args.raw.trim()
             ? { ...args, description: args.raw }
             : args
-          return database.withTaskWrite(() => {
-            const project = resolveProject(database, args, { requireVault: false })
-            if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
-            return writeTask(database, project, kind, fields)
-          })
+          const project = resolveProject(database, args, { requireVault: false })
+          if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
+          return writeTask(database, taskService, project, kind, fields)
         }
         default:
           return fail(`工具未实现：${name}`)
@@ -475,7 +589,6 @@ function resolveProject(database: ProjectDatabase, args: Record<string, unknown>
 
 function inputSchemaFor(name: string) {
   const projectProp = { type: 'string', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }
-  const projectRequiredProp = { type: 'string', description: '项目名称或 ID（必填，可用 list_projects 查询）' }
   switch (name) {
     case 'list_projects':
       return { type: 'object', properties: {}, additionalProperties: false }
@@ -485,6 +598,7 @@ function inputSchemaFor(name: string) {
         properties: {
           name: { type: 'string', description: '项目名称（必填）' },
           description: { type: 'string', description: '项目简介' },
+          category: { type: 'string', description: '项目分类（自由文本；不存在时自动创建）' },
           directory: { type: 'string', description: '本地目录（可选，全库内不可与其他项目重复）' },
           types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '项目类型子集' },
         },
@@ -497,6 +611,8 @@ function inputSchemaFor(name: string) {
       return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径' } }, required: ['path'], additionalProperties: false }
     case 'search_documents':
       return { type: 'object', properties: { project: projectProp, query: { type: 'string', description: '关键词' } }, required: ['query'], additionalProperties: false }
+    case 'create_folder':
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的文件夹路径，可多级，如 "02 设计/组件"' } }, required: ['path'], additionalProperties: false }
     case 'create_document':
       return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径，分组文件夹遵循整理规则' }, content: { type: 'string' } }, required: ['path'], additionalProperties: false }
     case 'get_organization_rules':
@@ -535,52 +651,6 @@ function inputSchemaFor(name: string) {
       }
     default:
       return { type: 'object', properties: {}, additionalProperties: false }
-  }
-}
-
-/** 按任务 ID 在全部项目中查找需求 / BUG */
-function findTaskRow(database: ProjectDatabase, id: string): { kind: 'requirements' | 'bugs'; project: Project; row: Requirement | Bug } | null {
-  if (!id) return null
-  for (const project of database.listProjects()) {
-    const requirement = database.listRequirements(project.id).find((item) => item.id === id)
-    if (requirement) return { kind: 'requirements', project, row: requirement }
-    const bug = database.listBugs(project.id).find((item) => item.id === id)
-    if (bug) return { kind: 'bugs', project, row: bug }
-  }
-  return null
-}
-
-const taskProject = ({ id, name }: Project) => ({ id, name })
-const taskKindName = (kind: TaskKind) => kind === 'requirements' ? 'requirement' : 'bug'
-
-function taskTimes(row: Requirement | Bug) {
-  const legacy = row as typeof row & { createTime?: string; updateTime?: string }
-  return {
-    createdAt: row.createdAt || legacy.createTime || '',
-    updatedAt: row.updatedAt || legacy.updateTime || '',
-  }
-}
-
-function taskListRow(kind: TaskKind, row: Requirement | Bug, version = row.version) {
-  const { attachments, ...rest } = row
-  return { kind: taskKindName(kind), ...rest, version, ...taskTimes(row) }
-}
-
-function taskDetail(database: ProjectDatabase, project: Project, kind: TaskKind, row: Requirement | Bug) {
-  const version = row.versionId ? database.listVersions(project.id).find((item) => item.id === row.versionId) : undefined
-  const build = version?.builds.find((item) => item.id === row.buildId)
-  const inspirations = kind === 'requirements'
-    ? database.listInspirations().filter((item) => item.requirementId === row.id)
-    : []
-  return {
-    ...taskListRow(kind, row, version?.version ?? row.version),
-    versionId: row.versionId || null,
-    buildId: row.buildId || null,
-    versionContainer: version ? { id: version.id, version: version.version, status: version.status } : null,
-    build: build ? { id: build.id, kind: build.kind, buildNumber: build.buildNumber, status: build.status } : null,
-    inspirationIds: inspirations.map(({ id }) => id),
-    inspirations: inspirations.map(({ id, projectId, content, source, status, tags }) => ({ id, projectId, content, source, status, tags })),
-    attachments: (row.attachments ?? []).map(({ id, name, kind, size }) => ({ id, name, kind, size })),
   }
 }
 
@@ -639,69 +709,22 @@ function listTaskResults(database: ProjectDatabase, args: Record<string, unknown
   })
 }
 
-function taskAssignment(database: ProjectDatabase, project: Project, patch: TaskPatch, current?: Requirement | Bug) {
-  if (patch.version === undefined && patch.versionId === undefined && patch.buildId === undefined) {
-    return { versionId: current?.versionId || undefined, buildId: undefined }
+function writeTask(
+  database: ProjectDatabase,
+  taskService: TaskService,
+  project: Project,
+  kind: TaskKind,
+  args: Record<string, unknown>,
+  current?: Requirement | Bug,
+) {
+  try {
+    const { row: saved } = taskService.saveFromArgs(project, kind, args, current)
+    return text({
+      ...(current ? { updated: true } : { created: true, project: project.name }),
+      id: saved.id, kind: taskKindName(kind), title: saved.title, status: saved.status,
+      task: taskDetail(database, project, kind, saved),
+    })
+  } catch (error) {
+    return fail((error as Error).message)
   }
-  const versions = database.listVersions(project.id)
-  const resolvesVersion = patch.version !== undefined || patch.versionId !== undefined
-  let versionId = patch.versionId === undefined ? current?.versionId || undefined : patch.versionId || undefined
-  if (patch.version !== undefined) {
-    versionId = versions.find((item) => normalizeTaskVersion(item.version).toLowerCase() === patch.version!.toLowerCase())?.id
-    if (patch.version && !versionId) return { error: `该项目没有版本「${patch.version}」，可用 list_versions 查看` }
-  }
-  if (resolvesVersion && versionId && !versions.some((item) => item.id === versionId)) return { error: 'versionId 不属于该项目，可用 list_versions 查看' }
-  if (patch.buildId) {
-    const owner = versions.find((item) => item.builds.some((build) => build.id === patch.buildId))
-    if (!owner) return { error: 'buildId 不属于该项目，可用 list_versions 查看' }
-    if (resolvesVersion && owner.id !== versionId) return { error: 'buildId 与指定版本不匹配' }
-    versionId = owner.id
-  }
-  return { versionId, buildId: patch.buildId }
-}
-
-function taskInspirations(database: ProjectDatabase, project: Project, ids: string[], taskId?: string) {
-  const all = database.listInspirations()
-  const links = new Set(ids)
-  const found = all.filter((item) => links.has(item.id))
-  if (found.length !== links.size) return { error: 'inspirationIds 含不存在的灵感，可用 list_inspirations 查看' }
-  for (const item of found) {
-    if (item.projectId && item.projectId !== project.id) return { error: `灵感 ${item.id} 属于其他项目` }
-    if (item.requirementId && item.requirementId !== taskId) return { error: `灵感 ${item.id} 已关联其他需求，请先解除关联` }
-  }
-  return {
-    attach: found.filter((item) => item.requirementId !== taskId || !taskId),
-    detach: taskId ? all.filter((item) => item.requirementId === taskId && !links.has(item.id)) : [],
-  }
-}
-
-function applyTaskInspirations(database: ProjectDatabase, requirementId: string, attach: Inspiration[], detach: Inspiration[]) {
-  for (const item of attach) database.updateInspiration(item.id, { ...item, requirementId, status: 'adopted' })
-  for (const item of detach) database.updateInspiration(item.id, { ...item, requirementId: undefined })
-}
-
-function writeTask(database: ProjectDatabase, project: Project, kind: TaskKind, args: Record<string, unknown>, current?: Requirement | Bug) {
-  const parsed = parseTaskPatch(args, kind, { partial: Boolean(current) })
-  if (!parsed.ok) return fail(parsed.error)
-  const { version, versionId, buildId, inspirationIds, ...fields } = parsed.patch
-  const assignment = taskAssignment(database, project, { version, versionId, buildId }, current)
-  if (assignment.error) return fail(assignment.error)
-  const inspirationChange = inspirationIds === undefined ? undefined : taskInspirations(database, project, inspirationIds, current?.id)
-  if (inspirationChange?.error) return fail(inspirationChange.error)
-  const input: BugInput = {
-    ...current, ...fields, versionId: assignment.versionId, buildId: assignment.buildId,
-    title: fields.title ?? current?.title ?? '',
-  }
-  const saved = kind === 'requirements'
-    ? (current ? database.updateRequirement(current.id, input) : database.createRequirement(project.id, input))
-    : (current ? database.updateBug(current.id, input) : database.createBug(project.id, input))
-  if (!saved) return fail('写入失败：任务不存在')
-  if (inspirationChange?.attach && inspirationChange.detach) {
-    applyTaskInspirations(database, saved.id, inspirationChange.attach, inspirationChange.detach)
-  }
-  return text({
-    ...(current ? { updated: true } : { created: true, project: project.name }),
-    id: saved.id, kind: taskKindName(kind), title: saved.title, status: saved.status,
-    task: taskDetail(database, project, kind, saved),
-  })
 }

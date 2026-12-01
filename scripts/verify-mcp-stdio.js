@@ -12,10 +12,13 @@ const timeout = 12_000
 const requestOptions = { timeout }
 
 function connect(profile) {
+  // Windows 上 ELECTRON_RUN_AS_NODE 只要存在就算设置，必须删除而不是置空
+  const env = { ...process.env, FISHBONE_USER_DATA: profile }
+  delete env.ELECTRON_RUN_AS_NODE
   const transport = new StdioClientTransport({
     command: electron,
     args: [appPath, `--user-data-dir=${profile}`, '--mcp-stdio'],
-    env: { FISHBONE_USER_DATA: profile, ELECTRON_RUN_AS_NODE: '' },
+    env,
     cwd: appPath,
     stderr: 'pipe',
   })
@@ -55,6 +58,7 @@ async function verifyToolList(client) {
     list_projects: [],
     create_project: ['name'],
     get_organization_rules: [],
+    create_folder: ['path'],
     list_tasks: [],
     get_task: ['id'],
     create_task: ['kind', 'title'],
@@ -68,7 +72,7 @@ async function verifyToolList(client) {
     list_version_scope: ['versionId'],
     generate_version_changelog: ['versionId'],
   }
-  const writes = new Set(['create_project', 'create_task', 'update_task', 'create_inspiration', 'create_version', 'add_version_build'])
+  const writes = new Set(['create_project', 'create_task', 'update_task', 'create_inspiration', 'create_version', 'add_version_build', 'create_folder'])
   for (const [name, requiredFields] of Object.entries(required)) {
     const tool = listed.get(name)
     assert.ok(tool, `${name} must be advertised`)
@@ -113,19 +117,32 @@ async function main() {
     const toolCount = await verifyToolList(client)
     assert.deepEqual(await call(client, 'list_projects'), [])
     assert.ok((await call(client, 'get_organization_rules')).rulesText)
-    const projectInput = { name: 'MCP stdio 验证项目', types: ['Web'] }
+    const projectInput = { name: 'MCP stdio 验证项目', category: '验证分类', types: ['Web'] }
     await expectToolFailure(client, 'create_project', projectInput, /只读模式/)
     assert.deepEqual(await call(client, 'list_projects'), [])
 
     // Rewrite the live process's config to exercise permission checks on each call.
     await setConfig(true, true)
+
+    // 目录与 handler 对齐：每个 advertised 工具都必须有实现（空参数应返回校验/业务错误，而不是“未知工具”）
+    const catalog = await client.listTools({}, requestOptions)
+    for (const tool of catalog.tools) {
+      const result = await client.callTool({ name: tool.name, arguments: {} }, undefined, requestOptions)
+      const body = resultText(result)
+      assert.doesNotMatch(body, /未知工具|工具未实现/, `${tool.name} 缺少 handler`)
+    }
+
     await expectToolFailure(client, 'create_project', { name: 42 }, /参数/)
     const project = await call(client, 'create_project', projectInput)
     assert.equal(project.created, true)
     assert.equal(project.name, projectInput.name)
+    assert.equal(project.category, '验证分类')
     assert.deepEqual(project.types, ['Web'])
     assert.ok(project.id)
     const target = { project: project.id }
+    const emptyTasks = await call(client, 'list_tasks', target)
+    assert.equal(emptyTasks.total, 0, 'MCP 新建项目不应自动写入示例任务')
+    assert.equal((await call(client, 'list_versions', target)).versions.length, 0, 'MCP 新建项目不应自动写入示例版本')
 
     const inspiration = await call(client, 'create_inspiration', { ...target, content: '需要支持导出 #stdio' })
     assert.equal(inspiration.projectId, project.id)
@@ -140,6 +157,13 @@ async function main() {
     assert.equal(build.versionId, version.id)
     const versions = await call(client, 'list_versions', target)
     assert.ok(versions.versions.find((item) => item.id === version.id)?.builds.some((item) => item.id === build.id))
+
+    await expectToolFailure(client, 'create_task', {
+      ...target, kind: 'requirement', title: '非法版本', version: '9.9.9',
+    }, /没有版本/)
+    await expectToolFailure(client, 'create_task', {
+      ...target, kind: 'requirement', title: '非法灵感', inspirationIds: ['missing-id'],
+    }, /不存在/)
 
     const requirement = await call(client, 'create_task', {
       ...target, kind: 'requirement', title: '支持导出 Markdown', priority: 'P1',
@@ -187,6 +211,7 @@ async function main() {
     const reopened = launch()
     await reopened.ready
     assert.equal((await call(reopened.client, 'get_task', { id: requirement.id })).task.buildId, build.id)
+    assert.equal((await call(reopened.client, 'list_tasks', target)).total, 2, '重启后不应自动补入示例任务')
     await reopened.transport.close()
     assert.deepEqual(reopened.protocolErrors, [], 'restarted server must also keep stdout clean')
     console.log(`MCP stdio verified using Electron (${toolCount} tools): startup and live permissions, project/task/inspiration/version calls, linked records, SQLite persistence.`)

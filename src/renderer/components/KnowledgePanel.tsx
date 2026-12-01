@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Project, VaultDocEntry, VaultDocument } from '../../shared/models'
+import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
+import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
-import { day, formatSize } from './knowledge/format'
+import { baseName, day, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
 import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
 import { TreeView } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
+  denyReadGlyph, denyWriteGlyph, resetSmall,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { MediaLightbox } from './knowledge/MediaLightbox'
@@ -24,12 +26,18 @@ interface Props {
   focusPath?: string | null
   /** 消费掉 focusPath 后通知上层清空 */
   onFocusConsumed?: () => void
+  /** 窗口重新获得焦点时由上层递增；用于静默同步外部（MCP）写入 */
+  refreshSignal?: number
 }
 
-export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed }: Props) {
+export function KnowledgePanel({
+  project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed, refreshSignal,
+}: Props) {
   const api = window.desktopApi
   const [entries, setEntries] = useState<VaultDocEntry[]>([])
   const [folders, setFolders] = useState<string[]>([])
+  /** 知识库 MCP 访问限制记录（只存显式配置，继承在前端解析） */
+  const [permissions, setPermissions] = useState<VaultPermission[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [query] = useState('')
@@ -120,9 +128,11 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     Promise.all([
       api.vault.listDocs(project.id),
       api.vault.listFolders(project.id).catch(() => [] as string[]),
+      api.vault.permissions(project.id).catch(() => ({ rootPath: null, items: [] as VaultPermission[] })),
     ])
-      .then(([list, dirs]) => {
+      .then(([list, dirs, perms]) => {
         setFolders(dirs)
+        setPermissions(perms.items)
         const wanted = pendingFocusRef.current
         pendingFocusRef.current = null
         setEntries(list)
@@ -137,6 +147,42 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
 
   useEffect(() => { load() }, [load])
 
+  /* MCP 访问限制：继承结果按当前 Vault 根解析，设置后立即更新树 */
+  const accessFor = useCallback(
+    (target: string) => resolveVaultAccess(permissions, vaultRoot, target),
+    [permissions, vaultRoot],
+  )
+  const ownPermissionFor = useCallback(
+    (target: string) => findOwnPermission(permissions, vaultRoot, target),
+    [permissions, vaultRoot],
+  )
+  const applyPermission = useCallback(
+    async (target: string, kind: 'file' | 'dir', patch: { denyRead?: boolean; denyWrite?: boolean }) => {
+      if (!api || !vaultRoot) return
+      try {
+        const result = await api.vault.setPermission(project.id, target, kind, patch)
+        setPermissions((current) => [
+          ...current.filter((row) => !(isSameVaultRoot(row.vaultRoot, vaultRoot) && row.path.toLowerCase() === target.toLowerCase())),
+          ...(result ? [result] : []),
+        ])
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : '保存访问限制失败')
+      }
+    },
+    [api, project.id, vaultRoot],
+  )
+  const clearPermissionFor = useCallback(async (target: string) => {
+    if (!api || !vaultRoot) return
+    try {
+      await api.vault.clearPermission(project.id, target)
+      setPermissions((current) => current.filter(
+        (row) => !(isSameVaultRoot(row.vaultRoot, vaultRoot) && row.path.toLowerCase() === target.toLowerCase()),
+      ))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '清除访问限制失败')
+    }
+  }, [api, project.id, vaultRoot])
+
   /* 切换文档时初始化草稿与撤销栈 */
   useEffect(() => {
     if (!doc) return
@@ -148,6 +194,15 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   }, [doc])
 
   const dirty = Boolean(doc) && draft !== doc?.content
+
+  /* 外部写入同步：编辑中且有未保存修改时跳过，避免覆盖草稿 */
+  const lastRefreshSignalRef = useRef(refreshSignal ?? 0)
+  useEffect(() => {
+    if (refreshSignal === undefined || refreshSignal === lastRefreshSignalRef.current) return
+    if (mode === 'edit' && dirty) return
+    lastRefreshSignalRef.current = refreshSignal
+    load()
+  }, [refreshSignal, mode, dirty, load])
 
   /* 文档内相对路径 → 自定义协议 URL */
   const mediaUrl = useCallback((relativePath: string) => {
@@ -367,7 +422,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
       .then((res) => {
         if (res?.needsInstall) { setInstallTip(true); return }
         if (res?.needsRestart) {
-          window.alert(`已把「${(vaultRoot ?? '').split('/').pop()}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+          window.alert(`已把「${baseName(vaultRoot ?? '')}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
         }
       })
       .catch((err: Error) => setError(err.message))
@@ -543,13 +598,62 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
                   <span>复制文档路径</span>
                 </button>
+                {doc && (() => {
+                  const target = doc.path
+                  const own = ownPermissionFor(target)
+                  const effective = accessFor(target)
+                  const readFrom = own?.denyRead ? undefined : effective.readFrom
+                  const writeFrom = own?.denyWrite ? undefined : effective.writeFrom
+                  return (
+                    <>
+                      <div className="menu-sep" />
+                      <div className="menu-section-label">MCP 访问限制</div>
+                      <button
+                        className="menu-item"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void applyPermission(target, 'file', { denyRead: !(own?.denyRead ?? false) })
+                        }}
+                      >
+                        {denyReadGlyph(11)}
+                        <span>禁止 MCP 读取</span>
+                        {own?.denyRead && <span className="menu-check">✓</span>}
+                      </button>
+                      <button
+                        className="menu-item"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void applyPermission(target, 'file', { denyWrite: !(own?.denyWrite ?? false) })
+                        }}
+                      >
+                        {denyWriteGlyph(11)}
+                        <span>禁止 MCP 写入</span>
+                        {own?.denyWrite && <span className="menu-check">✓</span>}
+                      </button>
+                      {own && (
+                        <button
+                          className="menu-item"
+                          onClick={() => { setMoreOpen(false); void clearPermissionFor(target) }}
+                        >
+                          {resetSmall}
+                          <span>清除访问限制</span>
+                        </button>
+                      )}
+                      {(readFrom || writeFrom) && (
+                        <div className="menu-note">
+                          {[readFrom ? `读取锁定自「${readFrom}」` : '', writeFrom ? `写入锁定自「${writeFrom}」` : ''].filter(Boolean).join('；')}
+                        </div>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             )}
           </div>
         </div>
 
         <div className="kb-meta-line" title={vaultRoot}>
-          <span className="kb-vault-name">{vaultRoot.split('/').pop()}</span>
+          <span className="kb-vault-name">{baseName(vaultRoot)}</span>
           <span>
             {entries.filter((entry) => (entry.kind ?? 'doc') === 'doc').length} 篇
             {entries.some((entry) => (entry.kind ?? 'doc') !== 'doc')
@@ -575,6 +679,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             })}
             onPick={setActivePath}
             onPickFile={openFileEntry}
+            access={accessFor}
             onContextMenu={(path, kind, event) => {
               event.preventDefault()
               setMediaMenu(null)
@@ -583,7 +688,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
                 kind,
                 arming: false,
                 x: Math.min(event.clientX, window.innerWidth - 220),
-                y: Math.min(event.clientY, window.innerHeight - 190),
+                y: Math.max(8, Math.min(event.clientY, window.innerHeight - 380)),
               })
             }}
           />
@@ -624,7 +729,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             }}
           >
             <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
-            <span className="kb-vault-switch-name">{vaultRoot.split('/').pop()}</span>
+            <span className="kb-vault-switch-name">{baseName(vaultRoot)}</span>
           </button>
         </div>
       </aside>
@@ -634,7 +739,29 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
           <>
             <header className="kb-doc-head">
               <div>
-                <h3>{doc.title}</h3>
+                <div className="kb-doc-title-row">
+                  <h3>{doc.title}</h3>
+                  {(() => {
+                    const effective = accessFor(doc.path)
+                    const own = ownPermissionFor(doc.path)
+                    const readFrom = own?.denyRead ? undefined : effective.readFrom
+                    const writeFrom = own?.denyWrite ? undefined : effective.writeFrom
+                    return (
+                      <span className="kb-doc-locks">
+                        {effective.denyRead && (
+                          <span className="kb-doc-lock" title={readFrom ? `禁止 MCP 读取（继承自 ${readFrom}）` : '禁止 MCP 读取'}>
+                            {denyReadGlyph(10)}MCP 不可读
+                          </span>
+                        )}
+                        {effective.denyWrite && (
+                          <span className="kb-doc-lock" title={writeFrom ? `禁止 MCP 写入（继承自 ${writeFrom}）` : '禁止 MCP 写入'}>
+                            {denyWriteGlyph(10)}MCP 不可写
+                          </span>
+                        )}
+                      </span>
+                    )
+                  })()}
+                </div>
                 <p className="kb-doc-path">
                   {doc.path} · {formatSize(doc.size)} · 更新于 {day(doc.updatedAt)}{dirty ? ' · 未保存' : ''}
                 </p>
@@ -829,6 +956,60 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
             <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : /\.md$/i.test(nodeMenu.path) ? '文件' : '文件'}路径</span>
           </button>
+          {(() => {
+            const own = ownPermissionFor(nodeMenu.path)
+            const effective = accessFor(nodeMenu.path)
+            const readFrom = own?.denyRead ? undefined : effective.readFrom
+            const writeFrom = own?.denyWrite ? undefined : effective.writeFrom
+            const inheritedNotes = [
+              readFrom ? `读取锁定自「${readFrom}」` : '',
+              writeFrom ? `写入锁定自「${writeFrom}」` : '',
+            ].filter(Boolean)
+            return (
+              <>
+                <div className="menu-sep" />
+                <div className="menu-section-label">MCP 访问限制</div>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    const target = nodeMenu.path
+                    setNodeMenu(null)
+                    void applyPermission(target, nodeMenu.kind, { denyRead: !(own?.denyRead ?? false) })
+                  }}
+                >
+                  {denyReadGlyph(11)}
+                  <span>禁止 MCP 读取</span>
+                  {own?.denyRead && <span className="menu-check">✓</span>}
+                </button>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    const target = nodeMenu.path
+                    setNodeMenu(null)
+                    void applyPermission(target, nodeMenu.kind, { denyWrite: !(own?.denyWrite ?? false) })
+                  }}
+                >
+                  {denyWriteGlyph(11)}
+                  <span>禁止 MCP 写入</span>
+                  {own?.denyWrite && <span className="menu-check">✓</span>}
+                </button>
+                {own && (
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      const target = nodeMenu.path
+                      setNodeMenu(null)
+                      void clearPermissionFor(target)
+                    }}
+                  >
+                    {resetSmall}
+                    <span>清除访问限制</span>
+                  </button>
+                )}
+                {inheritedNotes.length > 0 && <div className="menu-note">{inheritedNotes.join('；')}</div>}
+              </>
+            )
+          })()}
           <div className="menu-sep" />
           <button
             className={`menu-item danger${nodeMenu.arming ? ' arming' : ''}`}

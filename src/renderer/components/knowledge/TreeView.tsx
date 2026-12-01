@@ -1,7 +1,34 @@
 import React from 'react'
 import type { VaultDocEntry } from '../../../shared/models'
+import type { VaultAccess } from '../../../shared/vault-permissions'
 import type { TreeDir } from './tree'
-import { docSmall, folderSmall, imageGlyph, videoGlyph, fileGlyph } from './icons'
+import { docSmall, folderSmall, imageGlyph, videoGlyph, fileGlyph, denyReadGlyph, denyWriteGlyph } from './icons'
+
+/** 树行上的 MCP 访问限制标记：只在已开启时渲染，继承来的锁降透明度 */
+function LockMarks({ access }: { access?: VaultAccess }) {
+  if (!access) return null
+  const marks: Array<{ key: 'read' | 'write'; from?: string; glyph: React.ReactNode; label: string }> = []
+  if (access.denyRead) {
+    marks.push({ key: 'read', from: access.readFrom, glyph: denyReadGlyph(10), label: '禁止 MCP 读取' })
+  }
+  if (access.denyWrite) {
+    marks.push({ key: 'write', from: access.writeFrom, glyph: denyWriteGlyph(10), label: '禁止 MCP 写入' })
+  }
+  if (marks.length === 0) return null
+  return (
+    <span className="kb-node-locks">
+      {marks.map((mark) => (
+        <span
+          key={mark.key}
+          className={`kb-node-lock${mark.from ? ' inherited' : ''}`}
+          title={mark.from ? `${mark.label}（继承自 ${mark.from}）` : mark.label}
+        >
+          {mark.glyph}
+        </span>
+      ))}
+    </span>
+  )
+}
 
 export function FolderOption({
   node, depth, selected, onSelect,
@@ -30,7 +57,7 @@ export function FolderOption({
 }
 
 export function TreeView({
-  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu,
+  node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
 }: {
   node: TreeDir
   depth: number
@@ -41,6 +68,7 @@ export function TreeView({
   onPick: (path: string) => void
   onPickFile: (file: VaultDocEntry) => void
   onContextMenu: (path: string, kind: 'file' | 'dir', event: React.MouseEvent) => void
+  access?: (path: string) => VaultAccess
 }) {
   return (
     <>
@@ -63,6 +91,7 @@ export function TreeView({
               </svg>
               <span className="kb-node-icon folder">{folderSmall}</span>
               <span className="kb-dir-name">{dir.name}</span>
+              <LockMarks access={access?.(dir.path)} />
             </button>
             {!isCollapsed && (
               <div className="kb-children">
@@ -76,6 +105,7 @@ export function TreeView({
                   onPick={onPick}
                   onPickFile={onPickFile}
                   onContextMenu={onContextMenu}
+                  access={access}
                 />
               </div>
             )}
@@ -96,7 +126,12 @@ export function TreeView({
           >
             <span className="kb-node-icon doc">{icon}</span>
             <span className="kb-file-name">{file.title}</span>
-            {file.ext && kind !== 'doc' && <span className="kb-file-ext">{file.ext.replace('.', '').toUpperCase()}</span>}
+            {((file.ext && kind !== 'doc') || access?.(file.path)) && (
+              <span className="kb-file-tail">
+                {file.ext && kind !== 'doc' && <span className="kb-file-ext">{file.ext.replace('.', '').toUpperCase()}</span>}
+                <LockMarks access={access?.(file.path)} />
+              </span>
+            )}
           </button>
         )
       })}

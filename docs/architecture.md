@@ -7,6 +7,7 @@
 │  main.ts        窗口创建、app:// 协议、全部 IPC 通道                    │
 │  db/            ProjectDatabase：SQLite 存储（可回退内存）              │
 │  vault/         VaultService：Vault 绑定、文档读取、Obsidian 唤起        │
+│  tasks/         TaskService + task-fields：任务写入编排与字段校验        │
 │  mcp/           McpService：Agent 变更预览与审批                        │
 └───────────────────────────────────────────────────────────────────────┘
                     ▲ IPC（contextBridge 白名单）
@@ -35,6 +36,7 @@
 | `db_requirements` | 需求 | `projectId`、`title`、`source`、`priority`、`status` |
 | `db_bugs` | BUG | `projectId`、`title`、`severity`、`status` |
 | `db_versions` | 版本 | `projectId`、`version`、`channel`(test/production)、`releaseAt` |
+| `db_vault_permissions` | 知识库 MCP 访问限制 | `projectId`+`path` 主键、`kind`(file/dir)、`denyRead`/`denyWrite`、`vaultRoot` 快照 |
 
 - 迁移：启动时 `ensureColumns()` 自动补齐新增列（`directory` / `types` / `vaultRoot`）。
 - 去重：`dedupeDirectories()` 保证同一文件夹只被一个项目占用。
@@ -52,6 +54,7 @@
 | `vault:import-asset` | 把拖入的图片/视频写入 Vault 的 `assets/` |
 | `vault:trash` | 软删除文档或文件夹（移入 Vault 的 `.trash`） |
 | `vault:reveal/open-obsidian` | 在访达 / Obsidian 中打开 |
+| `vault:permissions/set-permission/clear-permission` | 知识库 MCP 访问锁的读取与开关 |
 | `vault:inspect/init-config/create-in-project` | 目录检查、初始化 Obsidian 配置、自动创建 Vault |
 | `fs:*` | 目录创建、项目图标写入、项目配置文件写入、路径检查 |
 | `app:storage/info/open-data-folder/reset-data/set-appearance/open-url` | 应用级信息与外观 |
@@ -80,6 +83,30 @@ Obsidian 与其他工具看到的始终是同一份内容；拖入的媒体写�
 
 **主题走 CSS 变量。** 浅色/深色通过 `:root[data-theme='dark']` 覆盖令牌（背景、文字、分割线、图标色等），
 组件不写死颜色。窗口原生材质（vibrancy）由主进程同步 `nativeTheme.themeSource`。
+
+**MCP 不写 SQL。** 所有工具都调用 `ProjectDatabase` 的公开方法（数据访问层，SQL 只在 `SqliteStorage` / `MemoryStorage`
+里），知识库走 `VaultService`，权限锁走 `VaultPermissionService`。任务创建/更新的业务编排（版本与测试包归属、
+灵感关联、事务）收敛在 `tasks/TaskService`，MCP 只做参数校验与响应格式；`createProject` 支持
+`seedSampleData: false`，MCP 新建项目不再写入示例需求/BUG/版本，UI 新建仍保留示例数据。
+
+**MCP 写入后由桌面端在窗口聚焦时同步。** MCP stdio 服务是独立进程，直接写同一个 SQLite；渲染层的项目列表、任务、
+版本、灵感与知识库目录都是启动时加载的内存状态，拿不到跨进程写事件。因此渲染层在 `window.focus` /
+`visibilitychange`（可见时）刷新项目列表和当前项目数据，知识库面板用 `refreshSignal` 静默重载（编辑中且有未保存
+修改则跳过，避免覆盖草稿）。这样 MCP 新建项目/任务/文档后，切回 FishBone 即可看到，无需重开应用。
+
+**MCP 在 Windows 走 Node 模式入口。** Electron 在 Windows 是 GUI 子系统程序，拿不到客户端通过管道传入的 stdin
+（Electron #4218 / #5776），因此 `FishBone.exe --mcp-stdio` 在 Windows 无法完成 MCP 握手。Windows 客户端配置改为
+`ELECTRON_RUN_AS_NODE=1` + `dist/main/mcp/mcp-entry.js`：入口不引用 `electron` 模块，运行环境（版本 / userData / 退出）
+由 `setMcpRuntime` 注入；`VaultService` 的 Electron 依赖已收敛到 `platform-paths.ts` 与惰性 `shell`。
+Windows 包用 `electron-builder.win.cjs` 打开 `runAsNode` fuse，mac / linux / MAS 保持关闭。
+
+**知识库权限锁只作用于 MCP。** `db_vault_permissions` 只存显式配置（文件或文件夹），继承在读取时由
+`shared/vault-permissions.ts` 的 `resolveVaultAccess` 按祖先路径计算；`kind=dir` 的记录对子项生效。
+MCP 知识库工具入口统一做判定：读锁让文件从 `list_documents` / `search_documents` / `get_organization_rules`
+中消失，直接读也按"不存在"处理；写锁拒绝写入、追加、新建与移动。桌面端与 Obsidian 不受任何影响。
+`vaultRoot` 快照用于识别换库后的失效记录（保留数据但不生效）。根路径比较会统一分隔符，Windows 盘符/UNC 形态忽略大小写；
+MCP 与 `VaultService.resolveInside` 都拒绝绝对/盘符/UNC 路径，避免绕过按相对路径记录的锁。锁是 App 层元数据，
+不改变 NTFS / POSIX 文件系统权限：系统层 ACL 拒绝时仍会按文件系统错误返回。
 
 ## 开发约定
 

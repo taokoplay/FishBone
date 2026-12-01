@@ -1,3 +1,9 @@
+/** 取路径最后一段（同时兼容 Windows `\` 与 POSIX `/`） */
+export const baseName = (value: string): string => {
+  const trimmed = value.replace(/[\\/]+$/, '')
+  return trimmed.split(/[\\/]/).pop() || value
+}
+
 /** 知识库页面用到的日期与体积格式化 */
 export const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '—')
 

@@ -12,6 +12,7 @@ import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService } from './vault/vault-service'
+import { VaultPermissionService } from './vault/vault-permissions'
 import { forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
@@ -96,6 +97,7 @@ else if (!isMcpStdioMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
 const vault = new VaultService(database)
+const vaultPermissions = new VaultPermissionService(database)
 const mcp = new McpService()
 
 function registerIpc(): void {
@@ -235,6 +237,19 @@ function registerIpc(): void {
   ipcMain.handle('vault:reveal', (_event, projectId: string, relativePath?: string) => vault.reveal(projectId, relativePath))
   ipcMain.handle('vault:open-obsidian', (_event, projectId: string, relativePath?: string) =>
     vault.openInObsidian(projectId, relativePath))
+  ipcMain.handle('vault:permissions', (_event, projectId: string) => ({
+    rootPath: database.getProject(projectId)?.vaultRoot ?? null,
+    items: vaultPermissions.list(projectId),
+  }))
+  ipcMain.handle('vault:set-permission', (
+    _event,
+    projectId: string,
+    relativePath: string,
+    kind: 'file' | 'dir',
+    patch: { denyRead?: boolean; denyWrite?: boolean },
+  ) => vaultPermissions.set(projectId, relativePath, kind, patch))
+  ipcMain.handle('vault:clear-permission', (_event, projectId: string, relativePath: string) =>
+    vaultPermissions.clear(projectId, relativePath))
   ipcMain.handle('mcp:preview', (_event, change) => mcp.preview(change))
   ipcMain.handle('mcp:approve', (_event, changeId: string) => mcp.approve(changeId))
   ipcMain.handle('app:storage', () => database.kind)
@@ -488,6 +503,15 @@ function createWindow(): void {
  */
 function mcpClientConfig() {
   const exe = app.getPath('exe')
+  // Windows 的 Electron 是 GUI 进程，stdin 无法从父进程管道传入（Electron #4218 / #5776），
+  // 必须让客户端以 Node 模式拉起独立入口；macOS / Linux 继续用 --mcp-stdio。
+  if (process.platform === 'win32') {
+    return {
+      command: exe,
+      args: [path.join(app.getAppPath(), 'dist', 'main', 'mcp', 'mcp-entry.js')],
+      env: { ELECTRON_RUN_AS_NODE: '1', FISHBONE_USER_DATA: userDataDir },
+    }
+  }
   const packaged = app.isPackaged
   return packaged
     ? { command: exe, args: ['--mcp-stdio'] }
@@ -585,7 +609,12 @@ app.whenReady().then(async () => {
   // 沙箱：先恢复用户选过的项目目录 / Vault 的访问权，再让任何模块去读盘
   restoreDirectoryBookmarks()
   if (isMcpStdioMode) {
-    await startMcpStdioServer(database, vault)
+    if (process.platform === 'win32') {
+      process.stderr.write('Windows 下 Electron 无法读取 stdin，请改用 ELECTRON_RUN_AS_NODE 入口（设置 → MCP 重新复制配置）。\n')
+      app.exit(1)
+      return
+    }
+    await startMcpStdioServer(database, vault, vaultPermissions)
     return
   }
   app.dock?.setIcon(APP_ICON)

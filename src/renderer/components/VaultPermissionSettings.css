@@ -1,0 +1,210 @@
+/* 设置 → 集成 → 知识库权限 */
+
+.vp-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.vp-notice > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.vp-notice.warn { border-color: rgba(214, 158, 46, 0.35); background: rgba(214, 158, 46, 0.08); }
+.vp-notice.off { color: var(--muted); }
+
+.vp-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.vp-project {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 132px;
+  max-width: 240px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.vp-project:hover { background: var(--fill); }
+.vp-project.active {
+  border-color: var(--accent, #2f6feb);
+  box-shadow: inset 0 0 0 1px var(--accent, #2f6feb);
+}
+
+.vp-project-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.vp-project-path {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.vp-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.vp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  min-width: 190px;
+}
+
+.vp-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.vp-filters { display: flex; align-items: center; gap: 4px; }
+
+.vp-filter {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.vp-filter:hover { background: var(--fill); color: var(--ink-2); }
+.vp-filter.active {
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.vp-stats {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-stale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.vp-stale .set-btn { margin-left: auto; }
+
+.vp-list .set-item.vp-row {
+  align-items: center;
+  gap: 12px;
+}
+
+.vp-row-main { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.vp-row-icon { display: flex; flex: none; color: var(--muted); }
+.vp-row-icon.dir { color: var(--muted); }
+.vp-row-text { min-width: 0; }
+.vp-row-text .t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.vp-row-text .d {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.vp-row-side { display: flex; align-items: center; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+
+.vp-source {
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vp-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.vp-lock:hover:not(:disabled) { background: var(--fill); color: var(--ink-2); }
+.vp-lock.on {
+  border-color: rgba(201, 58, 58, 0.35);
+  background: rgba(201, 58, 58, 0.08);
+  color: var(--danger, #c93a3a);
+}
+.vp-lock.inherited { opacity: .55; cursor: default; }
+.vp-lock:disabled:hover { background: var(--surface); }
+
+.vp-clear { flex: none; }
+
+@media (max-width: 850px) {
+  .vp-row-side { justify-content: flex-start; }
+  .vp-stats { margin-left: 0; }
+}
+
+.vp-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 11px;
+}

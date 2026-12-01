@@ -21,7 +21,8 @@ module.exports = {
   files: build.files,
   asar: build.asar,
   asarUnpack: build.asarUnpack,
-  electronFuses: build.electronFuses,
+  // Windows 包为了 MCP 的 Node 入口打开了 runAsNode；MAS 必须显式关掉
+  electronFuses: { ...build.electronFuses, runAsNode: false },
   forceCodeSigning: true,
   mac: {
     target: ['mas'],

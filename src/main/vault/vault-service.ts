@@ -4,11 +4,17 @@ import { createHash, randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { app, shell } from 'electron'
 import type { VaultBinding, VaultDocEntry, VaultDocument } from '../../shared/models'
 import type { ProjectDatabase } from '../db/project-database'
+import { appDataDir, homeDir, tempDir } from '../platform-paths'
 
 const execFileAsync = promisify(execFile)
+
+/** Electron 的 shell 只在桌面进程（GUI / --mcp-stdio）里存在；MCP Node 模式下不会被调用 */
+function electronShell(): typeof import('electron').shell {
+  const { shell } = require('electron') as typeof import('electron')
+  return shell
+}
 
 /** 不做文档扫描的目录（Obsidian 元数据、Git、依赖等） */
 const SKIP_DIRS = new Set(['.obsidian', '.trash', '.git', '.fishbone', 'node_modules', '.DS_Store'])
@@ -58,7 +64,7 @@ export class VaultService {
 
   /** 读取本机 Obsidian 已登记的 Vault 列表（含项目当前绑定的库） */
   async listKnownVaults(projectId?: string): Promise<Array<{ name: string; path: string }>> {
-    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const configPath = path.join(appDataDir(), 'obsidian', 'obsidian.json')
     const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
     const found: Array<{ name: string; path: string }> = []
     const seen = new Set<string>()
@@ -366,7 +372,7 @@ export class VaultService {
   /** 用系统 sips 把 HEIC/HEIF 内容转成 JPEG；不支持的平台返回 null */
   async convertHeicBuffer(buffer: Buffer): Promise<Buffer | null> {
     if (process.platform !== 'darwin') return null
-    const tmpDir = path.join(app.getPath('temp'), 'fishbone-heic')
+    const tmpDir = path.join(tempDir(), 'fishbone-heic')
     await fs.mkdir(tmpDir, { recursive: true })
     const stamp = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
     const input = path.join(tmpDir, `${stamp}-in.heic`)
@@ -390,7 +396,7 @@ export class VaultService {
     const stat = await fs.stat(absPath).catch(() => null)
     if (!stat) return null
     const key = createHash('sha1').update(`${absPath}:${stat.mtimeMs}:${stat.size}`).digest('hex')
-    const cacheDir = path.join(app.getPath('temp'), 'fishbone-heic-cache')
+    const cacheDir = path.join(tempDir(), 'fishbone-heic-cache')
     await fs.mkdir(cacheDir, { recursive: true })
     const cached = path.join(cacheDir, `${key}.jpg`)
     const hit = await fs.stat(cached).then((s) => s.size > 0).catch(() => false)
@@ -479,6 +485,8 @@ export class VaultService {
   async createFolder(projectId: string, relativePath: string): Promise<string> {
     const root = await this.root(projectId)
     const fullPath = this.resolveInside(root, relativePath)
+    const existing = await fs.stat(fullPath).catch(() => null)
+    if (existing && !existing.isDirectory()) throw new Error('同名文件已存在，无法创建文件夹')
     await fs.mkdir(fullPath, { recursive: true })
     return path.relative(root, fullPath).split(path.sep).join('/')
   }
@@ -487,7 +495,7 @@ export class VaultService {
   async reveal(projectId: string, relativePath?: string): Promise<void> {
     const root = await this.root(projectId)
     const target = relativePath ? this.resolveInside(root, relativePath) : root
-    shell.showItemInFolder(target)
+    electronShell().showItemInFolder(target)
   }
 
   /** 检测本机是否安装 Obsidian（按平台选择探测方式） */
@@ -504,7 +512,7 @@ export class VaultService {
 
       const candidates = [
         '/Applications/Obsidian.app',
-        `${app.getPath('home')}/Applications/Obsidian.app`,
+        `${homeDir()}/Applications/Obsidian.app`,
         '/Applications/工作效率/Obsidian.app',
       ]
       for (const candidate of candidates) {
@@ -514,7 +522,7 @@ export class VaultService {
     }
 
     if (process.platform === 'win32') {
-      const localAppData = process.env.LOCALAPPDATA ?? path.join(app.getPath('home'), 'AppData', 'Local')
+      const localAppData = process.env.LOCALAPPDATA ?? path.join(homeDir(), 'AppData', 'Local')
       const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
       const candidates = [
         path.join(localAppData, 'Programs', 'Obsidian', 'Obsidian.exe'),
@@ -526,7 +534,7 @@ export class VaultService {
         if (await exists(candidate)) return { installed: true, appPath: candidate }
       }
       // 已安装并注册过协议时，注册表会有 obsidian:// 处理器，用 config 目录兜底判断
-      const configDir = path.join(app.getPath('appData'), 'obsidian')
+      const configDir = path.join(appDataDir(), 'obsidian')
       if (await exists(configDir)) return { installed: true, appPath: undefined }
       return { installed: false }
     }
@@ -564,7 +572,7 @@ export class VaultService {
     // Obsidian 运行中不会热加载库列表：刚写入或配置比进程更新时先不唤起，避免它弹「Vault not found」
     if (registeredNow || await this.obsidianConfigIsStale()) return { url, needsRestart: true, needsInstall: false }
 
-    const ok = await shell.openExternal(url).then(() => true).catch(() => false)
+    const ok = await electronShell().openExternal(url).then(() => true).catch(() => false)
     if (!ok) throw new Error('无法唤起 Obsidian，请确认已安装')
     return { url, needsRestart: false, needsInstall: false }
   }
@@ -573,7 +581,7 @@ export class VaultService {
   private async obsidianConfigIsStale(): Promise<boolean> {
     // 沙箱内 pgrep/ps 看不到别的进程，直接跳过
     if (process.platform !== 'darwin' || process.mas) return false
-    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const configPath = path.join(appDataDir(), 'obsidian', 'obsidian.json')
     const pidOutput = await execFileAsync('pgrep', ['-x', 'Obsidian']).then((r) => r.stdout).catch(() => '')
     const pid = pidOutput.split('\n')[0]?.trim()
     if (!pid) return false
@@ -592,7 +600,7 @@ export class VaultService {
     // MAS 沙箱下 appData 指向应用容器，写不到 Obsidian 的真实配置；
     // 用户在 Obsidian 里「打开文件夹作为库」一次即可，这里不再假装已登记
     if (process.mas) return false
-    const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
+    const configPath = path.join(appDataDir(), 'obsidian', 'obsidian.json')
     let parsed: { vaults?: Record<string, { path?: string; ts?: number; open?: boolean }> } = {}
     try {
       const raw = await fs.readFile(configPath, 'utf8')
@@ -613,6 +621,7 @@ export class VaultService {
 
   /** 把相对路径限制在 Vault 根目录内，防止越界 */
   private resolveInside(root: string, relativePath: string): string {
+    if (path.isAbsolute(relativePath)) throw new Error('Vault 路径必须是相对路径')
     const fullPath = path.resolve(root, relativePath)
     if (fullPath !== root && !fullPath.startsWith(`${root}${path.sep}`)) throw new Error('Vault 路径越界')
     return fullPath

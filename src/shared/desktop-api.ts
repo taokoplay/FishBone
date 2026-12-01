@@ -11,9 +11,12 @@ import type {
   VaultBinding,
   VaultDocEntry,
   VaultDocument,
+  VaultPermission,
+  VaultPermissionKind,
   AgentChangePreview,
   TaskAttachment,
 } from './models'
+import type { VaultPermissionPatch } from './vault-permissions'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -225,6 +228,15 @@ export interface DesktopApi {
     createFolder(projectId: string, path: string): Promise<string>
     trash(projectId: string, path: string): Promise<{ movedTo: string }>
     writeDoc(projectId: string, path: string, content: string): Promise<VaultDocEntry>
+    /** 知识库 MCP 访问限制：项目当前的 Vault 根 + 全部记录（含失效记录） */
+    permissions(projectId: string): Promise<{ rootPath: string | null; items: VaultPermission[] }>
+    setPermission(
+      projectId: string,
+      path: string,
+      kind: VaultPermissionKind,
+      patch: VaultPermissionPatch,
+    ): Promise<VaultPermission | null>
+    clearPermission(projectId: string, path: string): Promise<void>
     importAsset(projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }): Promise<{ path: string; kind: 'image' | 'video' | 'other' }>
     reveal(projectId: string, path?: string): Promise<void>
     openInObsidian(projectId: string, path?: string): Promise<{ url: string; needsRestart: boolean; needsInstall: boolean }>
@@ -239,10 +251,10 @@ export interface DesktopApi {
       configPath: string
       tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
-      cli: { command: string; args: string[] }
+      cli: { command: string; args: string[]; env?: Record<string, string> }
     }>
     setConfig(patch: { enabled?: boolean; allowWrite?: boolean }): Promise<{ enabled: boolean; allowWrite: boolean }>
-    copyClientConfig(): Promise<{ command: string; args: string[] }>
+    copyClientConfig(): Promise<{ command: string; args: string[]; env?: Record<string, string> }>
   }
   storageMode(): Promise<'sqlite' | 'memory'>
   localUser(): Promise<{ name: string; initial: string }>

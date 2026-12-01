@@ -7,7 +7,7 @@ const Database = require('../node_modules/better-sqlite3')
 const { ProjectDatabase } = require('../dist/main/db/project-database.js')
 const {
   normalizeTaskKind, parseTaskPatch, validateProjectTypes, matchesTaskFilters,
-} = require('../dist/main/mcp/mcp-task-fields.js')
+} = require('../dist/main/tasks/task-fields.js')
 const { ORGANIZATION_RULES, ORGANIZATION_RULES_TEXT, KNOWLEDGE_DEFAULT_GROUPS } = require('../dist/main/mcp/mcp-rules.js')
 const { TASK_FIELD_NOTES, TASK_FIELD_GUIDE_TEXT, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE } = require('../dist/main/mcp/mcp-task-guide.js')
 
@@ -20,7 +20,7 @@ const bad = (result, re, note) => {
   assert(re.test(result.error), `${note} 的报错应匹配 ${re}，实际：${result.error}`)
 }
 
-/* ── 1. 字段校验与归一化（mcp-task-fields，与 TaskEditor 枚举一致） ── */
+/* ── 1. 字段校验与归一化（tasks/task-fields，与 TaskEditor 枚举一致） ── */
 assert.equal(normalizeTaskKind('需求'), 'requirements')
 assert.equal(normalizeTaskKind('requirements'), 'requirements')
 assert.equal(normalizeTaskKind('BUG'), 'bugs')
@@ -64,6 +64,13 @@ const app = new ProjectDatabase(dbPath)
 assert.equal(app.kind, 'sqlite', '应为 sqlite 存储')
 const p = app.createProject({ name: 'MCP 冒烟项目', description: 'MCP 新能力验证', types: ['iOS', 'Web'] })
 assert.ok(p.id, '项目应有 id')
+assert.equal(app.listRequirements(p.id).length, 3, 'UI 新建项目默认带 3 条示例需求')
+assert.equal(app.listBugs(p.id).length, 2, 'UI 新建项目默认带 2 条示例 BUG')
+assert.equal(app.listVersions(p.id).length, 1, 'UI 新建项目默认带 1 个示例版本')
+const clean = app.createProject({ name: 'MCP 无示例项目' }, { seedSampleData: false })
+assert.equal(app.listRequirements(clean.id).length, 0, 'MCP 建项目不应带示例需求')
+assert.equal(app.listBugs(clean.id).length, 0, 'MCP 建项目不应带示例 BUG')
+assert.equal(app.listVersions(clean.id).length, 0, 'MCP 建项目不应带示例版本')
 assert.deepEqual(p.types, ['iOS', 'Web'])
 const occupiedDirectory = path.join(tmp, 'already-used')
 app.createProject({ name: '占用目录的项目', directory: occupiedDirectory })

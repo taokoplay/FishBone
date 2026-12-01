@@ -75,6 +75,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       <path d="m9.9 9.9-1.9-1.9M14.1 9.9l1.9-1.9M9.9 14.1l-1.9 1.9M14.1 14.1l1.9 1.9" />
     </svg>
     case 'trash': return <svg {...common}><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7v12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7"/><path d="M10 11v5M14 11v5"/></svg>
+    case 'lock': return <svg {...common}><rect x="4" y="10" width="16" height="10" rx="2.4"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v2.4"/></svg>
     default: return null
   }
 }

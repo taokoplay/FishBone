@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
-import path from 'node:path'
 import type {
   Project, Requirement, Bug, Inspiration,
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
-  VersionBuild, VersionBuildKind, TaskAttachment,
+  VersionBuild, VersionBuildKind, TaskAttachment, VaultPermission,
 } from '../../shared/models'
 import type { VersionBuildInput, VersionContainerInput, InspirationInput, ProjectDraft } from '../../shared/desktop-api'
 
@@ -15,6 +14,11 @@ import type { VersionBuildInput, VersionContainerInput, InspirationInput, Projec
  * 保证客户端窗口和界面仍可正常运行，并在日志中明确提示。
  */
 export type ProjectInput = ProjectDraft
+
+/** 新建项目时可关闭示例数据（MCP 建项目默认不写入示例需求/BUG/版本） */
+export interface CreateProjectOptions {
+  seedSampleData?: boolean
+}
 export type AttachmentOwnerKind = 'inspiration' | 'requirement' | 'bug'
 type AttachmentMutation = (current: readonly TaskAttachment[]) => TaskAttachment[]
 
@@ -41,7 +45,7 @@ interface Storage {
   mutateAttachments(kind: AttachmentOwnerKind, projectId: string, id: string, mutate: AttachmentMutation): TaskAttachment[] | null
   readonly kind: 'sqlite' | 'memory'
   listProjects(): Project[]
-  createProject(input: ProjectInput): Project
+  createProject(input: ProjectInput, options?: CreateProjectOptions): Project
   listRequirements(projectId: string): Requirement[]
   withTaskWrite<T>(callback: () => T): T
   createRequirement(projectId: string, input: RequirementInput): Requirement
@@ -74,6 +78,11 @@ interface Storage {
   findProjectByDirectory(directory: string, excludeId?: string): Project | null
   getProject(id: string): Project | null
   setVaultRoot(projectId: string, rootPath: string | null): void
+  /** 知识库 MCP 访问限制（只存显式配置，继承在读取时计算） */
+  listVaultPermissions(projectId: string): VaultPermission[]
+  upsertVaultPermission(permission: VaultPermission): VaultPermission
+  deleteVaultPermission(projectId: string, path: string): void
+  deleteVaultPermissionsForProject(projectId: string): void
   resetAll(): void
 }
 
@@ -267,6 +276,20 @@ const SCHEMA = `
     updateTime TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_builds_version ON db_version_builds(versionId, buildNumber);
+  CREATE TABLE IF NOT EXISTS db_meta (
+    key TEXT NOT NULL PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS db_vault_permissions (
+    projectId TEXT NOT NULL,
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'file',
+    denyRead INTEGER NOT NULL DEFAULT 0,
+    denyWrite INTEGER NOT NULL DEFAULT 0,
+    vaultRoot TEXT NOT NULL,
+    updateTime TEXT NOT NULL,
+    PRIMARY KEY (projectId, path)
+  );
 `
 
 class SqliteStorage implements Storage {
@@ -529,6 +552,7 @@ class SqliteStorage implements Storage {
         plannedAt TEXT,
         releaseAt TEXT,
         notes TEXT,
+        downloadUrl TEXT,
         createTime TEXT NOT NULL,
         updateTime TEXT NOT NULL
       );`)
@@ -641,6 +665,45 @@ class SqliteStorage implements Storage {
       .run(rootPath, new Date().toISOString(), projectId)
   }
 
+  listVaultPermissions(projectId: string): VaultPermission[] {
+    const rows = this.db
+      .prepare('SELECT projectId, path, kind, denyRead, denyWrite, vaultRoot, updateTime FROM db_vault_permissions WHERE projectId = ? ORDER BY path')
+      .all(projectId) as Array<{
+        projectId: string; path: string; kind: string; denyRead: number; denyWrite: number; vaultRoot: string; updateTime: string
+      }>
+    return rows.map((row) => ({
+      projectId: row.projectId,
+      path: row.path,
+      kind: row.kind === 'dir' ? 'dir' as const : 'file' as const,
+      denyRead: row.denyRead === 1,
+      denyWrite: row.denyWrite === 1,
+      vaultRoot: row.vaultRoot,
+      updateTime: row.updateTime,
+    }))
+  }
+
+  upsertVaultPermission(permission: VaultPermission): VaultPermission {
+    this.db.prepare(`INSERT INTO db_vault_permissions (projectId, path, kind, denyRead, denyWrite, vaultRoot, updateTime)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(projectId, path) DO UPDATE SET
+        kind = excluded.kind, denyRead = excluded.denyRead, denyWrite = excluded.denyWrite,
+        vaultRoot = excluded.vaultRoot, updateTime = excluded.updateTime`)
+      .run(
+        permission.projectId, permission.path, permission.kind,
+        permission.denyRead ? 1 : 0, permission.denyWrite ? 1 : 0,
+        permission.vaultRoot, permission.updateTime,
+      )
+    return { ...permission }
+  }
+
+  deleteVaultPermission(projectId: string, path: string): void {
+    this.db.prepare('DELETE FROM db_vault_permissions WHERE projectId = ? AND path = ?').run(projectId, path)
+  }
+
+  deleteVaultPermissionsForProject(projectId: string): void {
+    this.db.prepare('DELETE FROM db_vault_permissions WHERE projectId = ?').run(projectId)
+  }
+
   getProject(id: string): Project | null {
     const row = this.db
       .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE id = ?')
@@ -666,15 +729,22 @@ class SqliteStorage implements Storage {
     }
   }
 
-  /** 为没有任何需求记录的存量项目补充示例数据（一次性回填） */
+  /**
+   * 为没有任何需求记录的存量项目补充示例数据。
+   * 只执行一次（db_meta 标记），否则删空任务的项目会在每次启动时被重新塞入示例数据，
+   * 也会把 MCP 新建的干净项目污染掉。
+   */
   private backfillSampleData(): void {
+    const done = this.db.prepare("SELECT 1 FROM db_meta WHERE key = 'sample_backfill_done'").get()
+    if (done) return
     const rows = this.db
       .prepare('SELECT id FROM db_projects p WHERE NOT EXISTS (SELECT 1 FROM db_requirements r WHERE r.projectId = p.id)')
       .all() as Array<{ id: string }>
-    if (rows.length === 0) return
     const now = new Date().toISOString()
     for (const row of rows) this.seedSampleData(row.id, now)
-    console.log(`[db] 已为 ${rows.length} 个存量项目补充示例数据`)
+    if (rows.length > 0) console.log(`[db] 已为 ${rows.length} 个存量项目补充示例数据`)
+    this.db.prepare("INSERT INTO db_meta (key, value) VALUES ('sample_backfill_done', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(now)
   }
 
   private mapProject(row: Record<string, string | null>): Project {
@@ -704,7 +774,7 @@ class SqliteStorage implements Storage {
     return rows.map((row) => this.mapProject(row))
   }
 
-  createProject(input: ProjectInput): Project {
+  createProject(input: ProjectInput, options?: CreateProjectOptions): Project {
     this.assertDirectoryFree(input.directory)
     const now = new Date().toISOString()
     const project: Project = {
@@ -726,7 +796,7 @@ class SqliteStorage implements Storage {
         project.directory ?? null, project.types ? JSON.stringify(project.types) : null,
         project.status, now, now,
       )
-    this.seedSampleData(project.id, now)
+    if (options?.seedSampleData !== false) this.seedSampleData(project.id, now)
     return project
   }
 
@@ -748,7 +818,7 @@ class SqliteStorage implements Storage {
   deleteProject(id: string): void {
     // 灵感是全局资产：项目删除后保留，退回未关联状态
     this.db.prepare("UPDATE db_inspirations SET projectId = '' WHERE projectId = ?").run(id)
-    for (const table of ['db_requirements', 'db_bugs', 'db_version_builds', 'db_versions']) {
+    for (const table of ['db_requirements', 'db_bugs', 'db_version_builds', 'db_versions', 'db_vault_permissions']) {
       this.db.prepare(`DELETE FROM ${table} WHERE projectId = ?`).run(id)
     }
     this.db.prepare('DELETE FROM db_projects WHERE id = ?').run(id)
@@ -986,6 +1056,16 @@ class SqliteStorage implements Storage {
 
   /* ── 版本迭代：两层模型（容器 + 发布记录） ── */
 
+  /** 发布记录行 → 模型：Build 号统一为字符串，时间列映射到 createdAt/updatedAt */
+  private mapVersionBuild(row: Record<string, unknown>): VersionBuild {
+    return {
+      ...(row as unknown as VersionBuild),
+      buildNumber: String(row.buildNumber),
+      createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
+      updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
+    }
+  }
+
   listVersions(projectId: string): ReleaseVersionWithBuilds[] {
     const rows = this.db
       .prepare(`SELECT v.*,
@@ -997,12 +1077,7 @@ class SqliteStorage implements Storage {
       .prepare('SELECT * FROM db_version_builds WHERE projectId = ? ORDER BY createTime DESC, rowid DESC')
       .all(projectId) as Array<Record<string, unknown>>
     // 列名 createTime/updateTime → 模型字段 createdAt/updatedAt（显式映射，不做盲转型）
-    const builds: VersionBuild[] = buildRows.map((row) => ({
-      ...(row as unknown as VersionBuild),
-      buildNumber: String(row.buildNumber),
-      createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
-      updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
-    }))
+    const builds: VersionBuild[] = buildRows.map((row) => this.mapVersionBuild(row))
     return rows.map((row) => ({
       ...(row as unknown as ReleaseVersionWithBuilds),
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
@@ -1083,7 +1158,7 @@ class SqliteStorage implements Storage {
     const row = this.db
       .prepare('SELECT COUNT(*) AS cnt FROM db_version_builds WHERE versionId = ?')
       .get(container.id) as { cnt: number }
-    const buildNumber = input.buildNumber?.trim() || String((row.cnt ?? 0) + 1)
+    const buildNumber = String(input.buildNumber ?? '').trim() || String((row.cnt ?? 0) + 1)
     const clash = this.db
       .prepare('SELECT id FROM db_version_builds WHERE versionId = ? AND buildNumber = ?')
       .get(container.id, buildNumber) as { id: string } | undefined
@@ -1106,34 +1181,35 @@ class SqliteStorage implements Storage {
     } else if (container.status === 'planning' || container.status === 'developing') {
       this.db.prepare('UPDATE db_versions SET status = ?, updateTime = ? WHERE id = ?').run('testing', now, container.id)
     }
-    const created = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild | undefined
+    const created = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown> | undefined
     if (!created) throw new Error('发布记录写入失败')
-    return created
+    return this.mapVersionBuild(created)
   }
 
   updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): VersionBuild | null {
-    const current = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild | undefined
+    const current = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown> | undefined
     if (!current) return null
-    if (input.buildNumber !== undefined && input.buildNumber !== current.buildNumber) {
-      if (!input.buildNumber.trim()) throw new Error('Build 号不能为空')
-    const clash = this.db
+    const nextBuildNumber = input.buildNumber === undefined ? undefined : String(input.buildNumber).trim()
+    if (nextBuildNumber !== undefined && nextBuildNumber !== String(current.buildNumber)) {
+      if (!nextBuildNumber) throw new Error('Build 号不能为空')
+      const clash = this.db
         .prepare('SELECT id FROM db_version_builds WHERE versionId = ? AND buildNumber = ? AND id <> ?')
-        .get(current.versionId, input.buildNumber, id) as { id: string } | undefined
-      if (clash) throw new Error(`该版本已有 Build ${input.buildNumber}，请改用其他序号`)
+        .get(current.versionId, nextBuildNumber, id) as { id: string } | undefined
+      if (clash) throw new Error(`该版本已有 Build ${nextBuildNumber}，请改用其他序号`)
     }
     const now = new Date().toISOString()
     this.db.prepare(
       'UPDATE db_version_builds SET kind = ?, buildNumber = ?, releasedAt = ?, downloadUrl = ?, notes = ?, status = ?, updateTime = ? WHERE id = ?',
     ).run(
       input.kind !== undefined ? input.kind : current.kind,
-      input.buildNumber !== undefined ? input.buildNumber : current.buildNumber,
+      nextBuildNumber !== undefined ? nextBuildNumber : current.buildNumber,
       input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt,
       input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
       input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
       input.status !== undefined ? input.status ?? null : current.status ?? null,
       now, id,
     )
-    return this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as VersionBuild
+    return this.mapVersionBuild(this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown>)
   }
 
   removeVersionBuild(id: string): void {
@@ -1222,7 +1298,7 @@ class SqliteStorage implements Storage {
   }
 
   resetAll(): void {
-    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects; DELETE FROM db_project_categories;')
+    this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_versions; DELETE FROM db_projects; DELETE FROM db_project_categories; DELETE FROM db_vault_permissions;')
   }
 }
 
@@ -1230,6 +1306,7 @@ class MemoryStorage implements Storage {
   readonly kind = 'memory' as const
   private readonly categories: string[] = []
   private readonly projects: Project[] = []
+  private readonly vaultPermissions: VaultPermission[] = []
 
   listProjectCategories(): string[] { return [...this.categories] }
 
@@ -1266,7 +1343,7 @@ class MemoryStorage implements Storage {
     return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  createProject(input: ProjectInput): Project {
+  createProject(input: ProjectInput, options?: CreateProjectOptions): Project {
     const clash = this.findProjectByDirectory(input.directory ?? '')
     if (clash) throw new Error(`该文件夹已被项目「${clash.name}」使用`)
     const now = new Date().toISOString()
@@ -1283,21 +1360,23 @@ class MemoryStorage implements Storage {
       updatedAt: now,
     }
     this.projects.push(project)
-    this.reqs.push({ id: randomUUID(), projectId: project.id, title: '接入 Obsidian 知识库', source: '用户访谈', description: '示例需求：绑定 Vault 目录并索引文档。', priority: 'P1' as Requirement['priority'], status: 'planned' as Requirement['status'], versionId: undefined, createdAt: now, updatedAt: now })
-    this.bugs.push({ id: randomUUID(), projectId: project.id, title: '示例 BUG：列表偶发不刷新', source: '自测', description: '内存存储示例数据。', severity: 'major' as Bug['severity'], status: 'open' as Bug['status'], versionId: undefined, createdAt: now, updatedAt: now })
-    const v1Id = randomUUID()
-    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-    this.vers.push({ id: v1Id, projectId: project.id, version: '0.1.0', status: 'released', releaseAt: weekAgo, notes: '示例版本。', createdAt: weekAgo, updatedAt: weekAgo })
-    this.builds.push({ id: randomUUID(), projectId: project.id, versionId: v1Id, kind: 'internal', buildNumber: '1', releasedAt: weekAgo, createdAt: weekAgo, updatedAt: weekAgo })
-    if (this.insps.length === 0) {
-      this.insps.push({
-        id: randomUUID(), projectId: '',
-        content: '随手记下产品与功能的点子，评估后关联项目转成需求，避免好想法丢失。',
-        source: '随手记', status: 'storage', tags: ['想法管理'],
-        createdAt: now, updatedAt: now,
-      })
+    if (options?.seedSampleData !== false) {
+      this.reqs.push({ id: randomUUID(), projectId: project.id, title: '接入 Obsidian 知识库', source: '用户访谈', description: '示例需求：绑定 Vault 目录并索引文档。', priority: 'P1' as Requirement['priority'], status: 'planned' as Requirement['status'], versionId: undefined, createdAt: now, updatedAt: now })
+      this.bugs.push({ id: randomUUID(), projectId: project.id, title: '示例 BUG：列表偶发不刷新', source: '自测', description: '内存存储示例数据。', severity: 'major' as Bug['severity'], status: 'open' as Bug['status'], versionId: undefined, createdAt: now, updatedAt: now })
+      const v1Id = randomUUID()
+      const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+      this.vers.push({ id: v1Id, projectId: project.id, version: '0.1.0', status: 'released', releaseAt: weekAgo, notes: '示例版本。', createdAt: weekAgo, updatedAt: weekAgo })
+      this.builds.push({ id: randomUUID(), projectId: project.id, versionId: v1Id, kind: 'internal', buildNumber: '1', releasedAt: weekAgo, createdAt: weekAgo, updatedAt: weekAgo })
+      if (this.insps.length === 0) {
+        this.insps.push({
+          id: randomUUID(), projectId: '',
+          content: '随手记下产品与功能的点子，评估后关联项目转成需求，避免好想法丢失。',
+          source: '随手记', status: 'storage', tags: ['想法管理'],
+          createdAt: now, updatedAt: now,
+        })
+      }
+      this.vers.push({ id: randomUUID(), projectId: project.id, version: '0.2.0', status: 'planning', notes: '计划版本。', createdAt: now, updatedAt: now })
     }
-    this.vers.push({ id: randomUUID(), projectId: project.id, version: '0.2.0', status: 'planning', notes: '计划版本。', createdAt: now, updatedAt: now })
     return project
   }
 
@@ -1334,6 +1413,31 @@ class MemoryStorage implements Storage {
     target.updatedAt = new Date().toISOString()
   }
 
+  listVaultPermissions(projectId: string): VaultPermission[] {
+    return this.vaultPermissions.filter((row) => row.projectId === projectId).map((row) => ({ ...row }))
+  }
+
+  upsertVaultPermission(permission: VaultPermission): VaultPermission {
+    const index = this.vaultPermissions.findIndex(
+      (row) => row.projectId === permission.projectId && row.path === permission.path,
+    )
+    const next = { ...permission }
+    if (index >= 0) this.vaultPermissions[index] = next
+    else this.vaultPermissions.push(next)
+    return { ...next }
+  }
+
+  deleteVaultPermission(projectId: string, path: string): void {
+    const index = this.vaultPermissions.findIndex((row) => row.projectId === projectId && row.path === path)
+    if (index >= 0) this.vaultPermissions.splice(index, 1)
+  }
+
+  deleteVaultPermissionsForProject(projectId: string): void {
+    for (let i = this.vaultPermissions.length - 1; i >= 0; i -= 1) {
+      if (this.vaultPermissions[i].projectId === projectId) this.vaultPermissions.splice(i, 1)
+    }
+  }
+
   deleteProject(id: string): void {
     // 灵感是全局资产：项目删除后退回未关联状态
     for (const row of this.insps) if (row.projectId === id) row.projectId = ''
@@ -1341,6 +1445,7 @@ class MemoryStorage implements Storage {
       for (let i = arr.length - 1; i >= 0; i--) if (arr[i].projectId === id) arr.splice(i, 1)
     }
     drop(this.reqs); drop(this.bugs); drop(this.builds); drop(this.vers)
+    drop(this.vaultPermissions)
     const i = this.projects.findIndex((x) => x.id === id)
     if (i >= 0) this.projects.splice(i, 1)
   }
@@ -1654,7 +1759,6 @@ class MemoryStorage implements Storage {
     const index = this.builds.findIndex((build) => build.id === id)
     if (index < 0) return null
     const current = this.builds[index]
-    const parent = this.getReleaseVersion(current.versionId)
     const kind = input.kind !== undefined ? input.kind : current.kind
     const buildNumber = input.buildNumber !== undefined ? input.buildNumber : current.buildNumber
     const releasedAt = input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt
@@ -1745,6 +1849,7 @@ class MemoryStorage implements Storage {
     this.insps.length = 0
     this.vers.length = 0
     this.builds.length = 0
+    this.vaultPermissions.length = 0
   }
 }
 
@@ -1797,10 +1902,10 @@ export class ProjectDatabase {
     return this.changeCategory(categoryName(name), '')
   }
 
-  createProject(input: ProjectInput): Project {
+  createProject(input: ProjectInput, options?: CreateProjectOptions): Project {
     const category = categoryName(input.category ?? '', true)
     return this.storage.withTaskWrite(() => {
-      const project = this.storage.createProject({ ...input, category })
+      const project = this.storage.createProject({ ...input, category }, options)
       if (category) this.storage.insertCategory(category)
       return project
     })
@@ -1858,5 +1963,15 @@ export class ProjectDatabase {
 
   getProject(id: string): Project | null { return this.storage.getProject(id) }
   setVaultRoot(projectId: string, rootPath: string | null): void { this.storage.setVaultRoot(projectId, rootPath) }
+  listVaultPermissions(projectId: string): VaultPermission[] { return this.storage.listVaultPermissions(projectId) }
+  upsertVaultPermission(permission: VaultPermission): VaultPermission {
+    return this.storage.upsertVaultPermission(permission)
+  }
+  deleteVaultPermission(projectId: string, path: string): void {
+    this.storage.deleteVaultPermission(projectId, path)
+  }
+  deleteVaultPermissionsForProject(projectId: string): void {
+    this.storage.deleteVaultPermissionsForProject(projectId)
+  }
   resetAll(): void { this.storage.resetAll() }
 }

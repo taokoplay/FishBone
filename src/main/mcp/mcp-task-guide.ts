@@ -2,7 +2,7 @@ import {
   REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
   REQUIREMENT_PRIORITY_OPTIONS, BUG_SEVERITY_OPTIONS, REPRO_RATE_OPTIONS,
   type TaskKind,
-} from './mcp-task-fields'
+} from '../tasks/task-fields'
 
 /**
  * 需求 / BUG 采集指南：字段用途、放置规则与文本编排格式。

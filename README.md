@@ -201,10 +201,14 @@ Agent 在知识库中创建 / 收拢文档时遵循内置的**整理规划规则
 设置 → **MCP** 中可开启 MCP 服务（默认关闭，stdio 传输，不监听端口、不联网）。
 Claude Desktop、Cursor 等客户端可以查询本机项目数据。打开「允许写入」后，Agent 可直接操作桌面端使用的数据库。关闭写入或关闭 MCP 后，已有连接的下一次工具调用也会检查最新权限。
 
+设置 → **集成 → 知识库权限** 可以按文件 / 文件夹给 Agent 加两把独立的锁（禁止读取、禁止写入），文件夹锁对子项继承。
+禁止读取的文件不会出现在 Agent 的 `list_documents` / `search_documents` 中，直接按路径读取也按「不存在」处理；
+禁止写入的条目在 `list_documents` 里标记为 `writable: false`。锁只约束 MCP，桌面端与 Obsidian 不受影响。
+
 | 设置页分组 | 能力 |
 |---|---|
 | 基础 | 查询和创建项目，获取业务操作所需的项目 ID |
-| 知识库 | 获取整理规则，查找、读取、移动和写入文档 |
+| 知识库 | 获取整理规则，查找、读取、写入和移动文档，新建空文件夹 |
 | 灵感 | 记录和筛选灵感，维护状态、项目归属及关联需求 |
 | 需求 / BUG | 查询、创建、编辑、删除任务，维护专属字段和版本归属 |
 | 版本迭代 | 管理版本、发布记录和测试包，调整需求与 BUG 范围，生成更新说明 |
@@ -232,16 +236,22 @@ Windows 下由同一段代码自动生成，形如：
   "mcpServers": {
     "fishbone": {
       "command": "C:\\Program Files\\FishBone\\FishBone.exe",
-      "args": ["--mcp-stdio"]
+      "args": ["C:\\Program Files\\FishBone\\resources\\app.asar\\dist\\main\\mcp\\mcp-entry.js"],
+      "env": {
+        "ELECTRON_RUN_AS_NODE": "1",
+        "FISHBONE_USER_DATA": "C:\\Users\\you\\AppData\\Roaming\\FishBone"
+      }
     }
   }
 }
 ```
 
-- 路径由 `app.getPath('exe')` 在运行时解析，macOS / Windows / Linux 各自正确，无需手改
+- 路径由 `app.getPath('exe')` 与 `app.getAppPath()` 在运行时解析，macOS / Windows / Linux 各自正确，无需手改
 - JSON 里反斜杠会自动转义（`\\`），直接粘贴即可；含空格的路径不会出错（`command` 与 `args` 分开传参，不经过 shell）
+- **Windows 必须用 `ELECTRON_RUN_AS_NODE` 启动独立入口**：Electron 在 Windows 是 GUI 子系统程序，拿不到客户端通过管道传入的 stdin（[Electron #4218](https://github.com/electron/electron/issues/4218)、[#5776](https://github.com/electron/electron/pull/5776)），`FishBone.exe --mcp-stdio` 会握手失败。Windows 包通过 `electron-builder.win.cjs` 打开 `runAsNode` fuse，macOS / Linux / MAS 保持关闭
 - 开发模式下命令指向本机 Electron 并附带项目目录参数；打包后只保留 `--mcp-stdio`
 - 日志输出在 stderr，`--mcp-stdio` 模式不打开窗口、也不抢占单实例锁
+- 升级后如果客户端仍连不上，删除旧配置并重新「复制 JSON」——旧的 `--mcp-stdio` 在 Windows 上不会自行切换
 
 ### 任务清单字段与附件
 

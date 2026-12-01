@@ -1591,8 +1591,36 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 树节点图标 */
 .kb-node-icon { display: flex; flex: none; color: var(--muted); }
 .kb-node-icon.folder { color: var(--muted); }
-.kb-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-dir-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.kb-dir-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* MCP 访问限制标记：树行锁图标（继承来的锁降透明度） */
+.kb-node-locks { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 8px; color: var(--muted); }
+/* 文件尾部的类型标签 + 限制图标：同一组、统一 4px 间隔 */
+.kb-file-tail { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 8px; }
+.kb-file-tail .kb-node-locks { margin-left: 0; }
+/* 与文件扩展名 PNG 标签同高、同底色的限制图标 */
+.kb-node-lock {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 15px; padding: 0 3px; border-radius: 4px;
+  background: var(--fill); color: var(--muted);
+}
+.kb-node-lock.inherited { opacity: .55; }
+
+/* 文档页标题旁的锁 chip */
+.kb-doc-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.kb-doc-title-row h3 { margin: 0; }
+.kb-doc-locks { display: inline-flex; align-items: center; gap: 5px; }
+.kb-doc-lock {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 21px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--fill);
+  color: var(--muted); font-size: 11px; font-weight: 500;
+}
+
+/* 菜单里的权限勾选与继承说明 */
+.menu-check { margin-left: auto; color: var(--accent, #2f6feb); font-size: 12px; font-weight: 700; }
+.menu-note { padding: 2px 8px 5px; font-size: 11px; color: var(--muted); line-height: 1.5; }
 
 /* ══ 知识库编辑与媒体 ══ */
 .kb-doc-actions { display: flex; align-items: center; gap: 8px; flex: none; }
@@ -1716,7 +1744,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 非 Markdown 文件的类型角标 */
 .kb-file-ext {
   flex: none;
-  margin-left: auto;
+  margin-left: 0;
   padding: 0 4px;
   border-radius: 4px;
   background: var(--fill);

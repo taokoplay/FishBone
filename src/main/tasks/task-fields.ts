@@ -2,7 +2,7 @@ import { PROJECT_TYPES } from '../../shared/models'
 import type { Bug, ProjectType, Requirement } from '../../shared/models'
 
 /**
- * 任务清单（需求 / BUG）MCP 写入字段的校验与归一化。
+ * 任务清单（需求 / BUG）写入字段的校验与归一化，MCP 与任务服务共用。
  * 枚举与渲染层 TaskEditor 保持一致（models.ts 中的旧注释枚举已废弃，以 TaskEditor 为准）：
  * - 需求状态：inbox / evaluating / planned / doing / verifying / done / dropped
  * - BUG 状态：open / in_progress / pending_verify / verified / cannot_repro / wontfix

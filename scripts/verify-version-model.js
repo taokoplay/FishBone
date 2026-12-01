@@ -66,10 +66,10 @@ assert.equal(v3b.status, 'testing', '首条内测 → testing')
 
 // ── 4. 无锁定：类型/Build/发布时间自由修正，已发布版本也可改 ──
 const b1 = app.addVersionBuild({ versionId: v3.id, kind: 'internal' })
-const edited = app.updateVersionBuild(b1.id, { kind: 'beta', buildNumber: 5, releasedAt: '2026-12-01T00:00:00.000Z' })
+const edited = app.updateVersionBuild(b1.id, { kind: 'beta', buildNumber: '5', releasedAt: '2026-12-01T00:00:00.000Z' })
 assert.equal(edited.kind, 'beta', '内测可改为公测')
-assert.equal(edited.buildNumber, 5, 'Build 号可修正')
-assert.throws(() => app.updateVersionBuild(b1.id, { buildNumber: 0 }), /正整数/, 'Build 号须为正整数')
+assert.equal(edited.buildNumber, '5', 'Build 号可修正（统一为字符串）')
+assert.throws(() => app.updateVersionBuild(b1.id, { buildNumber: '   ' }), /不能为空/, 'Build 号不能为空')
 const b2 = app.addVersionBuild({ versionId: v3.id, kind: 'internal' })
 assert.throws(() => app.updateVersionBuild(b1.id, { buildNumber: b2.buildNumber }), /序号/, 'Build 号不可重复')
 

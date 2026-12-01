@@ -130,7 +130,8 @@ export const versionTools: DomainTool[] = [
     inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp }, ['version']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
-      return db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined })
+      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined })
+      return versionDetails(db, project.id, created.id)
     },
   },
   {
@@ -152,7 +153,7 @@ export const versionTools: DomainTool[] = [
       if (patch.status === 'released' && patch.releaseAt === undefined && !current.releaseAt) patch.releaseAt = new Date().toISOString()
       const updated = db.updateVersionContainer(current.id, patch)
       if (!updated) throw new Error('版本已被删除')
-      return updated
+      return versionDetails(db, project.id, updated.id)
     },
   },
   {
