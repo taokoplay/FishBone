@@ -23,9 +23,10 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const RENDERER_DIR = path.join(__dirname, '../renderer')
+// 用已经裁好圆角/留白的 Dock 图标；app-icon.png 是满幅主稿，只给打包脚本用
 const APP_ICON = process.env.VITE_DEV_SERVER_URL
-  ? path.join(app.getAppPath(), 'src/renderer/public/branding/app-icon.png')
-  : path.join(RENDERER_DIR, 'branding/app-icon.png')
+  ? path.join(app.getAppPath(), 'src/renderer/public/branding/app-icon-dock.png')
+  : path.join(RENDERER_DIR, 'branding/app-icon-dock.png')
 
 process.on('uncaughtException', (error) => {
   console.error('[main] uncaughtException:', error)

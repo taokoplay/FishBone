@@ -28,6 +28,9 @@ def main():
     iconset.mkdir(parents=True, exist_ok=True)
     with Image.open(BRANDING / 'app-icon.png') as master, Image.open(BRANDING / 'app-icon-small.png') as small:
         render(1024, master, small).save(BUILD / 'icon.png')
+        # 运行时 Dock/窗口图标：主稿是满幅方形，直接用会在 Dock 里显示成方角，
+        # 这里导出裁好圆角与留白的那一版给 main.ts 用
+        render(1024, master, small).save(BRANDING / 'app-icon-dock.png')
         for size in (16, 32, 64, 128, 256, 512):
             for scale in (1, 2):
                 suffix = '@2x' if scale == 2 else ''
