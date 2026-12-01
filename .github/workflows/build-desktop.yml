@@ -24,10 +24,8 @@ concurrency:
 env:
   NODE_VERSION: '22'
   PNPM_VERSION: '12.8.1'
-  # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK），
-  # GitHub runner 上没有这个目录，构建时从 Gitee 拉取同一 tag 并就地编译。
-  SDK_REPO: https://gitee.com/kuangtao/taoko-play-node-sdk.git
-  SDK_REF: v0.1.0
+  # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK）在 runner 上不存在，
+  # 用仓库内置的预编译副本补齐，见 vendor/README.md。
 
 jobs:
   build:
@@ -87,11 +85,9 @@ jobs:
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$(dirname "$target")"
-          git clone --depth 1 --branch "$SDK_REF" "$SDK_REPO" "$target"
-          cd "$target"
-          npm install --no-audit --no-fund
-          npm run build
-          node scripts/write-integrity-manifest.mjs
+          cp -R vendor/taokoplay-sdk-node "$target"
+          node "$target/scripts/write-integrity-manifest.mjs" "$target/dist"
+          ls "$target/dist" | head -5
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile

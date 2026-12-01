@@ -9,3 +9,7 @@ dist/
 # 打包产物（本地生成，不入库）
 release/
 build/icon.iconset/
+
+# vendor/ 下的预编译 SDK：dist 是需要入库的构建产物
+!vendor/taokoplay-sdk-node/dist/
+!vendor/taokoplay-sdk-node/dist/**

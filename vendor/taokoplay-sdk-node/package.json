@@ -1,0 +1,45 @@
+{
+  "name": "@taokoplay/sdk-node",
+  "version": "0.1.0",
+  "description": "TaokoPlay 开放接口 Node/Electron SDK：v2 加密会话、可靠登录上报与桌面端完整性守卫",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    },
+    "./electron": {
+      "types": "./dist/electron/index.d.ts",
+      "import": "./dist/electron/index.js",
+      "require": "./dist/electron/index.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "electron": [
+        "./dist/electron/index.d.ts"
+      ]
+    }
+  },
+  "files": ["dist"],
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
