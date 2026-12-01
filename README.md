@@ -170,8 +170,9 @@ pnpm run pack:dir
 - **品牌图标流水线**（源：`src/renderer/public/branding/fishbone.svg` 20×20 像素网格、
   `fishbone-small.svg` 16×16 网格）：
   1. `python3 scripts/render-branding-png.py` → `branding/app-icon.png`（1024）+ `branding/app-icon-small.png`（32）
-  2. `pnpm run icons`（`scripts/make-icns.py`）→ `build/icon.png` + `icon.iconset/` + `icon.ico` + `icon.icns`
-  - 换色只改 SVG 里的两处 `fill`（底色 `#FFFFFF` / 鱼骨 `#000000`），再依次跑上面两步
+  2. `pnpm run icons`（`scripts/make-icns.py`）→ `build/icon.png` + `icon.iconset/` + `icon.ico` + `icon.icns`，同时导出运行时图标 `branding/app-icon-dock.png`
+  - 当前配色：底板 `#F4F3F1 → #E1E1E1` 顶光渐变、鱼骨 `#2B2B2B`；换色改本段流程的源文件后跑上面两步
+  - `node scripts/check-icons.mjs` 校验主稿/运行时图标/ico/icns 的形状（四角透明、尺寸齐全），CI 三端都会执行
   - `scripts/make-icons.js` 为早期方案（Electron 离屏渲染直出 `build/icon.png`），已被 `make-icns.py` 取代
 
 ### 应用更新（按分发渠道）
