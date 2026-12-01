@@ -46,8 +46,6 @@ const LEGACY_BUG: Record<string, string> = {
   performance: '性能问题', compatibility: '兼容性问题', network: '网络/接口问题', security: '安全/隐私问题', other: '其他',
 }
 
-const REPRO_RATES = [['always', '必现 100%'], ['high', '高频 >50%'], ['low', '偶现 <50%'], ['once', '仅出现一次']] as const
-
 interface Props {
   open: boolean
   kind: TaskKind
@@ -135,13 +133,6 @@ export function TaskEditor({
   const dragDepth = useRef(0)
   const [preview, setPreview] = useState<TaskAttachment | null>(null)
   const [error, setError] = useState('')
-  const dragRef = useRef<{
-    startX: number
-    startWidth: number
-    latest: number
-    frame: number
-    bounds: { min: number; max: number }
-  } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
   const categoryRef = useRef<HTMLDivElement>(null)

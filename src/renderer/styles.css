@@ -1784,37 +1784,63 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .switch.on .switch-knob { transform: translateX(16px); }
-/* ── 任务清单：表格列表 ── */
+
+/* ── 表格：任务清单 / 版本列表共用同一套表头与栅格 ── */
+/* 列宽在各自表格上声明一次，表头与行共用 --table-cols；行内单元格样式见 .task-row 相关规则 */
 .task-table {
+  --table-cols: minmax(0, 1fr) 110px 148px 148px 44px;
   padding: 4px 0 28px;
 }
 
-.task-head,
+.table-head,
 .task-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px 148px 148px 44px;
+  grid-template-columns: var(--table-cols);
   align-items: center;
   gap: 12px;
   padding: 0 10px;
 }
 
-.task-head {
+.table-head {
   height: 38px;
   border-bottom: 1px solid var(--line);
+  /* 表头的字色 / 字号 / 字重只在这里定义，所有列（含可排序列）共用；排序状态只由箭头表达 */
   color: var(--muted);
   font-size: 12.5px;
+  font-weight: 500;
 }
 
-.task-head .task-col-access {
+/* 可排序表头：点击切换升降序，按钮自身不改变字色 / 字重 */
+.table-head .table-sort {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--ink-2);
-  font-size: 12.5px;
-  font-weight: 600;
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease;
 }
 
-.task-sort { color: var(--ink-2); }
+.table-head .table-sort:hover { color: var(--ink); }
+
+/* 箭头：↕ 未启用 / ↓ 降序 / ↑ 升序 */
+.table-sort-icon {
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.6;
+  transition: opacity 0.12s ease;
+}
+
+.table-head .table-sort:hover .table-sort-icon { opacity: 0.75; }
+.table-head .table-sort.active .table-sort-icon { opacity: 1; }
 
 .task-row {
   /* 高度随内容自适应：上下留白撑开，无固定行高 */
@@ -1826,7 +1852,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-row:hover { background: var(--fill); }
 
-.task-col-title {
+.task-row .task-col-title {
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -1835,10 +1861,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 /* 徽标与标题首行对齐 */
-.task-col-title > .badge { margin-top: 1px; }
+.task-row .task-col-title > .badge { margin-top: 1px; }
 
 /* 优先级/严重程度：行首方形徽标（原图标位置） */
-.task-col-title > .badge {
+.task-row .task-col-title > .badge {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1876,7 +1902,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   color: var(--ink);
 }
 
-.task-col-owner {
+.task-row .task-col-owner {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1903,14 +1929,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap;
 }
 
-.task-col-created,
-.task-col-access {
+.task-row .task-col-created,
+.task-row .task-col-access {
   color: var(--ink-2);
   font-size: 13px;
   white-space: nowrap;
 }
 
-.task-col-actions { display: flex; justify-content: flex-end; align-items: center; gap: 2px; }
+.task-row .task-col-actions { display: flex; justify-content: flex-end; align-items: center; gap: 2px; }
 
 .task-row-menu { position: relative; }
 
@@ -2260,18 +2286,15 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .chip-suggest-del:hover { background: var(--fill-hover); color: #d9463b; }
 
-/* 抽屉挤压内容时，任务表格收成「标题 + 操作」两列 */
-.body-pushed .task-head,
-.body-pushed .task-row {
-  grid-template-columns: minmax(0, 1fr) 44px;
-}
+/* 抽屉挤压内容时，任务清单收成「标题 + 操作」两列；版本表列多，保持完整 */
+.body-pushed .task-table { --table-cols: minmax(0, 1fr) 44px; }
 
-.body-pushed .task-head .task-col-status,
-.body-pushed .task-head .task-col-created,
-.body-pushed .task-head .task-col-access,
-.body-pushed .task-row .task-col-status,
-.body-pushed .task-row .task-col-created,
-.body-pushed .task-row .task-col-access { display: none; }
+.body-pushed .task-table:not(.ver-table) .table-head .task-col-status,
+.body-pushed .task-table:not(.ver-table) .table-head .task-col-created,
+.body-pushed .task-table:not(.ver-table) .table-head .task-col-access,
+.body-pushed .task-table:not(.ver-table) .task-row .task-col-status,
+.body-pushed .task-table:not(.ver-table) .task-row .task-col-created,
+.body-pushed .task-table:not(.ver-table) .task-row .task-col-access { display: none; }
 
 .body-pushed .task-bar { flex-wrap: wrap; gap: 10px; }
 
@@ -2859,7 +2882,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .ver-cell-text.danger { color: var(--danger); }
 
 /* 版本行首状态圈：与标题首行对齐 */
-.task-col-title > .ver-dot { flex: none; margin-top: 3px; }
+.task-row .task-col-title > .ver-dot { flex: none; margin-top: 3px; }
 
 /* 内测/公测子行：在版本行下方缩进 */
 .task-row.ver-build-row .task-col-title { padding-left: 34px; }
@@ -2891,12 +2914,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .ver-build-edit:hover { background: var(--fill-hover); color: var(--ink); }
 
-/* 操作列需要容纳两个 26px 按钮和 2px 间距。 */
-.task-table.ver-table { --ver-actions-width: 54px; }
-
-.task-table.ver-table .task-head,
-.task-table.ver-table .task-row {
-  grid-template-columns: minmax(0, 1fr) 150px 96px 110px 148px var(--ver-actions-width);
+/* 操作列需要容纳两个 26px 按钮和 2px 间距；列宽同样走 --table-cols */
+.task-table.ver-table {
+  --ver-actions-width: 54px;
+  --table-cols: minmax(0, 1fr) 150px 96px 110px 148px var(--ver-actions-width);
 }
 
 /* 版本筛选：需求 / BUG 下拉宽度（标题过长时省略，悬停看全称） */
@@ -2909,8 +2930,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .ver-list > .task-table { flex: none; }
 .task-list > .empty,
 .ver-list > .empty { flex: 1; }
-.task-col-assoc { display: flex; align-items: center; min-width: 0; }
-.task-col-assoc .task-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-row .task-col-assoc { display: flex; align-items: center; min-width: 0; }
+.task-row .task-col-assoc .task-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-assoc-empty { color: var(--muted); font-size: 13px; }
 
 /* ── 灵感富文本输入（随手发 / 编辑抽屉共用 InspirationEditable） ── */
@@ -3503,30 +3524,17 @@ font-size: 11px;
 .task-chip.project { background: rgba(47, 111, 235, 0.1); color: #2f6feb; }
 :root[data-theme='dark'] .task-chip.project { background: rgba(47, 111, 235, 0.2); color: #7aa7f0; }
 
-/* 版本抽屉使用浮层，打开时仍显示全部列。 */
-.body-pushed .task-table.ver-table .task-col-status,
-.body-pushed .task-table.ver-table .task-col-created,
-.body-pushed .task-table.ver-table .task-col-access { display: block; }
+/* 版本抽屉使用浮层，打开时仍显示全部列（上面的隐藏规则已排除版本表）。 */
 .ver-build-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .task-row.ver-build-row .task-col-title { padding-left: 22px; }
 
 /* 版本表固定列收紧：窄窗口下给标题列（版本号）留足空间 */
 @media (max-width: 1240px) {
-  .task-table.ver-table .task-head,
-  .task-table.ver-table .task-row {
-    grid-template-columns: minmax(0, 1fr) 118px 80px 96px 118px var(--ver-actions-width);
+  .task-table.ver-table {
+    --table-cols: minmax(0, 1fr) 118px 80px 96px 118px var(--ver-actions-width);
   }
 }
 .ver-build-line .task-title { flex: none; }
-
-/* 版本表创建时间列：可点击排序 */
-.ver-col-sort {
-  border: 0; background: none; cursor: pointer; padding: 0;
-  display: inline-flex; align-items: center; gap: 4px;
-  color: var(--ink-2); font-size: 12.5px; font-weight: 600;
-  justify-self: start;
-}
-.ver-col-sort:hover { color: var(--ink); }
 
 /* ── 灵感模块专属侧栏：月历 + 双类型标签 ── */
 /* 背景与项目栏（project-rail）一致：玻璃质感左列 */

@@ -1,6 +1,7 @@
 import type { Inspiration } from '../../../shared/models'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ComboBox, Select } from './Select'
+import { TableHead, timeValue, useTableSort, type SortState, type TableColumn } from './Table'
 import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
 
 
@@ -131,6 +132,50 @@ const cnDate = (iso?: string | null) => {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
 
+/* ── 任务清单排序 ─────────────────────────────── */
+type TaskSortKey = 'priority' | 'created' | 'updated'
+
+/** 重要程度权重：P0 最优先；中文 / 英文历史值经 badgeText 归一后取数字，未填写返回 null */
+const priorityRank = (kind: 'requirements' | 'bugs', row: WorkRow): number | null => {
+  const match = /P(\d+)/i.exec(badgeText(kind, row))
+  return match ? Number(match[1]) : null
+}
+
+/** 参与排序的时间：创建时间取 createTime，更新时间缺省时退到创建时间 */
+const sortTimeOf = (row: WorkRow, key: TaskSortKey): number =>
+  timeValue(key === 'created' ? row.createTime : row.updateTime ?? row.createTime)
+
+/**
+ * 任务清单排序：重要程度 / 创建时间 / 更新时间。
+ * 未填重要程度的行永远沉底；同级（同优先级 / 同一天）按更新时间倒序，顺序稳定。
+ */
+const sortWorkRows = (rows: WorkRow[], kind: 'requirements' | 'bugs', sort: SortState<TaskSortKey>): WorkRow[] =>
+  [...rows].sort((a, b) => {
+    if (sort.key === 'priority') {
+      const left = priorityRank(kind, a)
+      const right = priorityRank(kind, b)
+      if (left !== right) {
+        if (left === null) return 1
+        if (right === null) return -1
+        return sort.dir === 'desc' ? left - right : right - left
+      }
+    } else {
+      const left = sortTimeOf(a, sort.key)
+      const right = sortTimeOf(b, sort.key)
+      if (left !== right) return sort.dir === 'desc' ? right - left : left - right
+    }
+    return sortTimeOf(b, 'updated') - sortTimeOf(a, 'updated')
+  })
+
+/** 任务清单表头：列宽由 .task-table 的 --table-cols 决定，这里只声明列与排序键 */
+const TASK_HEAD_COLUMNS: TableColumn<TaskSortKey>[] = [
+  { className: 'task-col-title', label: '标题', sortKey: 'priority', sortName: '重要程度', note: 'P0 最优先' },
+  { className: 'task-col-status', label: '状态' },
+  { className: 'task-col-created', label: '创建时间', sortKey: 'created' },
+  { className: 'task-col-access', label: '更新时间', sortKey: 'updated' },
+  { className: 'task-col-actions', label: '' },
+]
+
 /** 行尾「⋯」菜单：复制标题 / 来源 / ID */
 function RowMenu({ row, kind, onDelete, linkedInspirations, onPreviewInspiration }: {
   row: WorkRow
@@ -238,7 +283,8 @@ export function WorkList({
   /** 某需求已关联的灵感列表（行菜单展示 + 预览） */
   inspirationsOf?: (requirementId: string) => Inspiration[]
 }) {
-  const [newestFirst, setNewestFirst] = useState(true)
+  /** 排序：默认更新时间倒序；公共表头负责切换列与方向 */
+  const [sort, toggleSort] = useTableSort<TaskSortKey>('updated')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [versionFilter, setVersionFilter] = useState('')
@@ -284,13 +330,7 @@ export function WorkList({
     return true
   })
 
-  const sorted = [...filtered].sort((a, b) => {
-    const left = new Date(a.updateTime ?? a.createTime ?? 0).getTime()
-    const right = new Date(b.updateTime ?? b.createTime ?? 0).getTime()
-    return newestFirst ? right - left : left - right
-  })
-
-  const hasFilter = Boolean(search || statusFilter || versionFilter || categoryFilter || tagFilter || inspFilter)
+  const sorted = sortWorkRows(filtered, kind, sort)
 
   if (rows.length === 0) {
     return kind === 'requirements'
@@ -335,15 +375,7 @@ export function WorkList({
         }}>清空筛选</button>
       </div>
 
-      <div className="task-head">
-        <span className="task-col-title">标题</span>
-        <span className="task-col-status">状态</span>
-        <span className="task-col-created">创建时间</span>
-        <button className="task-col-access" onClick={() => setNewestFirst((v) => !v)}>
-          更新时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
-        </button>
-        <span className="task-col-actions" />
-      </div>
+      <TableHead columns={TASK_HEAD_COLUMNS} sort={sort} onToggleSort={toggleSort} />
 
       {sorted.map((row) => (
         <div

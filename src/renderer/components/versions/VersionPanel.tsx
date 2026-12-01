@@ -12,7 +12,8 @@ import { Dropdown } from '../common/Dropdown'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
-import { Badge, Empty, day, type WorkRow } from '../common/ui'
+import { Empty, day, type WorkRow } from '../common/ui'
+import { TableHead, timeValue, useTableSort, type SortState, type TableColumn } from '../common/Table'
 
 /**
  * 版本迭代 · 两层模型界面
@@ -62,13 +63,6 @@ const TABS: Array<[string, string]> = [
   ['deprecated', '已废弃'],
 ] as const
 
-const cnDate = (iso?: string | null) => {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '—'
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`
-}
-
 const nowIso = () => new Date().toISOString()
 
 /** 需求 / BUG 实际归属的版本容器：优先 versionId，其次通过测试包 buildId 反查 */
@@ -77,6 +71,45 @@ function containerIdOf(row: WorkRow, containers: ReleaseVersionWithBuilds[]): st
   if (!row.buildId) return ''
   return containers.find((container) => container.builds.some((build) => build.id === row.buildId))?.id ?? ''
 }
+
+/** 实际发布时间：优先取正式包的发布时间，其次用容器自己的 releaseAt（未发布为空） */
+function releaseIsoOf(container: ReleaseVersionWithBuilds): string {
+  return container.builds.find((build) => build.kind === 'production')?.releasedAt || container.releaseAt || ''
+}
+
+type VersionSortKey = 'created' | 'released'
+
+/**
+ * 版本列表排序：创建时间 / 发布时间。
+ * 还没有发布时间的版本永远沉底；同一时间按创建时间倒序，顺序稳定。
+ */
+function sortContainers(containers: ReleaseVersionWithBuilds[], sort: SortState<VersionSortKey>): ReleaseVersionWithBuilds[] {
+  return [...containers].sort((a, b) => {
+    const tie = b.createdAt.localeCompare(a.createdAt)
+    if (sort.key === 'released') {
+      const left = timeValue(releaseIsoOf(a))
+      const right = timeValue(releaseIsoOf(b))
+      if (left !== right) {
+        if (!left) return 1
+        if (!right) return -1
+        return sort.dir === 'desc' ? right - left : left - right
+      }
+      return tie
+    }
+    const compared = a.createdAt.localeCompare(b.createdAt)
+    return compared === 0 ? tie : sort.dir === 'desc' ? -compared : compared
+  })
+}
+
+/** 版本列表表头：列宽由 .task-table.ver-table 的 --table-cols 决定 */
+const VERSION_HEAD_COLUMNS: TableColumn<VersionSortKey>[] = [
+  { className: 'task-col-title', label: '版本' },
+  { className: 'task-col-assoc', label: '关联' },
+  { className: 'task-col-status', label: '状态' },
+  { className: 'task-col-created', label: '创建时间', sortKey: 'created' },
+  { className: 'task-col-access', label: '发布时间', sortKey: 'released' },
+  { className: 'task-col-actions', label: '' },
+]
 
 type Drawer =
   | { kind: 'version'; containerId: string; creating?: boolean }
@@ -221,7 +254,8 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
   const [search, setSearch] = useState('')
   const [reqFilter, setReqFilter] = useState('')
   const [bugFilter, setBugFilter] = useState('')
-  const [newestFirst, setNewestFirst] = useState(true)
+  /** 版本列表排序：创建时间 / 发布时间，默认创建时间倒序（与任务清单共用同一套表头） */
+  const [sort, toggleSort] = useTableSort<VersionSortKey>('created')
 
   /** 抽屉：kind=version 看版本自身内容；kind=build 看某个测试包 */
   const [drawer, setDrawer] = useState<Drawer | null>(null)
@@ -254,8 +288,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
   const [bBusy, setBBusy] = useState(false)
 
   const [notesDraft, setNotesDraft] = useState<string | null>(null)
-  const [notesBusy, setNotesBusy] = useState(false)
-  const [scopeTab, setScopeTab] = useState<'reqs' | 'bugs'>('reqs')
   const [scopeOpen, setScopeOpen] = useState(false)
   /* 添加范围来源（需求 / BUG）：弹窗只显示对应类型的未分配项 */
   const [scopeKind, setScopeKind] = useState<'reqs' | 'bugs'>('reqs')
@@ -271,8 +303,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
 
   const alertRef = useRef<(message: string) => void>(() => undefined)
   alertRef.current = (message: string) => window.alert(message)
-
-  const selected = containers.find((item) => item.id === selectedId) ?? null
 
   /* 抽屉指向的容器（创建中为空） */
   const drawerContainer = drawer
@@ -414,9 +444,8 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
       if (bugFilter && bugContainerId !== container.id) return false
       return true
     })
-    return filtered.sort((a, b) =>
-      newestFirst ? b.createdAt.localeCompare(a.createdAt) : a.createdAt.localeCompare(b.createdAt))
-  }, [containers, tab, search, newestFirst, reqFilter, bugFilter, reqs, bugs])
+    return sortContainers(filtered, sort)
+  }, [containers, tab, search, sort, reqFilter, bugFilter, reqs, bugs])
 
   const hasFilter = Boolean(search.trim() || reqFilter || bugFilter)
 
@@ -594,75 +623,6 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
     }, { title: '取消关联', danger: true })
   }
 
-  const transferRow = (row: WorkRow, targetVersionId: string) => {
-    const label = targetVersionId
-      ? `结转到 v${containers.find((item) => item.id === targetVersionId)?.version ?? ''}？`
-      : '退回未分配池？'
-    ask(`${label}\n「${row.title}」`, () => {
-      const isBug = bugs.some((item) => item.id === row.id)
-      run(api().versions.transferItems({
-        requirementIds: isBug ? [] : [row.id],
-        bugIds: isBug ? [row.id] : [],
-        targetVersionId: targetVersionId || null,
-      }))
-    })
-  }
-
-  const verifyBug = (row: WorkRow) => {
-    ask(`确认「${row.title}」在对应包上验证通过？`, () => {
-    const input: TaskInput = {
-      title: row.title,
-      source: row.source,
-      description: row.description,
-      status: 'verified',
-      category: row.category,
-      tags: row.tags,
-      versionId: row.versionId,
-      projectTypes: row.projectTypes,
-      acceptance: row.acceptance,
-      severity: row.severity ?? 'major',
-      environment: row.environment,
-      reproSteps: row.reproSteps,
-      expected: row.expected,
-      actual: row.actual,
-    }
-    run(api().bugs.update(row.id, input))
-    })
-  }
-
-  /* ── 汇总更新内容 ── */
-  const generateNotes = async (container: ReleaseVersionWithBuilds) => {
-    try {
-      const draft = await api().versions.generateChangelog(container.id)
-      const sections: Array<[string, string[]]> = [['新增', draft.added], ['优化', draft.improved], ['修复', draft.fixed]]
-      const text = sections
-        .filter(([, items]) => items.length > 0)
-        .map(([title, items]) => [`${title}`, ...items.map((item) => `- ${item}`)].join('\n'))
-        .join('\n\n')
-      if (container.notes?.trim() && container.notes.trim() !== text.trim()) {
-        ask('已有手动编辑过的更新内容，覆盖为自动生成的草稿？', () => {
-          setNotesDraft(text || '暂无可生成的条目')
-        }, { title: '覆盖更新内容' })
-        return
-      }
-      setNotesDraft(text || '暂无可生成的条目')
-    } catch (error) {
-      alertRef.current((error as Error).message || '生成失败')
-    }
-  }
-
-  const saveNotes = () => {
-    if (!drawerContainer || notesDraft === null) return
-    setNotesBusy(true)
-    api().versions.updateContainer(drawerContainer.id, { notes: notesDraft })
-      .then(() => { setNotesDraft(null); onChanged() })
-      .catch((error: Error) => alertRef.current(error.message || '保存失败'))
-      .finally(() => setNotesBusy(false))
-  }
-
-  const transferTargets = (current: ReleaseVersionWithBuilds) =>
-    containers.filter((item) => item.id !== current.id)
-
   const reqScopeRows = drawerContainer ? reqs.filter((row) => row.versionId === drawerContainer.id) : []
   const bugScopeRows = drawerContainer ? bugs.filter((row) => row.versionId === drawerContainer.id) : []
 
@@ -787,20 +747,10 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
             )}
           </div>
 
-          <div className="task-head">
-            <span className="task-col-title">版本</span>
-            <span className="task-col-assoc">关联</span>
-            <span className="task-col-status">状态</span>
-            <button className="task-col-created ver-col-sort" onClick={() => setNewestFirst((v) => !v)}>
-              创建时间 <span className="task-sort">{newestFirst ? '↓' : '↑'}</span>
-            </button>
-            <span className="task-col-access">发布时间</span>
-            <span className="task-col-actions" />
-          </div>
+          <TableHead columns={VERSION_HEAD_COLUMNS} sort={sort} onToggleSort={toggleSort} />
 
           {rows.map((container) => {
             const testBuilds = container.builds.filter((build) => build.kind !== 'production')
-            const prodBuild = container.builds.find((build) => build.kind === 'production')
             return (
               <Fragment key={container.id}>
                 {/* 正式版本行：行首状态圈 */}
@@ -836,7 +786,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                   </div>
                   <div className="task-col-status"><span className="task-status">{VERSION_STATUS_LABELS[container.status]}</span></div>
                   <div className="task-col-created">{day(container.createdAt)}</div>
-                  <div className="task-col-access">{day(prodBuild?.releasedAt || container.releaseAt)}</div>
+                  <div className="task-col-access">{day(releaseIsoOf(container))}</div>
                   <div className="task-col-actions">
                     <button
                       type="button"
