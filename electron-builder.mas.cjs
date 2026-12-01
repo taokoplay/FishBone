@@ -2,9 +2,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { build } = require('./package.json');
 
-const profile = process.env.MAS_PROVISIONING_PROFILE;
-if (!profile || !fs.statSync(profile, { throwIfNoEntry: false })?.isFile()) {
-  throw new Error('Set MAS_PROVISIONING_PROFILE to the local macOS App Store distribution profile for com.fishbone.desktop.');
+// App Store Connect 分发 Profile：默认放 build/embedded.provisionprofile（已 gitignore），也可用环境变量指定
+const profile = process.env.MAS_PROVISIONING_PROFILE || path.join(__dirname, 'build', 'embedded.provisionprofile');
+if (!fs.existsSync(profile)) {
+  throw new Error(
+    `找不到 MAS 分发 Profile：${profile}。请在 Apple Developer 后台为 com.fishbone.desktop 创建 App Store Connect 类型 Profile，` +
+      '下载后放到该路径，或用 MAS_PROVISIONING_PROFILE 指向 .mobileprovision 文件。',
+  );
 }
 
 // Share the app payload, but select MAS Electron and signing options independently.

@@ -10,6 +10,12 @@ dist/
 release/
 build/icon.iconset/
 
+# App Store 签名材料（证书 Profile 含个人/团队信息，不入库）
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.cer
+
 # vendor/ 下的预编译 SDK：dist 是需要入库的构建产物
 !vendor/taokoplay-sdk-node/dist/
 !vendor/taokoplay-sdk-node/dist/**

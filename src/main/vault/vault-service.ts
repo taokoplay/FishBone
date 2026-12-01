@@ -571,7 +571,8 @@ export class VaultService {
 
   /** Obsidian 正在运行、且库列表配置比进程启动时间更新 → 需要重启 Obsidian 才能生效（仅 macOS 可查进程启动时间） */
   private async obsidianConfigIsStale(): Promise<boolean> {
-    if (process.platform !== 'darwin') return false
+    // 沙箱内 pgrep/ps 看不到别的进程，直接跳过
+    if (process.platform !== 'darwin' || process.mas) return false
     const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
     const pidOutput = await execFileAsync('pgrep', ['-x', 'Obsidian']).then((r) => r.stdout).catch(() => '')
     const pid = pidOutput.split('\n')[0]?.trim()
@@ -588,6 +589,9 @@ export class VaultService {
 
   /** 把目录登记进 Obsidian 的库列表（已登记则跳过） */
   private async ensureRegisteredVault(root: string): Promise<boolean> {
+    // MAS 沙箱下 appData 指向应用容器，写不到 Obsidian 的真实配置；
+    // 用户在 Obsidian 里「打开文件夹作为库」一次即可，这里不再假装已登记
+    if (process.mas) return false
     const configPath = path.join(app.getPath('appData'), 'obsidian', 'obsidian.json')
     let parsed: { vaults?: Record<string, { path?: string; ts?: number; open?: boolean }> } = {}
     try {
