@@ -7,11 +7,15 @@ interface RenderOptions {
   onMediaClick?: (relativePath: string, kind: 'image' | 'video') => void
   /** 右键媒体：用于弹出上下文菜单 */
   onMediaContextMenu?: (relativePath: string, kind: 'image' | 'video', event: React.MouseEvent) => void
+  /** 双链解析：用于判断目标文档是否存在（不存在时降级为不可点样式）；不传则不判断 */
+  resolveWikiLink?: (target: string) => { resolved: boolean } | null
+  /** 点击双链：target 为文档名，可能带 #标题 */
+  onWikiLinkClick?: (target: string) => void
 }
 
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i
 
-/** 极简 Markdown 渲染：标题 / 列表 / 代码 / 引用 / 分割线 / 链接 / 强调 / 双链 / 图片 / 视频 */
+/** 极简 Markdown 渲染：标题 / 列表 / 表格 / 代码 / 引用 / 分割线 / 链接 / 强调 / 双链 / 图片 / 视频 */
 export function renderMarkdown(source: string, options: RenderOptions = {}): React.ReactNode[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n')
   const blocks: React.ReactNode[] = []
@@ -79,31 +83,190 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
       continue
     }
 
-    // 有序 / 无序列表
-    if (/^\s*([-*+]|\d+\.)\s+/.test(line)) {
+    // 有序 / 无序列表（支持缩进嵌套与 - [ ] 任务项）
+    if (LIST_ITEM.test(line)) {
       pushParagraph(paragraph)
-      const ordered = /^\s*\d+\./.test(line)
-      const items: string[] = []
-      while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, ''))
-        i += 1
+      const flat: ListItemNode[] = []
+      while (i < lines.length) {
+        const item = lines[i].match(LIST_ITEM)
+        if (item) {
+          const marker = item[2]
+          const ordered = /\d/.test(marker)
+          let text = item[3]
+          let task: ListItemNode['task'] = null
+          const badge = text.match(/^\[([ xX])\]\s+(.*)$/)
+          if (badge) {
+            task = badge[1].toLowerCase() === 'x' ? 'done' : 'todo'
+            text = badge[2]
+          }
+          flat.push({
+            indent: item[1].replace(/\t/g, '  ').length,
+            ordered,
+            number: ordered ? Number.parseInt(marker, 10) : 1,
+            task,
+            text,
+            children: [],
+          })
+          i += 1
+          continue
+        }
+        // 续行：缩进 ≥2 的普通文本并回上一项，保持段落整洁
+        const previous = flat[flat.length - 1]
+        if (previous && lines[i].trim() && /^\s{2,}\S/.test(lines[i])) {
+          previous.text = `${previous.text} ${lines[i].trim()}`
+          i += 1
+          continue
+        }
+        break
       }
-      blocks.push(
-        React.createElement(
-          ordered ? 'ol' : 'ul',
-          { key: `l${key++}`, className: 'md-list' },
-          items.map((item, index) => <li key={index}>{inline(item, 0, options)}</li>),
-        ),
-      )
+      blocks.push(renderList(nestList(flat), `l${key++}`, options))
       continue
     }
 
-    // 表格分隔行忽略（简单降级为文本）
+    // 表格（GFM 管道表格：表头 + 分隔行 + 数据行）
+    const table = tableAt(lines, i)
+    if (table) {
+      pushParagraph(paragraph)
+      i += 2
+      const rows: string[][] = []
+      while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
+        rows.push(splitTableRow(lines[i]))
+        i += 1
+      }
+      blocks.push(renderTable(table.header, table.align, rows, key++, options))
+      continue
+    }
+
     paragraph.push(line)
     i += 1
   }
   pushParagraph(paragraph)
   return blocks
+}
+
+const LIST_ITEM = /^(\s*)([-*+]|\d+\.)\s+(.*)$/
+
+interface ListItemNode {
+  /** 缩进空格数，用于推断层级 */
+  indent: number
+  ordered: boolean
+  number: number
+  task: 'done' | 'todo' | null
+  text: string
+  children: ListItemNode[]
+}
+
+/** 按缩进把扁平列表项组装成层级树 */
+function nestList(items: ListItemNode[]): ListItemNode[] {
+  const roots: ListItemNode[] = []
+  const stack: ListItemNode[] = []
+  for (const item of items) {
+    while (stack.length > 0 && stack[stack.length - 1].indent >= item.indent) stack.pop()
+    if (stack.length === 0) roots.push(item)
+    else stack[stack.length - 1].children.push(item)
+    stack.push(item)
+  }
+  return roots
+}
+
+/** 渲染列表（含嵌套与任务勾选框；勾选框只读，改状态请编辑 Markdown） */
+function renderList(items: ListItemNode[], keyPrefix: string, options: RenderOptions): React.ReactNode {
+  if (items.length === 0) return null
+  const ordered = items[0].ordered
+  const start = ordered && items[0].number > 1 ? items[0].number : undefined
+  return React.createElement(
+    ordered ? 'ol' : 'ul',
+    { key: keyPrefix, className: 'md-list', ...(start ? { start } : {}) },
+    items.map((item, index) => (
+      <li key={`${keyPrefix}-${index}`} className={item.task ? `md-task-item${item.task === 'done' ? ' done' : ''}` : undefined}>
+        {item.task && (
+          <span className={`md-task-box${item.task === 'done' ? ' checked' : ''}`} aria-hidden="true">
+            {item.task === 'done' ? CHECK_ICON : null}
+          </span>
+        )}
+        <span className="md-li-text">{inline(item.text, 0, options)}</span>
+        {item.children.length > 0 && renderList(item.children, `${keyPrefix}-${index}`, options)}
+      </li>
+    )),
+  )
+}
+
+const CHECK_ICON = (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </svg>
+)
+
+type CellAlign = 'left' | 'center' | 'right' | undefined
+
+/** 识别 index 处的管道表格头；返回表头单元格与对齐方式，否则 null */
+function tableAt(lines: string[], index: number): { header: string[]; align: CellAlign[] } | null {
+  const head = lines[index]
+  const delimiter = lines[index + 1]
+  if (!head || !delimiter) return null
+  if (!head.includes('|') || !delimiter.includes('|')) return null
+  if (!/^\s*\|?(\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/.test(delimiter)) return null
+  const header = splitTableRow(head)
+  const align = splitTableRow(delimiter).map<CellAlign>((cell) => {
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    if (left && right) return 'center'
+    if (right) return 'right'
+    if (left) return 'left'
+    return undefined
+  })
+  if (header.length !== align.length) return null
+  return { header, align }
+}
+
+/** 拆一行表格：支持 \| 转义，去掉首尾管道，单元格内部保留空白 */
+function splitTableRow(line: string): string[] {
+  const body = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  const cells: string[] = []
+  let cell = ''
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]
+    if (char === '\\' && body[index + 1] === '|') { cell += '|'; index += 1; continue }
+    if (char === '|') { cells.push(cell.trim()); cell = ''; continue }
+    cell += char
+  }
+  cells.push(cell.trim())
+  return cells
+}
+
+/** 渲染表格：表头 + 数据行，列对齐按分隔行定义 */
+function renderTable(
+  header: string[],
+  align: CellAlign[],
+  rows: string[][],
+  key: number,
+  options: RenderOptions,
+): React.ReactNode {
+  const cell = (tag: 'th' | 'td', text: string, column: number, rowKey: string) =>
+    React.createElement(
+      tag,
+      { key: rowKey, style: align[column] ? { textAlign: align[column] } : undefined },
+      inline(text, 0, options),
+    )
+
+  return (
+    <div key={`tb${key}`} className="md-table-wrap">
+      <table className="md-table">
+        <thead>
+          <tr>{header.map((text, column) => cell('th', text, column, `h${column}`))}</tr>
+        </thead>
+        {rows.length > 0 && (
+          <tbody>
+            {rows.map((row, rowIndex) => (
+              <tr key={rowIndex}>
+                {header.map((_, column) => cell('td', row[column] ?? '', column, `c${column}`))}
+              </tr>
+            ))}
+          </tbody>
+        )}
+      </table>
+    </div>
+  )
 }
 
 /** 行内标记：粗体 / 斜体 / 行内代码 / 删除线 / 链接 / [[双链]] */
@@ -154,7 +317,29 @@ function inline(text: string, depth = 0, options: RenderOptions = {}): React.Rea
       } else nodes.push(token)
     } else if (token.startsWith('**')) nodes.push(<strong key={`b${key++}`}>{token.slice(2, -2)}</strong>)
     else if (token.startsWith('`')) nodes.push(<code key={`i${key++}`} className="md-inline-code">{token.slice(1, -1)}</code>)
-    else if (token.startsWith('[[')) nodes.push(<span key={`w${key++}`} className="md-wikilink">{token.slice(2, -2)}</span>)
+    else if (token.startsWith('[[')) {
+      // [[文档]] / [[文档|别名]] / [[文档#标题]]
+      const body = token.slice(2, -2)
+      const [rawTarget, rawAlias] = body.split('|')
+      const target = (rawTarget ?? '').trim()
+      const docPart = target.split('#')[0].trim()
+      const label = (rawAlias ?? '').trim() || docPart
+      const exists = options.resolveWikiLink ? options.resolveWikiLink(docPart)?.resolved !== false : true
+      const clickable = exists && Boolean(options.onWikiLinkClick)
+      nodes.push(
+        <span
+          key={`w${key++}`}
+          className={`md-wikilink${exists ? '' : ' unresolved'}${clickable ? ' clickable' : ''}`}
+          role={clickable ? 'link' : undefined}
+          tabIndex={clickable ? 0 : undefined}
+          title={exists ? `跳转到「${label}」` : `文档不存在：${docPart}`}
+          onClick={clickable ? (event) => { event.stopPropagation(); options.onWikiLinkClick?.(target) } : undefined}
+          onKeyDown={clickable ? (event) => {
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); options.onWikiLinkClick?.(target) }
+          } : undefined}
+        >{label}</span>,
+      )
+    }
     else if (token.startsWith('~~')) nodes.push(<del key={`d${key++}`}>{token.slice(2, -2)}</del>)
     else if (token.startsWith('[')) {
       const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)

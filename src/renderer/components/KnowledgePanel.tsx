@@ -3,6 +3,7 @@ import type { Project, VaultDocEntry, VaultDocument } from '../../shared/models'
 import { Modal } from './Modal'
 import { day, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
+import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
 import { TreeView } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
@@ -47,6 +48,12 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
   const draftRef = useRef('')
   const historyRef = useRef<string[]>([])
   const docPathRef = useRef<string | null>(null)
+  /** 正文滚动容器（跳转锚点与切文档回顶用） */
+  const bodyRef = useRef<HTMLElement | null>(null)
+  /** 双链带 #标题 时待跳转的锚点（path 保证只作用于目标文档） */
+  const anchorRef = useRef<{ path: string; anchor: string } | null>(null)
+  /** 同文档内跳转时用来触发一次滚动 */
+  const [navTick, setNavTick] = useState(0)
   draftRef.current = draft
   const [dropActive, setDropActive] = useState(false)
   const [lightbox, setLightbox] = useState<{ path: string; kind: 'image' | 'video' } | null>(null)
@@ -162,11 +169,63 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
     return () => { cancelled = true }
   }, [api, project.id, activePath])
 
+  /* 切换文档：正文回到顶部；双链带 #标题 时滚到对应标题 */
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!body || docLoading || !doc) return
+    /* 正文还没换成当前选中的文档时先不动，等加载完成那一次 */
+    if (activePath !== doc.path) return
+    body.scrollTop = 0
+    const pending = anchorRef.current
+    if (!pending) return
+    anchorRef.current = null
+    if (pending.path !== doc.path) return
+    const frame = requestAnimationFrame(() => {
+      const headings = Array.from(body.querySelectorAll<HTMLElement>('.md-h'))
+      const hit = headings.find((node) => (node.textContent ?? '').trim() === pending.anchor)
+        ?? headings.find((node) => (node.textContent ?? '').includes(pending.anchor))
+      hit?.scrollIntoView({ block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activePath, doc?.path, docLoading, navTick])
+
+  /* 跳转后自动展开目标文档的上级目录，保证它在左树里可见 */
+  useEffect(() => {
+    if (!activePath) return
+    const parts = activePath.split('/')
+    if (parts.length < 2) return
+    const ancestors: string[] = []
+    for (let depth = 1; depth < parts.length; depth += 1) ancestors.push(parts.slice(0, depth).join('/'))
+    setCollapsed((previous) => {
+      if (!ancestors.some((dir) => previous.has(dir))) return previous
+      const next = new Set(previous)
+      for (const dir of ancestors) next.delete(dir)
+      return next
+    })
+  }, [activePath])
+
   const filtered = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     if (!keyword) return entries
     return entries.filter((entry) => entry.path.toLowerCase().includes(keyword))
   }, [entries, query])
+
+  /* 双链索引：[[文档]] 跳转到库内文档 */
+  const wikiIndex = useMemo(() => buildWikiIndex(entries), [entries])
+  const resolveWikiPath = (target: string) => resolveWikiTarget(wikiIndex, target, activePath)
+
+  /** 点击正文里的 [[双链]]：切换文档，带 #标题 时滚到该标题 */
+  function openWikiLink(target: string) {
+    const [docPart, ...anchorParts] = target.split('#')
+    const path = resolveWikiPath(docPart)
+    if (!path) return
+    if (mode === 'edit') flushSave()
+    const anchor = anchorParts.join('#').trim()
+    anchorRef.current = anchor ? { path, anchor } : null
+    setMode('preview')
+    if (path !== activePath) setActivePath(path)
+    setNavTick((tick) => tick + 1)
+  }
 
   const tree = useMemo(() => buildTree(filtered, query.trim() ? [] : folders), [filtered, folders, query])
   /* 新建时选目录用的完整目录树（不受搜索影响） */
@@ -649,6 +708,7 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               </div>
             ) : (
               <article
+                ref={bodyRef}
                 className={`md-body${dropActive ? ' drop-active' : ''}`}
                 onDragOver={(event) => {
                   if ([...event.dataTransfer.items].some((item) => item.kind === 'file')) {
@@ -665,6 +725,8 @@ export function KnowledgePanel({ project, onProjectPatch, onSetupFolder, focusPa
               >
                 {docLoading ? <p className="kb-hint">读取中…</p> : renderMarkdown(doc.content, {
                   resolveMedia: mediaUrl,
+                  resolveWikiLink: (target) => ({ resolved: Boolean(resolveWikiPath(target)) }),
+                  onWikiLinkClick: openWikiLink,
                   onMediaClick: (path, kind) => setLightbox({ path, kind }),
                   onMediaContextMenu: (path, _kind, event) => {
                     event.preventDefault()

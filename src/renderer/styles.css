@@ -1206,6 +1206,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .md-body p { margin: 0 0 12px; }
 .md-list { margin: 0 0 12px; padding-left: 22px; }
 .md-list li { margin: 3px 0; }
+/* 嵌套列表：收紧间距并逐级缩进 */
+.md-list .md-list { margin: 4px 0 2px; padding-left: 20px; }
+.md-list li::marker { color: var(--muted); }
+/* 任务清单：只读勾选框（改状态请编辑 Markdown） */
+.md-task-item { list-style: none; }
+.md-task-item.done > .md-li-text { color: var(--muted); }
+.md-task-box {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; margin-right: 6px;
+  border: 1.5px solid var(--muted); border-radius: 4px;
+  color: transparent; vertical-align: -2px;
+}
+.md-task-box.checked { background: var(--ink-2); border-color: var(--ink-2); color: var(--surface); }
 .md-quote {
   margin: 0 0 12px; padding: 8px 14px;
   border-left: 3px solid var(--line);
@@ -1214,6 +1227,26 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   border-radius: 0 8px 8px 0;
 }
 .md-hr { border: none; border-top: 1px solid var(--line); margin: 18px 0; }
+/* 表格：外框滚动容器 + 表头底色，第一列不换行由内容决定 */
+.md-table-wrap {
+  margin: 0 0 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.7; }
+.md-table th,
+.md-table td {
+  padding: 7px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.md-table th + th,
+.md-table td + td { border-left: 1px solid var(--line); }
+.md-table th { background: var(--fill); color: var(--ink); font-weight: 600; }
+.md-table tbody tr:last-child td { border-bottom: none; }
+.md-table tbody tr:hover td { background: var(--fill); }
 .md-code {
   position: relative;
   margin: 0 0 14px; padding: 12px 14px;
@@ -1233,6 +1266,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .md-link { color: var(--accent, #2f6feb); text-decoration: none; }
 .md-link:hover { text-decoration: underline; }
 .md-wikilink { color: var(--accent, #2f6feb); background: rgba(47, 111, 235, 0.1); padding: 1px 5px; border-radius: 5px; }
+.md-wikilink.clickable { cursor: pointer; }
+.md-wikilink.clickable:hover { background: rgba(47, 111, 235, 0.2); text-decoration: underline; }
+.md-wikilink.clickable:focus-visible { outline: 2px solid rgba(47, 111, 235, 0.5); outline-offset: 1px; }
+.md-wikilink.unresolved { color: var(--muted); background: transparent; border: 1px dashed var(--line); }
 .kb-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); }
 .kb-empty p { margin: 0; font-size: 13px; }
 .kb-empty span { font-size: 12px; }
