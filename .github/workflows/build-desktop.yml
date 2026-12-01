@@ -82,6 +82,11 @@ jobs:
       - name: 准备本地 SDK 依赖
         run: |
           set -euo pipefail
+          # vendor/ 是后加的：构建旧 tag 时从默认分支取一份，源码仍用 tag 里的
+          if [ ! -d vendor/taokoplay-sdk-node ]; then
+            git fetch --depth 1 origin main
+            git checkout FETCH_HEAD -- vendor
+          fi
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$(dirname "$target")"
