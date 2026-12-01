@@ -44,7 +44,7 @@ export function UpdateSettings() {
   const canCheck = state.channel === 'auto' || state.channel === 'manual'
   const canDownload = state.channel === 'auto' && state.status === 'available'
   const canInstall = state.channel === 'auto' && state.status === 'downloaded'
-  const canOpenRelease = state.channel === 'manual' && (state.status === 'available' || state.status === 'none')
+  const canOpenRelease = state.channel === 'manual' && (state.status === 'available' || state.status === 'none' || state.status === 'error')
 
   return (
     <>

@@ -3,6 +3,17 @@ import type { UpdateChannel, UpdateState } from '../shared/desktop-api'
 
 const REPO = 'taokoplay/FishBone'
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`
+const LATEST_MAC_FEED = `https://github.com/${REPO}/releases/latest/download/latest-mac.yml`
+const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`
+
+const stripV = (value: string): string => value.replace(/^v/i, '')
+const releaseTagUrl = (version: string): string => `https://github.com/${REPO}/releases/tag/v${stripV(version)}`
+
+/** latest-mac.yml 的版本行；electron-builder 生成的格式为 `version: 0.1.4` */
+function versionFromMacFeed(text: string): string | null {
+  const match = /^version:\s*['"]?([^\s'"]+)/m.exec(text)
+  return match?.[1] ? stripV(match[1]) : null
+}
 
 /**
  * 应用更新。
@@ -71,21 +82,72 @@ function autoUpdater(): AutoUpdater {
 }
 
 /** macOS 直发渠道：查 GitHub 最新 Release 并引导下载 */
-async function checkGitHubRelease(): Promise<UpdateState> {
-  publish({ status: 'checking', message: undefined })
+/**
+ * 读取最新版本。优先用 Release 资产里的 latest-mac.yml：
+ * GitHub REST API 对未认证请求按出口 IP 限流 60 次/小时，国内共享出口很容易直接 403；
+ * yml 走 Releases 下载链路，不受该限制。接口只作为最后的兜底。
+ */
+async function fetchLatestRelease(): Promise<{ version: string; releaseUrl: string }> {
+  const errors: string[] = []
+
   try {
-    const response = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    const response = await net.fetch(LATEST_MAC_FEED, {
+      cache: 'no-store',
+      headers: { Accept: 'text/yaml, text/plain, */*' },
+    })
+    if (!response.ok) throw new Error(`发布信息返回 ${response.status}`)
+    const version = versionFromMacFeed(await response.text())
+    if (!version) throw new Error('发布信息缺少版本号')
+    return { version, releaseUrl: releaseTagUrl(version) }
+  } catch (error) {
+    errors.push((error as Error).message)
+  }
+
+  try {
+    // Releases 页面会渲染最新 tag；不依赖 API，也不需要解析 JSON
+    const response = await net.fetch(RELEASES_PAGE, {
+      cache: 'no-store',
+      headers: { Accept: 'text/html' },
+    })
+    if (!response.ok) throw new Error(`发布页返回 ${response.status}`)
+    const html = await response.text()
+    const match = /\/releases\/tag\/(v?\d+(?:\.\d+){1,3}[^"'?#\s<]*)/.exec(html)
+    if (!match) throw new Error('发布页缺少版本号')
+    const version = stripV(match[1])
+    return { version, releaseUrl: releaseTagUrl(version) }
+  } catch (error) {
+    errors.push((error as Error).message)
+  }
+
+  try {
+    const response = await net.fetch(RELEASE_API, {
+      cache: 'no-store',
       headers: { Accept: 'application/vnd.github+json' },
     })
     if (!response.ok) throw new Error(`更新服务返回 ${response.status}`)
     const data = (await response.json()) as { tag_name?: string; html_url?: string }
-    const version = (data.tag_name ?? '').replace(/^v/i, '')
-    const releaseUrl = data.html_url ?? RELEASES_PAGE
+    const version = stripV(data.tag_name ?? '')
     if (!version) throw new Error('没有可用的版本信息')
+    return { version, releaseUrl: data.html_url ?? releaseTagUrl(version) }
+  } catch (error) {
+    errors.push((error as Error).message)
+  }
+
+  throw new Error(errors.at(-1) || '检查更新失败')
+}
+
+async function checkGitHubRelease(): Promise<UpdateState> {
+  publish({ status: 'checking', message: undefined })
+  try {
+    const { version, releaseUrl } = await fetchLatestRelease()
     if (compareVersions(version, state.currentVersion) > 0) return publish({ status: 'available', version, releaseUrl, message: undefined })
     return publish({ status: 'none', version: undefined, releaseUrl, message: undefined })
-  } catch (error) {
-    return publish({ status: 'error', message: (error as Error).message || '检查更新失败' })
+  } catch {
+    return publish({
+      status: 'error',
+      releaseUrl: RELEASES_PAGE,
+      message: '检查更新失败：无法获取最新版本（可能是 GitHub 限流或网络不可达），可打开发布页手动下载',
+    })
   }
 }
 
