@@ -174,6 +174,20 @@ pnpm run pack:dir
   - 换色只改 SVG 里的两处 `fill`（底色 `#FFFFFF` / 鱼骨 `#000000`），再依次跑上面两步
   - `scripts/make-icons.js` 为早期方案（Electron 离屏渲染直出 `build/icon.png`），已被 `make-icns.py` 取代
 
+### 应用更新（按分发渠道）
+
+设置页「更新」按运行渠道决定能力，不做一刀切：
+
+| 渠道 | 判定 | 行为 |
+|---|---|---|
+| 直发（Windows / Linux） | 已打包且非商店版 | `electron-updater` 检查 + 下载，退出时安装，不后台静默替换 |
+| 直发 macOS（未签名） | `darwin` 且未签名构建 | 只查 GitHub 最新 Release，引导去发布页下载（Squirrel.Mac 要求签名才允许替换） |
+| Mac App Store | `process.mas` | 不提供自更新，只说明「更新由 App Store 负责」 |
+| Microsoft Store | `process.windowsStore` | 同上，由商店负责 |
+
+- 更新源是 GitHub Releases（`build.publish` 指向 `taokoplay/FishBone`），三端都会生成 `latest*.yml` 与 blockmap
+- **Mac App Store 版不允许自带更新机制**：App Store Review Guideline 2.4.5(vii) 要求上架应用通过 App Store 分发更新，Electron 的 MAS 构建也会禁用 `autoUpdater` 模块。所以 MAS 渠道必须保持关闭，提交审核前确认设置页没有任何触发更新的入口
+
 ### MCP：向 Agent 开放项目数据和知识库
 
 Agent 在知识库中创建 / 收拢文档时遵循内置的**整理规划规则**（也通过 `get_organization_rules` 工具暴露）：

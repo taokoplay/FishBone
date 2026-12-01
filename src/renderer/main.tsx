@@ -12,6 +12,7 @@ import { KnowledgePanel } from './components/KnowledgePanel'
 import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
+import { UpdateSettings } from './components/UpdateSettings'
 import { PetSetting } from './pet/PetSetting'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
@@ -41,7 +42,7 @@ const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
   { label: '项目', items: [['categories', '项目分类', 'folder']] },
   { label: '集成', items: [['mcp', 'MCP', 'mcp']] },
-  { label: '其他', items: [['about', '关于', 'info']] },
+  { label: '其他', items: [['update', '更新', 'refresh'], ['about', '关于', 'info']] },
 ] as const
 
 /* ── 应用 ─────────────────────────────────────── */
@@ -1532,6 +1533,7 @@ function App(): React.JSX.Element {
                 </>
               )}
 
+              {setSection === 'update' && <UpdateSettings />}
               {setSection === 'about' && (
                 <>
                   <h4>关于</h4>

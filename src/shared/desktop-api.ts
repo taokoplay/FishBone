@@ -106,7 +106,39 @@ export interface VersionChangelog {
   fixed: string[]
 }
 
+/* ── 应用更新 ─────────────────────────────────── */
+
+/** 更新渠道：直发（自动）/ 直发但只能手动下载 / 商店分发 */
+export type UpdateChannel = 'auto' | 'manual' | 'app-store' | 'microsoft-store' | 'development'
+
+export type UpdateStatus =
+  | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'downloaded' | 'error'
+
+export interface UpdateState {
+  channel: UpdateChannel
+  currentVersion: string
+  status: UpdateStatus
+  /** 新版本号 */
+  version?: string
+  /** 下载进度 0–100 */
+  progress?: number
+  /** 给用户看的说明或错误 */
+  message?: string
+  /** 手动更新时的发布页地址 */
+  releaseUrl?: string
+}
+
 export interface DesktopApi {
+  updater: {
+    get(): Promise<UpdateState>
+    check(): Promise<UpdateState>
+    download(): Promise<UpdateState>
+    install(): Promise<void>
+    /** 打开发布页（手动更新渠道） */
+    openRelease(): Promise<void>
+    /** 订阅状态变化，返回取消订阅函数 */
+    onState(callback: (state: UpdateState) => void): () => void
+  }
   taokoplay: {
     reportingEnabled(): Promise<boolean>
     setReportingEnabled(enabled: boolean): Promise<boolean>

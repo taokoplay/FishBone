@@ -2,6 +2,18 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopApi } from '../shared/desktop-api'
 
 const api: DesktopApi = {
+  updater: {
+    get: () => ipcRenderer.invoke('updater:get'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    openRelease: () => ipcRenderer.invoke('updater:open-release'),
+    onState: (callback) => {
+      const listener = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
+      ipcRenderer.on('updater:state', listener)
+      return () => { ipcRenderer.removeListener('updater:state', listener) }
+    },
+  },
   taokoplay: {
     reportingEnabled: () => ipcRenderer.invoke('taokoplay:reporting-enabled'),
     setReportingEnabled: (enabled) => ipcRenderer.invoke('taokoplay:set-reporting-enabled', enabled),

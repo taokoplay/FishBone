@@ -6,11 +6,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { registerTaokoPlay } from './taokoplay'
+import { registerUpdater } from './updater'
 import { DesktopPet } from './desktop-pet'
 import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService } from './vault/vault-service'
+import { forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
 import type { VersionBuildInput, VersionContainerInput } from '../shared/desktop-api'
@@ -101,7 +103,10 @@ function registerIpc(): void {
   ipcMain.handle('projects:folder-size', (_event, id: string) => measureProjectFolder(database.getProject(id)?.directory))
   ipcMain.handle('projects:create', (_event, input) => database.createProject(input))
   ipcMain.handle('projects:update', (_event, id: string, input) => database.updateProject(id, input))
-  ipcMain.handle('projects:delete', (_event, id: string) => database.deleteProject(id))
+  ipcMain.handle('projects:delete', (_event, id: string) => {
+    forgetDirectoryBookmark(database.getProject(id)?.directory)
+    return database.deleteProject(id)
+  })
   ipcMain.handle('projects:check-directory', (_event, directory: string, excludeId?: string) => {
     const existing = database.findProjectByDirectory(directory, excludeId)
     return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
@@ -370,8 +375,13 @@ function registerIpc(): void {
     const result = await dialog.showOpenDialog({
       title: '选择项目保存目录',
       properties: ['openDirectory', 'createDirectory'],
+      // MAS 沙箱下顺带拿 bookmark 持久化，重启后才能继续访问该目录；非 MAS 构建不传（会被忽略）
+      ...(process.mas ? { securityScopedBookmarks: true } : {}),
     })
-    return result.canceled ? null : result.filePaths[0] ?? null
+    if (result.canceled) return null
+    const dir = result.filePaths[0] ?? null
+    rememberDirectoryBookmark(dir, result.bookmarks?.[0])
+    return dir
   })
 
   ipcMain.handle('dialog:pick-image', async () => {
@@ -563,6 +573,8 @@ function registerMediaProtocol(): void {
 
 app.whenReady().then(async () => {
   if (!isPrimary) return
+  // 沙箱：先恢复用户选过的项目目录 / Vault 的访问权，再让任何模块去读盘
+  restoreDirectoryBookmarks()
   if (isMcpStdioMode) {
     await startMcpStdioServer(database, vault)
     return
@@ -572,6 +584,7 @@ app.whenReady().then(async () => {
   registerMediaProtocol()
   pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow)
   registerIpc()
+  registerUpdater()
   registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
   app.on('activate', openMainWindow)

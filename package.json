@@ -32,6 +32,7 @@
     "@tabler/icons-react": "3.53.0",
     "@taokoplay/sdk-node": "file:../TaokoPlay-SDK/TaokoPlay-Node-SDK",
     "better-sqlite3": "^13.2.0",
+    "electron-updater": "^6.8.11",
     "pixi.js": "^8.23.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
@@ -57,6 +58,13 @@
       "output": "release",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "taokoplay",
+        "repo": "FishBone"
+      }
+    ],
     "files": [
       "dist/**/*",
       "package.json",

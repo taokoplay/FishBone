@@ -311,3 +311,6 @@
 }
 .tp-settings :is(button, input, textarea):focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
 .tp-settings [role="switch"][aria-checked="true"] { background: var(--ink); color: var(--panel); }
+
+/* 设置项右侧的并排操作按钮（如更新检查/下载/重启） */
+.set-inline-actions { display: flex; gap: 8px; flex: none; }
