@@ -1,6 +1,5 @@
-import React, { useMemo } from 'react'
+import { useMemo } from 'react'
 import { InspirationCalendar } from './InspirationCalendar'
-import { InspirationIcon } from './InspirationPanel'
 import type { Inspiration } from '../../../shared/models'
 
 /** YYYY-MM-DD（本地时区） */

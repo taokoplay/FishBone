@@ -6,11 +6,12 @@ import { Dropdown } from '../common/Dropdown'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
+import { InspirationEditable, type InspirationEditableHandle } from './InspirationEditable'
 import { TABLER_CATEGORIES, TABLER_ICON_MAP, TABLER_ICON_BY_KEY } from './tabler-categories.gen'
 import { Empty, Icon } from '../common/ui'
 import {
-  IconBulb, IconCircleCheck, IconArchiveOff, IconSparkles, IconBookmark, IconStar, IconHeart, IconBolt,
-  IconBook, IconPencil, IconTarget, IconFlag, IconGift, IconCoffee, IconArrowRight, IconListCheck,
+  IconBulb, IconSparkles, IconBookmark, IconStar, IconHeart, IconBolt,
+  IconBook, IconPencil, IconTarget, IconFlag, IconGift, IconCoffee,
 } from '@tabler/icons-react'
 import type { ComponentType } from 'react'
 
@@ -113,7 +114,6 @@ export function InspirationIconPicker({
     </>
   )
 }
-import { InspirationEditable, hasOpenHashDraft, type InspirationEditableHandle } from './InspirationEditable'
 
 /**
  * 灵感模块图标（用户提供的小红书风格灯泡 SVG）。
@@ -134,13 +134,7 @@ interface EditorState {
 /** 状态徽标配色键：新想法/评估中/已采纳/已搁置/已放弃 */
 const statusKey = (status?: string): string => status ?? 'storage'
 
-const parseTags = (raw: string): string[] =>
-  [...new Set(
-    raw.split(/[,，、\s]+/).map((t) => t.trim().replace(/^#/, '')).filter(Boolean),
-  )]
-
-/** 从随手记正文里解析 #标签（Memos 风格），标签同时保留在正文中 */
-/** 从随手记正文里解析 #标签（Memos 风格），侧栏 mini composer 复用 */
+/** 从随手记正文里解析 #标签（Memos 风格），标签同时保留在正文中；侧栏 mini composer 复用 */
 export const parseInlineTags = (raw: string): string[] =>
   [...new Set(
     [...raw.matchAll(/#([^\s#.,，。;；!！?？]+)/g)].map((m) => m[1].trim()).filter(Boolean),
@@ -156,24 +150,6 @@ const timeOf = (iso?: string | null): string => {
   return `${md} ${hm}`
 }
 
-/** 日期分组：今天 / 昨天 / M月D日（跨年带年份） */
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-const dateGroup = (iso?: string | null): { key: string; label: string } => {
-  if (!iso) return { key: 'unknown', label: '未知时间' }
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return { key: 'unknown', label: '未知时间' }
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const today = startOfDay(new Date())
-  const target = startOfDay(date)
-  const dayMs = 24 * 3600 * 1000
-  const weekday = WEEKDAYS[date.getDay()]
-  const md = `${date.getMonth() + 1}月${date.getDate()}日`
-  if (target === today) return { key: `d${target}`, label: `今天 · ${weekday}` }
-  if (target === today - dayMs) return { key: `d${target}`, label: `昨天 · ${weekday}` }
-  if (date.getFullYear() === new Date().getFullYear()) return { key: `d${target}`, label: `${md} · ${weekday}` }
-  return { key: `d${target}`, label: `${date.getFullYear()}年${md} · ${weekday}` }
-}
-
 /** YYYY-MM-DD（本地时区），侧栏日历共用同一口径 */
 const dateKeyOf = (iso?: string | null): string => {
   if (!iso) return ''
@@ -183,87 +159,6 @@ const dateKeyOf = (iso?: string | null): string => {
 }
 
 /** 全局灵感池：Memos 式随手发 + 时间线卡片流；可关联项目获得归属，也可转成需求 */
-/* contentEditable 工具：按文本偏移读写光标 */
-function readCaretOffset(el: HTMLElement): number {
-  const sel = window.getSelection()
-  if (!sel || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) return 0
-  const range = sel.getRangeAt(0)
-  const pre = range.cloneRange()
-  pre.selectNodeContents(el)
-  pre.setEnd(range.endContainer, range.endOffset)
-  return pre.toString().length
-}
-
-function restoreCaretOffset(el: HTMLElement, offset: number): void {
-  if (offset <= 0) return
-  let cur = 0
-  let done = false
-  const walk = (node: Node): void => {
-    if (done) return
-    if (node.nodeType === Node.TEXT_NODE) {
-      const len = node.textContent?.length ?? 0
-      if (cur + len >= offset) {
-        const r = document.createRange()
-        r.setStart(node, offset - cur)
-        r.collapse(true)
-        const s = window.getSelection()
-        s?.removeAllRanges()
-        s?.addRange(r)
-        done = true
-        return
-      }
-      cur += len
-    }
-    for (const child of Array.from(node.childNodes)) walk(child)
-  }
-  walk(el)
-}
-
-/* 同步 contentEditable 高亮：DOM 与目标不一致时重设并保持光标 */
-function syncEditableHighlight(el: HTMLElement, composing: boolean): string {
-  const text = el.textContent ?? ''
-  if (composing) return text
-  const html = text ? highlightHtml(text) : ''
-  if (el.innerHTML === html) return text
-  const offset = readCaretOffset(el)
-  el.innerHTML = html
-  restoreCaretOffset(el, offset)
-  return text
-}
-
-/* 正文 #标签 转为带高亮 span 的 HTML（contentEditable 用） */
-function highlightHtml(text: string): string {
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const parts: Array<{ t: string; tag: boolean }> = []
-  const re = /#[^\s#.,，。;；!！?？]+/g
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text))) {
-    if (m.index > last) parts.push({ t: text.slice(last, m.index), tag: false })
-    parts.push({ t: m[0], tag: true })
-    last = m.index + m[0].length
-  }
-  if (last < text.length) parts.push({ t: text.slice(last), tag: false })
-  return parts.map((p) => (p.tag ? `<span class="ins-tag-hl">${esc(p.t)}</span>` : esc(p.t))).join('')
-}
-
-/* 正文 #标签 分段（高亮层渲染，随手发与抽屉共用） */
-function renderHighlighted(text: string) {
-  const parts: Array<{ t: string; tag: boolean }> = []
-  const re = /#[^\s#.,，。;；!！?？]+/g
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text))) {
-    if (m.index > last) parts.push({ t: text.slice(last, m.index), tag: false })
-    parts.push({ t: m[0], tag: true })
-    last = m.index + m[0].length
-  }
-  if (last < text.length) parts.push({ t: text.slice(last), tag: false })
-  return parts.map((p, i) => (p.tag
-    ? <span key={i} className="ins-tag-hl">{p.t}</span>
-    : <span key={i}>{p.t}</span>))
-}
-
 export function InspirationPanel({
   projects, rows, dateFilter, tagFilter: activeTag, onChanged, onSelectDate, onSelectTag, onDrawerChange, onOpenProject, onOpenRequirement, requirementTitleOf, hasMore, loadingMore, onLoadMore,
   /** 会话内新建的灵感标签（保存前也展示在侧栏） */
@@ -370,15 +265,6 @@ export function InspirationPanel({
     }).catch(() => undefined)
   }
 
-  /* 把 #标签 插入到随手发输入框末尾并聚焦（DOM 由共享组件自动同步） */
-  const insertTagToDraft = (tag: string): void => {
-    setDraft((d) => {
-      const base = d.replace(/\s*$/, '')
-      return base ? `${base} #${tag} ` : `#${tag} `
-    })
-    composerApi.current?.focus()
-  }
-
   const searchRef = useRef<HTMLInputElement>(null)
 
   const notify = (changed: boolean) => {
@@ -465,23 +351,6 @@ export function InspirationPanel({
   })
 
   const sorted = [...filtered].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-
-  /** 按日期分组（组内已按时间倒序） */
-  const groups = useMemo(() => {
-    const list: Array<{ key: string; label: string; items: Inspiration[] }> = []
-    const index = new Map<string, number>()
-    for (const row of sorted) {
-      const group = dateGroup(row.updatedAt ?? row.createdAt)
-      let at = index.get(group.key)
-      if (at === undefined) {
-        at = list.length
-        index.set(group.key, at)
-        list.push({ key: group.key, label: group.label, items: [] })
-      }
-      list[at].items.push(row)
-    }
-    return list
-  }, [sorted])
 
   const hasFilter = Boolean(search || statusFilter || projectFilter || activeTag || dateFilter)
 
@@ -711,14 +580,6 @@ function iconTone(id: string): { color: string; backgroundColor: string } {
   return { color: `hsl(${h} 52% 42%)`, backgroundColor: `hsl(${h} 52% 42% / 0.12)` }
 }
 
-/* 标签彩色色调：按标签名稳定散列到 4 色板 */
-function chipTone(tag: string): string {
-  const tones = ['red', 'blue', 'amber', 'green']
-  let h = 0
-  for (const ch of tag) h = (h * 31 + ch.charCodeAt(0)) % 997
-  return tones[h % 4]
-}
-
 export function InspirationCard({
   row, projectName, busy, onEdit, onDelete, onOpenProject, onOpenRequirement, requirementTitleOf,
 }: {
@@ -900,7 +761,6 @@ export function InspirationEditor({
   const [content, setContent] = useState(row?.content ?? '')
   const [projectId, setProjectId] = useState(row?.projectId ?? '')
   const [requirementId, setRequirementId] = useState(row?.requirementId ?? '')
-  const [tags, setTags] = useState<string[]>(row?.tags ?? [])
   const [tagPickerOpen, setTagPickerOpen] = useState(false)
   const [drawerReqOptions, setDrawerReqOptions] = useState<Array<{ id: string; title: string }>>([])
   const [status, setStatus] = useState<string>(row?.status ?? 'storage')
@@ -989,11 +849,6 @@ export function InspirationEditor({
     return () => document.removeEventListener('mousedown', onDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  /* 点选候选：由共享组件替换 # 草稿 */
-  const insertTagToContent = (value: string): void => {
-    drawerApi.current?.pickTag(value)
-  }
 
   /* 抽屉标签菜单候选：灵感池 + 正文 # 解析，按 menuQuery 过滤（键盘选择共用） */
   const drawerTagList = useMemo(
