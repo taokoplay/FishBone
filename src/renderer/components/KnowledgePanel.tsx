@@ -73,10 +73,8 @@ export function KnowledgePanel({
   const docPathRef = useRef<string | null>(null)
   /** 正文滚动容器（跳转锚点与切文档回顶用） */
   const bodyRef = useRef<HTMLElement | null>(null)
-  /** 文档导航：按标题生成的侧栏；开关状态持久化 */
+  /** 文档导航：按标题生成的侧栏；开关状态持久化（点卡片收起按钮即整体隐藏） */
   const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('fb.kbOutlineOpen') !== '0')
-  /** 文档导航卡片：正文列表收起（与整体显隐分开，状态持久化） */
-  const [outlineCollapsed, setOutlineCollapsed] = useState(() => localStorage.getItem('fb.kbOutlineCollapsed') === '1')
   const [activeHeading, setActiveHeading] = useState<string | null>(null)
   /** 双链带 #标题 时待跳转的锚点（path 保证只作用于目标文档） */
   const anchorRef = useRef<{ path: string; anchor: string } | null>(null)
@@ -242,10 +240,6 @@ export function KnowledgePanel({
   useEffect(() => {
     localStorage.setItem('fb.kbOutlineOpen', outlineOpen ? '1' : '0')
   }, [outlineOpen])
-
-  useEffect(() => {
-    localStorage.setItem('fb.kbOutlineCollapsed', outlineCollapsed ? '1' : '0')
-  }, [outlineCollapsed])
 
   useEffect(() => {
     localStorage.setItem('fb.kbPageMode', pageMode)
@@ -1145,32 +1139,30 @@ export function KnowledgePanel({
                       <button
                         type="button"
                         className="kb-outline-collapse"
-                        title={outlineCollapsed ? '展开文档导航' : '收起文档导航'}
-                        aria-expanded={!outlineCollapsed}
-                        onClick={() => setOutlineCollapsed((collapsed) => !collapsed)}
+                        title="隐藏文档导航"
+                        aria-label="隐藏文档导航"
+                        onClick={() => setOutlineOpen(false)}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          {outlineCollapsed ? <path d="m6 9 6 6 6-6" /> : <path d="m6 15 6-6 6 6" />}
+                          <path d="m6 15 6-6 6 6" />
                         </svg>
                       </button>
                     </div>
-                    {!outlineCollapsed && (
-                      <nav className="kb-outline-list">
-                        {headings.map((heading) => (
-                          <button
-                            key={heading.id}
-                            type="button"
-                            className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
-                            style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
-                            title={heading.text}
-                            aria-current={activeHeading === heading.id ? 'location' : undefined}
-                            onClick={() => jumpToHeading(heading.id)}
-                          >
-                            {heading.text}
-                          </button>
-                        ))}
-                      </nav>
-                    )}
+                    <nav className="kb-outline-list">
+                      {headings.map((heading) => (
+                        <button
+                          key={heading.id}
+                          type="button"
+                          className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
+                          style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
+                          title={heading.text}
+                          aria-current={activeHeading === heading.id ? 'location' : undefined}
+                          onClick={() => jumpToHeading(heading.id)}
+                        >
+                          {heading.text}
+                        </button>
+                      ))}
+                    </nav>
                   </aside>
                 )}
               </div>

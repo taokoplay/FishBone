@@ -1313,7 +1313,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-doc-actions button:hover { background: var(--fill); color: var(--ink); }
 
-.md-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 0 30px; font-size: 13.5px; line-height: 1.85; color: var(--ink-2); }
+/* 阅读区：右侧留出滚动条槽位，槽位从正文列外侧让出（负外边距），正文宽度不缩水 */
+.md-body { flex: 1; min-height: 0; overflow-y: auto; margin-right: -14px; padding: 10px 14px 30px 0; font-size: 13.5px; line-height: 1.85; color: var(--ink-2); }
 .md-body > * { max-width: 760px; }
 .kb-reader { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .kb-reader > .md-body { flex: 1; min-width: 0; }
@@ -1786,6 +1787,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-outline-item {
   display: block; width: 100%; padding: 5px 8px;
+  /* 目录过长时不允许纵向压缩：保持行高与间距，交给列表滚动 */
+  flex: none;
   border: 0; border-radius: 7px; background: none;
   color: var(--ink-2); font-size: 12px; line-height: 1.45;
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1797,14 +1800,16 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-outline-level-2 { font-weight: 500; }
 .kb-outline-level-3, .kb-outline-level-4, .kb-outline-level-5, .kb-outline-level-6 { color: var(--muted); }
 
-.kb-editor { position: relative; flex: 1; min-height: 0; display: flex; }
+/* 编辑区：滚动条槽位从列外侧让出（12px = 14px 槽位 - 原有 2px 右内边距），正文右边缘不动 */
+.kb-editor { position: relative; flex: 1; min-height: 0; display: flex; margin-right: -12px; }
 .kb-editor-input {
   flex: 1;
   width: 100%;
   resize: none;
   border: none;
   outline: none;
-  padding: 14px 2px 30px;
+  /* 右侧 14px 是滚动条槽位；列外侧已用负外边距补偿，正文右边缘不外缩 */
+  padding: 14px 14px 30px 2px;
   background: transparent;
   color: var(--ink);
   font-family: var(--mono, ui-monospace, monospace);
