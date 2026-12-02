@@ -7,6 +7,7 @@ import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { InspirationEditable, type InspirationEditableHandle } from './InspirationEditable'
+import { orderInspirations } from './order'
 import { TABLER_CATEGORIES, TABLER_ICON_MAP, TABLER_ICON_BY_KEY } from './tabler-categories.gen'
 import { Empty, Icon } from '../common/ui'
 import {
@@ -350,7 +351,8 @@ export function InspirationPanel({
     return true
   })
 
-  const sorted = [...filtered].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  /* 已放弃的沉底，其余按最后编辑时间倒序 */
+  const sorted = orderInspirations(filtered)
 
   const hasFilter = Boolean(search || statusFilter || projectFilter || activeTag || dateFilter)
 

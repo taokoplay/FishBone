@@ -29,6 +29,7 @@ import { InspirationEditable } from './components/inspirations/InspirationEditab
 import { VersionPanel } from './components/versions/VersionPanel'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
+import { orderInspirations } from './components/inspirations/order'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Empty, WorkList, day, Switch,
@@ -2154,7 +2155,7 @@ function App(): React.JSX.Element {
                         />
                       ) : (
                         <div className="ins-date-group home-ins-cards">
-                          {filteredIns.slice(0, 12).map((ins) => (
+                          {orderInspirations(filteredIns).slice(0, 12).map((ins) => (
                             <InspirationCard
                               key={ins.id}
                               row={ins}
