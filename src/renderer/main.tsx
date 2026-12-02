@@ -27,7 +27,7 @@ import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
 import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './components/inspirations/InspirationPanel'
 import { InspirationEditable } from './components/inspirations/InspirationEditable'
 import { VersionPanel } from './components/versions/VersionPanel'
-import { InspirationPanel, InspirationIcon } from './components/inspirations/InspirationPanel'
+import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
@@ -1247,11 +1247,11 @@ function App(): React.JSX.Element {
       <TopbarDrawerTab variant="chip" />
       {sidebarCollapsed && active && module !== 'settings' && (
         <nav className="topbar-tabs">
+          {/* 灵感不再单独占顶栏：项目概况内已有「灵感」页签，全局收集池仍从左侧灯泡进入 */}
           {([
             ['home', '首页', 'house'],
             ['knowledge', '知识库', 'compass'],
             ['tasks', '任务清单', 'check'],
-            ['inspirations', '灵感', 'inspiration'],
             ['versions', '版本迭代', 'tag'],
           ] as const).map(([id, label, icon]) => (
             <button
@@ -1259,9 +1259,7 @@ function App(): React.JSX.Element {
               className={`topbar-tab${module === id ? ' active' : ''}`}
               onClick={() => setModule(id)}
             >
-              {module === id && (id === 'inspirations'
-                ? <InspirationIcon size={14} />
-                : <Icon name={icon} size={14} />)}
+              {module === id && <Icon name={icon} size={14} />}
               {label}
             </button>
           ))}
