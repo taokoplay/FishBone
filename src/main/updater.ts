@@ -1,4 +1,6 @@
 import { app, BrowserWindow, ipcMain, net, shell } from 'electron'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import type { UpdateChannel, UpdateChangelog, UpdateState } from '../shared/desktop-api'
 import { parseReleaseAtom } from '../shared/release-notes'
 
@@ -41,13 +43,26 @@ let engine: AutoUpdater | null = null
 let changelogCache: { at: number; data: UpdateChangelog } | null = null
 const CHANGELOG_TTL = 5 * 60 * 1000
 
+/** 只有 Developer ID 签名 + 公证的 macOS 包才允许 Squirrel.Mac 自动替换 */
+function isDeveloperIdSigned(): boolean {
+  if (process.platform !== 'darwin') return false
+  try {
+    const bundle = path.resolve(process.execPath, '../../..')
+    const result = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', bundle], { encoding: 'utf8' })
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    return /Authority=Developer ID Application/.test(output)
+  } catch {
+    return false
+  }
+}
+
 function detectChannel(): UpdateChannel {
   const flags = process as NodeJS.Process & { mas?: boolean; windowsStore?: boolean }
   if (flags.mas === true) return 'app-store'
   if (flags.windowsStore === true) return 'microsoft-store'
   if (!app.isPackaged) return 'development'
   // 未签名构建无法通过 Squirrel.Mac 的签名校验，自动安装会失败
-  if (process.platform === 'darwin') return 'manual'
+  if (process.platform === 'darwin') return isDeveloperIdSigned() ? 'auto' : 'manual'
   return 'auto'
 }
 
