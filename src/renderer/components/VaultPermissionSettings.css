@@ -4,7 +4,7 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 12px 0 4px;
+  margin: 12px 0 0;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -22,7 +22,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 4px;
+}
+
+/* 与设置页其他模块一致：分区标题前留 26px，标题到内容 12px */
+.vp-notice + .set-caption,
+.vp-projects + .set-caption {
+  margin-top: 26px;
 }
 
 .vp-project {
@@ -69,7 +74,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .vp-search {

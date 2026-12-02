@@ -154,6 +154,8 @@
 }
 
 .set-btn:hover { background: var(--fill-hover); color: var(--ink); }
+.set-btn:disabled { opacity: .55; cursor: default; }
+.set-btn:disabled:hover { background: var(--fill); color: var(--ink-2); }
 
 .set-hint {
   margin: 0 0 18px;
@@ -314,3 +316,59 @@
 
 /* 设置项右侧的并排操作按钮（如更新检查/下载/重启） */
 .set-inline-actions { display: flex; gap: 8px; flex: none; }
+
+/* ── 版本历史与更新日志 ── */
+.update-versions { margin-bottom: 0; }
+.update-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.update-version-row:last-child { border-bottom: 0; }
+.update-version-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.update-version-main strong { font-size: 13px; color: var(--ink); }
+.update-version-date { color: var(--muted); font-size: 11.5px; }
+.update-changelog-single {
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 6px;
+}
+.update-changelog-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-changelog-head strong { font-size: 13px; color: var(--ink); }
+.update-changelog-current {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.update-changelog-date {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.update-changelog-notes {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: var(--ink-2);
+}
+.update-changelog-error { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.update-changelog-error .form-error { flex: 1; margin: 0; }

@@ -32,7 +32,7 @@
 
 ### 项目
 - 新建 / 编辑项目：图标（支持拖拽或点击上传）、简介、项目类型多选（iOS / 安卓 APP / Mac 桌面端 / 安卓桌面端 / Web / Skills / SDK）
-- 项目文件夹：可指定保存目录，自动按项目名创建文件夹
+- 项目文件夹：可指定保存目录，自动按项目名创建文件夹；默认 `文档/FishBoneLib`，可在「设置 → 常规 → 默认存储目录」修改，存储页支持把项目整体移动到新位置
 - 隐藏配置文件：`<项目文件夹>/.fishbone/project.json` 作为「这是一个 FishBone 项目」的凭据
 - 完整性检测：区分「文件夹丢失」「缺少配置文件」「从未设置」三种状态，分别给出重建 / 写入配置 / 创建默认文件夹的处理
 - 目录去重：同一文件夹不允许被两个项目占用；启动时自动清理历史重复记录
@@ -186,11 +186,12 @@ pnpm run pack:dir
 |---|---|---|
 | 直发（Windows / Linux） | 已打包且非商店版 | `electron-updater` 检查 + 下载，退出时安装，不后台静默替换 |
 | 直发 macOS（未签名） | `darwin` 且未签名构建 | 只查 GitHub 最新 Release，引导去发布页下载（Squirrel.Mac 要求签名才允许替换） |
-| Mac App Store | `process.mas` | 不提供自更新，只说明「更新由 App Store 负责」 |
+| Mac App Store | `process.mas` | 隐藏整个更新模块，更新完全由 App Store 负责 |
 | Microsoft Store | `process.windowsStore` | 同上，由商店负责 |
 
 - 更新源是 GitHub Releases（`build.publish` 指向 `taokoplay/FishBone`），三端都会生成 `latest*.yml` 与 blockmap
-- **Mac App Store 版不允许自带更新机制**：App Store Review Guideline 2.4.5(vii) 要求上架应用通过 App Store 分发更新，Electron 的 MAS 构建也会禁用 `autoUpdater` 模块。所以 MAS 渠道必须保持关闭，提交审核前确认设置页没有任何触发更新的入口
+- 设置 → 更新按版本历史列出全部已发布版本，每个版本可查看对应更新日志（读取 GitHub Releases Atom，不依赖 REST API 限流）
+- **Mac App Store 版不允许自带更新机制**：App Store Review Guideline 2.4.5(vii) 要求上架应用通过 App Store 分发更新，Electron 的 MAS 构建也会禁用 `autoUpdater` 模块。所以 MAS 渠道必须保持关闭；设置页在 `process.mas` 下不渲染「更新」入口，提交审核前仍需确认该入口保持隐藏
 
 ### MCP：向 Agent 开放项目数据和知识库
 

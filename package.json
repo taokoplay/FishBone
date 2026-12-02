@@ -27,6 +27,8 @@
     "verify:inspirations": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-inspiration-model.js",
     "verify:outline": "node scripts/verify-knowledge-outline.js",
     "verify:media-paths": "node scripts/verify-media-paths.js",
+    "verify:release-notes": "node scripts/verify-release-notes.js",
+    "verify:project-move": "node scripts/verify-project-move.js",
     "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-node-entry.js && node scripts/verify-mcp-stdio.js",
     "verify:vault-permissions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js",
     "verify:mcp:node-entry": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-node-entry.js"

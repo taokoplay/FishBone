@@ -8,6 +8,7 @@ const api: DesktopApi = {
     download: () => ipcRenderer.invoke('updater:download'),
     install: () => ipcRenderer.invoke('updater:install'),
     openRelease: () => ipcRenderer.invoke('updater:open-release'),
+    changelog: () => ipcRenderer.invoke('updater:changelog'),
     onState: (callback) => {
       const listener = (_event: unknown, state: Parameters<typeof callback>[0]) => callback(state)
       ipcRenderer.on('updater:state', listener)
@@ -37,6 +38,7 @@ const api: DesktopApi = {
     folderSize: (id) => ipcRenderer.invoke('projects:folder-size', id),
     create: (input) => ipcRenderer.invoke('projects:create', input),
     update: (id, input) => ipcRenderer.invoke('projects:update', id, input),
+    moveFolder: (id, targetBase) => ipcRenderer.invoke('projects:move-folder', id, targetBase),
     remove: (id) => ipcRenderer.invoke('projects:delete', id),
     checkDirectory: (directory, excludeId) => ipcRenderer.invoke('projects:check-directory', directory, excludeId),
   },
@@ -108,6 +110,7 @@ const api: DesktopApi = {
   localUser: () => ipcRenderer.invoke('app:local-user'),
   fs: {
     defaultDir: () => ipcRenderer.invoke('fs:default-dir'),
+    setDefaultDir: (dir) => ipcRenderer.invoke('fs:set-default-dir', dir),
     ensureProjectFolder: (baseDir, projectName) => ipcRenderer.invoke('fs:ensure-folder', baseDir, projectName),
     saveProjectIcon: (directory, dataUrl) => ipcRenderer.invoke('fs:save-project-icon', directory, dataUrl),
     removeProjectIcon: (directory) => ipcRenderer.invoke('fs:remove-project-icon', directory),

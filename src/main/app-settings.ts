@@ -1,0 +1,53 @@
+import { app } from 'electron'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+interface AppSettingsData {
+  /** 新建项目默认保存根目录；空/缺失时使用 文档/FishBoneLib */
+  defaultProjectDir?: string
+}
+
+/** 应用级设置：保存在 userData/settings.json，避免跟随渲染层 localStorage 丢失 */
+export class AppSettings {
+  private readonly file: string
+  private data: AppSettingsData = {}
+
+  constructor(userData: string) {
+    this.file = path.join(userData, 'settings.json')
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+      if (parsed && typeof parsed === 'object') this.data = parsed as AppSettingsData
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn('[settings] 读取设置失败:', (error as Error).message)
+      }
+    }
+  }
+
+  /** 未配置时返回 文档/FishBoneLib；只计算路径，不主动创建目录 */
+  defaultProjectDir(): string {
+    const configured = typeof this.data.defaultProjectDir === 'string' ? this.data.defaultProjectDir.trim() : ''
+    return configured || path.join(app.getPath('documents'), 'FishBoneLib')
+  }
+
+  /** 保存并创建目录；返回规范化后的绝对路径 */
+  setDefaultProjectDir(value: string): string {
+    const raw = String(value ?? '').trim()
+    if (!raw) throw new Error('存储目录不能为空')
+    const expanded = raw.replace(/^~(?=$|[\\/])/, os.homedir())
+    const target = path.resolve(expanded)
+    fs.mkdirSync(target, { recursive: true })
+    if (!fs.statSync(target).isDirectory()) throw new Error('目标路径不是文件夹')
+    this.data.defaultProjectDir = target
+    this.persist()
+    return target
+  }
+
+  private persist(): void {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true })
+    const temp = `${this.file}.tmp`
+    fs.writeFileSync(temp, JSON.stringify(this.data, null, 2) + '\n', 'utf8')
+    fs.renameSync(temp, this.file)
+  }
+}

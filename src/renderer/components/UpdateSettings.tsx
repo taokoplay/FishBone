@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
-import type { UpdateChannel, UpdateState } from '../../shared/desktop-api'
+import { useCallback, useEffect, useState } from 'react'
+import type { UpdateChannel, UpdateChangelog, UpdateState } from '../../shared/desktop-api'
+import type { ReleaseNoteEntry } from '../../shared/release-notes'
+import { Modal } from './Modal'
 
 const channelNote: Record<UpdateChannel, string> = {
   auto: '直发版：检查到新版本后可下载安装包，重启完成更新',
@@ -7,6 +9,11 @@ const channelNote: Record<UpdateChannel, string> = {
   'app-store': '此版本通过 Mac App Store 分发，更新由 App Store 负责',
   'microsoft-store': '此版本通过 Microsoft Store 分发，更新由商店负责',
   development: '开发模式下不检查更新，打包后按渠道生效',
+}
+
+const formatDay = (iso: string): string => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('zh-CN')
 }
 
 function statusText(state: UpdateState): string {
@@ -23,8 +30,13 @@ function statusText(state: UpdateState): string {
 
 export function UpdateSettings() {
   const api = window.desktopApi?.updater
+  const appApi = window.desktopApi?.app
   const [state, setState] = useState<UpdateState | null>(null)
   const [busy, setBusy] = useState(false)
+  const [changelog, setChangelog] = useState<UpdateChangelog | null>(null)
+  const [changelogLoading, setChangelogLoading] = useState(false)
+  const [changelogError, setChangelogError] = useState('')
+  const [selectedVersion, setSelectedVersion] = useState<ReleaseNoteEntry | null>(null)
 
   useEffect(() => {
     if (!api) return
@@ -34,6 +46,18 @@ export function UpdateSettings() {
     return () => { alive = false; unsubscribe() }
   }, [api])
 
+  const loadChangelog = useCallback(() => {
+    if (!api) { setChangelogError('当前环境无法读取更新日志'); return }
+    setChangelogError('')
+    setChangelogLoading(true)
+    api.changelog()
+      .then((data) => setChangelog(data))
+      .catch((error: Error) => setChangelogError(error.message || '读取更新日志失败'))
+      .finally(() => setChangelogLoading(false))
+  }, [api])
+
+  useEffect(() => { loadChangelog() }, [loadChangelog])
+
   async function run(action: () => Promise<UpdateState>) {
     setBusy(true)
     try { setState(await action()) } finally { setBusy(false) }
@@ -41,10 +65,14 @@ export function UpdateSettings() {
 
   if (!state) return <p className="set-hint">正在读取更新状态…</p>
 
-  const canCheck = state.channel === 'auto' || state.channel === 'manual'
+  const checkable = state.channel === 'auto' || state.channel === 'manual'
+  // 开发模式没有更新来源，但保留按钮并明确禁用，避免状态行看起来缺少操作
+  const canCheck = checkable || state.channel === 'development'
   const canDownload = state.channel === 'auto' && state.status === 'available'
   const canInstall = state.channel === 'auto' && state.status === 'downloaded'
   const canOpenRelease = state.channel === 'manual' && (state.status === 'available' || state.status === 'none' || state.status === 'error')
+  const currentVersion = state.currentVersion.replace(/^v/i, '')
+  const versions = changelog?.entries ?? []
 
   return (
     <>
@@ -76,13 +104,81 @@ export function UpdateSettings() {
               <button className="set-btn" onClick={() => { void api?.install() }}>重启并安装</button>
             )}
             {canCheck && !canDownload && !canInstall && (
-              <button className="set-btn" disabled={busy || state.status === 'checking'} onClick={() => { if (api) void run(() => api.check()) }}>
+              <button
+                className="set-btn"
+                disabled={busy || state.status === 'checking' || !checkable}
+                title={checkable ? undefined : '开发模式下不检查更新'}
+                onClick={() => { if (api && checkable) void run(() => api.check()) }}
+              >
                 {busy ? '检查中…' : '检查更新'}
               </button>
             )}
           </div>
         </div>
       </div>
+
+      <div className="set-caption">
+        版本历史{changelog ? ` · ${versions.length} 个版本` : ''}
+      </div>
+      {changelogLoading && <p className="set-hint">正在读取版本列表…</p>}
+      {changelogError && (
+        <div className="update-changelog-error">
+          <p className="form-error">{changelogError}</p>
+          <button className="set-btn" onClick={loadChangelog}>重试</button>
+        </div>
+      )}
+      {!changelogLoading && !changelogError && versions.length === 0 && (
+        <p className="set-hint">暂无版本记录</p>
+      )}
+      {versions.length > 0 && (
+        <div className="set-group update-versions">
+          {versions.map((entry) => {
+            const current = entry.version === currentVersion
+            return (
+              <div key={`${entry.version}-${entry.url}`} className={`update-version-row${current ? ' current' : ''}`}>
+                <div className="update-version-main">
+                  <strong>v{entry.version}</strong>
+                  {current && <span className="update-changelog-current">当前版本</span>}
+                  <span className="update-version-date">{formatDay(entry.publishedAt)}</span>
+                </div>
+                <button className="set-btn" onClick={() => setSelectedVersion(entry)}>查看更新日志</button>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <Modal
+        open={Boolean(selectedVersion)}
+        onClose={() => setSelectedVersion(null)}
+        title={selectedVersion ? `v${selectedVersion.version} 更新日志` : '更新日志'}
+        width={620}
+        footer={<>
+          <button
+            className="btn-ghost"
+            onClick={() => {
+              const url = selectedVersion?.url || changelog?.sourceUrl
+              if (url) void appApi?.openUrl(url)
+            }}
+          >在 GitHub 查看</button>
+          <button className="btn-primary" onClick={() => setSelectedVersion(null)}>关闭</button>
+        </>}
+      >
+        {selectedVersion && (
+          <>
+            <div className="update-changelog-head">
+              <strong>v{selectedVersion.version}</strong>
+              {selectedVersion.version === currentVersion && (
+                <span className="update-changelog-current">当前版本</span>
+              )}
+              <span className="update-changelog-date">{formatDay(selectedVersion.publishedAt)}</span>
+            </div>
+            <div className="update-changelog-single">
+              <pre className="update-changelog-notes">{selectedVersion.notes}</pre>
+            </div>
+          </>
+        )}
+      </Modal>
     </>
   )
 }

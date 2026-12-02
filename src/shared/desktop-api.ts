@@ -17,6 +17,7 @@ import type {
   TaskAttachment,
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
+import type { ReleaseNoteEntry } from './release-notes'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -117,6 +118,11 @@ export type UpdateChannel = 'auto' | 'manual' | 'app-store' | 'microsoft-store' 
 export type UpdateStatus =
   | 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'downloaded' | 'error'
 
+export interface UpdateChangelog {
+  entries: ReleaseNoteEntry[]
+  sourceUrl: string
+}
+
 export interface UpdateState {
   channel: UpdateChannel
   currentVersion: string
@@ -139,6 +145,8 @@ export interface DesktopApi {
     install(): Promise<void>
     /** 打开发布页（手动更新渠道） */
     openRelease(): Promise<void>
+    /** 最近的版本更新日志（GitHub Releases Atom，无需 API 限流） */
+    changelog(): Promise<UpdateChangelog>
     /** 订阅状态变化，返回取消订阅函数 */
     onState(callback: (state: UpdateState) => void): () => void
   }
@@ -165,6 +173,8 @@ export interface DesktopApi {
     folderSize(id: string): Promise<ProjectFolderSize>
     create(input: ProjectDraft): Promise<Project>
     update(id: string, input: ProjectDraft): Promise<Project | null>
+    /** 把项目文件夹整体移动到目标父目录；目标已有同名文件夹时返回错误 */
+    moveFolder(id: string, targetBase: string): Promise<{ project: Project } | { error: string }>
     remove(id: string): Promise<void>
     checkDirectory(directory: string, excludeId?: string): Promise<{ ok: true } | { ok: false; name: string; id: string }>
   }
@@ -259,7 +269,9 @@ export interface DesktopApi {
   storageMode(): Promise<'sqlite' | 'memory'>
   localUser(): Promise<{ name: string; initial: string }>
   fs: {
+    /** 新建项目默认保存根目录；默认 文档/FishBoneLib */
     defaultDir(): Promise<string>
+    setDefaultDir(dir: string): Promise<{ path: string } | { error: string }>
     ensureProjectFolder(baseDir: string, projectName: string): Promise<{ path: string; created: boolean } | { error: string }>
     saveProjectIcon(directory: string, dataUrl: string): Promise<{ path: string } | { error: string }>
     removeProjectIcon(directory: string): Promise<{ ok: true } | { error: string }>

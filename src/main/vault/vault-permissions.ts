@@ -88,6 +88,16 @@ export class VaultPermissionService {
     }
   }
 
+  /** 整个 Vault 根目录移动后，迁移该库的权限快照 */
+  rebaseRoot(projectId: string, fromRoot: string | null | undefined, toRoot: string | null | undefined): void {
+    if (!fromRoot || !toRoot || isSameVaultRoot(fromRoot, toRoot)) return
+    const now = new Date().toISOString()
+    for (const row of this.list(projectId)) {
+      if (!isSameVaultRoot(row.vaultRoot, fromRoot)) continue
+      this.database.upsertVaultPermission({ ...row, vaultRoot: toRoot, updateTime: now })
+    }
+  }
+
   /**
    * 文件/文件夹在 Vault 内移动后迁移权限记录（MCP move_document 成功后调用）。
    * 目标位置已有记录时合并两把锁，避免覆盖已有配置。

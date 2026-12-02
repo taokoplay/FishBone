@@ -74,6 +74,8 @@ interface Storage {
   transferVersionItems(payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }): void
   generateVersionChangelog(versionId: string): { added: string[]; improved: string[]; fixed: string[] }
   updateProject(id: string, input: ProjectInput): Project | null
+  /** 项目文件夹整体移动后，同时更新目录与 Vault 根（Vault 在项目内时） */
+  updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null
   deleteProject(id: string): void
   findProjectByDirectory(directory: string, excludeId?: string): Project | null
   getProject(id: string): Project | null
@@ -815,6 +817,13 @@ class SqliteStorage implements Storage {
     return this.getProject(id)
   }
 
+  updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null {
+    this.assertDirectoryFree(directory, id)
+    this.db.prepare('UPDATE db_projects SET directory = ?, vaultRoot = ?, updateTime = ? WHERE id = ?')
+      .run(directory, vaultRoot, new Date().toISOString(), id)
+    return this.getProject(id)
+  }
+
   deleteProject(id: string): void {
     // 灵感是全局资产：项目删除后保留，退回未关联状态
     this.db.prepare("UPDATE db_inspirations SET projectId = '' WHERE projectId = ?").run(id)
@@ -1397,6 +1406,17 @@ class MemoryStorage implements Storage {
     return p
   }
 
+  updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null {
+    const p = this.projects.find((x) => x.id === id)
+    if (!p) return null
+    const clash = this.findProjectByDirectory(directory, id)
+    if (clash) throw new Error(`该文件夹已被项目「${clash.name}」使用`)
+    p.directory = directory
+    p.vaultRoot = vaultRoot ?? undefined
+    p.updatedAt = new Date().toISOString()
+    return p
+  }
+
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     if (!directory) return null
     return this.projects.find((p) => p.directory === directory && p.id !== excludeId) ?? null
@@ -1955,6 +1975,10 @@ export class ProjectDatabase {
       if (project && category) this.storage.insertCategory(category)
       return project
     })
+  }
+
+  updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null {
+    return this.storage.updateProjectPath(id, directory, vaultRoot)
   }
   deleteProject(id: string): void { this.storage.deleteProject(id) }
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {

@@ -14,3 +14,8 @@
   .project-storage-list .set-item-path { flex-wrap: wrap; gap: 8px 12px; }
   .project-storage-list .set-item-path-main { flex-basis: 100%; }
 }
+
+.project-storage-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+@media (max-width: 850px) {
+  .project-storage-actions { width: 100%; justify-content: flex-end; }
+}

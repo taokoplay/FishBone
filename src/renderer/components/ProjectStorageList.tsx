@@ -16,10 +16,27 @@ function sizeLabel(result?: FolderSize): string {
   return result.status === 'partial' ? `${size}（部分统计）` : size
 }
 
-function StorageRow({ project, size }: { project: Project; size?: FolderSize }) {
+function StorageRow({ project, size, onMoved }: { project: Project; size?: FolderSize; onMoved?: (project: Project) => void }) {
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
+  const [moving, setMoving] = useState(false)
   const { directory, name } = project
+  async function moveFolder() {
+    if (!directory || moving) return
+    setMoving(true)
+    setError('')
+    try {
+      const base = await window.desktopApi?.dialog.pickDirectory()
+      if (!base) return
+      const result = await window.desktopApi?.projects.moveFolder(project.id, base)
+      if (!result) setError('当前无法移动项目文件夹。')
+      else if ('error' in result) setError(`移动失败：${result.error}`)
+      else onMoved?.(result.project)
+    } catch (cause) {
+      setError(cause instanceof Error ? `移动失败：${cause.message}` : '移动失败。')
+    } finally { setMoving(false) }
+  }
+
   async function openFolder() {
     if (!directory || opening) return
     setOpening(true)
@@ -39,11 +56,27 @@ function StorageRow({ project, size }: { project: Project; size?: FolderSize }) 
       {error && <span className="form-error" role="alert">{error}</span>}
     </div>
     <span className="project-storage-size">{directory ? sizeLabel(size) : '—'}</span>
-    <button type="button" className="set-btn" disabled={!directory || opening || size?.status === 'missing'} aria-label={`打开「${name}」的文件夹`} onClick={openFolder}>打开文件夹</button>
+    <div className="project-storage-actions">
+      <button
+        type="button"
+        className="set-btn"
+        disabled={!directory || moving || size?.status === 'missing'}
+        aria-label={`移动「${name}」的文件夹`}
+        title="选择目标目录，项目会移动到该目录下的同名文件夹"
+        onClick={moveFolder}
+      >{moving ? '移动中…' : '移动到…'}</button>
+      <button
+        type="button"
+        className="set-btn"
+        disabled={!directory || opening || size?.status === 'missing'}
+        aria-label={`打开「${name}」的文件夹`}
+        onClick={openFolder}
+      >打开文件夹</button>
+    </div>
   </div>
 }
 
-export function ProjectStorageList({ projects }: { projects: Project[] }) {
+export function ProjectStorageList({ projects, onMoved }: { projects: Project[]; onMoved?: (project: Project) => void }) {
   const heading = useId()
   const [sizes, setSizes] = useState<Map<string, FolderSize>>(new Map())
   useEffect(() => {
@@ -70,7 +103,7 @@ export function ProjectStorageList({ projects }: { projects: Project[] }) {
     <div id={heading} className="set-caption">项目管理</div>
     <div className="set-group">
       {projects.length === 0 && <div className="set-item"><span className="d">暂无项目</span></div>}
-      {projects.map(project => <StorageRow key={JSON.stringify([project.id, project.directory])} project={project} size={sizes.get(project.id)} />)}
+      {projects.map(project => <StorageRow key={JSON.stringify([project.id, project.directory])} project={project} size={sizes.get(project.id)} onMoved={onMoved} />)}
     </div>
   </section>
 }

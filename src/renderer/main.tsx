@@ -37,6 +37,7 @@ type ModuleId = 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | '
 type TaskTab = 'requirements' | 'bugs'
 
 type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
+type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>['channel']
 
 /** 设置页左侧导航：按用途分组 */
 const SET_NAV_GROUPS = [
@@ -215,6 +216,8 @@ function App(): React.JSX.Element {
   const dismissedFolders = useRef<Set<string>>(new Set())
   const [formError, setFormError] = useState('')
   const [info, setInfo] = useState<AppInfo | null>(null)
+  /** 更新渠道；null 表示尚未读取。App Store 版不渲染任何更新入口 */
+  const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
@@ -384,6 +387,21 @@ function App(): React.JSX.Element {
     window.desktopApi?.fs.defaultDir().then(setDefaultDir).catch(() => undefined)
     window.desktopApi?.app.info().then(setInfo).catch(() => undefined)
   }, [])
+
+  useEffect(() => {
+    let alive = true
+    window.desktopApi?.updater.get()
+      .then((next) => { if (alive) setUpdateChannel(next.channel) })
+      // 读取失败时按商店版保守隐藏，避免 MAS 审核包意外出现更新入口
+      .catch(() => { if (alive) setUpdateChannel('app-store') })
+    return () => { alive = false }
+  }, [])
+
+  const hideUpdateModule = updateChannel === null || updateChannel === 'app-store'
+
+  useEffect(() => {
+    if (hideUpdateModule && setSection === 'update') setSetSection('general')
+  }, [hideUpdateModule, setSection])
 
   /* 选中项目时检查项目文件夹是否还在：
      只在「切换项目」时检查一次（O(1) 次 stat），项目数量多少都不影响开销；
@@ -789,6 +807,20 @@ function App(): React.JSX.Element {
       .catch((err: Error) => window.alert(err.message || '删除失败'))
   }
 
+  async function changeDefaultDir() {
+    const api = window.desktopApi
+    if (!api) return
+    const picked = await api.dialog.pickDirectory().catch(() => null)
+    if (!picked) return
+    const result: { path: string } | { error: string } = await api.fs.setDefaultDir(picked)
+      .catch((error: Error) => ({ error: error.message }))
+    if ('error' in result) {
+      window.alert(`保存默认存储目录失败：${result.error}`)
+      return
+    }
+    setDefaultDir(result.path)
+  }
+
   function openCreate() {
     setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [] })
     setFormError('')
@@ -948,16 +980,20 @@ function App(): React.JSX.Element {
     }).catch(() => undefined)
   }
 
-  /** 未设置目录的项目：在系统文档目录下创建默认项目文件夹 */
+  /** 未设置目录的项目：在默认存储目录下创建项目文件夹 */
   function createDefaultFolder(p: Project) {
-    window.desktopApi?.fs.defaultDir().then((docs) => {
-      window.desktopApi?.fs.ensureProjectFolder(docs, p.name).then((res) => {
+    const api = window.desktopApi
+    if (!api) return
+    const basePromise = defaultDir ? Promise.resolve(defaultDir) : api.fs.defaultDir()
+    basePromise.then((base) => {
+      if (!base) return
+      api.fs.ensureProjectFolder(base, p.name).then((res) => {
         if (res && 'error' in res && res.error) {
           window.alert(`创建项目文件夹失败：${res.error}`)
           return
         }
-        const directory = res && 'path' in res ? res.path : docs
-        window.desktopApi?.projects.update(p.id, { directory }).then((updated) => {
+        const directory = res && 'path' in res ? res.path : base
+        api.projects.update(p.id, { directory }).then((updated) => {
           if (updated) {
             setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
             writeManifest(updated)
@@ -1167,7 +1203,9 @@ function App(): React.JSX.Element {
             <input placeholder="搜索" value={setSearch} onChange={(e) => setSetSearch(e.target.value)} />
           </div>
           {SET_NAV_GROUPS.map((group) => {
-            const items = group.items.filter(([, label]) => !setSearch || label.includes(setSearch))
+            const items = group.items.filter(([id, label]) =>
+              (!hideUpdateModule || id !== 'update') && (!setSearch || label.includes(setSearch)),
+            )
             if (items.length === 0) return null
             return (
               <React.Fragment key={group.label}>
@@ -1361,6 +1399,19 @@ function App(): React.JSX.Element {
                       <Select value="zh-CN" options={[{ value: 'zh-CN', label: '简体中文' }]} disabled title="更多语言后续支持" />
                     </div>
                   </div>
+
+                  <div className="set-caption">项目</div>
+                  <div className="set-group">
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
+                        <div className="t">默认存储目录</div>
+                        <div className="d">新建项目默认保存在该目录下；创建项目时仍可单独指定</div>
+                        <code className="set-path set-path-inline" title={defaultDir}>{defaultDir || '读取中…'}</code>
+                      </div>
+                      <button className="set-btn" onClick={() => void changeDefaultDir()}>修改</button>
+                    </div>
+                  </div>
+
                   <PetSetting />
                 </>
               )}
@@ -1448,7 +1499,10 @@ function App(): React.JSX.Element {
                       <button className="set-btn" onClick={() => window.desktopApi?.app.openDataFolder().catch(() => undefined)}>打开</button>
                     </div>
                   </div>
-                  <ProjectStorageList projects={projects} />
+                  <ProjectStorageList
+                    projects={projects}
+                    onMoved={(moved) => setProjects((all) => all.map((item) => (item.id === moved.id ? moved : item)))}
+                  />
                 </>
               )}
               {setSection === 'mcp' && (
@@ -1591,7 +1645,7 @@ function App(): React.JSX.Element {
                 <VaultPermissionSettings projects={projects} />
               )}
 
-              {setSection === 'update' && <UpdateSettings />}
+              {setSection === 'update' && !hideUpdateModule && <UpdateSettings />}
               {setSection === 'about' && (
                 <>
                   <h4>关于</h4>
@@ -2244,7 +2298,7 @@ function App(): React.JSX.Element {
       <div className="field">
         <label>保存目录</label>
         <div className="dir-row">
-          <input readOnly value={form.directory} placeholder="默认存放在应用数据目录" />
+          <input readOnly value={form.directory} placeholder="默认使用常规中的存储目录" />
           <button className="btn-soft" onClick={() => {
             window.desktopApi?.dialog.pickDirectory().then((dir) => {
               if (dir) setForm((f) => ({ ...f, directory: dir }))

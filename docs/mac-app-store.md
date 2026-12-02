@@ -101,7 +101,7 @@ MAS_PROVISIONING_PROFILE=build/embedded-dev.provisionprofile \
 | 版本 → 构建版本 | 选刚上传的 pkg | 加构建版本 → 存储并提交审核 |
 
 审核注意事项：
-- 2.4.5 沙箱：已启用 App Sandbox，无自动更新（MAS 不允许 Squirrel.Mac）。
+- 2.4.5 沙箱：已启用 App Sandbox，无自动更新（MAS 不允许 Squirrel.Mac）；设置页在 MAS 下不渲染「更新」模块。
 - 若登录不是使用核心功能的必要条件，在 App 审核信息里写明「无需登录即可使用全部功能」，并说明 TaokoPlay 账号为自家账号体系（非第三方登录，不触发 4.8 Sign in with Apple）。
 - 5.1.1：若 App 内提供注册账号，需要同时提供删号入口；只做登录则一般不要求。
 

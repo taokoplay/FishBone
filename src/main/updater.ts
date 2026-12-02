@@ -1,10 +1,12 @@
 import { app, BrowserWindow, ipcMain, net, shell } from 'electron'
-import type { UpdateChannel, UpdateState } from '../shared/desktop-api'
+import type { UpdateChannel, UpdateChangelog, UpdateState } from '../shared/desktop-api'
+import { parseReleaseAtom } from '../shared/release-notes'
 
 const REPO = 'taokoplay/FishBone'
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`
 const LATEST_MAC_FEED = `https://github.com/${REPO}/releases/latest/download/latest-mac.yml`
 const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`
+const RELEASES_ATOM = `https://github.com/${REPO}/releases.atom`
 
 const stripV = (value: string): string => value.replace(/^v/i, '')
 const releaseTagUrl = (version: string): string => `https://github.com/${REPO}/releases/tag/v${stripV(version)}`
@@ -35,6 +37,9 @@ const state: UpdateState = {
 
 type AutoUpdater = typeof import('electron-updater').autoUpdater
 let engine: AutoUpdater | null = null
+
+let changelogCache: { at: number; data: UpdateChangelog } | null = null
+const CHANGELOG_TTL = 5 * 60 * 1000
 
 function detectChannel(): UpdateChannel {
   const flags = process as NodeJS.Process & { mas?: boolean; windowsStore?: boolean }
@@ -172,6 +177,26 @@ async function check(): Promise<UpdateState> {
   }
 }
 
+/** 更新日志：Atom 不含 API 限流，失败时优先返回上一次成功结果 */
+async function changelog(): Promise<UpdateChangelog> {
+  if (changelogCache && Date.now() - changelogCache.at < CHANGELOG_TTL) return changelogCache.data
+  try {
+    const response = await net.fetch(RELEASES_ATOM, {
+      cache: 'no-store',
+      headers: { Accept: 'application/atom+xml, application/xml, text/xml' },
+    })
+    if (!response.ok) throw new Error(`更新日志返回 ${response.status}`)
+    const entries = parseReleaseAtom(await response.text())
+    if (entries.length === 0) throw new Error('没有可用的更新日志')
+    const data: UpdateChangelog = { entries, sourceUrl: `https://github.com/${REPO}/releases` }
+    changelogCache = { at: Date.now(), data }
+    return data
+  } catch (error) {
+    if (changelogCache) return changelogCache.data
+    throw error
+  }
+}
+
 async function download(): Promise<UpdateState> {
   if (state.channel !== 'auto' || state.status !== 'available') return state
   publish({ status: 'downloading', progress: 0 })
@@ -196,6 +221,7 @@ export function registerUpdater(): void {
   ipcMain.handle('updater:install', () => install())
   // 只做引导下载，不代替系统打开商店
   ipcMain.handle('updater:open-release', () => shell.openExternal(state.releaseUrl ?? RELEASES_PAGE))
+  ipcMain.handle('updater:changelog', () => changelog())
   if (state.channel === 'auto') {
     // 首屏之后再静默探测一次，失败不打扰用户
     setTimeout(() => {

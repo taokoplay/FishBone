@@ -14,6 +14,8 @@ import { storeAttachment } from './attachment-storage'
 import { VaultService } from './vault/vault-service'
 import { VaultPermissionService } from './vault/vault-permissions'
 import { forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
+import { AppSettings } from './app-settings'
+import { moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
 import type { VersionBuildInput, VersionContainerInput } from '../shared/desktop-api'
@@ -96,6 +98,7 @@ if (!isPrimary) app.quit()
 else if (!isMcpStdioMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
+const appSettings = new AppSettings(userDataDir)
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const mcp = new McpService()
@@ -114,6 +117,19 @@ function registerIpc(): void {
   ipcMain.handle('projects:folder-size', (_event, id: string) => measureProjectFolder(database.getProject(id)?.directory))
   ipcMain.handle('projects:create', (_event, input) => database.createProject(input))
   ipcMain.handle('projects:update', (_event, id: string, input) => database.updateProject(id, input))
+  ipcMain.handle('projects:move-folder', async (_event, id: string, targetBase: string) => {
+    const project = database.getProject(id)
+    if (!project) return { error: '项目不存在' }
+    try {
+      const moved = await moveProjectFolder(project, targetBase, database, vaultPermissions)
+      if (project.directory && moved.directory && path.resolve(project.directory) !== path.resolve(moved.directory)) {
+        forgetDirectoryBookmark(project.directory)
+      }
+      return { project: moved }
+    } catch (error) {
+      return { error: (error as Error).message || '移动项目文件夹失败' }
+    }
+  })
   ipcMain.handle('projects:delete', (_event, id: string) => {
     forgetDirectoryBookmark(database.getProject(id)?.directory)
     return database.deleteProject(id)
@@ -297,11 +313,19 @@ function registerIpc(): void {
     return writeMcpConfig(patch)
   })
   ipcMain.handle('mcp:copy-client-config', () => mcpClientConfig())
-  ipcMain.handle('fs:default-dir', () => app.getPath('documents'))
+  ipcMain.handle('fs:default-dir', () => appSettings.defaultProjectDir())
+
+  ipcMain.handle('fs:set-default-dir', (_event, dir: string) => {
+    try {
+      return { path: appSettings.setDefaultProjectDir(dir) }
+    } catch (error) {
+      return { error: (error as Error).message }
+    }
+  })
 
   ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string) => {
     try {
-      const base = baseDir && baseDir.trim() ? baseDir.trim() : app.getPath('documents')
+      const base = baseDir && baseDir.trim() ? baseDir.trim() : appSettings.defaultProjectDir()
       const safe = projectName.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() || '未命名项目'
       // 若所选目录本身就是同名项目文件夹，则直接使用，不再套一层
       const target = path.basename(base) === safe ? base : path.join(base, safe)
