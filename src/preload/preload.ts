@@ -11,6 +11,14 @@ function readWindowMaterial(): DesktopApi['windowMaterial'] {
   }
 }
 
+// The host can open the panel as soon as navigation finishes, before React mounts.
+const activityOpenListeners = new Set<() => void>()
+let activityOpenPending = false
+ipcRenderer.on('activity:open-panel', () => {
+  if (!activityOpenListeners.size) activityOpenPending = true
+  else for (const listener of activityOpenListeners) listener()
+})
+
 const api: DesktopApi = {
   platform: process.platform,
   windowMaterial: readWindowMaterial(),
@@ -34,6 +42,19 @@ const api: DesktopApi = {
     article: (slug) => ipcRenderer.invoke('taokoplay:article', slug),
     recommendations: () => ipcRenderer.invoke('taokoplay:recommendations'),
     feedback: (input) => ipcRenderer.invoke('taokoplay:feedback', input),
+  },
+  activity: {
+    get: () => ipcRenderer.invoke('activity:get'),
+    onChanged: (callback) => {
+      const listener = (_event: unknown, snapshot: Parameters<typeof callback>[0]) => callback(snapshot)
+      ipcRenderer.on('activity:changed', listener)
+      return () => { ipcRenderer.removeListener('activity:changed', listener) }
+    },
+    onOpenPanel: (callback) => {
+      activityOpenListeners.add(callback)
+      if (activityOpenPending) { activityOpenPending = false; callback() }
+      return () => { activityOpenListeners.delete(callback) }
+    },
   },
   pet: {
     get: () => ipcRenderer.invoke('pet:get'),
@@ -117,8 +138,8 @@ const api: DesktopApi = {
     preview: (change) => ipcRenderer.invoke('mcp:preview', change),
     approve: (changeId) => ipcRenderer.invoke('mcp:approve', changeId),
     status: () => ipcRenderer.invoke('mcp:status'),
+    rotateToken: () => ipcRenderer.invoke('mcp:rotate-token'),
     setConfig: (patch) => ipcRenderer.invoke('mcp:set-config', patch),
-    copyClientConfig: () => ipcRenderer.invoke('mcp:copy-client-config'),
   },
   storageMode: () => ipcRenderer.invoke('app:storage'),
   localUser: () => ipcRenderer.invoke('app:local-user'),

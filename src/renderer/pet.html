@@ -17,8 +17,15 @@
     body[data-feedback] .response { opacity: 1 }
     .spark { position: absolute; left: 10.7%; top: 51.3%; transform: translate(-50%, -50%); font: 18px/1 system-ui; color: #ffdc8b; text-shadow: 0 1px 2px #765627; opacity: 0 }
     body[data-feedback="inspiration"] .spark { opacity: 1 }
+    .activity-bookmark { position: absolute; z-index: 2; bottom: 2px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 8px); padding: 3px 8px; color: #334b42; background: #f1faf4; border: 1px solid #91ac99; border-radius: 8px; font: 500 11px/1.35 system-ui, sans-serif; pointer-events: auto; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .activity-bookmark[data-state="attention"] { color: #78421a; border-color: #b99370; background: #fff5e8; }
+    .activity-bookmark[hidden] { display: none; }
+    .work-prop { display: none; position: absolute; left: 33%; top: 49%; font: 16px/1 system-ui; filter: drop-shadow(0 1px 1px #27232955); }
+    body[data-pose="work-write"] .work-prop, body[data-pose="work-read"] .work-prop { display: block; }
+    body[data-work-domain="knowledge"] .work-prop::before { content: '📖'; }
+    body[data-work-domain="version"] .work-prop::before { content: '🏷️'; }
     @media (prefers-reduced-motion: reduce) { .response { transition: none } }
   </style>
 </head>
-<body><div class="response" role="status"></div><main role="img" aria-label="FishBone 桌面伙伴"><div class="layers"></div><span class="spark" aria-hidden="true">✦</span></main><script type="module" src="./pet/scene.ts"></script><script type="module" src="./pet/interaction.ts"></script></body>
+<body><div class="response" role="status"></div><main role="img" aria-label="FishBone 桌面伙伴"><div class="layers"></div><i class="work-prop" aria-hidden="true"></i><span class="spark" aria-hidden="true">✦</span></main><button type="button" class="activity-bookmark" hidden aria-label="查看项目活动"><b aria-hidden="true">▤ </b><span></span></button><script type="module" src="./pet/activity-bookmark.ts"></script><script type="module" src="./pet/scene.ts"></script><script type="module" src="./pet/interaction.ts"></script></body>
 </html>

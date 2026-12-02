@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
+import './knowledge/draft-guard.css'
+import { inspectDraft, projectMutationIds } from './knowledge/draft-guard'
+import type { ActivitySnapshot } from '../../shared/activity'
 import { baseName, day, extName, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
 import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
@@ -36,7 +39,11 @@ interface Props {
   refreshSignal?: number
 }
 
-export function KnowledgePanel({
+export function KnowledgePanel(props: Props) {
+  return <KnowledgeWorkspace key={JSON.stringify([props.project.id, props.project.vaultRoot])} {...props} />
+}
+
+function KnowledgeWorkspace({
   project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed, refreshSignal,
 }: Props) {
   const api = window.desktopApi
@@ -98,14 +105,30 @@ export function KnowledgePanel({
   const vaultRoot = project.vaultRoot
   const pendingFocusRef = useRef<string | null>(null)
 
+  // Scope every asynchronous comparison to the actual editor and trusted GUI path.
+  const key = JSON.stringify([project.id, vaultRoot, activePath])
+  const live = useRef({ key, doc, mode, dirty: false })
+  live.current = { key, doc, mode, dirty: mode === 'edit' && !!doc && draft !== doc.content }
+  const [issue, setIssue] = useState<{ key: string; kind: 'changed' | 'unavailable' } | null>(null)
+  const conflict = issue?.key === key ? issue : null
+  const [review, setReview] = useState<{ key: string; stored: VaultDocument } | null>(null)
+  const pendingSave = useRef<Promise<boolean> | null>(null)
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { setIssue(null); setReview(null) }, [key])
+
   /* 全局搜索指定要打开的文档 */
   useEffect(() => {
     if (!focusPath) return
-    // 从搜索跳转时也要先落盘当前编辑，避免防抖保存被取消
-    if (mode === 'edit') flushSave()
-    pendingFocusRef.current = focusPath
-    setActivePath(focusPath)
-    onFocusConsumed?.()
+    let cancelled = false
+    void (async () => {
+      if (mode === 'edit' && !(await flushSave())) return
+      if (cancelled) return
+      pendingFocusRef.current = focusPath
+      setActivePath(focusPath)
+      onFocusConsumed?.()
+    })()
+    return () => { cancelled = true }
   }, [focusPath, onFocusConsumed])
 
   /* 所有浮层统一行为：点击外部收起、Esc 关闭 */
@@ -160,6 +183,7 @@ export function KnowledgePanel({
         const firstReadable = list.find((entry) => (entry.kind ?? 'doc') === 'doc')
           ?? list.find((entry) => entry.kind === 'text')
         setActivePath((current) => {
+          if (live.current.dirty && current === live.current.doc?.path) return current
           const target = wanted ?? current
           return target && list.some((e) => e.path === target) ? target : (firstReadable?.path ?? null)
         })
@@ -427,11 +451,11 @@ export function KnowledgePanel({
   const resolveWikiPath = (target: string) => resolveWikiTarget(wikiIndex, target, activePath)
 
   /** 点击正文里的 [[双链]]：切换文档，带 #标题 时滚到该标题 */
-  function openWikiLink(target: string) {
+  async function openWikiLink(target: string) {
     const [docPart, ...anchorParts] = target.split('#')
     const path = resolveWikiPath(docPart)
     if (!path) return
-    if (mode === 'edit') flushSave()
+    if (mode === 'edit' && !(await flushSave())) return
     const anchor = anchorParts.join('#').trim()
     anchorRef.current = anchor ? { path, anchor } : null
     setMode('preview')
@@ -471,6 +495,7 @@ export function KnowledgePanel({
     if (!api) return
     setSwitcherOpen(false)
     if (target === project.vaultRoot) return
+    if (mode === 'edit' && !(await flushSave())) return
     const accessible = await api.vault.ensureAccess(target).catch(() => false)
     if (!accessible) {
       const picked = await api.dialog.pickDirectory(target)
@@ -490,42 +515,101 @@ export function KnowledgePanel({
     }
   }
 
-  /* 立即写入磁盘 */
-  function flushSave(targetPath?: string) {
-    const current = doc
-    if (!api || !current) return
-    const pathToSave = targetPath ?? current.path
+  const inspectCurrent = useCallback(async () => {
+    const context = live.current
+    if (!api || !context.doc || !context.dirty || context.doc.path !== activePath) return
+    const result = await inspectDraft(() => api.vault.read(project.id, context.doc!.path), context.doc.content)
+    if (!mounted.current || live.current.key !== context.key || live.current.doc !== context.doc || !live.current.dirty) return
+    if (result.kind !== 'same') setIssue({ key: context.key, kind: result.kind })
+  }, [api, project.id, activePath])
+
+  // Project-level metadata is only a wake-up. Never infer a document identity from it.
+  useEffect(() => {
+    const activity = api?.activity
+    if (!activity || !activePath) return
+    let cursor = -1
+    let seen = new Set<string>()
+    let timer: number | undefined
+    let cancelled = false
+    function accept(snapshot: ActivitySnapshot) {
+      if (cancelled || snapshot.cursor <= cursor) return
+      const ids = projectMutationIds(snapshot, project.id)
+      const changed = ids.some(id => !seen.has(id))
+      seen = new Set(ids)
+      cursor = snapshot.cursor
+      if (changed && timer === undefined && live.current.dirty) {
+        timer = window.setTimeout(() => { timer = undefined; void inspectCurrent() }, 75)
+      }
+    }
+    const unsubscribe = activity.onChanged(accept)
+    void activity.get().then(accept).catch(() => undefined)
+    return () => { cancelled = true; clearTimeout(timer); unsubscribe() }
+  }, [api, key, project.id, activePath, inspectCurrent])
+
+  async function flushSave(): Promise<boolean> {
+    if (pendingSave.current) {
+      const ok = await pendingSave.current
+      if (!mounted.current || live.current.key !== key || !ok) return false
+    }
+    const current = live.current.doc
+    if (!api || !current || live.current.key !== key || current.path !== activePath) return false
     const content = draftRef.current
-    if (content === current.content) return
-    setSaveState('saving')
-    api.vault.writeDoc(project.id, pathToSave, content)
-      .then((entry) => {
-        setDoc((prev) => (prev && prev.path === pathToSave ? { ...prev, content, updatedAt: entry.updatedAt, size: entry.size } : prev))
-        setSaveState('saved')
-      })
-      .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
+    if (content === current.content) return true
+    if (conflict) return false
+    async function run() {
+      if (!api || !current) return false
+      setSaveState('saving')
+      // Preserve an existing draft even when an event is delayed, missed or redacted.
+      const disk = await inspectDraft(() => api.vault.read(project.id, current.path), current.content)
+      if (!mounted.current || live.current.key !== key || live.current.doc !== current) return false
+      if (disk.kind !== 'same') {
+        setIssue({ key, kind: disk.kind }); setSaveState('idle'); return false
+      }
+      try {
+        const entry = await api.vault.writeDoc(project.id, current.path, content)
+        if (!mounted.current || live.current.key !== key) return false
+        const updated = { ...current, content, updatedAt: entry.updatedAt, size: entry.size }
+        live.current.doc = updated
+        setDoc(updated); setSaveState('saved')
+        return draftRef.current === content
+      } catch {
+        if (mounted.current && live.current.key === key) { setError('保存失败，草稿已保留'); setSaveState('idle') }
+        return false
+      }
+    }
+    const saving = run()
+    pendingSave.current = saving
+    try { return await saving } finally { if (pendingSave.current === saving) pendingSave.current = null }
   }
 
-  /* 编辑时防抖自动保存 */
   useEffect(() => {
-    if (mode !== 'edit' || !doc || !api) return
-    if (draft === doc.content) return
-    setSaveState('saving')
-    const timer = window.setTimeout(() => {
-      api.vault.writeDoc(project.id, doc.path, draft)
-        .then((entry) => {
-          setDoc((prev) => (prev && prev.path === doc.path ? { ...prev, content: draft, updatedAt: entry.updatedAt, size: entry.size } : prev))
-          setSaveState('saved')
-        })
-        .catch((err: Error) => { setError(err.message || '保存失败'); setSaveState('idle') })
-    }, 600)
+    if (mode !== 'edit' || !dirty || conflict || doc?.path !== activePath || docLoading) return
+    const timer = window.setTimeout(() => { void flushSave() }, 600)
     return () => window.clearTimeout(timer)
-  }, [draft, mode, doc, api, project.id])
+  }, [draft, mode, doc, api, key, dirty, conflict, docLoading, activePath])
 
-  /* 离开编辑态时保存未写入的改动 */
-  function exitEditMode() {
-    flushSave()
-    setMode('preview')
+  async function inspectStored() {
+    if (!api || !doc || doc.path !== activePath) return
+    const result = await inspectDraft(() => api.vault.read(project.id, doc.path), doc.content)
+    if (!mounted.current || key !== live.current.key || live.current.doc !== doc) return
+    if (result.kind === 'unavailable') { setIssue({key, kind: result.kind}); setReview(null); return }
+    if (result.kind === 'same') { setIssue(null); setReview(null); return }
+    setIssue({key, kind:'changed'}); setReview({key, stored: result.stored})
+  }
+
+  async function resolveReview(useDisk: boolean) {
+    if (!api || !review || review.key !== key || !doc) return
+    const result = await inspectDraft(() => api.vault.read(project.id, doc.path), review.stored.content)
+    if (!mounted.current || key !== live.current.key || live.current.doc !== doc) return
+    if (result.kind === 'unavailable') { setReview(null); setIssue({key,kind:result.kind}); return }
+    if (result.kind === 'changed') { setReview({key,stored:result.stored}); setError('磁盘内容再次变化，请重新核对'); return }
+    // Explicitly adopt the inspected revision as the new baseline before resuming saving.
+    if (useDisk) { historyRef.current.push(draftRef.current); draftRef.current = result.stored.content; setDraft(result.stored.content) }
+    setDoc(result.stored); setIssue(null); setReview(null); setSaveState('idle')
+  }
+
+  async function exitEditMode() {
+    if (await flushSave()) setMode('preview')
   }
 
   /** 把拖入/粘贴的文件导入 Vault 并在光标处插入 Markdown */
@@ -552,7 +636,7 @@ export function KnowledgePanel({
     }
     if (!snippet) return
 
-    const text = draft || doc.content
+    const text = mode === 'edit' ? draftRef.current : doc.content
     const editor = editorRef.current
     if (mode === 'edit' && editor) {
       const start = editor.selectionStart ?? text.length
@@ -575,9 +659,9 @@ export function KnowledgePanel({
   }
 
   /** 按文件类型打开：Markdown / 纯文本 / page 文档进阅读区，图片/视频放大，其他用系统应用 */
-  function openFileEntry(entry: VaultDocEntry) {
+  async function openFileEntry(entry: VaultDocEntry) {
     // 切走前先把未落盘的编辑写入原文档，避免防抖定时器被取消而丢内容
-    if (mode === 'edit') flushSave()
+    if (mode === 'edit' && !(await flushSave())) return
     const type = vaultFileTypeForPath(entry.path)
     if (type?.preview === 'page') {
       setMode('preview')
@@ -689,7 +773,8 @@ export function KnowledgePanel({
       .finally(() => setBusy(false))
   }
 
-  function createEntry() {
+  async function createEntry() {
+    if (mode === 'edit' && !(await flushSave())) return
     const name = newDoc.name.trim()
     if (!api || !name) return
     const target = newDoc.dir ? `${newDoc.dir}/${name}` : name
@@ -973,7 +1058,7 @@ export function KnowledgePanel({
                 {mode === 'edit' ? (
                   <>
                     <span className="kb-save-state">
-                      {saveState === 'saving' ? '保存中…' : dirty ? '未保存' : saveState === 'saved' ? '已保存' : ''}
+                      {conflict ? '暂停保存' : saveState === 'saving' ? '保存中…' : dirty ? '未保存' : saveState === 'saved' ? '已保存' : ''}
                     </span>
                     <button className="btn-primary" onClick={exitEditMode}>预览</button>
                   </>
@@ -1043,6 +1128,25 @@ export function KnowledgePanel({
               </div>
             </header>
 
+            {conflict && mode === 'edit' && (
+              <div role="status" className="kb-draft-notice">
+                <span>{conflict.kind === 'changed' ? '此文档有外部更新。' : '无法核对当前文件，可能已移动或暂不可读。'}草稿已保留，自动保存已暂停。</span>
+                <button type="button" className="btn-ghost" onClick={inspectStored}>{conflict.kind === 'changed' ? '查看磁盘版本' : '重新检查'}</button>
+                <button type="button" className="btn-ghost" onClick={() => copyContent(draft)}>{copied ? '已复制' : '复制草稿'}</button>
+              </div>
+            )}
+            {review?.key === key && conflict && (
+              <Modal open title="核对文档版本" width={800} onClose={() => setReview(null)} footer={<>
+                <button className="btn-ghost" onClick={() => setReview(null)}>继续编辑，暂停保存</button>
+                <button className="btn-ghost" onClick={() => resolveReview(true)}>采用磁盘内容</button>
+                <button className="btn-primary" onClick={() => resolveReview(false)}>用草稿覆盖磁盘版本</button>
+              </>}>
+                <div className="kb-draft-versions">
+                  <label>当前草稿<textarea readOnly value={draft} /></label>
+                  <label>磁盘版本<textarea readOnly value={review.stored.content} /></label>
+                </div>
+              </Modal>
+            )}
             {mode === 'edit' ? (
               <div
                 className={`kb-editor${dropActive ? ' drop-active' : ''}`}

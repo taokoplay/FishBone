@@ -222,6 +222,8 @@ export interface VaultDocument {
   updatedAt: string
   /** 文件字节数 */
   size?: number
+  /** 内容指纹（sha256 前 12 位）：写回时作为 expectedRevision 校验，避免并发覆盖 */
+  revision?: string
 }
 
 /** 树节点类型：Markdown 文档 / 可预览纯文本 / 图片 / 视频 / 其他文件 */

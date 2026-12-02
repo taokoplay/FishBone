@@ -1,7 +1,9 @@
-import type { Pose } from './motion'
+import type { GesturePlate, Pose } from './motion'
 import idleUrl from './art/production/idle.png'
 import waveStartUrl from './art/production/wave-1.png'
 import wavePeakUrl from './art/production/wave-2.png'
+import dizzyEnterUrl from './art/production/dizzy-enter.png'
+import dizzyHoldUrl from './art/production/dizzy-hold.png'
 import nodUrl from './art/production/nod.png'
 import reachUrl from './art/production/reach.png'
 import stepLeftUrl from './art/production/step-l.png'
@@ -15,27 +17,25 @@ export const WIDTH = 420
 export const HEIGHT = 720
 export type Lid = 'open' | 'half' | 'closed'
 export type Walk = { phase: number; direction: -1 | 1; active: boolean }
-export const parts = { idle: idleUrl, waveStart: waveStartUrl, wavePeak: wavePeakUrl, nod: nodUrl,
+export const parts = { idle: idleUrl, waveStart: waveStartUrl, wavePeak: wavePeakUrl, dizzyEnter: dizzyEnterUrl, dizzyHold: dizzyHoldUrl, nod: nodUrl,
   reach: reachUrl, stepLeft: stepLeftUrl, stepRight: stepRightUrl, eyes: eyesUrl, open: openUrl, half: halfUrl, closed: closedUrl }
 export type Part = keyof typeof parts
 export const names = Object.keys(parts) as Part[]
 type Matrix = { a: number; b: number; c: number; d: number; tx: number; ty: number }
 export type RigFrame = Partial<Record<Part, Matrix>>
 
-function actionBody(wave: number, nod: number, reach: number, walk: Walk): Part {
+function actionBody(gesture: GesturePlate, nod: number, reach: number, walk: Walk): Part {
   if (reach > .1) return 'reach'
   if (nod > .14) return 'nod'
-  if (wave > .05 && wave < .95) {
-    return (wave > .22 && wave < .46) || (wave > .59 && wave < .78) ? 'wavePeak' : 'waveStart'
-  }
+  if (gesture !== 'idle') return gesture
   const stride = walk.active ? Math.sin(2 * Math.PI * walk.phase) * walk.direction : 0
   if (stride > .30) return 'stepLeft'
   if (stride < -.30) return 'stepRight'
   return 'idle'
 }
 
-export function rigFrame(pose: Pose, wave: number, nod: number, reach: number, lid: Lid, walk: Walk): RigFrame {
-  const bodyPart = actionBody(wave, nod, reach, walk)
+export function rigFrame(pose: Pose, gesture: GesturePlate, nod: number, reach: number, lid: Lid, walk: Walk): RigFrame {
+  const bodyPart = actionBody(gesture, nod, reach, walk)
   // All baked poses share the eye sockets and ground point; rotate the assembled
   // character only while held/settling or gently swaying at idle.
   const angle = pose.lean * Math.PI / 180

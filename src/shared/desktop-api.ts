@@ -18,6 +18,7 @@ import type {
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
 import type { ReleaseNoteEntry } from './release-notes'
+import type { ActivitySnapshot } from './activity'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -164,6 +165,11 @@ export interface DesktopApi {
     recommendations(): Promise<import('@taokoplay/sdk-node').OtherProduct[]>
     feedback(input: { content: string; authorName: string; authorEmail?: string }): Promise<void>
   }
+  activity: {
+    get(): Promise<ActivitySnapshot>
+    onChanged(callback: (snapshot: ActivitySnapshot) => void): () => void
+    onOpenPanel(callback: () => void): () => void
+  }
   pet: {
     get(): Promise<boolean>
     set(enabled: boolean): Promise<boolean>
@@ -268,13 +274,13 @@ export interface DesktopApi {
     status(): Promise<{
       enabled: boolean
       allowWrite: boolean
+      http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
       configPath: string
       tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
-      cli: { command: string; args: string[]; env?: Record<string, string> }
     }>
-    setConfig(patch: { enabled?: boolean; allowWrite?: boolean }): Promise<{ enabled: boolean; allowWrite: boolean }>
-    copyClientConfig(): Promise<{ command: string; args: string[]; env?: Record<string, string> }>
+    setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number; token?: string } }): Promise<{ enabled: boolean; allowWrite: boolean }>
+    rotateToken(): Promise<{ token: string }>
   }
   storageMode(): Promise<'sqlite' | 'memory'>
   localUser(): Promise<{ name: string; initial: string }>

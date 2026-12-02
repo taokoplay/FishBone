@@ -58,6 +58,11 @@ for name, location, power, size in [
     obj.rotation_euler = (focus - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 armature = next(obj for obj in scene.objects if obj.type == "ARMATURE")
+# Bake the neutral standing pose from the animated reference master.
+if armature.animation_data:
+    armature.animation_data.action = None
+    for track in armature.animation_data.nla_tracks:
+        track.mute = True
 bones = armature.pose.bones
 bpy.context.view_layer.update()
 original = {bone.name: bone.matrix_basis.copy() for bone in bones}
@@ -86,6 +91,15 @@ def rotate(bone_name, degrees, world_axis):
 
 
 # First render the full model with its original eye textures and lighting.
+def new_gestures():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from gesture_poses import apply_gesture
+    for pose_name in ('wave-1', 'wave-2', 'dizzy-enter', 'dizzy-hold'):
+        reset()
+        apply_gesture(armature, pose_name, bpy.context.view_layer.update)
+        render(pose_name)
+    reset()
+
 render("beauty")
 eye_materials = [
     material
@@ -100,6 +114,7 @@ for material in eye_materials:
         tree.links.remove(link)
     shader.inputs["Base Color"].default_value = (0.79, 0.82, 0.84, 1)
 render("idle")
+new_gestures()
 # Keep eye placement stable across all body-only poses. Upward head action is composited
 # with its iris/lids by the runtime. Sample single-support lateral footwork in both phases.
 for suffix, sign in [("l", 1), ("r", -1)]:
@@ -115,8 +130,6 @@ for suffix, sign in [("l", 1), ("r", -1)]:
 # here are in Blender world coordinates (Z up, camera facing +Y). A small
 # forward flex brings the hand clear of the sleeve and the front skirt trim.
 for name, upper, fore, wrist, forward, palm_turn in [
-    ("wave-1", 20, 82, -10, -12, -50),
-    ("wave-2", 20, 105, 8, -12, -42),
     ("reach", 8, 50, -6, -24, 45),
 ]:
     reset()

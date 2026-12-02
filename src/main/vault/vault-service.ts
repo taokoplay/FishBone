@@ -11,7 +11,7 @@ import { appDataDir, homeDir, tempDir } from '../platform-paths'
 
 const execFileAsync = promisify(execFile)
 
-/** Electron 的 shell 只在桌面进程（GUI / --mcp-stdio）里存在；MCP Node 模式下不会被调用 */
+/** Electron 的 shell 只在桌面进程里存在；无窗口的 --mcp-http 进程不会被调用 */
 function electronShell(): typeof import('electron').shell {
   const { shell } = require('electron') as typeof import('electron')
   return shell
@@ -43,6 +43,19 @@ function sanitizeFileName(name: string): string {
   if (!safe || safe === '.' || safe === '..') safe = 'file'
   if (WINDOWS_RESERVED.test(safe)) safe = `_${safe}`
   return safe
+}
+
+/** 文档内容指纹（sha256 前 12 位）：写前校验与回读核对都用它 */
+export function contentRevision(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 12)
+}
+
+/** 写入时携带的 expectedRevision 与磁盘当前内容不一致 */
+export class VaultConflictError extends Error {
+  constructor(readonly currentRevision: string | null) {
+    super('文档已被其他会话修改')
+    this.name = 'VaultConflictError'
+  }
 }
 
 export class VaultService {
@@ -279,6 +292,7 @@ export class VaultService {
       content,
       updatedAt: stat.mtime.toISOString(),
       size: stat.size,
+      revision: contentRevision(content),
     }
   }
 
@@ -304,11 +318,30 @@ export class VaultService {
     }
   }
 
-  /** 保存 Markdown 正文 */
-  async writeDocument(projectId: string, relativePath: string, content: string): Promise<VaultDocEntry> {
+  /** 读取文档当前 revision；文件不存在返回 null */
+  async revisionOf(projectId: string, relativePath: string): Promise<string | null> {
+    const root = await this.root(projectId)
+    const fullPath = this.resolveInside(root, relativePath)
+    const content = await fs.readFile(fullPath, 'utf8').catch(() => null)
+    return content === null ? null : contentRevision(content)
+  }
+
+  /**
+   * 保存 Markdown 正文。
+   * @param expectedRevision 传入时先比对当前内容指纹，不一致抛 VaultConflictError，避免覆盖别人刚写入的版本
+   */
+  async writeDocument(projectId: string, relativePath: string, content: string, expectedRevision?: string): Promise<VaultDocEntry> {
     const root = await this.root(projectId)
     const fullPath = this.resolveInside(root, relativePath)
     if (!fullPath.toLowerCase().endsWith('.md')) throw new Error('只能保存 Markdown 文档')
+    if (expectedRevision !== undefined) {
+      const current = await fs.readFile(fullPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error?.code === 'ENOENT') return null
+        throw error
+      })
+      const actual = current === null ? null : contentRevision(current)
+      if (actual !== expectedRevision) throw new VaultConflictError(actual)
+    }
     await fs.writeFile(fullPath, content, 'utf8')
     const stat = await fs.stat(fullPath)
     const relative = path.relative(root, fullPath).split(path.sep).join('/')

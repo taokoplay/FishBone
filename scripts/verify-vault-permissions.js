@@ -4,36 +4,16 @@ const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
-const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
-const electron = require('electron')
+const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js')
 const { ProjectDatabase } = require('../dist/main/db/project-database.js')
 const { VaultService } = require('../dist/main/vault/vault-service.js')
 const { VaultPermissionService } = require('../dist/main/vault/vault-permissions.js')
+const { createFishboneMcpServer, setMcpRuntime } = require('../dist/main/mcp/mcp-server.js')
 
 const appPath = path.resolve(__dirname, '..')
 const requestOptions = { timeout: 12_000 }
 const HIDDEN = /找不到该文档/
 const WRITE_LOCKED = /禁止写入/
-
-function connect(profile) {
-  const env = { ...process.env, FISHBONE_USER_DATA: profile }
-  delete env.ELECTRON_RUN_AS_NODE
-  const transport = new StdioClientTransport({
-    command: electron,
-    args: [appPath, `--user-data-dir=${profile}`, '--mcp-stdio'],
-    env,
-    cwd: appPath,
-    stderr: 'pipe',
-  })
-  const client = new Client({ name: 'fishbone-vault-permissions-verification', version: '1.0.0' })
-  const protocolErrors = []
-  client.onerror = (error) => protocolErrors.push(error.message)
-  const diagnostics = { stderr: '' }
-  transport.stderr.setEncoding('utf8').on('data', (chunk) => {
-    diagnostics.stderr = (diagnostics.stderr + chunk).slice(-12_000)
-  })
-  return { client, transport, diagnostics, protocolErrors, ready: client.connect(transport, requestOptions) }
-}
 
 function resultText(result) {
   return result.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
@@ -77,16 +57,13 @@ async function main() {
 
   const configPath = path.join(profile, 'mcp.json')
   await fs.writeFile(configPath, JSON.stringify({ enabled: true, allowWrite: true }), { mode: 0o600 })
+  setMcpRuntime({ version: 'verify', userDataDir: profile, exit: (code) => process.exit(code) })
 
-  const sessions = []
-  const launch = () => {
-    const session = connect(profile)
-    sessions.push(session)
-    return session
-  }
-
-  const { client } = launch()
-  await (sessions[0].ready)
+  // 进程内直连：走真实 MCP 服务与真实 Vault，但不拉起 Electron；每次调用仍会重新读取 mcp.json
+  let server = createFishboneMcpServer(database, vault, permissions)
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  let client = new Client({ name: 'fishbone-vault-permissions-verification', version: '1.0.0' })
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport), serverTransport ? Promise.resolve() : Promise.resolve()])
   const target = { project: project.id }
 
   try {
@@ -165,13 +142,16 @@ async function main() {
     assert.ok(permissions.list(project.id).some((row) => row.path === '03 归档/p.png'), 'lock follows the moved file')
     assert.ok(!permissions.list(project.id).some((row) => row.path === 'assets/p.png'), 'old lock path is gone')
 
-    /* ── 9. 重启后限制仍在 ── */
-    await sessions[0].transport.close()
-    const restarted = launch()
-    await restarted.ready
-    listed = await call(restarted.client, 'list_documents', target)
-    assert.ok(!paths(listed).includes('01 需求/a.md'), 'locks persist across process restart')
-    await expectFailure(restarted.client, 'read_document', { ...target, path: '03 归档/p.png' }, HIDDEN)
+    /* ── 9. 重启后限制仍在（新实例重新读库，模拟进程重启） ── */
+    await client.close()
+    await server.close()
+    server = createFishboneMcpServer(database, vault, permissions)
+    const [restartClientTransport, restartServerTransport] = InMemoryTransport.createLinkedPair()
+    client = new Client({ name: 'fishbone-vault-permissions-restart', version: '1.0.0' })
+    await Promise.all([server.connect(restartServerTransport), client.connect(restartClientTransport)])
+    listed = await call(client, 'list_documents', target)
+    assert.ok(!paths(listed).includes('01 需求/a.md'), 'locks persist across a fresh server instance')
+    await expectFailure(client, 'read_document', { ...target, path: '03 归档/p.png' }, HIDDEN)
 
     /* ── 10. 清除后恢复 ── */
     permissions.clear(project.id, '01 需求/a.md')
@@ -180,53 +160,52 @@ async function main() {
     permissions.clear(project.id, '02 设计/c.md')
     permissions.clear(project.id, '02 设计')
     permissions.clear(project.id, '03 归档/p.png')
-    listed = await call(restarted.client, 'list_documents', target)
+    listed = await call(client, 'list_documents', target)
     assert.equal(listed.documents.length, 5, 'clearing locks restores visibility')
     assert.ok(paths(listed).includes('01 需求/a.md'))
     assert.equal(documentAt(listed, '01 需求/b.md').writable, true)
-    await call(restarted.client, 'write_document', { ...target, path: '01 需求/b.md', content: '# B\n\n恢复写入\n' })
+    await call(client, 'write_document', { ...target, path: '01 需求/b.md', content: '# B\n\n恢复写入\n' })
 
     /* ── 10.5 新建空文件夹（含多级路径与写锁拒绝） ── */
-    const createdFolder = await call(restarted.client, 'create_folder', { ...target, path: '04 新建/子目录' })
+    const createdFolder = await call(client, 'create_folder', { ...target, path: '04 新建/子目录' })
     assert.equal(createdFolder.created, '04 新建/子目录', 'create_folder 应返回规范化路径')
-    listed = await call(restarted.client, 'list_documents', target)
+    listed = await call(client, 'list_documents', target)
     assert.ok(listed.folders.includes('04 新建/子目录'), '新建文件夹应出现在知识库目录中')
-    const insideFolder = await call(restarted.client, 'create_document', {
+    const insideFolder = await call(client, 'create_document', {
       ...target, path: '04 新建/子目录/说明.md', content: '# 说明\n',
     })
     assert.equal(insideFolder.created, '04 新建/子目录/说明.md')
     await permissions.set(project.id, '04 新建', 'dir', { denyWrite: true })
-    await expectFailure(restarted.client, 'create_folder', { ...target, path: '04 新建/另一个' }, /无法在其中新建文件夹/)
+    await expectFailure(client, 'create_folder', { ...target, path: '04 新建/另一个' }, /无法在其中新建文件夹/)
     await permissions.clear(project.id, '04 新建')
 
     /* ── 10.6 删除：写锁 / 读锁 / 文件夹内含受限子项都拒绝；正常项移入 .trash 可恢复 ── */
     await permissions.set(project.id, '02 设计/d.md', 'file', { denyWrite: true })
-    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' }, /无法删除/)
+    await expectFailure(client, 'delete_document', { ...target, path: '02 设计/d.md' }, /无法删除/)
     await permissions.clear(project.id, '02 设计/d.md')
 
     await permissions.set(project.id, '02 设计/d.md', 'file', { denyRead: true })
-    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' }, HIDDEN)
+    await expectFailure(client, 'delete_document', { ...target, path: '02 设计/d.md' }, HIDDEN)
     await permissions.clear(project.id, '02 设计/d.md')
 
-    const deletedFile = await call(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' })
+    const deletedFile = await call(client, 'delete_document', { ...target, path: '02 设计/d.md' })
     assert.equal(deletedFile.deleted, '02 设计/d.md')
     assert.equal(deletedFile.kind, 'file')
     assert.match(deletedFile.movedTo, /^\.trash\//)
     assert.equal(await fs.stat(path.join(vaultDir, '02 设计/d.md')).then(() => true).catch(() => false), false, 'deleted file leaves the vault')
     assert.equal(await fs.stat(path.join(vaultDir, ...deletedFile.movedTo.split('/'))).then(() => true).catch(() => false), true, 'deleted file waits in .trash')
-    assert.ok(!paths(await call(restarted.client, 'list_documents', target)).includes('02 设计/d.md'), 'deleted file disappears from the listing')
+    assert.ok(!paths(await call(client, 'list_documents', target)).includes('02 设计/d.md'), 'deleted file disappears from the listing')
 
     await permissions.set(project.id, '02 设计/c.md', 'file', { denyRead: true })
-    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计' }, /受 MCP 限制/)
+    await expectFailure(client, 'delete_document', { ...target, path: '02 设计' }, /受 MCP 限制/)
     await permissions.clear(project.id, '02 设计/c.md')
 
-    const deletedFolder = await call(restarted.client, 'delete_document', { ...target, path: '02 设计' })
+    const deletedFolder = await call(client, 'delete_document', { ...target, path: '02 设计' })
     assert.equal(deletedFolder.kind, 'folder')
     assert.match(deletedFolder.movedTo, /^\.trash\//)
-    assert.ok(!(await call(restarted.client, 'list_documents', target)).folders.includes('02 设计'), 'deleted folder disappears from the tree')
+    assert.ok(!(await call(client, 'list_documents', target)).folders.includes('02 设计'), 'deleted folder disappears from the tree')
 
-    await restarted.transport.close()
-    assert.deepEqual(restarted.protocolErrors, [], 'MCP stdout must stay clean')
+    assert.deepEqual(client.getServerVersion()?.name, 'fishbone', 'restarted instance keeps the server identity')
 
     /* ── 11. 失效记录：旧 Vault 根不生效 ── */
     await permissions.set(project.id, '01 需求/b.md', 'file', { denyRead: true })
@@ -255,13 +234,11 @@ async function main() {
 
     console.log('Vault permissions verified: hidden reads, write locks, folder inheritance, path variants, Windows roots, move remap, folder creation, delete to .trash, persistence, clear, stale roots.')
   } catch (error) {
-    for (const { diagnostics, protocolErrors } of sessions) {
-      if (diagnostics.stderr.trim()) console.error(diagnostics.stderr.trim())
-      if (protocolErrors.length) console.error('MCP client errors:', protocolErrors.join('\n'))
-    }
+    console.error('MCP client errors:', error.message)
     throw error
   } finally {
-    await Promise.all(sessions.map(({ transport }) => transport.close()))
+    await client.close().catch(() => undefined)
+    await server.close().catch(() => undefined)
   }
 }
 

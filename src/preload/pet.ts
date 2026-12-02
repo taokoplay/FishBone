@@ -16,9 +16,16 @@ document.addEventListener('visibilitychange', publishTrackingPreference)
 window.addEventListener('DOMContentLoaded', publishTrackingPreference, { once: true })
 
 contextBridge.exposeInMainWorld('fishbonePet', {
+  onNearbyPointer: (callback: (point: { x: number; y: number } | null) => void) => subscribe('pet:nearby-pointer', callback),
   onWalk: (callback: (event: { phase: number; direction: -1 | 1; active: boolean }) => void) => subscribe('pet:walk', callback),
   onGaze: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:gaze', callback),
   onFeedback: (callback: (kind: 'requirement' | 'inspiration') => void) => subscribe('pet:feedback', callback),
+})
+
+contextBridge.exposeInMainWorld('petActivity', {
+  get: () => ipcRenderer.invoke('activity:get'),
+  onChange: (callback: (snapshot: unknown) => void) => subscribe('activity:changed', callback),
+  open: () => ipcRenderer.invoke('activity:open'),
 })
 
 contextBridge.exposeInMainWorld('petInput', {

@@ -1,11 +1,12 @@
 # Registered FishBone desktop artwork
 
-The host displays a 420 × 720 transparent canvas at approximately 114 × 195 DIP. `art/production` contains seven body poses, an iris plate and three eyelid plates. Each PNG has the same registration. Composite body → iris → eyelids. The selected eyelid masks iris movement at the edge of each eye socket.
+The host displays a 420 × 720 transparent canvas at approximately 114 × 195 DIP. `art/production` contains nine body poses, an iris plate and three eyelid plates. Each PNG has the same registration. Composite body → iris → eyelids. The selected eyelid masks iris movement at the edge of each eye socket.
 
 | Gesture | Body plate | Eye/lid Y offset in source pixels |
 | --- | --- | --- |
 | Standing | `idle.png` | 0 |
 | Greeting | `wave-1.png`, `wave-2.png` | 0 |
+| Recovering from dizziness | `dizzy-enter.png`, `dizzy-hold.png` | 0 |
 | Catching a thought | `reach.png` | 0 |
 | Acknowledging a requirement | `nod.png` | +2 |
 | Stepping | `step-l.png`, `step-r.png` | 0 |
@@ -19,11 +20,11 @@ Run these commands from the workspace root with a writable staging directory. Th
 ```sh
 /Applications/Blender.app/Contents/MacOS/Blender -b -t 6 --python-exit-code 1 \
   --python desktop-client/scripts/pet-art/render.py -- \
-  design/desktop-pet-3d/FishBone-pet-fingers-refined.glb /tmp/fishbone-pet-bake
+  design/desktop-pet-3d/FishBone-tail-wag.glb /tmp/fishbone-pet-bake
 python3 desktop-client/scripts/pet-art/compose.py \
   /tmp/fishbone-pet-bake desktop-client/src/renderer/pet/art/production
 ```
 
-`proof.png` in staging shows the composite at 195 DIP over a neutral background. Hand, forearm, step and tail motion come from the skinned model. For greeting, the right elbow bends and forearm rotation presents the palm. For catching a thought, the palm turns upward and outward. The forearm takes 80% of the axial palm turn about the elbow-to-wrist line, and the hand takes the remaining 20%. Each body plate uses the pose’s full RGBA Cycles render. The eye mask comes directly from material IDs. Half and closed lids follow the projected aperture and sample the surrounding facial color. Composition clears RGB in fully transparent pixels before lossless PNG encoding.
+`proof.png` in staging shows the composite at 195 DIP over a neutral background. Hand, forearm, step and tail motion come from the skinned model. For greeting, the right elbow bends, the forearm rolls and the index and little fingers spread. Both wave poses face the camera (palm normal dot view direction 0.998; projected index-to-little-finger knuckle span 5.01 DIP). Dizziness raises the right hand to the temple, with the head and eye registration fixed in both frames. For catching a thought, the palm turns upward and outward. The greeting and dizziness poses use local shoulder, elbow and wrist rotation, with an elbow target and forearm roll in `gesture_poses.py`. The reach frame retains its 80% forearm axial turn. Each body plate uses the pose’s full RGBA Cycles render. The eye mask comes directly from material IDs. Half and closed lids follow the projected aperture and sample the surrounding facial color. Composition clears RGB in fully transparent pixels before lossless PNG encoding.
 
-Master SHA-256 `88d06ae15c9dcfedf8d94c718e18bde9da9504b2390311c96722c069cb08d004`.
+Master SHA-256 `cf6cf57375a5e1e692770cd2a74b2274e010da68889407c005515732ef9bc06f`.

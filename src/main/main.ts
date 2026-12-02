@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url'
 import os from 'node:os'
 import { registerTaokoPlay } from './taokoplay'
 import { registerUpdater } from './updater'
+import { ActivityRecorder, emptyActivitySnapshot, type ActivityDescriptor } from './activity-feed'
+import type { ActivitySnapshot } from '../shared/activity'
 import { DesktopPet } from './desktop-pet'
 import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
@@ -18,7 +20,8 @@ import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookma
 import { AppSettings } from './app-settings'
 import { canCreateDirectory, moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
-import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
+import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, type McpHttpConfig } from './mcp/mcp-server'
+import { startMcpHttpServer, createMcpHttpToken } from './mcp/mcp-http'
 import type { VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { ReleaseVersionStatus } from '../shared/models'
 
@@ -84,13 +87,11 @@ function migrateLegacyDatabase(): void {
 /* 知识库读盘前按需恢复目录授权（MAS）：VaultService 不直接依赖 electron，由主进程注入 */
 setVaultDirectoryAccessHook(ensureDirectoryAccess)
 
-const isMcpStdioMode = process.argv.includes('--mcp-stdio')
-// stdout is reserved for MCP messages, including during database initialization.
-if (isMcpStdioMode) console.log = console.error.bind(console)
+const isMcpHttpMode = process.argv.includes('--mcp-http')
 
 migrateLegacyDatabase()
 
-// MCP stdio 模式由 Agent 客户端拉起：不开窗口、不抢单实例锁
+// MCP HTTP 无窗口模式：由 --mcp-http 拉起，用于服务器/CI 常驻
 
 let mainWindow: BrowserWindow | null = null
 let pet: DesktopPet
@@ -102,15 +103,59 @@ function openMainWindow(): void {
   mainWindow.focus()
 }
 
-const isPrimary = isMcpStdioMode || process.env.FISHBONE_ALLOW_MULTI === '1' || app.requestSingleInstanceLock()
+const isPrimary = isMcpHttpMode || process.env.FISHBONE_ALLOW_MULTI === '1' || app.requestSingleInstanceLock()
 if (!isPrimary) app.quit()
-else if (!isMcpStdioMode) app.on('second-instance', openMainWindow)
+else if (!isMcpHttpMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const mcp = new McpService()
+const guiActivity = new ActivityRecorder(userDataDir, 'gui')
+let activityCache: ActivitySnapshot = emptyActivitySnapshot()
+
+function trustedActivityPage(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    if (!['/', '/index.html', '/pet.html'].includes(url.pathname)) return false
+    if (process.env.VITE_DEV_SERVER_URL) return url.origin === new URL(process.env.VITE_DEV_SERVER_URL).origin
+    return url.protocol === 'app:' && url.host === 'bundle'
+  } catch { return false }
+}
+function authorizeActivity(event: Electron.IpcMainInvokeEvent): void {
+  if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !trustedActivityPage(event.senderFrame.url)) {
+    throw new Error('活动来源无效')
+  }
+}
+function openActivityPanel(): void {
+  const opening = !mainWindow
+  openMainWindow()
+  const wc = mainWindow?.webContents
+  if (!wc) return
+  const notify = () => { if (!wc.isDestroyed() && trustedActivityPage(wc.getURL())) wc.send('activity:open-panel') }
+  if (opening || wc.isLoadingMainFrame()) wc.once('did-finish-load', notify)
+  else notify()
+}
+function publishActivity(): void {
+  const next = guiActivity.snapshot(activityCache.cursor)
+  if (!next) return
+  activityCache = next
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && trustedActivityPage(win.webContents.getURL())) win.webContents.send('activity:changed', next)
+  }
+}
+async function tracked<T>(descriptor: ActivityDescriptor, work: () => T | Promise<T>): Promise<T> {
+  const finish = guiActivity.begin(descriptor)
+  try {
+    const result = await work()
+    const row = result && typeof result === 'object' ? result as Record<string, unknown> : {}
+    const resource = typeof row.id === 'string' ? row.id : typeof row.path === 'string' ? row.path : undefined
+    finish(result === null || row.ok === false || row.error ? 'failed' : 'succeeded', resource)
+    return result
+  } catch (error) { finish('failed'); throw error }
+}
+
 
 /**
  * 网页预览 token → Vault 根目录。
@@ -119,6 +164,8 @@ const mcp = new McpService()
 const previewRoots = new Map<string, string>()
 
 function registerIpc(): void {
+  ipcMain.handle('activity:get', event => { authorizeActivity(event); publishActivity(); return activityCache })
+  ipcMain.handle('activity:open', event => { authorizeActivity(event); openActivityPanel() })
   ipcMain.handle('pet:get', () => pet.enabled)
   ipcMain.handle('pet:set', (event, enabled: boolean) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('设置来源无效')
@@ -154,11 +201,12 @@ function registerIpc(): void {
     return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
   })
   ipcMain.handle('requirements:list', (_event, projectId: string) => database.listRequirements(projectId))
-  ipcMain.handle('requirements:create', (_event, projectId: string, input) => {
-    const result = database.createRequirement(projectId, input)
-    pet.feedback('requirement')
-    return result
-  })
+  ipcMain.handle('requirements:create', (_event, projectId: string, input) =>
+    tracked({ domain: 'task', subject: 'task', action: 'create', projectId }, () => {
+      const result = database.createRequirement(projectId, input)
+      pet.feedback('requirement')
+      return result
+    }))
   ipcMain.handle('requirements:update', (_event, id: string, input) => database.updateRequirement(id, input))
   ipcMain.handle('requirements:remove', (_event, id: string) => database.deleteRequirement(id))
   ipcMain.handle('bugs:list', (_event, projectId: string) => database.listBugs(projectId))
@@ -166,11 +214,12 @@ function registerIpc(): void {
   ipcMain.handle('bugs:update', (_event, id: string, input) => database.updateBug(id, input))
   ipcMain.handle('bugs:remove', (_event, id: string) => database.deleteBug(id))
   ipcMain.handle('inspirations:list', (_event, projectId?: string, paging?: { limit?: number; offset?: number }) => database.listInspirations(projectId, paging))
-  ipcMain.handle('inspirations:create', (_event, input) => {
-    const result = database.createInspiration(input)
-    pet.feedback('inspiration')
-    return result
-  })
+  ipcMain.handle('inspirations:create', (_event, input) =>
+    tracked({ domain: 'inspiration', subject: 'inspiration', action: 'create', projectId: input?.projectId }, () => {
+      const result = database.createInspiration(input)
+      pet.feedback('inspiration')
+      return result
+    }))
   ipcMain.handle('inspirations:update', (_event, id: string, input) => database.updateInspiration(id, input))
   ipcMain.handle('inspirations:remove', (_event, id: string) => database.deleteInspiration(id))
 
@@ -232,7 +281,7 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
-  ipcMain.handle('versions:create-container', (_event, projectId: string, input: VersionContainerInput) => database.createVersionContainer(projectId, input))
+  ipcMain.handle('versions:create-container', (_event, projectId: string, input: VersionContainerInput) => tracked({ domain: 'version', subject: 'version', action: 'create', projectId }, () => database.createVersionContainer(projectId, input)))
   ipcMain.handle('versions:update-container', (_event, id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }) => database.updateVersionContainer(id, input))
   ipcMain.handle('versions:remove-container', (_event, id: string) => database.removeVersionContainer(id))
   ipcMain.handle('versions:add-build', (_event, input: VersionBuildInput) => database.addVersionBuild(input))
@@ -245,7 +294,7 @@ function registerIpc(): void {
     ensureDirectoryAccess(rootPath)
     return fsp.access(rootPath).then(() => true).catch(() => false)
   })
-  ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
+  ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => tracked({ domain: 'knowledge', subject: 'vault', action: 'bind', projectId }, () => vault.bind(projectId, rootPath)))
   ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
   ipcMain.handle('vault:obsidian-status', () => vault.obsidianStatus())
   ipcMain.handle('app:open-url', async (_event, url: string) => {
@@ -256,7 +305,7 @@ function registerIpc(): void {
   ipcMain.handle('vault:list-known', (_event, projectId?: string) => vault.listKnownVaults(projectId))
   ipcMain.handle('vault:inspect', (_event, rootPath: string) => vault.inspect(rootPath))
   ipcMain.handle('vault:init-config', (_event, rootPath: string) => vault.initConfig(rootPath))
-  ipcMain.handle('vault:create-in-project', (_event, projectId: string) => vault.createInProject(projectId))
+  ipcMain.handle('vault:create-in-project', (_event, projectId: string) => tracked({ domain: 'knowledge', subject: 'vault', action: 'create', projectId }, () => vault.createInProject(projectId)))
   ipcMain.handle('vault:list-docs', (_event, projectId: string) => vault.listDocuments(projectId))
   ipcMain.handle('vault:read', (_event, projectId: string, relativePath: string) => vault.read(projectId, relativePath))
   ipcMain.handle('vault:preview-url', async (_event, projectId: string, relativePath: string) => {
@@ -278,14 +327,14 @@ function registerIpc(): void {
   })
   ipcMain.handle('vault:list-folders', (_event, projectId: string) => vault.listFolders(projectId))
   ipcMain.handle('vault:write-doc', (_event, projectId: string, relativePath: string, content: string) =>
-    vault.writeDocument(projectId, relativePath, content))
+    tracked({ domain: 'knowledge', subject: 'document', action: 'update', projectId, resource: relativePath }, () => vault.writeDocument(projectId, relativePath, content)))
   ipcMain.handle('vault:import-asset', (_event, projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }) =>
     vault.importAsset(projectId, input))
   ipcMain.handle('vault:create-doc', (_event, projectId: string, relativePath: string, content?: string) =>
-    vault.createDocument(projectId, relativePath, content))
-  ipcMain.handle('vault:trash', (_event, projectId: string, relativePath: string) => vault.trashPath(projectId, relativePath))
+    tracked({ domain: 'knowledge', subject: 'document', action: 'create', projectId, resource: relativePath }, () => vault.createDocument(projectId, relativePath, content)))
+  ipcMain.handle('vault:trash', (_event, projectId: string, relativePath: string) => tracked({ domain: 'knowledge', subject: 'document', action: 'delete', projectId, resource: relativePath }, () => vault.trashPath(projectId, relativePath)))
   ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
-    vault.createFolder(projectId, relativePath))
+    tracked({ domain: 'knowledge', subject: 'folder', action: 'create', projectId, resource: relativePath }, () => vault.createFolder(projectId, relativePath)))
   ipcMain.handle('vault:reveal', (_event, projectId: string, relativePath?: string) => vault.reveal(projectId, relativePath))
   ipcMain.handle('vault:open-obsidian', (_event, projectId: string, relativePath?: string) =>
     vault.openInObsidian(projectId, relativePath))
@@ -352,16 +401,30 @@ function registerIpc(): void {
     const config = await readMcpConfig()
     return {
       ...config,
+      http: { ...config.http, url: mcpHttpServer?.url ?? null, running: Boolean(mcpHttpServer), error: mcpHttpError },
       configPath: mcpConfigPath(),
       tools: MCP_TOOLS,
       groups: MCP_TOOL_GROUPS,
-      cli: mcpClientConfig(),
     }
   })
-  ipcMain.handle('mcp:set-config', async (_event, patch: { enabled?: boolean; allowWrite?: boolean }) => {
-    return writeMcpConfig(patch)
+  ipcMain.handle('mcp:rotate-token', async () => {
+    const current = await readMcpConfig()
+    const token = createMcpHttpToken()
+    await writeMcpConfig({ http: { ...current.http, token } })
+    await syncMcpHttp()
+    return { token }
   })
-  ipcMain.handle('mcp:copy-client-config', () => mcpClientConfig())
+  ipcMain.handle('mcp:set-config', async (_event, patch: { enabled?: boolean; allowWrite?: boolean; http?: Partial<McpHttpConfig> }) => {
+    const current = await readMcpConfig()
+    const httpPatch: Partial<McpHttpConfig> = { ...(patch.http ?? {}) }
+    // 只有一个传输：MCP 总开关同时控制端点，避免两个开关互相打架
+    if (patch.enabled !== undefined && httpPatch.enabled === undefined) httpPatch.enabled = patch.enabled
+    if (httpPatch.enabled === true && !httpPatch.token && !current.http.token) httpPatch.token = createMcpHttpToken()
+    const nextHttp: McpHttpConfig = { ...current.http, ...httpPatch }
+    const saved = await writeMcpConfig({ enabled: patch.enabled, allowWrite: patch.allowWrite, http: nextHttp })
+    await syncMcpHttp()
+    return saved
+  })
   ipcMain.handle('fs:default-dir', () => appSettings.defaultProjectDir())
 
   /* 新建项目前确认默认存储目录：MAS 未配置时不能静默落到沙箱容器里；不可写时引导用户重选 */
@@ -658,21 +721,42 @@ function createWindow(): void {
  * 生成 Agent 客户端（Claude Desktop / Cursor 等）可直接粘贴的配置。
  * 开发模式下需要先指向本机 electron 与项目目录。
  */
-function mcpClientConfig() {
-  const exe = app.getPath('exe')
-  // Windows 的 Electron 是 GUI 进程，stdin 无法从父进程管道传入（Electron #4218 / #5776），
-  // 必须让客户端以 Node 模式拉起独立入口；macOS / Linux 继续用 --mcp-stdio。
-  if (process.platform === 'win32') {
-    return {
-      command: exe,
-      args: [path.join(app.getAppPath(), 'dist', 'main', 'mcp', 'mcp-entry.js')],
-      env: { ELECTRON_RUN_AS_NODE: '1', FISHBONE_USER_DATA: userDataDir },
-    }
+/** 本地 HTTP 端点：随应用启动，配置变化时重建，退出时关闭 */
+let mcpHttpServer: Awaited<ReturnType<typeof startMcpHttpServer>> | null = null
+let mcpHttpError: string | null = null
+/** 端点当前使用的令牌：换令牌时据此重建端点 */
+let mcpHttpToken: string | null = null
+
+/**
+ * 按当前配置同步 HTTP 端点：关闭、换端口、首次启动都在这里收敛。
+ * 令牌缺失时自动生成并写回 mcp.json，避免端点起来但所有请求 401。
+ */
+async function syncMcpHttp(): Promise<void> {
+  const config = await readMcpConfig()
+  const wanted = config.enabled && config.http.enabled
+  if (mcpHttpServer && (!wanted || mcpHttpServer.port !== config.http.port || mcpHttpToken !== config.http.token)) {
+    await mcpHttpServer.close().catch(() => undefined)
+    mcpHttpServer = null
+    mcpHttpToken = null
   }
-  const packaged = app.isPackaged
-  return packaged
-    ? { command: exe, args: ['--mcp-stdio'] }
-    : { command: exe, args: [path.join(app.getAppPath()), '--mcp-stdio'] }
+  if (!wanted) return
+  if (!config.http.token) {
+    const token = createMcpHttpToken()
+    await writeMcpConfig({ http: { ...config.http, token } })
+    config.http.token = token
+  }
+  if (mcpHttpServer) return
+  try {
+    mcpHttpServer = await startMcpHttpServer(
+      { database, vault, vaultPermissions },
+      { port: config.http.port, token: config.http.token, log: (message) => process.stderr.write(`${message}\n`) },
+    )
+    mcpHttpToken = config.http.token
+    mcpHttpError = null
+  } catch (error) {
+    mcpHttpError = (error as Error).message
+    console.error('[mcp] HTTP 端点启动失败：', mcpHttpError)
+  }
 }
 
 function registerAppProtocol(): void {
@@ -856,26 +940,33 @@ app.whenReady().then(async () => {
   if (!isPrimary) return
   // 沙箱：先恢复用户选过的项目目录 / Vault 的访问权，再让任何模块去读盘
   restoreDirectoryBookmarks()
-  if (isMcpStdioMode) {
-    if (process.platform === 'win32') {
-      process.stderr.write('Windows 下 Electron 无法读取 stdin，请改用 ELECTRON_RUN_AS_NODE 入口（设置 → MCP 重新复制配置）。\n')
+  if (isMcpHttpMode) {
+    await syncMcpHttp()
+    if (!mcpHttpServer) {
+      process.stderr.write(`[mcp] HTTP 端点未启动：${mcpHttpError ?? '请在设置中启用 MCP 与 HTTP 端点'}\n`)
       app.exit(1)
-      return
     }
-    await startMcpStdioServer(database, vault, vaultPermissions)
     return
   }
   app.dock?.setIcon(APP_ICON)
   registerAppProtocol()
   registerMediaProtocol()
   registerPreviewProtocol()
-  pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow)
+  pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel)
   registerIpc()
   registerUpdater()
   registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
+  void syncMcpHttp()
   app.on('activate', openMainWindow)
-  app.on('before-quit', () => pet.dispose())
+  const activityTimer = setInterval(publishActivity, 400)
+  activityTimer.unref()
+  app.on('before-quit', () => {
+    clearInterval(activityTimer)
+    guiActivity.close()
+    pet.dispose()
+    if (mcpHttpServer) { void mcpHttpServer.close(); mcpHttpServer = null }
+  })
   if (pet.enabled) {
     try { await pet.setEnabled(true) } catch (error) { console.error('[pet] 启动失败', error); await pet.setEnabled(false) }
   }

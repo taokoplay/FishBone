@@ -1,6 +1,23 @@
 // Common coordinates for the registered 420 × 720 artwork (degrees and source pixels).
 export type Pose = ReturnType<typeof poseAt>
-export const motionTime = { wave: 620, lift: 180, drop: 360, idle: 1280 } as const
+export const motionTime = { dizzyEnter: 180, dizzyRelease: 1180, dizzy: 1400, struggle: 600, waveRaise: 170, waveLower: 730, wave: 930, lift: 180, drop: 360, idle: 1280 } as const
+
+export type GesturePlate = 'idle' | 'waveStart' | 'wavePeak' | 'dizzyEnter' | 'dizzyHold'
+export function gesturePlateAt(action: string, elapsed: number): GesturePlate {
+  if (elapsed < 0) return 'idle'
+  if (action === 'wave' && elapsed < motionTime.wave) {
+    return elapsed >= motionTime.waveRaise && elapsed < motionTime.waveLower ? 'wavePeak' : 'waveStart'
+  }
+  if (action === 'dizzy' && elapsed < motionTime.dizzy) {
+    return elapsed >= motionTime.dizzyEnter && elapsed < motionTime.dizzyRelease ? 'dizzyHold' : 'dizzyEnter'
+  }
+  return 'idle'
+}
+export function nextGestureBoundary(action: string, elapsed: number): number | undefined {
+  const boundaries = action === 'wave' ? [motionTime.waveRaise, motionTime.waveLower, motionTime.wave]
+    : action === 'dizzy' ? [motionTime.dizzyEnter, motionTime.dizzyRelease, motionTime.dizzy] : []
+  return boundaries.find(ms => ms > elapsed)
+}
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 const smooth = (n: number) => n * n * (3 - 2 * n)
 export function liftAt(held: boolean, from: number, elapsed: number) {

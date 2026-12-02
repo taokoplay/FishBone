@@ -131,16 +131,16 @@ CSS 据此去掉 macOS 交通灯的 84px 左留白（改为 16px）、预留按�
 灵感关联、事务）收敛在 `tasks/TaskService`，MCP 只做参数校验与响应格式；`createProject` 支持
 `seedSampleData: false`，MCP 新建项目不再写入示例需求/BUG/版本，UI 新建仍保留示例数据。
 
-**MCP 写入后由桌面端在窗口聚焦时同步。** MCP stdio 服务是独立进程，直接写同一个 SQLite；渲染层的项目列表、任务、
+**MCP 写入后由桌面端在窗口聚焦时同步。** MCP 端点与桌面端共用同一份 SQLite；渲染层的项目列表、任务、
 版本、灵感与知识库目录都是启动时加载的内存状态，拿不到跨进程写事件。因此渲染层在 `window.focus` /
 `visibilitychange`（可见时）刷新项目列表和当前项目数据，知识库面板用 `refreshSignal` 静默重载（编辑中且有未保存
 修改则跳过，避免覆盖草稿）。这样 MCP 新建项目/任务/文档后，切回 FishBone 即可看到，无需重开应用。
 
-**MCP 在 Windows 走 Node 模式入口。** Electron 在 Windows 是 GUI 子系统程序，拿不到客户端通过管道传入的 stdin
-（Electron #4218 / #5776），因此 `FishBone.exe --mcp-stdio` 在 Windows 无法完成 MCP 握手。Windows 客户端配置改为
-`ELECTRON_RUN_AS_NODE=1` + `dist/main/mcp/mcp-entry.js`：入口不引用 `electron` 模块，运行环境（版本 / userData / 退出）
-由 `setMcpRuntime` 注入；`VaultService` 的 Electron 依赖已收敛到 `platform-paths.ts` 与惰性 `shell`。
-Windows 包用 `electron-builder.win.cjs` 打开 `runAsNode` fuse，mac / linux / MAS 保持关闭。
+**MCP 传输统一为本地 HTTP。** 服务在 `127.0.0.1` 上以 Streamable HTTP 无状态模式运行，每个请求建一个服务实例
+（工具目录与 Ajv 校验器进程内缓存一次），请求结束即释放；stdio 入口已下线，Windows 也不再需要
+`ELECTRON_RUN_AS_NODE` + `mcp-entry.js` 的独立入口。鉴权用 `mcp.json` 里的 Bearer 令牌（恒定时间比较），
+并校验 `Host` / `Origin` 必须是回环地址，挡 DNS 重绑定；请求体超过 2 MiB 返回 413，请求 30s、请求头 10s 超时，
+最长 32 个并发会话、64 条连接。`--mcp-http` 可用于无窗口常驻。
 
 **知识库权限锁只作用于 MCP。** `db_vault_permissions` 只存显式配置（文件或文件夹），继承在读取时由
 `shared/vault-permissions.ts` 的 `resolveVaultAccess` 按祖先路径计算；`kind=dir` 的记录对子项生效。

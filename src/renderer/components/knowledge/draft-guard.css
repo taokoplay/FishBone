@@ -1,0 +1,12 @@
+.kb-draft-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-block: 1px solid currentColor;
+  font-size: 13px;
+}
+.kb-draft-versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; }
+.kb-draft-versions label { min-width: 0; display: grid; gap: 6px; }
+.kb-draft-versions textarea { width: 100%; min-height: 180px; max-height: 48vh; box-sizing: border-box; resize: vertical; color: inherit; background: transparent; font: inherit; }

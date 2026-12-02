@@ -85,7 +85,7 @@ function buildFields(args: Args): Partial<Omit<VersionBuildInput, 'versionId'>> 
 
 export const versionTools: DomainTool[] = [
   {
-    name: 'list_versions', description: '列出项目版本（含发布记录、更新内容及关联需求与 BUG 数量）', group: 'versions', write: false,
+    name: 'list_versions', description: '用户问版本进度、上线没、「上次那个版本」时使用。列出项目版本，含发布记录、更新内容及关联需求与 BUG 数量。', group: 'versions', write: false,
     inputSchema: schema({
       tab: { type: 'string', enum: ['all', 'open', 'released', 'deprecated'], description: '状态标签：全部、进行中、已发布、已废弃' },
       status: statusProp,
@@ -118,7 +118,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'get_version', description: '读取单个版本的详情、更新内容和发布记录', group: 'versions', write: false,
+    name: 'get_version', description: '判断某版本是否已发布、发了什么、挂了哪些条目时使用。读取单个版本的详情、更新内容和发布记录。', group: 'versions', write: false,
     inputSchema: schema({ versionId: versionIdProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -126,7 +126,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'create_version', description: '新建正式版本容器，初始状态为规划中', group: 'versions', write: true,
+    name: 'create_version', description: '用户要开一个新版本时使用。新建正式版本容器，初始状态为规划中；测试包用 add_version_build。', group: 'versions', write: true,
     inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp }, ['version']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -135,7 +135,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'update_version', description: '修改版本号、状态、日期、下载地址或更新内容；只更新传入的字段', group: 'versions', write: true,
+    name: 'update_version', description: '改版本号、状态、日期、下载地址或更新内容时使用；只更新传入的字段。', group: 'versions', write: true,
     inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -167,7 +167,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'add_version_build', description: '为版本新增内测、公测或正式发布记录，可填写更新内容和下载地址', group: 'versions', write: true,
+    name: 'add_version_build', description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。', group: 'versions', write: true,
     inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp }, ['versionId', 'kind']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -199,7 +199,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'list_version_scope', description: '列出版本范围内的需求和 BUG，可限定为版本下的一条发布记录', group: 'versions', write: false,
+    name: 'list_version_scope', description: '推进发版状态前先调用：列出版本范围内的需求和 BUG，可限定为版本下的一条发布记录。', group: 'versions', write: false,
     inputSchema: schema({ versionId: versionIdProp, buildId: buildIdProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -216,7 +216,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'link_build_items', description: '把同一项目的需求和 BUG 关联到发布记录及其版本；buildId 为 null 时取消关联并退回未分配池', group: 'versions', write: true,
+    name: 'link_build_items', description: '用户说「这条挂到 0.9.2 / 这个版本带了什么」时使用。把同一项目的需求和 BUG 关联到发布记录及其版本；buildId 为 null 时取消关联并退回未分配池。', group: 'versions', write: true,
     inputSchema: schema({ buildId: nullableId('发布记录 ID；null 取消发布记录与版本关联'), ...scopeProps }, ['buildId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -228,7 +228,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'transfer_version_items', description: '将同一项目的需求和 BUG 结转到目标版本；targetVersionId 为 null 时退回未分配池', group: 'versions', write: true,
+    name: 'transfer_version_items', description: '版本延期或拆版本时使用：将同一项目的需求和 BUG 结转到目标版本；targetVersionId 为 null 时退回未分配池。', group: 'versions', write: true,
     inputSchema: schema({ targetVersionId: nullableId('目标版本容器 ID；null 退回未分配池'), ...scopeProps }, ['targetVersionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -240,7 +240,7 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'generate_version_changelog', description: '根据版本范围生成新增、优化、修复三段更新内容草稿，可用 update_version 保存', group: 'versions', write: false,
+    name: 'generate_version_changelog', description: '用户要写发版说明时使用。根据版本范围生成新增、优化、修复三段草稿，可用 update_version 保存。', group: 'versions', write: false,
     inputSchema: schema({ versionId: versionIdProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)

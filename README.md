@@ -205,8 +205,7 @@ Agent 在知识库中创建 / 收拢文档时遵循内置的**整理规划规则
 先 `list_documents` 查看现有分组 → 按主题语义放入最近的分组文件夹 → 没有合适分组且主题会持续沉淀（≥3 篇）时新建中文短名分组 → 不裸放根目录、不嵌套子分组。
 配套 `move_document` 工具执行收拢移动（支持移动到目标分组文件夹）。
 
-设置 → **MCP** 中可开启 MCP 服务（默认关闭，stdio 传输，不监听端口、不联网）。
-Claude Desktop、Cursor 等客户端可以查询本机项目数据。打开「允许写入」后，Agent 可直接操作桌面端使用的数据库。关闭写入或关闭 MCP 后，已有连接的下一次工具调用也会检查最新权限。
+设置 → **MCP** 中可开启 MCP 服务（默认关闭）。服务通过**本地 HTTP 端点**（Streamable HTTP，只监听 `127.0.0.1`，需 Bearer 令牌）对外提供能力，Claude Code、Codex、Cursor 等客户端用一个 URL 接入，不再各自拉起 FishBone 进程。打开「允许写入」后，Agent 可直接操作桌面端使用的数据库。关闭写入或关闭 MCP 后，已有连接的下一次工具调用也会检查最新权限。
 
 MCP **不向 Agent 返回本机绝对路径**：`list_projects` 只有项目 ID / 名称 / 分类 / 类型 / 简介，
 知识库工具全部用「项目 + 相对路径」定位；删除类操作移入 Vault 的 `.trash`，不会硬删。
@@ -225,43 +224,32 @@ MCP **不向 Agent 返回本机绝对路径**：`list_projects` 只有项目 ID 
 
 在「设置 → MCP → 可用工具」可按分组查看每个工具的用途、参数及读写权限。客户端可通过 `tools/list` 获取对应的输入结构。更新 FishBone 后，重新连接客户端即可刷新工具目录。
 
-客户端配置（`~/Library/Application Support/FishBone/mcp.json` 保存开关状态），
-把设置页「复制 JSON」得到的内容粘贴到客户端即可：
+客户端配置（`~/Library/Application Support/FishBone/mcp.json` 保存开关、端口与令牌），
+开启「HTTP 端点」后，把设置页「复制 JSON」得到的内容粘贴到客户端即可：
 
 ```json
 {
   "mcpServers": {
     "fishbone": {
-      "command": "/Applications/FishBone.app/Contents/MacOS/FishBone",
-      "args": ["--mcp-stdio"]
+      "type": "http",
+      "url": "http://127.0.0.1:47821/mcp",
+      "headers": { "Authorization": "Bearer <设置页生成的令牌>" }
     }
   }
 }
 ```
 
-Windows 下由同一段代码自动生成，形如：
+Claude Code 用一行命令：
 
-```json
-{
-  "mcpServers": {
-    "fishbone": {
-      "command": "C:\\Program Files\\FishBone\\FishBone.exe",
-      "args": ["C:\\Program Files\\FishBone\\resources\\app.asar\\dist\\main\\mcp\\mcp-entry.js"],
-      "env": {
-        "ELECTRON_RUN_AS_NODE": "1",
-        "FISHBONE_USER_DATA": "C:\\Users\\you\\AppData\\Roaming\\FishBone"
-      }
-    }
-  }
-}
+```bash
+claude mcp add --transport http fishbone http://127.0.0.1:47821/mcp \
+  --header "Authorization: Bearer <令牌>"
 ```
 
-- 路径由 `app.getPath('exe')` 与 `app.getAppPath()` 在运行时解析，macOS / Windows / Linux 各自正确，无需手改
-- JSON 里反斜杠会自动转义（`\\`），直接粘贴即可；含空格的路径不会出错（`command` 与 `args` 分开传参，不经过 shell）
-- **Windows 必须用 `ELECTRON_RUN_AS_NODE` 启动独立入口**：Electron 在 Windows 是 GUI 子系统程序，拿不到客户端通过管道传入的 stdin（[Electron #4218](https://github.com/electron/electron/issues/4218)、[#5776](https://github.com/electron/electron/pull/5776)），`FishBone.exe --mcp-stdio` 会握手失败。Windows 包通过 `electron-builder.win.cjs` 打开 `runAsNode` fuse，macOS / Linux / MAS 保持关闭
-- 开发模式下命令指向本机 Electron 并附带项目目录参数；打包后只保留 `--mcp-stdio`
-- 日志输出在 stderr，`--mcp-stdio` 模式不打开窗口、也不抢占单实例锁
-- 升级后如果客户端仍连不上，删除旧配置并重新「复制 JSON」——旧的 `--mcp-stdio` 在 Windows 上不会自行切换
+- 端点只绑定 `127.0.0.1`，不接受局域网连接；请求必须带 Bearer 令牌，非本机 `Origin`/`Host` 直接拒绝
+- 单次请求体上限 2 MiB，超出返回 413；请求 30s、请求头 10s 超时，最多 32 个并发会话
+- 改端口或「换令牌」后端点会自动重建，旧客户端需要更新配置
+- 旧版只有 `--mcp-stdio` 的配置在升级后会被自动迁移为 HTTP 端点（首次启动时生成令牌）
 
 ### 任务清单字段与附件
 

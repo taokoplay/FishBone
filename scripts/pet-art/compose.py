@@ -136,7 +136,7 @@ for label, progress in [("lid-half", 0.50), ("lid-closed", 1.0)]:
     save(out, label)
 
 # Bone-driven gestures are rendered directly from the isolated 3D limbs.
-for name in ("idle", "wave-1", "wave-2", "reach", "step-l", "step-r"):
+for name in ("idle", "wave-1", "wave-2", "dizzy-enter", "dizzy-hold", "reach", "step-l", "step-r"):
     save(load(name), name)
 # Settle the chin and cheek fringe while holding the hair ornament anchored. At the
 # iris center the backwards transform is exactly -2px. Relay +2 to the eye stack.
@@ -168,6 +168,8 @@ for index, (a, b) in enumerate(
         ("idle", "open"),
         ("wave-1", "open"),
         ("wave-2", "open"),
+        ("dizzy-enter", "half"),
+        ("dizzy-hold", "closed"),
         ("reach", "half"),
         ("nod", "closed"),
         ("step-l", "open"),

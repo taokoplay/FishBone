@@ -82,7 +82,7 @@ const missingRecord = '此项目下找不到对应记录，请重新查询记录
 export const attachmentTools: DomainTool[] = [
   {
     name: 'add_attachment',
-    description: '向已保存的灵感、需求或 BUG 添加附件，最多 20 MiB。请提供文件名和 Base64 内容。',
+    description: '给灵感、需求或 BUG 加附件时使用，最多 20 MiB。需提供文件名与 Base64 内容；超过几百 KB 建议让用户在客户端拖拽。',
     group: 'tasks',
     write: true,
     inputSchema: {
@@ -110,7 +110,7 @@ export const attachmentTools: DomainTool[] = [
   },
   {
     name: 'remove_attachment',
-    description: '从指定灵感、需求或 BUG 移除一个附件引用，保留磁盘文件供其他记录使用。',
+    description: '移除附件引用时使用；磁盘文件保留，不影响其他记录。',
     group: 'tasks',
     write: true,
     inputSchema: {

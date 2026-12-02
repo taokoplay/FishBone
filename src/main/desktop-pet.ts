@@ -24,7 +24,7 @@ export class DesktopPet {
   private readonly prefs: string
   enabled = false
 
-  constructor(userData: string, private icon: string, private openMain: () => void) {
+  constructor(userData: string, private icon: string, private openMain: () => void, private openActivity: () => void = openMain) {
     this.prefs = path.join(userData, 'desktop-pet.json')
     if (fs.existsSync(this.prefs)) {
       try {
@@ -133,6 +133,7 @@ export class DesktopPet {
 
   private refreshMenu(): void {
     this.tray?.setContextMenu(Menu.buildFromTemplate([
+        { label: '项目活动', click: this.openActivity },
         { label: '打开 FishBone', click: this.openMain },
         { label: '跟随鼠标', type: 'checkbox', checked: this.follow && this.supportsCursor, enabled: this.supportsCursor,
           click: item => {
@@ -249,6 +250,8 @@ export class DesktopPet {
     if ((!this.trackingAllowed && this.forwardedMouse) || !this.supportsCursor || !win.isVisible()) { this.stopTracking(); return }
     if (this.timer) return
     let lastGaze = ''
+    let lastPhysical = ''
+    let nearbyKey = ''
     let lastPointer = ''
     this.timer = setInterval(() => {
       if (!win.isVisible()) return
@@ -261,6 +264,15 @@ export class DesktopPet {
         if (key !== lastPointer) { win.webContents.send('pet:pointer', local); lastPointer = key }
       }
       if (!this.trackingAllowed || this.press) return
+      const relative = { x: point.x - bounds.x, y: point.y - bounds.y }
+      const near = Math.hypot(relative.x - WIDTH / 2, relative.y - HEIGHT * .4) <= 240
+      const positionKey = near ? `${relative.x},${relative.y}` : 'outside'
+      const physical = `${point.x},${point.y}`
+      if (nearbyKey !== positionKey && (physical !== lastPhysical || !near)) {
+        win.webContents.send('pet:nearby-pointer', near ? relative : null)
+        nearbyKey = positionKey
+      }
+      lastPhysical = physical
       this.strollNearby(win, bounds)
       if (this.follow && !this.interactive) {
         const area = screen.getDisplayNearestPoint(point).workArea

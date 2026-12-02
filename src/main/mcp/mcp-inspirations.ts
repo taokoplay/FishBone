@@ -89,7 +89,7 @@ function link(db: ProjectDatabase, args: Record<string, unknown>): Inspiration {
 export const inspirationTools: DomainTool[] = [
   {
     name: 'list_inspirations',
-    description: '查询全局灵感池，支持组合筛选与分页',
+    description: '用户问「之前记过哪些想法」或建灵感前查重时使用。查询全局灵感池，支持组合筛选与分页。',
     group: 'inspirations',
     write: false,
     inputSchema: {
@@ -138,7 +138,7 @@ export const inspirationTools: DomainTool[] = [
   },
   {
     name: 'create_inspiration',
-    description: '记录灵感，可选归入项目，默认存储在全局灵感池',
+    description: '用户说「有个想法 / 灵感 / 先记下来」时使用。记录灵感，可选归入项目；还没决定做的东西记这里，不要直接建需求。',
     group: 'inspirations',
     write: true,
     inputSchema: {
@@ -166,7 +166,7 @@ export const inspirationTools: DomainTool[] = [
   },
   {
     name: 'update_inspiration',
-    description: '更新灵感正文、来源、状态、标签、图标或项目归属；已关联需求时状态固定为已采纳',
+    description: '修改灵感正文、状态、标签、图标或项目归属时使用；已关联需求时状态固定为已采纳。',
     group: 'inspirations',
     write: true,
     inputSchema: {
@@ -207,7 +207,7 @@ export const inspirationTools: DomainTool[] = [
   },
   {
     name: 'link_inspiration',
-    description: '将灵感关联到已有需求并标记为已采纳；全局灵感关联后归入该需求的项目',
+    description: '把已有灵感挂到某个需求上时使用；关联后标记已采纳，全局灵感归入该需求的项目。',
     group: 'inspirations',
     write: true,
     inputSchema: { type: 'object', properties: { id, project, requirementId }, required: ['id', 'requirementId'], additionalProperties: false },
@@ -226,7 +226,7 @@ export const inspirationTools: DomainTool[] = [
   },
   {
     name: 'adopt_inspiration',
-    description: '将灵感标记为已采纳，也可同时关联一个已有需求',
+    description: '用户说「采纳 / 转成需求」时使用。将灵感标记为已采纳，也可同时关联一个已有需求。',
     group: 'inspirations',
     write: true,
     inputSchema: { type: 'object', properties: { id, project, requirementId }, required: ['id'], additionalProperties: false },

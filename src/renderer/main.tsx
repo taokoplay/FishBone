@@ -16,8 +16,10 @@ import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
 import type { WindowMaterial } from '../shared/desktop-api'
+
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
+import { ActivityPanel } from './components/ActivityPanel'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
@@ -267,10 +269,10 @@ function App(): React.JSX.Element {
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
     allowWrite: boolean
+    http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
     configPath: string
     tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
-    cli: { command: string; args: string[]; env?: Record<string, string> }
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
   const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
@@ -278,18 +280,6 @@ function App(): React.JSX.Element {
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
   }
-  // 含空格的路径在展示时加引号（Windows 下 C:\Program Files\... 常见），复制走 JSON 不受影响
-  const quoteIfNeeded = (value: string) => (/\s/.test(value) ? `"${value}"` : value)
-  const mcpCommandText = mcpInfo
-    ? [
-        ...Object.entries(mcpInfo.cli.env ?? {}).map(([key, value]) => `${key}=${value}`),
-        mcpInfo.cli.command, ...mcpInfo.cli.args,
-      ].map(quoteIfNeeded).join(' ')
-    : ''
-  const mcpConfigJson = mcpInfo
-    ? JSON.stringify({ mcpServers: { fishbone: mcpInfo.cli } }, null, 2)
-    : ''
-
   useEffect(() => { loadMcp() }, [])
 
   useEffect(() => {
@@ -1292,6 +1282,15 @@ function App(): React.JSX.Element {
         >
           <span className="fn-inspirations-icon" aria-hidden="true" />
         </button>
+        <ActivityPanel projects={projects} onNavigate={
+          module === 'home' && !modalMode && !folderIssue && !insDraft.trim() && !insEditorRow && !globalSearchOpen
+            ? (projectId, domain) => {
+              if (!projects.some(project => project.id === projectId)) return
+              revealProject(projectId)
+              const target = { knowledge: 'knowledge', version: 'versions', task: 'tasks', inspiration: 'inspirations', project: 'home', other: 'home' } as const
+              setModule(target[domain])
+            } : undefined
+        } />
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label="设置" aria-current={module === 'settings' ? 'page' : undefined} title="设置" onClick={() => setModule('settings')}>
         <span className="fn-settings-icon" aria-hidden="true" />
@@ -1697,20 +1696,45 @@ function App(): React.JSX.Element {
                     </div>
                   </div>
 
-                  <div className="set-caption">客户端配置</div>
+                  <div className="set-caption">连接地址</div>
                   <div className="set-group">
-                    <div className="set-item set-item-path">
-                      <div className="set-item-path-main">
-                        <div className="t">启动命令</div>
-                        <code className="set-path set-path-inline" title={mcpCommandText}>
-                          {mcpCommandText || '—'}
-                        </code>
+                    <div className="set-item">
+                      <div>
+                        <div className="t">本地 HTTP 端点</div>
+                        <div className="d">同机 Agent 用一个地址接入，不必各自拉起进程；只监听 127.0.0.1，请求需 Bearer 令牌</div>
                       </div>
-                      <button
-                        className="set-btn"
-                        onClick={() => { navigator.clipboard?.writeText(mcpConfigJson).catch(() => undefined) }}
-                      >复制 JSON</button>
                     </div>
+                    {mcpInfo?.enabled && (
+                      <div className="set-item set-item-path">
+                        <div className="set-item-path-main">
+                          <div className="t">{mcpInfo.http.running ? '连接地址' : '未运行'}</div>
+                          <code className="set-path set-path-inline" title={mcpInfo.http.url ?? undefined}>
+                            {mcpInfo.http.url ?? mcpInfo.http.error ?? '—'}
+                          </code>
+                        </div>
+                        <button
+                          className="set-btn"
+                          onClick={() => {
+                            const url = mcpInfo?.http?.url
+                            navigator.clipboard?.writeText(JSON.stringify({
+                              mcpServers: {
+                                fishbone: {
+                                  type: 'http',
+                                  url,
+                                  headers: { Authorization: `Bearer ${mcpInfo?.http?.token ?? ''}` },
+                                },
+                              },
+                            }, null, 2)).catch(() => undefined)
+                          }}
+                        >复制 JSON</button>
+                        <button
+                          className="set-btn"
+                          onClick={() => {
+                            window.desktopApi?.mcp.rotateToken().then(loadMcp).catch(() => undefined)
+                          }}
+                        >换令牌</button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
