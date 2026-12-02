@@ -338,14 +338,14 @@ export function TaskEditor({
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="动词 + 对象，例如：支持微信登录自动续期" />
         </label>
 
-        <label className="field">
+        <label className="field field-tall">
           <span>详细描述（Markdown）</span>
           <textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={isBug ? '## 现象\n（现象与影响；用户原话用 > 引用）\n\n## 复现步骤\n1. 从打开 App 开始，一行一步到现象出现' : '## 背景\n（谁在什么场景遇到什么问题）\n\n## 价值\n（解决后的收益）'} />
         </label>
 
         {isBug && (
           <>
-            <label className="field">
+            <label className="field field-mid">
               <span>环境 / 复现信息</span>
               <textarea
                 rows={2}
@@ -699,7 +699,7 @@ export function TaskEditor({
         </div>
 
 
-        <label className="field">
+        <label className="field field-mid">
           <span>验收标准</span>
           <textarea
             rows={2}

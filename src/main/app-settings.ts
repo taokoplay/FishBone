@@ -25,6 +25,11 @@ export class AppSettings {
     }
   }
 
+  /** 用户是否显式配置过默认存储目录（MAS 下未配置时默认路径在沙箱容器里，需引导选择） */
+  hasDefaultProjectDir(): boolean {
+    return typeof this.data.defaultProjectDir === 'string' && this.data.defaultProjectDir.trim().length > 0
+  }
+
   /** 未配置时返回 文档/FishBoneLib；只计算路径，不主动创建目录 */
   defaultProjectDir(): string {
     const configured = typeof this.data.defaultProjectDir === 'string' ? this.data.defaultProjectDir.trim() : ''

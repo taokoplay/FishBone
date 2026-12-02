@@ -1,14 +1,13 @@
 import type { ComponentType } from 'react'
 import type { VaultFileType } from '../../../shared/file-types'
 import { HtmlPreview } from './HtmlPreview'
+import { PdfPreview } from './PdfPreview'
+import { DocxPreview } from './DocxPreview'
+import { XlsxPreview } from './XlsxPreview'
+import { PptxPreview } from './PptxPreview'
+import type { PagePreviewProps } from './page-preview-props'
 
-export interface PagePreviewProps {
-  path: string
-  content: string
-  /** fishbone-preview:// URL；不需要协议的预览组件可以忽略 */
-  url: string
-  error: string
-}
+export type { PagePreviewProps } from './page-preview-props'
 
 export interface PagePreviewDefinition {
   /** 对应 shared/file-types.ts 里的 type id */
@@ -27,6 +26,30 @@ export const PAGE_PREVIEWS: Record<string, PagePreviewDefinition> = {
     Component: HtmlPreview,
     pageLabel: '网页',
     sourceLabel: '源码',
+    needsPreviewUrl: true,
+  },
+  pdf: {
+    id: 'pdf',
+    Component: PdfPreview,
+    pageLabel: 'PDF',
+    needsPreviewUrl: true,
+  },
+  docx: {
+    id: 'docx',
+    Component: DocxPreview,
+    pageLabel: 'Word',
+    needsPreviewUrl: true,
+  },
+  xlsx: {
+    id: 'xlsx',
+    Component: XlsxPreview,
+    pageLabel: '表格',
+    needsPreviewUrl: true,
+  },
+  pptx: {
+    id: 'pptx',
+    Component: PptxPreview,
+    pageLabel: '幻灯片',
     needsPreviewUrl: true,
   },
 }

@@ -59,6 +59,7 @@ async function verifyToolList(client) {
     create_project: ['name'],
     get_organization_rules: [],
     create_folder: ['path'],
+    delete_document: ['path'],
     list_tasks: [],
     get_task: ['id'],
     create_task: ['kind', 'title'],
@@ -72,7 +73,7 @@ async function verifyToolList(client) {
     list_version_scope: ['versionId'],
     generate_version_changelog: ['versionId'],
   }
-  const writes = new Set(['create_project', 'create_task', 'update_task', 'create_inspiration', 'create_version', 'add_version_build', 'create_folder'])
+  const writes = new Set(['create_project', 'create_task', 'update_task', 'create_inspiration', 'create_version', 'add_version_build', 'create_folder', 'delete_document'])
   for (const [name, requiredFields] of Object.entries(required)) {
     const tool = listed.get(name)
     assert.ok(tool, `${name} must be advertised`)
@@ -140,6 +141,12 @@ async function main() {
     assert.deepEqual(project.types, ['Web'])
     assert.ok(project.id)
     const target = { project: project.id }
+    /* list_projects 不再外泄本机绝对路径：Agent 只用项目 ID + 相对路径 */
+    const listedProjects = await call(client, 'list_projects')
+    const listedProject = listedProjects.find((item) => item.id === project.id)
+    assert.ok(listedProject, 'newly created project must be listed')
+    assert.ok(!('vaultRoot' in listedProject), 'list_projects must not expose vaultRoot')
+    assert.ok(!('directory' in listedProject), 'list_projects must not expose directory')
     const emptyTasks = await call(client, 'list_tasks', target)
     assert.equal(emptyTasks.total, 0, 'MCP 新建项目不应自动写入示例任务')
     assert.equal((await call(client, 'list_versions', target)).versions.length, 0, 'MCP 新建项目不应自动写入示例版本')

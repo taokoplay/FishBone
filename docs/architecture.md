@@ -81,6 +81,14 @@ HTML 网页模式使用 `fishbone-preview://<token>/<vault 相对路径>`：
 - `.html` / `.htm` / `.xhtml` 默认网页模式，可切回源码；其余源码文件仍走只读高亮；page 预览组件在 `renderer/components/knowledge/page-previews.tsx` 按文件类型 id 注册
 - 脚本禁用意味着依赖 JS 渲染的页面只能看到静态骨架；需要真实运行请用默认浏览器打开
 
+## PDF / Office 预览
+
+- PDF 复用 `fishbone-preview://`，由 Chromium 内置 PDF 阅读器渲染；窗口开启 `webPreferences.plugins`，协议支持 `Range`（206）以正常翻页
+- `.docx` / `.xlsx` / `.xls` / `.pptx` 声明为 `kind: 'other'` + `preview: 'page'` + `source: false`：不经过文本阅读器，阅读区只保存路径元数据，page 组件通过 URL fetch 原始字节
+- 渲染库按需加载：`docx-preview`、`xlsx`（SheetJS）、`pptx-preview`；Office 文件超过 50 MB（PPT 80 MB）提示用默认应用打开
+- 旧版二进制 `.doc` / `.ppt` 未注册预览，仍交给系统默认应用
+- PDF/Office 组件在 `renderer/components/knowledge/page-previews.tsx` 注册；新增同类格式只需要补一个 page 组件和 file-types 描述符
+
 ## 关键设计取舍
 
 **编辑只改 Markdown 源文件。** 编辑模式直接写回 Vault 中的 `.md` 文件，不做副本、不做数据库同步，
@@ -126,9 +134,24 @@ Windows 包用 `electron-builder.win.cjs` 打开 `runAsNode` fuse，mac / linux 
 `shared/vault-permissions.ts` 的 `resolveVaultAccess` 按祖先路径计算；`kind=dir` 的记录对子项生效。
 MCP 知识库工具入口统一做判定：读锁让文件从 `list_documents` / `search_documents` / `get_organization_rules`
 中消失，直接读也按"不存在"处理；写锁拒绝写入、追加、新建与移动。桌面端与 Obsidian 不受任何影响。
+写锁同样覆盖 `delete_document`：目标读锁按"不存在"处理、写锁拒绝，删除文件夹时子树内任一读/写锁都会整棵拒绝，
+成功后移入 Vault 的 `.trash` 可恢复。
 `vaultRoot` 快照用于识别换库后的失效记录（保留数据但不生效）。根路径比较会统一分隔符，Windows 盘符/UNC 形态忽略大小写；
 MCP 与 `VaultService.resolveInside` 都拒绝绝对/盘符/UNC 路径，避免绕过按相对路径记录的锁。锁是 App 层元数据，
 不改变 NTFS / POSIX 文件系统权限：系统层 ACL 拒绝时仍会按文件系统错误返回。
+
+**MCP 不暴露本机路径。** `list_projects` 只返回项目 ID / 名称 / 分类 / 类型 / 简介，不回传 `directory` 与
+`vaultRoot`；知识库工具以「项目 + 相对路径」工作。这样 Agent 不需要、也拿不到 Vault 的绝对位置，减少绕过 MCP
+直接改磁盘的动机与线索（但这不是文件系统级隔离，见 §知识库权限锁）。
+
+**MAS 目录授权按需恢复。** App Sandbox 下靠 security-scoped bookmark 访问用户选过的目录：`sandbox-bookmarks.ts`
+记录并由 `restoreDirectoryBookmarks()` 在启动时恢复；`VaultService` 通过 `setVaultDirectoryAccessHook` 注入的钩子
+在每次解析 Vault 根目录前再 `ensureDirectoryAccess()` 一次。这样 MCP 进程运行期间桌面端新绑定的知识库，
+下一次工具调用就能访问，不必重启 MCP。Windows 的 Node 入口不注册钩子（也不进 `main.ts`），保持零 Electron 依赖。
+
+**MAS 默认存储目录先引导再落盘。** 沙箱内 `app.getPath('documents')` 指向 App 容器，直接用会让项目文件对用户不可见；
+`fs:storage-status` 返回 `needsChoice`（MAS 未配置或目录不可写），渲染层在首次用默认目录新建项目时先弹目录选择器，
+选中后写入 `defaultProjectDir` 并保存 bookmark，再创建项目文件夹。非 MAS 构建只有"目录不可写"时才触发同一引导。
 
 ## 开发约定
 

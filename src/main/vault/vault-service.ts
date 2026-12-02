@@ -24,6 +24,16 @@ const HEIC_EXT = new Set(['.heic', '.heif'])
 /** 去掉路径分隔符与非法字符，保留原文件名 */
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
 
+/**
+ * MAS 沙箱：由 Electron 主进程注入「按需申请目录访问权」的钩子。
+ * Windows MCP Node 入口与验证脚本不注册，调用即为空操作。
+ */
+let directoryAccessHook: ((directory: string) => void) | null = null
+
+export function setVaultDirectoryAccessHook(hook: ((directory: string) => void) | null): void {
+  directoryAccessHook = hook
+}
+
 function sanitizeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? 'file'
   let safe = base
@@ -41,7 +51,10 @@ export class VaultService {
   /** 绑定 Vault 根目录，并把路径持久化到数据库 */
   async bind(projectId: string, rootPath: string): Promise<VaultBinding> {
     const root = path.resolve(rootPath)
-    const stat = await fs.stat(root)
+    /* 从 Obsidian 列表切库时可能还没有 bookmark：先按需恢复，再判断能否读盘 */
+    directoryAccessHook?.(root)
+    const stat = await fs.stat(root).catch(() => null)
+    if (!stat) throw new Error('无法访问该目录：未授权或不存在，请在文件选择器中重新选择')
     if (!stat.isDirectory()) throw new Error('Vault 根路径必须是目录')
     this.database.setVaultRoot(projectId, root)
     return { projectId, rootPath: root, connectedAt: new Date().toISOString() }
@@ -56,6 +69,8 @@ export class VaultService {
     const project = this.database.getProject(projectId)
     const root = project?.vaultRoot
     if (!root) throw new Error('项目尚未绑定 Vault')
+    /* MCP 进程运行期间桌面端可能刚绑定了新库：每次读盘前按需恢复授权 */
+    directoryAccessHook?.(root)
     const ok = await fs.stat(root).then((s) => s.isDirectory()).catch(() => false)
     if (!ok) throw new Error(`Vault 目录不存在：${root}`)
     return root

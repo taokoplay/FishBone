@@ -35,6 +35,9 @@ interface Props {
   bugs: WorkRow[]
   selectedId: string | null
   onSelect: (id: string | null) => void
+  /** 项目概况甘特图点版本条：进入本页后展开该版本抽屉（一次性请求） */
+  focusVersionId?: string | null
+  onFocusConsumed?: () => void
   /** 任何数据变更后由父级重新加载（版本 + 需求 + BUG） */
   onChanged: () => void
 }
@@ -249,7 +252,7 @@ function BuildRowMenu({
   )
 }
 
-export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, onSelect, onChanged }: Props) {
+export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, onSelect, focusVersionId, onFocusConsumed, onChanged }: Props) {
   const [tab, setTab] = useState<string>('all')
   const [search, setSearch] = useState('')
   const [reqFilter, setReqFilter] = useState('')
@@ -368,6 +371,19 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
     setNotesDraft(container.notes ?? '')
     setDrawer({ kind: 'version', containerId: container.id })
   }
+
+  /* 项目概况甘特图点版本条：进入本页后一次性展开目标版本抽屉 */
+  useEffect(() => {
+    if (!focusVersionId) return
+    const target = containers.find((item) => item.id === focusVersionId)
+    if (!target) {
+      /* 版本可能已被删除：列表加载完再丢弃请求，避免数据未到时错过 */
+      if (containers.length > 0) onFocusConsumed?.()
+      return
+    }
+    openVersion(target)
+    onFocusConsumed?.()
+  }, [focusVersionId, containers])
 
   const openCreate = () => {
     setNotesDraft('')
@@ -911,6 +927,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                   <label className="field">
                     <span>内容介绍</span>
                     <textarea
+                      className="ver-notes-textarea"
                       rows={3}
                       value={notesDraft ?? ''}
                       onChange={(event) => setNotesDraft(event.target.value)}
@@ -1042,6 +1059,7 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
                       <label className="field">
                         <span>内容介绍</span>
                         <textarea
+                          className="ver-notes-textarea"
                           rows={3}
                           value={bNotes}
                           onChange={(event) => setBNotes(event.target.value)}

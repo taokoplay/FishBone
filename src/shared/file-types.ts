@@ -52,6 +52,12 @@ export const VAULT_FILE_TYPES: readonly VaultFileType[] = [
   textType('ini', ['.ini', '.conf', '.cfg', '.properties'], 'ini'),
   textType('text', ['.txt', '.log'], 'text'),
 
+  // 二进制文档预览：不读文本，直接由 page 预览组件按 URL 取原始字节
+  { id: 'pdf', extensions: ['.pdf'], kind: 'other', preview: 'page', source: false },
+  { id: 'docx', extensions: ['.docx'], kind: 'other', preview: 'page', source: false },
+  { id: 'xlsx', extensions: ['.xlsx', '.xls'], kind: 'other', preview: 'page', source: false },
+  { id: 'pptx', extensions: ['.pptx'], kind: 'other', preview: 'page', source: false },
+
   {
     id: 'image',
     extensions: ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif', '.heic', '.heif'],

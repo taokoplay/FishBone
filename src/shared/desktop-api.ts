@@ -226,6 +226,8 @@ export interface DesktopApi {
   }
   vault: {
     bind(projectId: string, rootPath: string): Promise<VaultBinding>
+    /** 读盘前确认目录授权（MAS 沙箱按需恢复 bookmark）；返回是否可访问 */
+    ensureAccess(rootPath: string): Promise<boolean>
     unbind(projectId: string): Promise<void>
     listKnown(projectId?: string): Promise<Array<{ name: string; path: string }>>
     inspect(rootPath: string): Promise<{ hasConfig: boolean; mdCount: number; name: string }>
@@ -273,6 +275,14 @@ export interface DesktopApi {
   fs: {
     /** 新建项目默认保存根目录；默认 文档/FishBoneLib */
     defaultDir(): Promise<string>
+    /** 默认存储目录状态：是否显式配置 / 可写 / 是否需要先引导用户选择（MAS 未配置时不能静默用它） */
+    storageStatus(): Promise<{
+      path: string
+      configured: boolean
+      accessible: boolean
+      needsChoice: boolean
+      pickerPath: string | null
+    }>
     setDefaultDir(dir: string): Promise<{ path: string } | { error: string }>
     ensureProjectFolder(baseDir: string, projectName: string): Promise<{ path: string; created: boolean } | { error: string }>
     saveProjectIcon(directory: string, dataUrl: string): Promise<{ path: string } | { error: string }>
@@ -285,7 +295,7 @@ export interface DesktopApi {
     >
   }
   dialog: {
-    pickDirectory(): Promise<string | null>
+    pickDirectory(defaultPath?: string): Promise<string | null>
     pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
   }
   app: {

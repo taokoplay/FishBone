@@ -40,10 +40,13 @@
     "@tabler/icons-react": "3.53.0",
     "@taokoplay/sdk-node": "file:../TaokoPlay-SDK/TaokoPlay-Node-SDK",
     "better-sqlite3": "^13.2.0",
+    "docx-preview": "^0.4.1",
     "electron-updater": "^6.8.11",
     "pixi.js": "^8.23.0",
+    "pptx-preview": "^1.0.7",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
@@ -80,7 +83,9 @@
       {
         "from": "node_modules/@taokoplay/sdk-node/dist",
         "to": "node_modules/@taokoplay/sdk-node/dist",
-        "filter": ["**/*.d.ts"]
+        "filter": [
+          "**/*.d.ts"
+        ]
       }
     ],
     "asar": true,

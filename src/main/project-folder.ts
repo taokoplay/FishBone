@@ -1,4 +1,5 @@
 import { promises as fsp } from 'node:fs'
+import { constants as fsConstants } from 'node:fs'
 import path from 'node:path'
 import type { Project } from '../shared/models'
 import type { ProjectDatabase } from './db/project-database'
@@ -16,6 +17,22 @@ const isInside = (child: string, parent: string): boolean => {
   const to = process.platform === 'win32' ? path.resolve(child).toLowerCase() : path.resolve(child)
   const relative = path.relative(from, to)
   return Boolean(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/** 目标目录（可以还不存在）是否可写：向上找到最近一层已存在的目录判断权限 */
+export async function canCreateDirectory(target: string): Promise<boolean> {
+  let current = path.resolve(target)
+  for (let depth = 0; depth < 32; depth += 1) {
+    const stat = await fsp.stat(current).catch(() => null)
+    if (stat) {
+      if (!stat.isDirectory()) return false
+      return fsp.access(current, fsConstants.W_OK).then(() => true).catch(() => false)
+    }
+    const parent = path.dirname(current)
+    if (!parent || parent === current) return false
+    current = parent
+  }
+  return false
 }
 
 const folderName = (name: string): string =>

@@ -1,6 +1,4 @@
 /// <reference types="vite/client" />
-import { Application, Container, Sprite, Texture } from 'pixi.js'
-import 'pixi.js/unsafe-eval'
 import { liftAt, motionTime, poseAt } from './motion'
 import { WIDTH, HEIGHT, names, parts, registerAlpha, setHitFrame, rigFrame, type RigFrame, type Walk, type Lid } from './rig'
 
@@ -118,10 +116,9 @@ function draw(time: number) {
   document.body.dataset.blink = lid
   document.body.dataset.rig = waveRig ? 'wave' : 'stand'
   document.body.dataset.walkPhase = String(stepping.phase)
-  const pose = poseAt(current.x, current.y, lift, wave === 1 ? 0 : wave, idle === 1 ? 0 : idle,
-    idleDirection, kind === 'requirement' ? pulse : 0, kind === 'inspiration' ? pulse : 0)
+  const pose = poseAt(current.x, current.y, lift, idle === 1 ? 0 : idle, idleDirection)
   if (walking.active && !kind && !held) pose.eyeX += current.x * 2
-  paint?.(rigFrame(pose, waveRig, lid, stepping))
+  paint?.(rigFrame(pose, state === 'wave' ? wave : 0, kind === 'requirement' ? pulse : 0, kind === 'inspiration' ? pulse : 0, lid, stepping))
   if (idle === 1 && Number.isFinite(idleStart)) scheduleIdle()
   const settling = time - liftStart < (held ? motionTime.lift : motionTime.drop)
   if ((!reduced.matches && ((kind && p < 1) || wave < 1 || idle < 1 || settling || lid !== 'open')) ||
@@ -197,45 +194,35 @@ resetBlink()
 async function init() {
   await Promise.all(images.map(image => image.decode()))
   const canvas = document.createElement('canvas')
-  canvas.width = WIDTH
-  canvas.height = HEIGHT
+  canvas.width = WIDTH / 2
+  canvas.height = HEIGHT / 2
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Cannot load character hit masks')
   names.forEach((name, index) => registerAlpha(name, images[index], ctx))
-  const app = new Application()
-  try {
-    await app.init({ width: frame.clientWidth, height: frame.clientHeight, backgroundAlpha: 0,
-      resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true,
-      antialias: true, preference: 'webgl', autoStart: false, sharedTicker: false })
-    const rig = new Container()
-    rig.scale.set(app.screen.width / WIDTH, app.screen.height / HEIGHT)
-    app.stage.addChild(rig)
-    const sprites = images.map(image => rig.addChild(new Sprite(Texture.from(image))))
-    paint = state => {
-      names.forEach((name, i) => {
-        const matrix = state[name]
-        sprites[i].visible = !!matrix
-        if (matrix) sprites[i].setFromMatrix(matrix)
-      })
-      app.render()
-      setHitFrame(state)
-    }
-    layers.before(app.canvas)
-    layers.hidden = true
-    document.body.dataset.engine = 'pixi'
-  } catch (error) {
-    console.warn('桌宠已切换到分层图像渲染', error)
-    images.forEach(image => { image.style.transformOrigin = '0 0' })
-    paint = state => {
-      names.forEach((name, i) => {
-        const m = state[name]
-        images[i].hidden = !m
-        if (m) images[i].style.transform = `matrix(${m.a},${m.b},${m.c},${m.d},${m.tx * frame.clientWidth / WIDTH},${m.ty * frame.clientHeight / HEIGHT})`
-      })
-      setHitFrame(state)
-    }
-    document.body.dataset.engine = 'layers'
+  // The window composites a body, two irises (one registered image) and optional lids.
+  // Create no continuous render loop: update visible images only when a pose changes.
+  images.forEach(image => { image.style.transformOrigin = '0 0' })
+  const previousTransforms: string[] = []
+  paint = state => {
+    const sx = frame.clientWidth / WIDTH, sy = frame.clientHeight / HEIGHT
+    names.forEach((name, index) => {
+      const matrix = state[name], image = images[index]
+      if (!matrix) {
+        if (!image.hidden) image.hidden = true
+        return
+      }
+      if (image.hidden) image.hidden = false
+      const transform = `matrix(${matrix.a},${matrix.b},${matrix.c},${matrix.d},${matrix.tx * sx},${matrix.ty * sy})`
+      if (transform !== previousTransforms[index]) {
+        previousTransforms[index] = transform
+        image.style.transform = transform
+      }
+    })
+    setHitFrame(state)
   }
+  document.body.dataset.engine = 'layers'
+  document.body.dataset.art = 'pet-master'
+
   wake()
 }
 void init().catch(error => console.error('桌宠素材加载失败', error))

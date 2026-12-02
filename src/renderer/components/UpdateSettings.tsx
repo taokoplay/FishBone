@@ -141,7 +141,7 @@ export function UpdateSettings() {
                   {current && <span className="update-changelog-current">当前版本</span>}
                   <span className="update-version-date">{formatDay(entry.publishedAt)}</span>
                 </div>
-                <button className="set-btn" onClick={() => setSelectedVersion(entry)}>查看更新日志</button>
+                <button className="set-btn" onClick={() => setSelectedVersion(entry)}>查看日志</button>
               </div>
             )
           })}

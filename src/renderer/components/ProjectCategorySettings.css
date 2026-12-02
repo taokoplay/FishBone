@@ -8,6 +8,25 @@
   white-space: nowrap;
 }
 
+/* 行尾「⋯」：重命名 / 删除收进菜单，行上只留一个图标按钮 */
+.category-settings .category-settings-more-btn {
+  width: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.category-settings .category-settings-more-btn:hover,
+.category-settings .category-settings-more-btn.active {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.category-settings-more { position: relative; display: flex; }
+.category-settings-menu { top: calc(100% + 4px); right: 0; min-width: 132px; }
+.category-settings-menu.up { top: auto; bottom: calc(100% + 4px); }
+/* 菜单比行高矮：展开时隐藏其它行尾按钮，避免下一行「⋯」从菜单底边露出半个圆角 */
+.category-settings:has(.category-settings-menu) .category-settings-more-btn:not(.active) { visibility: hidden; }
+
 .category-settings-actions { display: flex; gap: 6px; flex: none; }
 .category-settings-row { display: grid; flex: 1; min-width: 0; align-items: center; }
 .category-settings-row > * { grid-area: 1 / 1; }

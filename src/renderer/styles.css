@@ -532,29 +532,29 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .project-row {
   width: 100%;
-  height: 36px;
-  border-radius: 8px;
+  height: 52px;
+  border-radius: 10px;
   padding: 0 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   text-align: left;
   color: var(--ink-2);
   font-size: 13px;
 }
 
-.project-row .chev { margin-left: auto; }
+.project-row .chev { margin-left: auto; flex: none; }
 
 .project-row:hover { background: var(--chrome-hover); }
 .project-row.active { background: var(--chrome-active); color: var(--ink); font-weight: 600; }
 
 .p-icon {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--fill);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -566,7 +566,27 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .p-icon img, .home-icon img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
 
-.p-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 26px; }
+/* 两行：标题 + 分类（无分类显示「未分类」） */
+.p-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-right: 24px;
+}
+
+.p-name,
+.p-cat {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.p-name { font-size: 13px; }
+
+.p-cat { font-size: 11px; font-weight: 400; color: var(--muted); }
 
 .chev { display: inline-flex; color: var(--muted); transition: transform 0.15s ease; }
 .chev.open { transform: rotate(180deg); }
@@ -1648,29 +1668,51 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-outline-toggle { display: inline-flex; align-items: center; gap: 5px; }
 .kb-outline-toggle.on { background: var(--fill); color: var(--ink); }
 
-/* 文档导航：按标题级别缩进的侧栏 */
+/* 文档导航：浅灰卡片（标题 + 数量 + 右上角收起），列表在卡片内滚动 */
 .kb-outline {
-  flex: none; width: 210px; min-height: 0; overflow-y: auto;
-  margin-left: 18px; padding: 10px 0 24px 16px;
-  border-left: 1px solid var(--line);
+  flex: none;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  max-height: 100%;
+  min-height: 0;
+  margin-left: 18px;
+  border-radius: 12px;
+  background: var(--fill);
+  overflow: hidden;
 }
 .kb-outline-head {
-  position: sticky; top: 0; z-index: 1;
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 0 8px 8px 0; color: var(--muted);
-  background: var(--surface); font-size: 11px; font-weight: 600;
+  display: flex; align-items: center; gap: 6px;
+  padding: 12px 8px 10px 14px;
+  color: var(--ink); font-size: 12.5px; font-weight: 600;
 }
-.kb-outline-count { font-weight: 500; }
-.kb-outline-list { display: flex; flex-direction: column; gap: 1px; }
+.kb-outline-count {
+  padding: 1px 6px; border-radius: 999px;
+  background: var(--surface); color: var(--muted);
+  font-size: 10.5px; font-weight: 600; line-height: 15px;
+}
+.kb-outline-collapse {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: 22px; height: 22px;
+  margin-left: auto; border-radius: 6px;
+  color: var(--muted);
+}
+.kb-outline-collapse:hover { background: var(--surface); color: var(--ink); }
+.kb-outline-list {
+  display: flex; flex-direction: column; gap: 1px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 0 8px 10px;
+}
 .kb-outline-item {
   display: block; width: 100%; padding: 5px 8px;
-  border: 0; border-radius: 6px; background: none;
+  border: 0; border-radius: 7px; background: none;
   color: var(--ink-2); font-size: 12px; line-height: 1.45;
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   cursor: pointer;
 }
-.kb-outline-item:hover { background: var(--fill); color: var(--ink); }
-.kb-outline-item.active { background: var(--fill); color: var(--ink); font-weight: 600; }
+.kb-outline-item:hover { background: var(--fill-hover); color: var(--ink); }
+.kb-outline-item.active { background: var(--fill-hover); color: var(--ink); font-weight: 600; }
 .kb-outline-level-1 { color: var(--ink); font-size: 13px; font-weight: 600; }
 .kb-outline-level-2 { font-weight: 500; }
 .kb-outline-level-3, .kb-outline-level-4, .kb-outline-level-5, .kb-outline-level-6 { color: var(--muted); }
@@ -1901,6 +1943,85 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   color: var(--muted); font-size: 12px;
 }
 .kb-page-error { color: var(--danger); }
+.kb-page-body { position: relative; flex: 1; min-height: 0; display: flex; }
+.kb-page-state {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; text-align: center;
+  border: 1px dashed var(--line); border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  color: var(--muted); font-size: 12px;
+}
+.kb-page-state.error {
+  color: var(--danger); background: var(--surface); border-style: solid;
+}
+.kb-pdf-frame { background: #fff; }
+
+/* Office：Word / Excel / PPT 的只读渲染 */
+.kb-doc-scroll {
+  flex: 1; min-height: 0; overflow: auto;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: #f1f1f2;
+}
+.kb-docx .docx-wrapper { background: transparent; padding: 16px 12px; }
+.kb-docx table { border-collapse: collapse; }
+.kb-docx table th,
+.kb-docx table td {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+/* docx-preview 默认用 Symbol 私有码位做无序列表符号，macOS/Windows 常见缺字，换成常规圆点 */
+.kb-docx .docx_listbullet::before {
+  content: "•";
+  margin-right: 0.5em;
+  font-family: var(--font);
+  font-size: 1em;
+}
+.kb-xlsx {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: 10px;
+  overflow: hidden; background: var(--surface);
+}
+.kb-sheet-tabs {
+  flex: none; display: flex; gap: 2px; overflow-x: auto;
+  padding: 6px 8px 0; background: var(--fill);
+}
+.kb-sheet-tab {
+  height: 26px; padding: 0 12px;
+  border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0;
+  color: var(--muted); font-size: 11.5px; white-space: nowrap;
+}
+.kb-sheet-tab.on { background: var(--surface); color: var(--ink); border-color: var(--line); }
+.kb-sheet-scroll { flex: 1; min-height: 0; overflow: auto; }
+.kb-sheet-table {
+  border-collapse: separate; border-spacing: 0;
+  font-size: 11.5px; color: var(--ink-2);
+}
+.kb-sheet-table th,
+.kb-sheet-table td {
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 4px 8px; min-width: 56px; max-width: 320px;
+  white-space: pre-wrap; word-break: break-word; vertical-align: top;
+}
+.kb-sheet-table thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--fill); color: var(--muted); font-weight: 500; text-align: center;
+}
+.kb-sheet-table tbody th {
+  position: sticky; left: 0; z-index: 1;
+  background: var(--fill); color: var(--muted); font-weight: 500; text-align: right;
+}
+.kb-sheet-table thead .kb-sheet-corner { left: 0; z-index: 3; }
+.kb-sheet-note {
+  flex: none; margin: 0; padding: 5px 10px;
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 11px;
+}
+.kb-pptx-scroll {
+  flex: 1; min-height: 0; overflow: auto;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: #e9e9ec; padding: 14px;
+}
+.kb-pptx-stage { display: flex; flex-direction: column; align-items: center; gap: 16px; width: 100%; }
 
 
 .switch {
@@ -2161,6 +2282,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   resize: vertical;
 }
 .task-form textarea { min-height: 38px; line-height: 1.6; }
+/* 内容介绍（版本 / 测试包抽屉）：默认给足写作高度（约 15 行），仍可上下拖拽调整 */
+.task-form textarea.ver-notes-textarea {
+  height: 300px;
+  min-height: 120px;
+}
+/* 任务抽屉长文本：详细描述给足写作高度；验收标准 / 环境复现信息矮一档（均保持可上下拖拽） */
+.task-form .field-tall textarea { height: 300px; min-height: 120px; }
+.task-form .field-mid textarea { height: 180px; min-height: 60px; }
 
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip {
@@ -5447,6 +5576,11 @@ font-size: 11px;
   overflow: hidden;
   box-shadow: none;
 }
+
+/* 条形可点：悬停提亮、键盘焦点框；点击直达对应抽屉 */
+.g2-bar:hover { filter: brightness(1.12); }
+.g2-bar:active { filter: brightness(0.96); }
+.g2-bar:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .g2-bar-label {
   font-size: 11.5px;

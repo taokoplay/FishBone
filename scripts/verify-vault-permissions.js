@@ -97,6 +97,14 @@ async function main() {
     assert.ok(listed.folders.includes('02 设计'))
     assert.match((await call(client, 'read_document', { ...target, path: '01 需求/a.md' })).content, /alpha/)
 
+    /* ── 1.5 目录授权钩子：Vault 每次解析根目录前都会触发（MAS 按需恢复 bookmark 的接入点） ── */
+    const { setVaultDirectoryAccessHook } = require('../dist/main/vault/vault-service.js')
+    const hookedRoots = []
+    setVaultDirectoryAccessHook((dir) => hookedRoots.push(dir))
+    await vault.listDocuments(project.id)
+    assert.ok(hookedRoots.includes(path.resolve(vaultDir)), 'vault access hook must fire with the vault root before disk access')
+    setVaultDirectoryAccessHook(null)
+
     /* ── 2. 文件读锁：隐藏、搜不到、读取按不存在处理、写仍可用（只写） ── */
     await permissions.set(project.id, '01 需求/a.md', 'file', { denyRead: true })
     listed = await call(client, 'list_documents', target)
@@ -191,6 +199,32 @@ async function main() {
     await expectFailure(restarted.client, 'create_folder', { ...target, path: '04 新建/另一个' }, /无法在其中新建文件夹/)
     await permissions.clear(project.id, '04 新建')
 
+    /* ── 10.6 删除：写锁 / 读锁 / 文件夹内含受限子项都拒绝；正常项移入 .trash 可恢复 ── */
+    await permissions.set(project.id, '02 设计/d.md', 'file', { denyWrite: true })
+    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' }, /无法删除/)
+    await permissions.clear(project.id, '02 设计/d.md')
+
+    await permissions.set(project.id, '02 设计/d.md', 'file', { denyRead: true })
+    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' }, HIDDEN)
+    await permissions.clear(project.id, '02 设计/d.md')
+
+    const deletedFile = await call(restarted.client, 'delete_document', { ...target, path: '02 设计/d.md' })
+    assert.equal(deletedFile.deleted, '02 设计/d.md')
+    assert.equal(deletedFile.kind, 'file')
+    assert.match(deletedFile.movedTo, /^\.trash\//)
+    assert.equal(await fs.stat(path.join(vaultDir, '02 设计/d.md')).then(() => true).catch(() => false), false, 'deleted file leaves the vault')
+    assert.equal(await fs.stat(path.join(vaultDir, ...deletedFile.movedTo.split('/'))).then(() => true).catch(() => false), true, 'deleted file waits in .trash')
+    assert.ok(!paths(await call(restarted.client, 'list_documents', target)).includes('02 设计/d.md'), 'deleted file disappears from the listing')
+
+    await permissions.set(project.id, '02 设计/c.md', 'file', { denyRead: true })
+    await expectFailure(restarted.client, 'delete_document', { ...target, path: '02 设计' }, /受 MCP 限制/)
+    await permissions.clear(project.id, '02 设计/c.md')
+
+    const deletedFolder = await call(restarted.client, 'delete_document', { ...target, path: '02 设计' })
+    assert.equal(deletedFolder.kind, 'folder')
+    assert.match(deletedFolder.movedTo, /^\.trash\//)
+    assert.ok(!(await call(restarted.client, 'list_documents', target)).folders.includes('02 设计'), 'deleted folder disappears from the tree')
+
     await restarted.transport.close()
     assert.deepEqual(restarted.protocolErrors, [], 'MCP stdout must stay clean')
 
@@ -219,7 +253,7 @@ async function main() {
     assert.equal(perm.resolveVaultAccess(winRows, 'c:/vault/', '01 需求/文件.md').denyRead, true, 'Windows 根下文件夹锁应继承')
     assert.equal(perm.resolveVaultAccess(winRows, 'C:\\Vault', '01 需求/文件.md').readFrom, '01 需求')
 
-    console.log('Vault permissions verified: hidden reads, write locks, folder inheritance, path variants, Windows roots, move remap, folder creation, persistence, clear, stale roots.')
+    console.log('Vault permissions verified: hidden reads, write locks, folder inheritance, path variants, Windows roots, move remap, folder creation, delete to .trash, persistence, clear, stale roots.')
   } catch (error) {
     for (const { diagnostics, protocolErrors } of sessions) {
       if (diagnostics.stderr.trim()) console.error(diagnostics.stderr.trim())

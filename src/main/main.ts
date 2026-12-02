@@ -12,11 +12,11 @@ import { DesktopPet } from './desktop-pet'
 import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
-import { VaultService } from './vault/vault-service'
+import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
 import { VaultPermissionService } from './vault/vault-permissions'
-import { forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
+import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
-import { moveProjectFolder } from './project-folder'
+import { canCreateDirectory, moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
 import type { VersionBuildInput, VersionContainerInput } from '../shared/desktop-api'
@@ -80,6 +80,9 @@ function migrateLegacyDatabase(): void {
     console.warn('[db] 迁移旧数据库失败:', (error as Error).message)
   }
 }
+
+/* 知识库读盘前按需恢复目录授权（MAS）：VaultService 不直接依赖 electron，由主进程注入 */
+setVaultDirectoryAccessHook(ensureDirectoryAccess)
 
 const isMcpStdioMode = process.argv.includes('--mcp-stdio')
 // stdout is reserved for MCP messages, including during database initialization.
@@ -238,6 +241,10 @@ function registerIpc(): void {
   ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
   ipcMain.handle('versions:link-build-items', (_event, payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }) => database.linkBuildItems(payload))
   ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))
+  ipcMain.handle('vault:ensure-access', async (_event, rootPath: string) => {
+    ensureDirectoryAccess(rootPath)
+    return fsp.access(rootPath).then(() => true).catch(() => false)
+  })
   ipcMain.handle('vault:bind', (_event, projectId: string, rootPath: string) => vault.bind(projectId, rootPath))
   ipcMain.handle('vault:unbind', (_event, projectId: string) => vault.unbind(projectId))
   ipcMain.handle('vault:obsidian-status', () => vault.obsidianStatus())
@@ -344,6 +351,21 @@ function registerIpc(): void {
   ipcMain.handle('mcp:copy-client-config', () => mcpClientConfig())
   ipcMain.handle('fs:default-dir', () => appSettings.defaultProjectDir())
 
+  /* 新建项目前确认默认存储目录：MAS 未配置时不能静默落到沙箱容器里；不可写时引导用户重选 */
+  ipcMain.handle('fs:storage-status', async () => {
+    const target = appSettings.defaultProjectDir()
+    const configured = appSettings.hasDefaultProjectDir()
+    const accessible = await canCreateDirectory(target)
+    return {
+      path: target,
+      configured,
+      accessible,
+      needsChoice: (process.mas && !configured) || !accessible,
+      /* 选择器的起始位置：MAS 默认路径在容器里，不作为起点，交给系统记忆上次位置 */
+      pickerPath: process.mas && !configured ? null : target,
+    }
+  })
+
   ipcMain.handle('fs:set-default-dir', (_event, dir: string) => {
     try {
       return { path: appSettings.setDefaultProjectDir(dir) }
@@ -448,10 +470,11 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('dialog:pick-directory', async () => {
+  ipcMain.handle('dialog:pick-directory', async (_event, defaultPath?: string) => {
     const result = await dialog.showOpenDialog({
       title: '选择项目保存目录',
       properties: ['openDirectory', 'createDirectory'],
+      ...(defaultPath ? { defaultPath } : {}),
       // MAS 沙箱下顺带拿 bookmark 持久化，重启后才能继续访问该目录；非 MAS 构建不传（会被忽略）
       ...(process.mas ? { securityScopedBookmarks: true } : {}),
     })
@@ -524,6 +547,8 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // Chromium 内置 PDF 阅读器是一个 plugin；只在本地 Vault 预览里使用
+      plugins: true,
     },
   })
 
@@ -679,6 +704,10 @@ function registerPreviewProtocol(): void {
     '.eot': 'application/vnd.ms-fontobject', '.wasm': 'application/wasm',
     '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
     '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.pdf': 'application/pdf',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.xls': 'application/vnd.ms-excel',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
   }
 
@@ -709,10 +738,30 @@ function registerPreviewProtocol(): void {
         'Cache-Control': 'no-cache',
         'Access-Control-Allow-Origin': '*',
         'X-Content-Type-Options': 'nosniff',
+        'Accept-Ranges': 'bytes',
       }
       if (ext === '.html' || ext === '.htm' || ext === '.xhtml') {
         // 双保险：iframe 本身 sandbox 无 allow-scripts，这里再禁脚本/表单/嵌套框架
         headers['Content-Security-Policy'] = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
+      }
+
+      // PDF / 视频等由 Chromium 自己发 Range 请求，返回 206 才能正常翻页与拖动
+      const range = request.headers.get('Range')
+      const match = range?.match(/bytes=(\d*)-(\d*)/)
+      if (match && (match[1] || match[2])) {
+        let start = match[1] ? Number(match[1]) : 0
+        let end = match[2] ? Number(match[2]) : stat.size - 1
+        if (start >= stat.size) return new Response('Range not satisfiable', { status: 416 })
+        end = Math.min(end, stat.size - 1)
+        const stream = vault.createMediaStream(target, start, end)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 206,
+          headers: {
+            ...headers,
+            'Content-Length': String(end - start + 1),
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+          },
+        })
       }
 
       const stream = vault.createMediaStream(target)

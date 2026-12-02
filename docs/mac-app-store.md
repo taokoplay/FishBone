@@ -109,6 +109,7 @@ MAS_PROVISIONING_PROFILE=build/embedded-dev.provisionprofile \
 
 - **项目目录 / Vault**：首次通过对话框选择的目录权限只在当次有效；已改为持久化 security-scoped bookmark 并在启动时恢复。目录被移动后需要重新绑定一次。
 - **Obsidian**：MAS 下 `appData` 指向应用容器，无法替 Obsidian 登记新库；新建的库请在 Obsidian 里「打开文件夹作为库」一次，之后 `obsidian://open` 正常。检测安装走 `mdfind` + `/Applications/Obsidian.app`，不再依赖 `pgrep/ps`。
+- **默认存储目录**：MAS 未显式配置时，`文档` 解析到沙箱容器内（用户看不见、Obsidian 也读不到）。因此首次用默认目录新建项目会先弹目录选择器，把选中的位置保存为默认存储目录 + bookmark，之后不再打断；设置里「修改默认存储目录」走同一条授权路径。
 - **"比 Obsidian 进程更新需重启"的提示**在 MAS 下不会出现。
 - 本地数据库、附件、宠物与 TaokoPlay 登录数据都在容器内，与直接分发版（`~/Library/Application Support/FishBone`）**互不可见**，迁移时手动拷贝 `fishbone.sqlite`。
 

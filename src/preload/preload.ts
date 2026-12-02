@@ -79,6 +79,7 @@ const api: DesktopApi = {
   },
   vault: {
     bind: (projectId, rootPath) => ipcRenderer.invoke('vault:bind', projectId, rootPath),
+    ensureAccess: (rootPath) => ipcRenderer.invoke('vault:ensure-access', rootPath),
     unbind: (projectId) => ipcRenderer.invoke('vault:unbind', projectId),
     listKnown: (projectId) => ipcRenderer.invoke('vault:list-known', projectId),
     obsidianStatus: () => ipcRenderer.invoke('vault:obsidian-status'),
@@ -111,6 +112,7 @@ const api: DesktopApi = {
   localUser: () => ipcRenderer.invoke('app:local-user'),
   fs: {
     defaultDir: () => ipcRenderer.invoke('fs:default-dir'),
+    storageStatus: () => ipcRenderer.invoke('fs:storage-status'),
     setDefaultDir: (dir) => ipcRenderer.invoke('fs:set-default-dir', dir),
     ensureProjectFolder: (baseDir, projectName) => ipcRenderer.invoke('fs:ensure-folder', baseDir, projectName),
     saveProjectIcon: (directory, dataUrl) => ipcRenderer.invoke('fs:save-project-icon', directory, dataUrl),
@@ -121,7 +123,7 @@ const api: DesktopApi = {
     inspectProjectFolder: (directory) => ipcRenderer.invoke('fs:inspect-project-folder', directory),
   },
   dialog: {
-    pickDirectory: () => ipcRenderer.invoke('dialog:pick-directory'),
+    pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', defaultPath),
     pickImage: () => ipcRenderer.invoke('dialog:pick-image'),
   },
   app: {

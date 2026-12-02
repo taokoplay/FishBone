@@ -75,6 +75,8 @@ export function KnowledgePanel({
   const bodyRef = useRef<HTMLElement | null>(null)
   /** 文档导航：按标题生成的侧栏；开关状态持久化 */
   const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('fb.kbOutlineOpen') !== '0')
+  /** 文档导航卡片：正文列表收起（与整体显隐分开，状态持久化） */
+  const [outlineCollapsed, setOutlineCollapsed] = useState(() => localStorage.getItem('fb.kbOutlineCollapsed') === '1')
   const [activeHeading, setActiveHeading] = useState<string | null>(null)
   /** 双链带 #标题 时待跳转的锚点（path 保证只作用于目标文档） */
   const anchorRef = useRef<{ path: string; anchor: string } | null>(null)
@@ -229,6 +231,8 @@ export function KnowledgePanel({
   const pagePreview = pagePreviewForType(docType)
   const PagePreviewComponent = pagePreview?.Component ?? null
   const pageSourceAvailable = docType?.source !== false
+  /* 无源码的 page 类型（PDF/Office）始终显示预览，不受上次 HTML 源码偏好影响 */
+  const shouldShowPage = Boolean(pagePreview) && (pageMode === 'page' || !pageSourceAvailable)
   const dirty = Boolean(doc) && !isTextDoc && draft !== doc?.content
   const headings = useMemo(
     () => (doc && !docLoading && !isTextDoc ? collectMarkdownHeadings(doc.content) : []),
@@ -240,12 +244,12 @@ export function KnowledgePanel({
   }, [outlineOpen])
 
   useEffect(() => {
-    localStorage.setItem('fb.kbPageMode', pageMode)
-  }, [pageMode])
+    localStorage.setItem('fb.kbOutlineCollapsed', outlineCollapsed ? '1' : '0')
+  }, [outlineCollapsed])
 
   useEffect(() => {
-    if (pagePreview && !pageSourceAvailable) setPageMode('page')
-  }, [pagePreview, pageSourceAvailable])
+    localStorage.setItem('fb.kbPageMode', pageMode)
+  }, [pageMode])
 
   /* 正文滚动时高亮当前标题：取最后一个已经滚到顶部的标题 */
   useEffect(() => {
@@ -317,6 +321,22 @@ export function KnowledgePanel({
      activeEntry 只在 activePath 变化的那次渲染里取值，故意不放进依赖，避免刷新目录时重复读文件。 */
   useEffect(() => {
     if (!api || !activePath) { setDoc(null); setOversize(null); return }
+
+    // PDF / Office 等二进制预览：不读正文，只给阅读区一个元数据壳，内容由 page 组件按 URL 取
+    const activeType = activeEntry ? vaultFileTypeForPath(activeEntry.path) : null
+    if (activeEntry && activeType?.preview === 'page' && activeType.source !== true) {
+      setOversize(null)
+      setDocLoading(false)
+      setDoc({
+        path: activeEntry.path,
+        title: activeEntry.title,
+        content: '',
+        updatedAt: activeEntry.updatedAt,
+        size: activeEntry.size,
+      })
+      return
+    }
+
     const kind = activeEntry?.kind ?? 'doc'
     if (kind !== 'doc' && kind !== 'text') {
       setDoc(null)
@@ -340,9 +360,9 @@ export function KnowledgePanel({
     return () => { cancelled = true }
   }, [api, project.id, activePath])
 
-  /* HTML 网页预览 URL：由主进程按项目 Vault 根生成 token，不把绝对路径交给渲染层 */
+  /* page 预览 URL：由主进程按项目 Vault 根生成 token，不把绝对路径交给渲染层 */
   useEffect(() => {
-    if (!api || !doc || !pagePreview || pagePreview.needsPreviewUrl === false || pageMode !== 'page') {
+    if (!api || !doc || !pagePreview || pagePreview.needsPreviewUrl === false || !shouldShowPage) {
       setPreviewUrl('')
       setPreviewError('')
       return
@@ -352,9 +372,9 @@ export function KnowledgePanel({
     setPreviewError('')
     api.vault.previewUrl(project.id, doc.path)
       .then((url) => { if (!cancelled) setPreviewUrl(url) })
-      .catch((err: Error) => { if (!cancelled) setPreviewError(err.message || '无法加载网页预览') })
+      .catch((err: Error) => { if (!cancelled) setPreviewError(err.message || '无法加载预览') })
     return () => { cancelled = true }
-  }, [api, project.id, doc?.path, pagePreview, pageMode])
+  }, [api, project.id, doc?.path, pagePreview, shouldShowPage])
 
   /* 切换文档：正文回到顶部；双链带 #标题 时滚到对应标题 */
   useEffect(() => {
@@ -452,15 +472,28 @@ export function KnowledgePanel({
       .catch(() => setKnownVaults([]))
   }
 
-  function switchVault(target: string) {
+  /** 切到已知 Vault：MAS 沙箱下可能没有该目录的 bookmark，先确认授权，不行就让用户重选一次 */
+  async function switchVault(target: string) {
     if (!api) return
     setSwitcherOpen(false)
     if (target === project.vaultRoot) return
+    const accessible = await api.vault.ensureAccess(target).catch(() => false)
+    if (!accessible) {
+      const picked = await api.dialog.pickDirectory(target)
+      if (!picked) { setError('该目录尚未授权访问，请重新选择目录'); return }
+      acceptPickedDirectory(picked)
+      return
+    }
     setBusy(true)
-    api.vault.bind(project.id, target)
-      .then(() => { onProjectPatch({ vaultRoot: target }); setError('') })
-      .catch((err: Error) => setError(err.message || '切换失败'))
-      .finally(() => setBusy(false))
+    try {
+      await api.vault.bind(project.id, target)
+      onProjectPatch({ vaultRoot: target })
+      setError('')
+    } catch (err) {
+      setError((err as Error).message || '切换失败')
+    } finally {
+      setBusy(false)
+    }
   }
 
   /* 立即写入磁盘 */
@@ -547,10 +580,16 @@ export function KnowledgePanel({
     load()
   }
 
-  /** 按文件类型打开：Markdown / 纯文本进阅读区，图片/视频放大，其他用系统应用 */
+  /** 按文件类型打开：Markdown / 纯文本 / page 文档进阅读区，图片/视频放大，其他用系统应用 */
   function openFileEntry(entry: VaultDocEntry) {
     // 切走前先把未落盘的编辑写入原文档，避免防抖定时器被取消而丢内容
     if (mode === 'edit') flushSave()
+    const type = vaultFileTypeForPath(entry.path)
+    if (type?.preview === 'page') {
+      setMode('preview')
+      setActivePath(entry.path)
+      return
+    }
     const kind = entry.kind ?? 'doc'
     if (kind === 'doc' || kind === 'text') {
       if (kind === 'text') setMode('preview')
@@ -620,24 +659,29 @@ export function KnowledgePanel({
       .finally(() => setBusy(false))
   }
 
+  /** 已选中的目录：不是 Obsidian 库时询问是否初始化，然后绑定 */
+  function acceptPickedDirectory(root: string) {
+    if (!api) return
+    setBusy(true)
+    api.vault.inspect(root).then((info) => {
+      setBusy(false)
+      if (info.hasConfig) { doBind(root); return }
+      const tip = info.mdCount > 0
+        ? `「${info.name}」里已有 ${info.mdCount} 篇 Markdown，但还不是 Obsidian 库。\n\n是否初始化（写入 .obsidian 配置）后绑定？`
+        : `「${info.name}」还不是 Obsidian 库。\n\n是否初始化后绑定？`
+      if (!window.confirm(tip)) return
+      setBusy(true)
+      api.vault.initConfig(root)
+        .then(() => doBind(root))
+        .catch((err: Error) => { setBusy(false); setError(err.message || '初始化失败') })
+    }).catch((err: Error) => { setBusy(false); setError(err.message || '目录不可用') })
+  }
+
   /** 选择已有的 Vault 目录；若不是 Obsidian 库则询问是否初始化 */
   function pickVault() {
     if (!api) return
-    api.dialog.pickDirectory().then((root) => {
-      if (!root) return
-      setBusy(true)
-      api.vault.inspect(root).then((info) => {
-        setBusy(false)
-        if (info.hasConfig) { doBind(root); return }
-        const tip = info.mdCount > 0
-          ? `「${info.name}」里已有 ${info.mdCount} 篇 Markdown，但还不是 Obsidian 库。\n\n是否初始化（写入 .obsidian 配置）后绑定？`
-          : `「${info.name}」还不是 Obsidian 库。\n\n是否初始化后绑定？`
-        if (!window.confirm(tip)) return
-        setBusy(true)
-        api.vault.initConfig(root)
-          .then(() => doBind(root))
-          .catch((err: Error) => { setBusy(false); setError(err.message || '初始化失败') })
-      }).catch((err: Error) => { setBusy(false); setError(err.message || '目录不可用') })
+    api.dialog.pickDirectory(project.vaultRoot ?? undefined).then((root) => {
+      if (root) acceptPickedDirectory(root)
     })
   }
 
@@ -1047,7 +1091,7 @@ export function KnowledgePanel({
                 />
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </div>
-            ) : PagePreviewComponent && (pageMode === 'page' || !pageSourceAvailable) ? (
+            ) : PagePreviewComponent && shouldShowPage ? (
               <PagePreviewComponent
                 path={doc.path}
                 content={doc.content}
@@ -1098,22 +1142,35 @@ export function KnowledgePanel({
                     <div className="kb-outline-head">
                       <span>文档导航</span>
                       <span className="kb-outline-count">{headings.length}</span>
+                      <button
+                        type="button"
+                        className="kb-outline-collapse"
+                        title={outlineCollapsed ? '展开文档导航' : '收起文档导航'}
+                        aria-expanded={!outlineCollapsed}
+                        onClick={() => setOutlineCollapsed((collapsed) => !collapsed)}
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          {outlineCollapsed ? <path d="m6 9 6 6 6-6" /> : <path d="m6 15 6-6 6 6" />}
+                        </svg>
+                      </button>
                     </div>
-                    <nav className="kb-outline-list">
-                      {headings.map((heading) => (
-                        <button
-                          key={heading.id}
-                          type="button"
-                          className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
-                          style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
-                          title={heading.text}
-                          aria-current={activeHeading === heading.id ? 'location' : undefined}
-                          onClick={() => jumpToHeading(heading.id)}
-                        >
-                          {heading.text}
-                        </button>
-                      ))}
-                    </nav>
+                    {!outlineCollapsed && (
+                      <nav className="kb-outline-list">
+                        {headings.map((heading) => (
+                          <button
+                            key={heading.id}
+                            type="button"
+                            className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
+                            style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
+                            title={heading.text}
+                            aria-current={activeHeading === heading.id ? 'location' : undefined}
+                            onClick={() => jumpToHeading(heading.id)}
+                          >
+                            {heading.text}
+                          </button>
+                        ))}
+                      </nav>
+                    )}
                   </aside>
                 )}
               </div>

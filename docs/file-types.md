@@ -37,12 +37,14 @@
 
 ## 新增网页 / 自定义阅读视图
 
-当前 `preview: 'page'` 只有 HTML，但组件分派已经注册表化：
+当前 page 预览注册了 HTML、PDF、Word、Excel、PowerPoint，组件分派已经注册表化：
 
-1. `file-types.ts` 描述符声明 `preview: 'page'`，需要「源码」切换时加 `source: true`。
-2. 渲染层加对应组件（参考 `HtmlPreview.tsx`），在 `src/renderer/components/knowledge/page-previews.tsx` 的 `PAGE_PREVIEWS` 里用同一个 `id` 注册。
+1. `file-types.ts` 描述符声明 `preview: 'page'`；需要「源码」切换时加 `source: true`，二进制文档（PDF/Office）设 `source: false`。
+2. 渲染层加对应组件（参考 `HtmlPreview.tsx` / `DocxPreview.tsx`），在 `src/renderer/components/knowledge/page-previews.tsx` 的 `PAGE_PREVIEWS` 里用同一个 `id` 注册。
 3. 视图切换、默认页、`source` 能力都由 `KnowledgePanel` 的通用逻辑处理，不需要再加类型判断。
-4. 主进程如需读取额外资源，在 `main.ts` 的 `registerPreviewProtocol` 的 MIME 表补类型；页面仍走 `sandbox` + CSP，默认不启用脚本。
+4. 主进程如需读取额外资源，在 `main.ts` 的 `registerPreviewProtocol` 的 MIME 表补类型；HTML 仍走 `sandbox` + CSP，默认不启用脚本。
+
+二进制 page 类型（`source: false`）不会走 `VaultService.read`，阅读区只保留路径/大小元数据，组件自行 `fetch` `fishbone-preview://` URL 取 `ArrayBuffer`。PDF 由 Chromium 内置阅读器渲染，需要窗口 `plugins` 和协议 Range 支持；Office 解析前按体积上限兜底。
 
 ## 新增图片 / 视频等二进制类型
 

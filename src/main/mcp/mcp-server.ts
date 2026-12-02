@@ -182,7 +182,7 @@ const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
 
 /** 非领域工具：知识库 + 项目 + 任务。参数说明统一由 inputSchemaFor 生成 */
 const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
-  { name: 'list_projects', description: '列出所有项目及其分类、类型与知识库（Vault）路径', write: false, group: 'basic' },
+  { name: 'list_projects', description: '列出所有项目及其分类、类型与简介（不返回本机路径；知识库操作用项目名/ID + 相对路径）', write: false, group: 'basic' },
   {
     name: 'create_project',
     description: '新建一个项目（可带简介、分类、本地目录与项目类型；不写入示例需求/BUG/版本；知识库绑定仍需在客户端操作）',
@@ -231,6 +231,11 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   {
     name: 'move_document',
     description: '移动文档/文件夹到指定分组（源或目标写锁会拒绝；批量收拢先按 get_organization_rules 输出移动计划）',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'delete_document',
+    description: '删除知识库里的文档或文件夹（移入 Vault 的 .trash，可在 Finder 里恢复；目标或文件夹内文件有 MCP 读/写限制时拒绝）',
     write: true, group: 'knowledge',
   },
   { name: 'get_task_field_guide', description: '获取需求/BUG 字段、任务关系及反馈采集模板', write: false, group: 'tasks' },
@@ -289,6 +294,8 @@ const CREATE_LOCKED = '目标分组已设置「MCP 禁止写入」，无法在�
 const CREATE_FOLDER_LOCKED = '目标分组已设置「MCP 禁止写入」，无法在其中新建文件夹'
 const MOVE_SOURCE_LOCKED = '该文件已设置「MCP 禁止写入」，无法移动'
 const MOVE_TARGET_LOCKED = '目标位置已设置「MCP 禁止写入」，无法移动到该分组'
+const DELETE_LOCKED = '该文件已设置「MCP 禁止写入」，无法删除'
+const DELETE_TREE_LOCKED = '该文件夹内有受 MCP 限制的文件，无法删除'
 
 /** 归一化 MCP 传入的知识库路径；create 时按 VaultService 规则补 .md */
 function knowledgePath(value: unknown, options: { addMarkdownExtension?: boolean } = {}): string {
@@ -368,13 +375,12 @@ export async function startMcpStdioServer(
       switch (name) {
         case 'list_projects': {
           const projects = database.listProjects()
+          /* 不返回 directory / vaultRoot：Agent 只需要项目 ID 与相对路径，绝对路径不离开 MCP */
           return text(projects.map((project) => ({
             id: project.id,
             name: project.name,
             category: project.category || null,
             types: project.types ?? [],
-            directory: project.directory ?? null,
-            vaultRoot: project.vaultRoot ?? null,
             intro: project.description ?? null,
           })))
         }
@@ -448,6 +454,35 @@ export async function startMcpStdioServer(
           const result = await vault.moveDocument(project.id, from, destination)
           vaultPermissions.moved(project.id, from, result.path)
           return text({ moved: true, from, to: result.path })
+        }
+        case 'delete_document': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const target = knowledgePath(args.path)
+          if (!target) return fail('请提供 path')
+          const access = knowledgeAccess(vaultPermissions, project)
+          /* 读锁按「不存在」处理，避免删除接口确认隐藏文件的存在 */
+          if (access.readDenied(target)) return fail(HIDDEN_DOCUMENT)
+          if (access.writeDenied(target)) return fail(DELETE_LOCKED)
+          /* 文件夹递归删除前先看内部：任何一个受读/写限制的子项都拒绝整个删除 */
+          const [entries, folders] = await Promise.all([
+            vault.listDocuments(project.id),
+            vault.listFolders(project.id),
+          ])
+          const isFolder = folders.includes(target)
+          if (isFolder) {
+            const prefix = `${target}/`
+            const descendants = [
+              ...folders.filter((folder) => folder.startsWith(prefix)),
+              ...entries.filter((entry) => entry.path.startsWith(prefix)).map((entry) => entry.path),
+            ]
+            if (descendants.some((child) => access.readDenied(child) || access.writeDenied(child))) {
+              return fail(DELETE_TREE_LOCKED)
+            }
+          }
+          /* 与桌面端删除一致：权限记录留在原路径，不跟随进 .trash（恢复后锁仍然生效） */
+          const result = await vault.trashPath(project.id, target)
+          return text({ deleted: target, kind: isFolder ? 'folder' : 'file', movedTo: result.movedTo })
         }
         case 'read_document': {
           const project = resolveProject(database, args)
@@ -626,6 +661,16 @@ function inputSchemaFor(name: string) {
           to: { type: 'string', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径' },
         },
         required: ['from', 'to'],
+        additionalProperties: false,
+      }
+    case 'delete_document':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          path: { type: 'string', description: '相对知识库根目录的路径（文档或文件夹）' },
+        },
+        required: ['path'],
         additionalProperties: false,
       }
     case 'write_document':

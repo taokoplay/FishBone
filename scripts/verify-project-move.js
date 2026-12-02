@@ -60,6 +60,20 @@ async function main() {
   const same = await moveProjectFolder(db.getProject(project.id), targetBase, db, permissions)
   assert.equal(same.directory, target)
 
+  // 默认存储目录可写性判断（新建项目前 needsChoice 的依据）
+  const { canCreateDirectory } = require('../dist/main/project-folder.js')
+  assert.equal(await canCreateDirectory(path.join(root, 'a', 'b', 'c')), true, '不存在的多级路径应由可写祖先判定为可创建')
+  const blocked = path.join(root, 'readonly')
+  fs.mkdirSync(blocked)
+  fs.chmodSync(blocked, 0o500)
+  try {
+    assert.equal(await canCreateDirectory(path.join(blocked, 'nested')), false, '只读目录下不应判定为可创建')
+  } finally {
+    fs.chmodSync(blocked, 0o700)
+  }
+  fs.writeFileSync(path.join(root, 'plain.txt'), 'x')
+  assert.equal(await canCreateDirectory(path.join(root, 'plain.txt')), false, '目标是文件时不能当作可创建目录')
+
   console.log('Project move verified: files+vault moved, vaultRoot/permissions rebased, conflict/subdirectory rejected, same path idempotent.')
 }
 

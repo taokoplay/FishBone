@@ -196,6 +196,8 @@ function App(): React.JSX.Element {
   const [insExtraTags, setInsExtraTags] = useState<string[]>([])
   const [insDrawerOpen, setInsDrawerOpen] = useState(false)
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
+  /** 甘特图点版本条：切到版本迭代后展开该版本抽屉，用完即清空 */
+  const [focusVersionId, setFocusVersionId] = useState<string | null>(null)
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -722,6 +724,21 @@ function App(): React.JSX.Element {
     [ganttData.vers, ganttVerFilter],
   )
 
+  /** 甘特条点击：切到对应模块并直接打开该条目的抽屉 */
+  function openGanttItem(kind: TaskKind | 'versions', id: string) {
+    if (kind === 'versions') {
+      setSelectedVersionId(id)
+      setFocusVersionId(id)
+      setModule('versions')
+      return
+    }
+    const target = (kind === 'requirements' ? reqs : bugs).find((item) => item.id === id)
+    if (!target) return
+    setModule('tasks')
+    setTaskTab(kind)
+    setTaskEditor({ kind, row: target as TaskRow })
+  }
+
   /** 项目概况页：快速添加本项目灵感 */
   function addProjectInspiration() {
     const api = window.desktopApi
@@ -843,10 +860,45 @@ function App(): React.JSX.Element {
     setModalMode('edit')
   }
 
-  function submitForm() {
+  /**
+   * 默认存储目录可用性：MAS 未配置（默认值在沙箱容器里、用户在 Finder 看不到）或目录不可写时，
+   * 先让用户选一个可见目录并保存为默认值；取消则返回 null，本次不创建文件夹。
+   */
+  async function ensureStorageBase(): Promise<string | null> {
+    const api = window.desktopApi
+    if (!api) return null
+    const status = await api.fs.storageStatus().catch(() => null)
+    if (!status) {
+      const fallback = defaultDir || await api.fs.defaultDir().catch(() => '')
+      if (!fallback) window.alert('无法读取默认存储目录，请稍后重试，或在 设置 → 默认存储目录 里选择。')
+      return fallback || null
+    }
+    if (!status.needsChoice) return status.path
+    const picked = await api.dialog.pickDirectory(status.pickerPath ?? undefined).catch(() => null)
+    if (!picked) {
+      window.alert('未选择存储目录，本次没有创建项目文件夹。\n\nMac App Store 版需要把项目放在你能在 Finder 里看到的文件夹中；稍后可在 设置 → 默认存储目录 里选择。')
+      return null
+    }
+    const result: { path: string } | { error: string } = await api.fs.setDefaultDir(picked)
+      .catch((error: Error) => ({ error: error.message }))
+    if ('error' in result) {
+      window.alert(`保存默认存储目录失败：${result.error}`)
+      return null
+    }
+    setDefaultDir(result.path)
+    return result.path
+  }
+
+  async function submitForm() {
     const name = form.name.trim()
     if (!name) return
-    const base = form.directory.trim() || defaultDir
+    const explicit = form.directory.trim()
+    const usesDefault = !explicit || explicit === defaultDir.trim()
+    /* 只在新建时引导；编辑已有项目不改目录语义，避免改名被授权弹窗挡住 */
+    const base = modalMode === 'create' && usesDefault
+      ? await ensureStorageBase()
+      : (explicit || defaultDir)
+    if (!base) return
     window.desktopApi?.fs.ensureProjectFolder(base, name)
       .then((res) => {
         if (res && 'error' in res && res.error) {
@@ -980,27 +1032,25 @@ function App(): React.JSX.Element {
     }).catch(() => undefined)
   }
 
-  /** 未设置目录的项目：在默认存储目录下创建项目文件夹 */
-  function createDefaultFolder(p: Project) {
+  /** 未设置目录的项目：在默认存储目录下创建项目文件夹（MAS 首次走到这里也会先引导选目录） */
+  async function createDefaultFolder(p: Project) {
     const api = window.desktopApi
     if (!api) return
-    const basePromise = defaultDir ? Promise.resolve(defaultDir) : api.fs.defaultDir()
-    basePromise.then((base) => {
-      if (!base) return
-      api.fs.ensureProjectFolder(base, p.name).then((res) => {
-        if (res && 'error' in res && res.error) {
-          window.alert(`创建项目文件夹失败：${res.error}`)
-          return
+    const base = await ensureStorageBase()
+    if (!base) return
+    api.fs.ensureProjectFolder(base, p.name).then((res) => {
+      if (res && 'error' in res && res.error) {
+        window.alert(`创建项目文件夹失败：${res.error}`)
+        return
+      }
+      const directory = res && 'path' in res ? res.path : base
+      api.projects.update(p.id, { directory }).then((updated) => {
+        if (updated) {
+          setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+          writeManifest(updated)
         }
-        const directory = res && 'path' in res ? res.path : base
-        api.projects.update(p.id, { directory }).then((updated) => {
-          if (updated) {
-            setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
-            writeManifest(updated)
-          }
-          setFolderIssue(null)
-        }).catch((err: Error) => window.alert(err.message))
-      }).catch(() => undefined)
+        setFolderIssue(null)
+      }).catch((err: Error) => window.alert(err.message))
     }).catch(() => undefined)
   }
 
@@ -1274,7 +1324,10 @@ function App(): React.JSX.Element {
                     ? <img src={p.icon} alt="" />
                     : ((p.icon?.trim() || p.name.slice(0, 1)) || '项')}
                 </span>
-                <span className="p-name">{p.name}</span>
+                <span className="p-text">
+                  <span className="p-name">{p.name}</span>
+                  <span className="p-cat">{(p.category ?? '').trim() || '未分类'}</span>
+                </span>
                 <span className={`chev${expanded === p.id ? ' open' : ''}`}><Icon name="chev" size={14} /></span>
               </button>
               <button
@@ -1919,39 +1972,45 @@ function App(): React.JSX.Element {
                     {visibleGanttVers.map((v) => (
                       <div className="g2-row" key={v.id}>
                         {v.bar && (
-                          <div
+                          <button
+                            type="button"
                             className={`g2-bar ver${v.released ? ' released' : ''}${v.bar.clippedStart ? ' clip-start' : ''}${v.bar.clippedEnd ? ' clip-end' : ''}`}
                             style={{ left: `${v.bar.left}%`, width: `${v.bar.width}%` }}
                             title={`v${v.version}`}
+                            onClick={() => openGanttItem('versions', v.id)}
                           >
                             <span className="g2-bar-label">v{v.version}</span>
-                          </div>
+                          </button>
                         )}
                       </div>
                     ))}
                     {visibleGanttReqs.map((row) => (
                       <div className="g2-row" key={row.id}>
                         {row.bar && (
-                          <div
+                          <button
+                            type="button"
                             className={`g2-bar req req-${row.status}${row.bar.clippedStart ? ' clip-start' : ''}${row.bar.clippedEnd ? ' clip-end' : ''}`}
                             style={{ left: `${row.bar.left}%`, width: `${row.bar.width}%` }}
                             title={row.title}
+                            onClick={() => openGanttItem('requirements', row.id)}
                           >
                             <span className="g2-bar-label">{row.title}</span>
-                          </div>
+                          </button>
                         )}
                       </div>
                     ))}
                     {visibleGanttBugs.map((row) => (
                       <div className="g2-row" key={row.id}>
                         {row.bar && (
-                          <div
+                          <button
+                            type="button"
                             className={`g2-bar bug bug-${row.status}${row.bar.clippedStart ? ' clip-start' : ''}${row.bar.clippedEnd ? ' clip-end' : ''}`}
                             style={{ left: `${row.bar.left}%`, width: `${row.bar.width}%` }}
                             title={row.title}
+                            onClick={() => openGanttItem('bugs', row.id)}
                           >
                             <span className="g2-bar-label">{row.title}</span>
-                          </div>
+                          </button>
                         )}
                       </div>
                     ))}
@@ -2155,6 +2214,8 @@ function App(): React.JSX.Element {
               bugs={bugs}
               selectedId={selectedVersionId}
               onSelect={setSelectedVersionId}
+              focusVersionId={focusVersionId}
+              onFocusConsumed={() => setFocusVersionId(null)}
               onChanged={() => reloadAll(activeProject)}
             />
           )

@@ -74,6 +74,19 @@ assert.strictEqual(fileKindForExt('.md'), 'doc')
 assert.strictEqual(fileKindForExt('.unknown'), 'other')
 assert.strictEqual(isTextFileExt('.xhtml'), true)
 
+/* PDF / Office：二进制 page 预览，不按文本读取 */
+for (const ext of ['.pdf', '.docx', '.xlsx', '.xls', '.pptx']) {
+  const type = vaultFileTypeForExt(ext)
+  assert.ok(type, `${ext} 应已注册`)
+  assert.strictEqual(type.kind, 'other', `${ext} 不应进入文本阅读器`)
+  assert.strictEqual(type.preview, 'page', `${ext} 应走 page 预览`)
+  assert.strictEqual(type.source, false, `${ext} 不提供源码视图`)
+  assert.strictEqual(isTextFileExt(ext), false, `${ext} 不是文本文件`)
+  assert.strictEqual(previewModeForPath(`a/b${ext}`), 'page')
+}
+assert.strictEqual(fileKindForExt('.pdf'), 'other')
+assert.strictEqual(textLanguage('.pdf'), 'text')
+
 /* ── 所有语言：高亮只做标记，绝不丢字符 ── */
 const FIXTURES = {
   yaml: [
