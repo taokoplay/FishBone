@@ -2,10 +2,13 @@ import { app } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { WindowMaterial } from '../shared/desktop-api'
 
 interface AppSettingsData {
   /** 新建项目默认保存根目录；空/缺失时使用 文档/FishBoneLib */
   defaultProjectDir?: string
+  /** Windows 11 窗口材质（mica / acrylic / none）；未设置时由主进程按系统能力取默认值 */
+  windowMaterial?: WindowMaterial
 }
 
 /** 应用级设置：保存在 userData/settings.json，避免跟随渲染层 localStorage 丢失 */
@@ -34,6 +37,18 @@ export class AppSettings {
   defaultProjectDir(): string {
     const configured = typeof this.data.defaultProjectDir === 'string' ? this.data.defaultProjectDir.trim() : ''
     return configured || path.join(app.getPath('documents'), 'FishBoneLib')
+  }
+
+  /** 已保存的窗口材质；未设置返回 undefined */
+  windowMaterial(): WindowMaterial | undefined {
+    const value = this.data.windowMaterial
+    return value === 'none' || value === 'mica' || value === 'acrylic' || value === 'tabbed' ? value : undefined
+  }
+
+  setWindowMaterial(value: WindowMaterial): WindowMaterial {
+    this.data.windowMaterial = value
+    this.persist()
+    return value
   }
 
   /** 保存并创建目录；返回规范化后的绝对路径 */

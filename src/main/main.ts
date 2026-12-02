@@ -19,7 +19,7 @@ import { AppSettings } from './app-settings'
 import { canCreateDirectory, moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
 import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, startMcpStdioServer, writeMcpConfig, mcpConfigPath } from './mcp/mcp-server'
-import type { VersionBuildInput, VersionContainerInput } from '../shared/desktop-api'
+import type { VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { ReleaseVersionStatus } from '../shared/models'
 
 protocol.registerSchemesAsPrivileged([
@@ -313,6 +313,19 @@ function registerIpc(): void {
       return { name: '本机用户', initial: '本' }
     }
   })
+  /* preload 首屏同步读取：主进程在创建窗口前已注册，避免材质样式闪一帧 */
+  ipcMain.on('app:window-material-info', (event) => {
+    event.returnValue = { value: effectiveWindowMaterial(), available: windowMaterialAvailable }
+  })
+
+  ipcMain.handle('app:set-window-material', (_event, value: WindowMaterial) => {
+    if (!windowMaterialAvailable) return { value: 'none' as WindowMaterial, available: false }
+    const next: WindowMaterial = value === 'mica' || value === 'acrylic' || value === 'none' ? value : 'mica'
+    appSettings.setWindowMaterial(next)
+    applyWindowMaterial(next)
+    return { value: next, available: true }
+  })
+
   ipcMain.handle('app:info', async () => {
     const metadata: unknown = await fsp.readFile(path.join(app.getAppPath(), 'package.json'), 'utf8')
       .then((text) => JSON.parse(text))
@@ -505,16 +518,71 @@ function registerIpc(): void {
 
   ipcMain.handle('app:set-appearance', (_event, mode: 'system' | 'light' | 'dark') => {
     nativeTheme.themeSource = mode
-    if (!isMac) {
-      mainWindow?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1A1C1F' : '#F5F5F7')
-    }
+    applyWindowChrome()
     return nativeTheme.shouldUseDarkColors
   })
 }
 
 const isMac = process.platform === 'darwin'
+/* Windows / Linux 的不透明窗口底色：与 CSS 里的一级菜单底色 / 标题栏 overlay 保持一致 */
+const WINDOW_BG_DARK = '#232325'
+const WINDOW_BG_LIGHT = '#fafafa'
+const windowBackground = (): string => (nativeTheme.shouldUseDarkColors ? WINDOW_BG_DARK : WINDOW_BG_LIGHT)
 
-/** 各平台窗口外观：macOS 走透明 + 毛玻璃；Windows/Linux 用实色背景与原生标题栏 */
+/** Windows 11 22H2（build 22621）起 DWM 提供 Mica / Acrylic 背景材质 */
+function windowsBuildNumber(): number {
+  if (process.platform !== 'win32') return 0
+  const match = /^\d+\.\d+\.(\d+)/.exec(os.release())
+  return match ? Number(match[1]) : 0
+}
+
+const windowMaterialAvailable = process.platform === 'win32' && windowsBuildNumber() >= 22621
+
+/** 生效的窗口材质：系统不支持时固定 none；Win11 默认 Mica，可在设置里改亚克力 / 关闭 */
+function effectiveWindowMaterial(): WindowMaterial {
+  if (!windowMaterialAvailable) return 'none'
+  return appSettings.windowMaterial() ?? 'mica'
+}
+
+/** Windows 自绘标题栏：系统窗口按钮以 overlay 形式画在顶栏右上角，颜色跟随主题；材质开启时让材质透出 */
+function titleBarOverlayOptions(material: WindowMaterial = effectiveWindowMaterial()) {
+  return {
+    color: material === 'none' ? windowBackground() : '#00000000',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#f2f2f2' : '#1a1c1f',
+    height: 40,
+  }
+}
+
+/** 主题或材质变化时同步窗口底色与 Windows 窗口按钮着色 */
+function applyWindowChrome(): void {
+  if (isMac || !mainWindow) return
+  const material = effectiveWindowMaterial()
+  mainWindow.setBackgroundColor(material === 'none' ? windowBackground() : '#00000000')
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    try {
+      mainWindow.setTitleBarOverlay(titleBarOverlayOptions(material))
+    } catch {
+      /* 个别旧系统不支持 Window Controls Overlay，保持原生标题栏即可 */
+    }
+  }
+}
+
+/** 运行时切换 Windows 11 窗口材质（设置页调用） */
+function applyWindowMaterial(value: WindowMaterial): void {
+  if (!mainWindow || !windowMaterialAvailable) return
+  try {
+    mainWindow.setBackgroundMaterial(value === 'none' ? 'none' : value)
+  } catch (error) {
+    console.warn('[window] 设置背景材质失败:', (error as Error).message)
+  }
+  applyWindowChrome()
+}
+
+/**
+ * 各平台窗口外观：
+ * - macOS：透明 + 毛玻璃，交通灯内嵌在顶栏
+ * - Windows / Linux：隐藏原生标题栏，由应用顶栏充当标题栏，系统窗口按钮用 titleBarOverlay 叠在标题栏区域
+ */
 function windowAppearance(): Partial<ConstructorParameters<typeof BrowserWindow>[0]> {
   if (isMac) {
     return {
@@ -526,8 +594,19 @@ function windowAppearance(): Partial<ConstructorParameters<typeof BrowserWindow>
       trafficLightPosition: { x: 16, y: 13 },
     }
   }
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    const material = effectiveWindowMaterial()
+    return {
+      /* 材质开启时窗口底色透明，由 DWM 画 Mica/Acrylic；关闭时回落实色 */
+      backgroundColor: material === 'none' ? windowBackground() : '#00000000',
+      ...(material !== 'none' ? { backgroundMaterial: material } : {}),
+      titleBarStyle: 'hidden',
+      titleBarOverlay: titleBarOverlayOptions(material),
+      autoHideMenuBar: true,
+    }
+  }
   return {
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f4f4f4',
+    backgroundColor: windowBackground(),
     titleBarStyle: 'default',
     autoHideMenuBar: true,
   }
@@ -801,5 +880,7 @@ app.whenReady().then(async () => {
     try { await pet.setEnabled(true) } catch (error) { console.error('[pet] 启动失败', error); await pet.setEnabled(false) }
   }
 })
+
+nativeTheme.on('updated', applyWindowChrome)
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

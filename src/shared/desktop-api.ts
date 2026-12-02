@@ -137,7 +137,13 @@ export interface UpdateState {
   releaseUrl?: string
 }
 
+export type WindowMaterial = 'none' | 'mica' | 'acrylic' | 'tabbed'
+
 export interface DesktopApi {
+  /** 运行平台（process.platform）：渲染层据此调整窗口 chrome（如 Windows 自绘标题栏留白） */
+  platform: string
+  /** Windows 11 窗口材质：当前值 + 是否支持（Win11 22H2+；其他平台 available=false） */
+  windowMaterial: { value: WindowMaterial; available: boolean }
   updater: {
     get(): Promise<UpdateState>
     check(): Promise<UpdateState>
@@ -299,6 +305,8 @@ export interface DesktopApi {
     pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
   }
   app: {
+    /** 切换 Windows 11 窗口材质（mica / acrylic / none），返回实际生效值 */
+    setWindowMaterial(value: WindowMaterial): Promise<{ value: WindowMaterial; available: boolean }>
     openUrl(url: string): Promise<{ ok: true } | { error: string }>
     info(): Promise<{ storage: 'sqlite' | 'memory'; dbPath: string; version: string; testBuildNumber?: string; electron: string }>
     openDataFolder(): Promise<void>

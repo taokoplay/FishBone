@@ -90,9 +90,14 @@ function autoUpdater(): AutoUpdater {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { autoUpdater } = require('electron-updater') as typeof import('electron-updater')
   autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = true
+  /* 安装必须由用户点击「立即更新」触发，退出应用时不静默替换 */
+  autoUpdater.autoInstallOnAppQuit = false
   autoUpdater.on('checking-for-update', () => publish({ status: 'checking', message: undefined }))
-  autoUpdater.on('update-available', (info) => publish({ status: 'available', version: info.version, message: undefined }))
+  autoUpdater.on('update-available', (info) => {
+    publish({ status: 'available', version: info.version, releaseUrl: releaseTagUrl(info.version), message: undefined })
+    /* 检测到就自动下载；安装仍等用户点「立即更新」 */
+    if (state.channel === 'auto') void download()
+  })
   autoUpdater.on('update-not-available', () => publish({ status: 'none', version: undefined, message: undefined }))
   autoUpdater.on('download-progress', (progress) => publish({ status: 'downloading', progress: Math.round(progress.percent) }))
   autoUpdater.on('update-downloaded', (info) => publish({ status: 'downloaded', version: info.version, progress: 100 }))
@@ -237,8 +242,8 @@ export function registerUpdater(): void {
   // 只做引导下载，不代替系统打开商店
   ipcMain.handle('updater:open-release', () => shell.openExternal(state.releaseUrl ?? RELEASES_PAGE))
   ipcMain.handle('updater:changelog', () => changelog())
-  if (state.channel === 'auto') {
-    // 首屏之后再静默探测一次，失败不打扰用户
+  if (state.channel === 'auto' || state.channel === 'manual') {
+    // 首屏之后再静默探测一次（auto 会自动下载），失败不打扰用户
     setTimeout(() => {
       if (state.status === 'idle') void check()
     }, 8000)

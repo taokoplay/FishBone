@@ -13,6 +13,8 @@ import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
+import { UpdateBadge } from './components/UpdateBadge'
+import type { WindowMaterial } from '../shared/desktop-api'
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
 import { GlobalSearch } from './components/GlobalSearch'
@@ -32,6 +34,40 @@ import {
   ConfirmDeleteButton, ConfirmMenuDeleteItem,
   type WorkRow,
 } from './components/common/ui'
+
+/* 平台标记与窗口按钮占位：Windows / Linux 隐藏原生标题栏后，顶栏按系统窗口按钮位置调整留白 */
+type WindowControlsOverlayLike = {
+  visible: boolean
+  getTitlebarAreaRect(): DOMRect
+  addEventListener(type: 'geometrychange', listener: () => void): void
+}
+
+const windowControlsOverlay = (navigator as unknown as { windowControlsOverlay?: WindowControlsOverlayLike }).windowControlsOverlay
+
+/** 读取 Window Controls Overlay 的实际按钮区域，写成 CSS 变量（--wco-left / --wco-right） */
+function syncTitlebarInsets(): void {
+  if (!windowControlsOverlay?.visible) return
+  const rect = windowControlsOverlay.getTitlebarAreaRect()
+  const left = Math.max(0, Math.round(rect.x))
+  const right = Math.max(0, Math.round(window.innerWidth - rect.x - rect.width))
+  document.documentElement.style.setProperty('--wco-left', `${left}px`)
+  document.documentElement.style.setProperty('--wco-right', `${right}px`)
+}
+
+const runtimePlatform = window.desktopApi?.platform
+const initialWindowMaterial = window.desktopApi?.windowMaterial
+if (initialWindowMaterial?.available && initialWindowMaterial.value !== 'none') {
+  document.documentElement.dataset.material = initialWindowMaterial.value
+}
+if (runtimePlatform) {
+  document.documentElement.dataset.platform = runtimePlatform
+  if (runtimePlatform === 'win32' || runtimePlatform === 'linux') {
+    syncTitlebarInsets()
+    windowControlsOverlay?.addEventListener('geometrychange', syncTitlebarInsets)
+    window.addEventListener('resize', syncTitlebarInsets)
+    requestAnimationFrame(syncTitlebarInsets)
+  }
+}
 
 type ModuleId = 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
@@ -220,6 +256,11 @@ function App(): React.JSX.Element {
   const [info, setInfo] = useState<AppInfo | null>(null)
   /** 更新渠道；null 表示尚未读取。App Store 版不渲染任何更新入口 */
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
+  /** Windows 11 窗口材质：Mica / 亚克力 / 关闭（只在 22H2+ 提供） */
+  const windowMaterialAvailable = Boolean(window.desktopApi?.windowMaterial?.available)
+  const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(
+    () => window.desktopApi?.windowMaterial?.value ?? 'none',
+  )
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
@@ -824,6 +865,17 @@ function App(): React.JSX.Element {
       .catch((err: Error) => window.alert(err.message || '删除失败'))
   }
 
+  /** Windows 11 窗口材质：写入主进程并同步 data-material（CSS 据此恢复玻璃分层） */
+  async function changeWindowMaterial(value: WindowMaterial) {
+    const api = window.desktopApi
+    if (!api) return
+    const result = await api.app.setWindowMaterial(value).catch(() => null)
+    if (!result) return
+    setWindowMaterial(result.value)
+    if (result.value === 'none') delete document.documentElement.dataset.material
+    else document.documentElement.dataset.material = result.value
+  }
+
   async function changeDefaultDir() {
     const api = window.desktopApi
     if (!api) return
@@ -1157,6 +1209,7 @@ function App(): React.JSX.Element {
       ) : (
         <span className="collapse-btn" style={{ visibility: 'hidden' }} aria-hidden="true" />
       )}
+      <UpdateBadge />
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
@@ -1496,6 +1549,29 @@ function App(): React.JSX.Element {
                       </div>
                     </div>
                   </div>
+
+                  {windowMaterialAvailable && (
+                    <>
+                      <div className="set-caption">窗口</div>
+                      <div className="set-group">
+                        <div className="set-item">
+                          <div>
+                            <div className="t">窗口材质</div>
+                            <div className="d">Windows 11 专属：Mica 省电，亚克力更接近磨砂玻璃</div>
+                          </div>
+                          <Select
+                            value={windowMaterial}
+                            options={[
+                              { value: 'mica', label: 'Mica' },
+                              { value: 'acrylic', label: '亚克力' },
+                              { value: 'none', label: '关闭（实色）' },
+                            ]}
+                            onChange={(value) => { void changeWindowMaterial(value as WindowMaterial) }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div className="set-caption">主题</div>
                   <div className="set-group">

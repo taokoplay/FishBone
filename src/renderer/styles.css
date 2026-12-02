@@ -140,6 +140,86 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .collapse-btn:hover { background: var(--rail-hover); color: var(--ink); }
 
+/* 顶栏更新指示：固定在收起按钮右侧，不参与标题的流式定位 */
+.topbar-update-badge {
+  position: absolute;
+  left: 118px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(31, 166, 74, 0.12);
+  color: #1a7f45;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+:root[data-theme='dark'] .topbar-update-badge {
+  background: rgba(48, 209, 88, 0.16);
+  color: #86e5a5;
+}
+
+.topbar-update-badge em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* 进度直接铺满整个标签：按百分比从左向右填充，文字在上层 */
+.topbar-update-badge i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: -1;
+  background: currentColor;
+  opacity: 0.3;
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+
+.topbar-update-badge.action {
+  background: rgba(31, 166, 74, 0.18);
+  cursor: pointer;
+}
+:root[data-theme='dark'] .topbar-update-badge.action { background: rgba(48, 209, 88, 0.24); }
+.topbar-update-badge.action:hover { background: rgba(31, 166, 74, 0.26); }
+:root[data-theme='dark'] .topbar-update-badge.action:hover { background: rgba(48, 209, 88, 0.32); }
+.topbar-update-badge.action:active { transform: translateY(-50%) scale(0.97); }
+
+/* Windows / Linux：原生标题栏已隐藏，应用顶栏充当标题栏；窗口按钮区由 --wco-* 预留（JS 按实际叠加区更新） */
+:root[data-platform='win32'],
+:root[data-platform='linux'] { --wco-left: 0px; --wco-right: 148px; }
+
+:root[data-platform='win32'] .topbar,
+:root[data-platform='linux'] .topbar {
+  padding: 0 calc(var(--wco-right) + 8px) 0 calc(var(--wco-left) + 16px);
+}
+
+:root[data-platform='win32'] .topbar-project,
+:root[data-platform='linux'] .topbar-project {
+  margin-left: calc(var(--rail-w, 220px) + 20px - var(--wco-left));
+  /* 窗口按钮占位在启动后测量，避免标题先滑一段 */
+  transition: none;
+}
+
+/* 抽屉标签贴着抽屉左缘，宽度上限里扣掉窗口按钮区，避免 ✕ 被盖住 */
+:root[data-platform='win32'] .topbar-task-wrap,
+:root[data-platform='linux'] .topbar-task-wrap {
+  max-width: calc(var(--task-drawer-w, 0px) - 16px - var(--wco-right));
+}
+
 /* 与内容区左沿对齐的淡分割线，上下各留 10 */
 .topbar-divider {
   position: absolute;
@@ -5096,6 +5176,54 @@ font-size: 11px;
 /* 3 层：内容页实色更深 */
 :root[data-theme='dark'] .content-area {
   background: #191919;
+}
+
+/* ── Windows / Linux：没有窗口 vibrancy ──
+   macOS 的三层靠「透明窗口 + vibrancy」透出桌面模糊：一级菜单是玻璃、二级菜单再叠半透明、
+   内容页实色更深。Windows/Linux 的窗口是不透明底色，半透明层叠起来会塌成同一个灰，
+   这里按平台改成实色层次：一级菜单（app 底板）→ 二级菜单 → 内容页，逐层变深。 */
+:root[data-platform='win32'],
+:root[data-platform='linux'] {
+  --app-base: var(--rail);
+}
+
+:root[data-theme='dark'][data-platform='win32'] .app-shell,
+:root[data-theme='dark'][data-platform='linux'] .app-shell {
+  background: var(--surface);
+}
+
+:root[data-platform='win32'] .project-rail,
+:root[data-platform='linux'] .project-rail {
+  background: var(--panel);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 浅色下二级菜单用内容页同色（白色），靠内容区左侧分割线与一级菜单的灰底区分 */
+:root:not([data-theme='dark'])[data-platform='win32'] .project-rail,
+:root:not([data-theme='dark'])[data-platform='linux'] .project-rail {
+  background: var(--surface);
+}
+
+/* Windows 11 材质（Mica / Acrylic）开启时：恢复玻璃分层，让 DWM 材质从窗口底色透出来 */
+:root[data-platform='win32'][data-material] {
+  --app-base: transparent;
+}
+
+:root[data-theme='dark'][data-platform='win32'][data-material] .app-shell {
+  background: rgba(23, 23, 23, 0.42);
+}
+
+:root:not([data-theme='dark'])[data-platform='win32'][data-material] .app-shell {
+  background: rgba(255, 255, 255, 0.62);
+}
+
+:root[data-theme='dark'][data-platform='win32'][data-material] .project-rail {
+  background: rgba(28, 28, 28, 0.72);
+}
+
+:root:not([data-theme='dark'])[data-platform='win32'][data-material] .project-rail {
+  background: color-mix(in srgb, var(--panel-glass) 55%, transparent);
 }
 
 /* 浅色模式：灵感卡片加一点点淡灰底（与白色内容区区分） */

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { UpdateChannel, UpdateChangelog, UpdateState } from '../../shared/desktop-api'
 import type { ReleaseNoteEntry } from '../../shared/release-notes'
 import { Modal } from './Modal'
 
 const channelNote: Record<UpdateChannel, string> = {
-  auto: '直发版：检查到新版本后可下载安装包，重启完成更新',
+  auto: '直发版：检测到新版本会自动下载，点击「立即更新」后重启安装',
   manual: '当前是未签名的 macOS 直发包，检查到新版本会引导你去发布页下载',
   'app-store': '此版本通过 Mac App Store 分发，更新由 App Store 负责',
   'microsoft-store': '此版本通过 Microsoft Store 分发，更新由商店负责',
@@ -22,7 +22,7 @@ function statusText(state: UpdateState): string {
     case 'none': return state.message ?? '已是最新版本'
     case 'available': return `发现新版本 v${state.version}`
     case 'downloading': return `正在下载 ${state.progress ?? 0}%`
-    case 'downloaded': return `v${state.version} 已下载，重启后完成安装`
+    case 'downloaded': return `v${state.version} 已下载，点击「立即更新」完成安装`
     case 'error': return state.message ?? '更新失败'
     default: return '尚未检查'
   }
@@ -57,6 +57,17 @@ export function UpdateSettings() {
   }, [api])
 
   useEffect(() => { loadChangelog() }, [loadChangelog])
+
+  /* 进入更新页自动检查一次；auto 渠道由主进程自动下载，这里只负责触发探测 */
+  const autoCheckedRef = useRef(false)
+  useEffect(() => {
+    if (!state || !api || autoCheckedRef.current) return
+    autoCheckedRef.current = true
+    if (state.channel !== 'auto' && state.channel !== 'manual') return
+    if (state.status === 'checking' || state.status === 'available' ||
+        state.status === 'downloading' || state.status === 'downloaded') return
+    void api.check().then(setState).catch(() => undefined)
+  }, [state, api])
 
   async function run(action: () => Promise<UpdateState>) {
     setBusy(true)
@@ -101,9 +112,9 @@ export function UpdateSettings() {
               </button>
             )}
             {canInstall && (
-              <button className="set-btn" onClick={() => { void api?.install() }}>重启并安装</button>
+              <button className="set-btn" onClick={() => { void api?.install() }}>立即更新</button>
             )}
-            {canCheck && !canDownload && !canInstall && (
+            {canCheck && state.status !== 'downloading' && !canDownload && !canInstall && (
               <button
                 className="set-btn"
                 disabled={busy || state.status === 'checking' || !checkable}

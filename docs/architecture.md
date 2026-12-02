@@ -114,6 +114,18 @@ HTML 另有网页模式（见上一节），源码模式仍可切换。
 **主题走 CSS 变量。** 浅色/深色通过 `:root[data-theme='dark']` 覆盖令牌（背景、文字、分割线、图标色等），
 组件不写死颜色。窗口原生材质（vibrancy）由主进程同步 `nativeTheme.themeSource`。
 
+**窗口顶栏按平台处理。** macOS 用 `titleBarStyle: 'hiddenInset'` + 交通灯内嵌；Windows / Linux 隐藏原生标题栏
+（`titleBarStyle: 'hidden'`），由应用顶栏充当标题栏，系统窗口按钮通过 `titleBarOverlay` 画在标题栏区域（40px 高、
+颜色跟随主题）。渲染层从 `desktopApi.platform` 写入 `data-platform`，并在 Windows / Linux 下用
+`navigator.windowControlsOverlay.getTitlebarAreaRect()` 读取窗口按钮的实际占位，写成 `--wco-left` / `--wco-right`：
+CSS 据此去掉 macOS 交通灯的 84px 左留白（改为 16px）、预留按钮区，并让标题始终对齐内容区；抽屉标签的最大宽度
+同步扣除按钮区，避免 ✕ 被盖住。Linux 桌面环境把按钮放左侧时也能正确避开。
+
+**Windows 11 窗口材质。** Windows 11 22H2（build 22621）起可选 `backgroundMaterial: 'mica' | 'acrylic'`（设置 → 外观 →
+窗口材质，默认 Mica）。启用时窗口底色改为 `#00000000`、标题栏 overlay 也透明，让 DWM 材质透出；渲染层写
+`data-material`，CSS 恢复「app 底板 + 二级菜单」的半透明玻璃分层；关闭或系统不支持时回退到实色分层。
+材质值存在 `settings.json`（`windowMaterial`），运行时用 `win.setBackgroundMaterial` 即时切换。
+
 **MCP 不写 SQL。** 所有工具都调用 `ProjectDatabase` 的公开方法（数据访问层，SQL 只在 `SqliteStorage` / `MemoryStorage`
 里），知识库走 `VaultService`，权限锁走 `VaultPermissionService`。任务创建/更新的业务编排（版本与测试包归属、
 灵感关联、事务）收敛在 `tasks/TaskService`，MCP 只做参数校验与响应格式；`createProject` 支持

@@ -65,6 +65,7 @@
 ### 界面
 - 三栏布局：功能栏 / 项目栏 / 内容区，玻璃质感材质
 - 浅色 / 深色主题，跟随系统或手动切换
+- Windows 11（22H2+）可选 Mica / 亚克力窗口材质（设置 → 外观 → 窗口材质）；旧系统自动回退到实色分层
 - 项目栏可拖拽调宽（165–460px），侧栏可收缩为图标栏
 - 宽度状态、主题、收缩状态均本地持久化
 
@@ -187,12 +188,14 @@ pnpm run pack:dir
 
 | 渠道 | 判定 | 行为 |
 |---|---|---|
-| 直发（Windows / Linux） | 已打包且非商店版 | `electron-updater` 检查 + 下载，退出时安装，不后台静默替换 |
+| 直发（Windows / Linux / 已签名 macOS） | 已打包且非商店版 | `electron-updater` 自动检查并下载；用户点「立即更新」后才重启安装，不在退出时静默替换 |
 | 直发 macOS（未签名） | `darwin` 且未签名构建 | 只查 GitHub 最新 Release，引导去发布页下载（Squirrel.Mac 要求签名才允许替换） |
 | Mac App Store | `process.mas` | 隐藏整个更新模块，更新完全由 App Store 负责 |
 | Microsoft Store | `process.windowsStore` | 同上，由商店负责 |
 
 - 更新源是 GitHub Releases（`build.publish` 指向 `taokoplay/FishBone`），三端都会生成 `latest*.yml` 与 blockmap
+- 启动后 8 秒与进入「设置 → 更新」时都会自动检查；auto 渠道检测到新版本即自动下载，顶栏左侧出现绿色「新版本」标签并显示进度，下载完成后变成「立即更新」按钮，点击才重启安装
+- 未签名 macOS 直发包（manual 渠道）只显示「新版本」标签，点击打开发布页
 - 设置 → 更新按版本历史列出全部已发布版本，每个版本可查看对应更新日志（读取 GitHub Releases Atom，不依赖 REST API 限流）
 - **Mac App Store 版不允许自带更新机制**：App Store Review Guideline 2.4.5(vii) 要求上架应用通过 App Store 分发更新，Electron 的 MAS 构建也会禁用 `autoUpdater` 模块。所以 MAS 渠道必须保持关闭；设置页在 `process.mas` 下不渲染「更新」入口，提交审核前仍需确认该入口保持隐藏
 

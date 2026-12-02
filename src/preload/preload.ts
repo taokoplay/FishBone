@@ -1,7 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopApi } from '../shared/desktop-api'
 
+/* 窗口材质在首屏同步取一次，渲染层可在 React 挂载前写入 data-material，避免样式闪帧 */
+function readWindowMaterial(): DesktopApi['windowMaterial'] {
+  try {
+    const info = ipcRenderer.sendSync('app:window-material-info') as DesktopApi['windowMaterial'] | undefined
+    return info ?? { value: 'none', available: false }
+  } catch {
+    return { value: 'none', available: false }
+  }
+}
+
 const api: DesktopApi = {
+  platform: process.platform,
+  windowMaterial: readWindowMaterial(),
   updater: {
     get: () => ipcRenderer.invoke('updater:get'),
     check: () => ipcRenderer.invoke('updater:check'),
@@ -127,6 +139,7 @@ const api: DesktopApi = {
     pickImage: () => ipcRenderer.invoke('dialog:pick-image'),
   },
   app: {
+    setWindowMaterial: (value) => ipcRenderer.invoke('app:set-window-material', value),
     info: () => ipcRenderer.invoke('app:info'),
     openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
     revealDataFile: () => ipcRenderer.invoke('app:reveal-data-file'),
