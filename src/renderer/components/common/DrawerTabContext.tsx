@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect } from 'react'
+import { createContext, useContext, useEffect, useRef } from 'react'
 
 export interface DrawerTabInfo {
   /** 标签文字（如 需求标题 / v0.1.0 / 0.1.0-b1） */
@@ -30,6 +30,13 @@ export function useDrawerTabReporter(tab: DrawerTabInfo | null, width: number): 
   const setTab = context?.setTab
   const setWidth = context?.setWidth
 
+  /* 关闭回调每次渲染都是新函数：放 ref 里，避免它进 effect 依赖后
+     「setTab → 父级重渲染 → 新 close → effect 再跑」的无限更新 */
+  const closeRef = useRef(tab?.close)
+  closeRef.current = tab?.close
+  const label = tab?.label
+  const kind = tab?.kind
+
   /* 宽度同步（拖拽/初始化） */
   useEffect(() => {
     setWidth?.(width)
@@ -38,7 +45,8 @@ export function useDrawerTabReporter(tab: DrawerTabInfo | null, width: number): 
   /* 标签同步 */
   useEffect(() => {
     if (!setTab) return
-    setTab(tab)
+    if (label === undefined) { setTab(null); return }
+    setTab({ label, kind, close: () => closeRef.current?.() })
     return () => setTab(null)
-  }, [setTab, tab?.label, tab?.kind, tab?.close])
+  }, [setTab, label, kind])
 }

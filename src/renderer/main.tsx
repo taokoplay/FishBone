@@ -1491,7 +1491,9 @@ function App(): React.JSX.Element {
           taskEditor && module === 'tasks'
             ? { paddingRight: drawerTabWidth + 30 }
             : module === 'inspirations' && insDrawerOpen
-              ? { paddingRight: 515 }
+              /* 抽屉宽度 + 抽屉左间隙 5 + 内容区右内边距 30：抽屉拖宽/收窄时列表同步重排。
+                 抽屉挂载首帧上报宽度前用默认 480 兜底，避免先闪一帧 35px */
+              ? { paddingRight: (drawerTabWidth || 480) + 35 }
               : undefined
         }
         onClick={(event) => {

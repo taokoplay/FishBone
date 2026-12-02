@@ -3591,7 +3591,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .ins-search { flex: 0 1 220px; height: 30px; }
 
 /* 时间线卡片流 */
-.ins-timeline { display: flex; flex-direction: column; }
+/* 列数按「卡片流自身宽度」算，而不是窗口宽度：右侧详情抽屉挤压内容区时也能正确分列 */
+.ins-timeline {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  container-name: ins-stream;
+}
 
 .ins-date-group {
   columns: 18rem;
@@ -3619,6 +3625,37 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .ins-date-group .ins-date-label { grid-column: 1 / -1; margin-bottom: 2px; }
+
+/* 窄容器（详情抽屉打开 / 窗口变窄）：18rem 下限已经放不下两列时，
+   固定两列让卡片跟着变窄，而不是塌成一列铺满 */
+@container ins-stream (max-width: 587px) {
+  .ins-date-group { columns: 2; }
+}
+
+/* 两列后卡片只剩 ~200px：卡头收紧（图标/时间/状态排一行），底部标签与项目名允许换行，
+   否则窄卡会把 @项目名 挤出可视区 */
+@container ins-stream (max-width: 460px) {
+  .ins-date-group .ins-card { padding: 11px 12px; }
+  .ins-date-group .ins-card-head { gap: 7px; margin-bottom: 8px; }
+  .ins-date-group .ins-card-head .ins-card-ic {
+    width: 26px;
+    height: 26px;
+    padding: 5px;
+    border-radius: 7px;
+  }
+  .ins-date-group .ins-card-head .ins-card-time { font-size: 11px; }
+  .ins-date-group .ins-status { font-size: 10px; padding: 1px 6px; }
+
+  .ins-date-group .ins-card-foot { padding-right: 30px; flex-wrap: wrap; row-gap: 4px; }
+  .ins-date-group .ins-card-foot .ins-card-spacer { display: none; }
+  .ins-date-group .ins-card-tags { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  .ins-date-group .ins-card-project { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* 再窄就只剩 <200px 一列了：回到单列，避免文字与图标互相挤压 */
+@container ins-stream (max-width: 399px) {
+  .ins-date-group { columns: 1; }
+}
 
 .ins-date-label {
   font-size: 12px;
@@ -3674,6 +3711,8 @@ display: flex;
 font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  /* 时间始终一行：窄列时折行会把卡片头挤成两行 */
+  white-space: nowrap;
 }
 
 .ins-card-spacer { flex: 1; }
