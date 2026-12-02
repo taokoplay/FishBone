@@ -78,9 +78,15 @@ export function Popover({
     const flip = below < estimatedHeight && above > below
 
     const boxWidth = width ?? Math.max(minWidth ?? 0, rect.width)
-    const left = align === 'right'
-      ? Math.max(8, rect.right - boxWidth + offsetX)
-      : Math.max(8, rect.left + offsetX)
+    /* 水平避让：右侧放不下时先改成「右缘贴按钮」向左展开，仍越界再收进窗口/抽屉边缘 */
+    const limitLeft = (bound ? bound.left : 0) + 8
+    const limitRight = (bound ? bound.right : window.innerWidth) - 8
+    const leftAlignedLeft = rect.left + offsetX
+    const rightAlignedLeft = rect.right - boxWidth + offsetX
+    const preferredLeft = align === 'right' ? rightAlignedLeft : leftAlignedLeft
+    const avoidRight = align === 'left' && leftAlignedLeft + boxWidth > limitRight
+    const wantedLeft = avoidRight ? rightAlignedLeft : preferredLeft
+    const left = Math.min(Math.max(wantedLeft, limitLeft), Math.max(limitLeft, limitRight - boxWidth))
 
     const available = flip ? above : below
     const height = Math.min(maxHeight, Math.max(96, available))
