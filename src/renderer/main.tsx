@@ -9,6 +9,7 @@ import { ProjectCategorySettings } from './components/ProjectCategorySettings'
 import { ProjectCategoryField } from './components/ProjectCategoryField'
 import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel } from './components/KnowledgePanel'
+import { HomeTrendChart, trendTotals, type TrendDay } from './components/HomeTrendChart'
 import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
@@ -354,6 +355,8 @@ function App(): React.JSX.Element {
   const [focusDocPath, setFocusDocPath] = useState<string | null>(null)
   /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
   const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
+  /** 项目概况「知识库」卡片：文档数与文件夹数；null = 尚未绑定知识库 */
+  const [vaultStats, setVaultStats] = useState<{ projectId: string; docs: number; folders: number } | null>(null)
   const lastFocusRefreshRef = useRef(0)
   const [projectQuery, setProjectQuery] = useState('')
   const [appearance, setAppearance] = useState<'system' | 'light' | 'dark'>(
@@ -415,6 +418,9 @@ function App(): React.JSX.Element {
   }, [menuFor])
 
   const active = projects.find((p) => p.id === activeProject) ?? null
+  const activeVaultRoot = active?.vaultRoot ?? ''
+  /* 切项目后旧计数立即失效，避免先闪一下上一个项目的文档数 */
+  const activeVaultStats = vaultStats && vaultStats.projectId === activeProject ? vaultStats : null
   projectsRef.current = projects
   activeRef.current = activeProject
 
@@ -490,6 +496,23 @@ function App(): React.JSX.Element {
       })
     })
   }, [activeProject])
+
+  /* 知识库计数：与知识库面板同一个只读接口；切回概况页 / 窗口重新聚焦后刷新 */
+  useEffect(() => {
+    const api = window.desktopApi
+    if (!activeVaultRoot) { setVaultStats(null); return }
+    if (!api || !activeProject || module !== 'home') return
+    let cancelled = false
+    Promise.all([
+      api.vault.listDocs(activeProject),
+      api.vault.listFolders(activeProject),
+    ]).then(([docs, folders]) => {
+      if (!cancelled) setVaultStats({ projectId: activeProject, docs: docs.length, folders: folders.length })
+    }).catch(() => {
+      if (!cancelled) setVaultStats(null)
+    })
+    return () => { cancelled = true }
+  }, [activeProject, activeVaultRoot, module, knowledgeRefreshTick])
 
   /* 窗口重新获得焦点时同步外部写入（MCP 是独立进程，写库不会触发渲染层事件）：
      项目列表、当前项目的任务/版本/灵感、知识库目录与文档。 */
@@ -595,33 +618,38 @@ function App(): React.JSX.Element {
     const severities = [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({
       label, count: bugs.filter((b) => b.severity === value).length,
     }))
-    /* 版本完成率 */
-    const versionProgress = vers.map((v) => {
-      const vReqs = reqs.filter((r) => r.versionId === v.id)
-      const done = vReqs.filter((r) => r.status === 'done').length
-      return { id: v.id, version: v.version, done, total: vReqs.length }
-    })
-    /* 14 天趋势（需求/BUG/灵感新增） */
+    /* 14 天趋势（需求/BUG/灵感新增）：按本地年月日聚合成曲线数据 */
+    const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
     const dayKey = (iso?: string) => {
       if (!iso) return ''
       const d = new Date(iso)
-      return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()}`
+      return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
     }
-    const trend: Array<{ label: string; req: number; bug: number; ins: number }> = []
+    const countByDay = (rows: Array<{ iso?: string }>) => {
+      const counts = new Map<string, number>()
+      for (const row of rows) {
+        const key = dayKey(row.iso)
+        if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
+      return counts
+    }
+    const reqByDay = countByDay(reqs.map((r) => ({ iso: r.createTime })))
+    const bugByDay = countByDay(bugs.map((b) => ({ iso: b.createTime })))
+    const insByDay = countByDay(projectIns.map((x) => ({ iso: x.createdAt })))
+    const trend: TrendDay[] = []
     for (let i = 13; i >= 0; i -= 1) {
-      const d = new Date(now - i * 86400000)
-      const key = `${d.getMonth() + 1}/${d.getDate()}`
+      const d = new Date(now)
+      d.setDate(d.getDate() - i)
+      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
       trend.push({
-        label: key,
-        req: reqs.filter((r) => dayKey(r.createTime) === key).length,
-        bug: bugs.filter((b) => dayKey(b.createTime) === key).length,
-        ins: projectIns.filter((x) => dayKey(x.createdAt) === key).length,
+        key,
+        label: `${d.getMonth() + 1}/${d.getDate()}`,
+        weekday: WEEKDAYS[d.getDay()],
+        req: reqByDay.get(key) ?? 0,
+        bug: bugByDay.get(key) ?? 0,
+        ins: insByDay.get(key) ?? 0,
       })
     }
-    /* 灵感标签 TOP5 */
-    const tagCounts = new Map<string, number>()
-    for (const ins of projectIns) for (const tag of ins.tags ?? []) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
-    const topTags = [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([tag, count]) => ({ tag, count }))
     /* 7 天迷你趋势（KPI 卡片 sparkline） */
     const last7 = trend.slice(-7)
     return {
@@ -634,12 +662,12 @@ function App(): React.JSX.Element {
       reqTotal: reqs.length, reqDone,
       bugTotal: bugs.length, bugFixed,
       insTotal: projectIns.length, insAdopted,
-      reqStatus, priorities, bugStatus, severities, versionProgress, trend, topTags,
+      reqStatus, priorities, bugStatus, severities, trend, trendTotals: trendTotals(trend),
       reqRate: reqs.length ? Math.round((reqDone / reqs.length) * 100) : 0,
       bugRate: bugs.length ? Math.round((bugFixed / bugs.length) * 100) : 0,
       insRate: projectIns.length ? Math.round((insAdopted / projectIns.length) * 100) : 0,
     }
-  }, [reqs, bugs, vers, projectIns])
+  }, [reqs, bugs, projectIns])
 
   /* 甘特数据：月 / 季窗口（跨窗口任务两端加延续标记） */
   const ganttData = useMemo(() => {
@@ -1272,10 +1300,7 @@ function App(): React.JSX.Element {
     </aside>
 
     {/* ── 工作区：第二栏 + 内容区，一张四角圆角的白色面板 ── */}
-    <div
-      className="work-area"
-      style={{ gridTemplateColumns: `${railW}px minmax(0, 1fr)` }}
-    >
+    <div className="work-area">
       {!sidebarCollapsed && module !== 'settings' && module !== 'inspirations' && (
         <Splitter
           width={railWidth}
@@ -1857,6 +1882,7 @@ function App(): React.JSX.Element {
                 { key: 'bug', label: 'BUG', total: homeStats.bugTotal, sub: `${homeStats.bugTotal - homeStats.bugFixed} 条未解决`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
                 { key: 'ver', label: '版本', total: vers.length, sub: vers[0] ? `最新 v${vers[0].version}` : '尚未创建', spark: null, go: () => setModule('versions') },
                 { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setModule('inspirations') },
+                { key: 'kb', label: '知识库', total: activeVaultStats?.docs ?? 0, sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', spark: null, go: () => setModule('knowledge') },
               ].map((kpi) => (
                 <button className={`dash-kpi dash-kpi--${kpi.key}`} key={kpi.key} onClick={kpi.go}>
                   <span className="dash-kpi-label">{kpi.label}</span>
@@ -1873,54 +1899,18 @@ function App(): React.JSX.Element {
               ))}
             </section>
 
-            {/* 主工作面：左 14 天趋势大图 + 右侧栏（版本/标签） */}
+            {/* 主工作面：14 天新增曲线（X 轴日期 + Y 轴条数） */}
             <section className="dash-main">
               <div className="dash-panel dash-panel--wide">
                 <div className="dash-panel-head">
                   <span>最近 14 天新增</span>
                   <span className="dash-legend">
-                    <i className="req" />需求 <i className="bug" />BUG <i className="ins" />灵感
+                    <span className="dash-legend-item"><i className="req" />需求<em>{homeStats.trendTotals.req}</em></span>
+                    <span className="dash-legend-item"><i className="bug" />BUG<em>{homeStats.trendTotals.bug}</em></span>
+                    <span className="dash-legend-item"><i className="ins" />灵感<em>{homeStats.trendTotals.ins}</em></span>
                   </span>
                 </div>
-                <div className="home-trend dash-trend">
-                  {homeStats.trend.map((day) => {
-                    const max = Math.max(1, ...homeStats.trend.map((d) => Math.max(d.req, d.bug, d.ins)))
-                    return (
-                      <div className="home-trend-col" key={day.label} title={`${day.label} · 需求 ${day.req} / BUG ${day.bug} / 灵感 ${day.ins}`}>
-                        <div className="home-trend-bars">
-                          <i className="req" style={{ height: `${(day.req / max) * 100}%` }} />
-                          <i className="bug" style={{ height: `${(day.bug / max) * 100}%` }} />
-                          <i className="ins" style={{ height: `${(day.ins / max) * 100}%` }} />
-                        </div>
-                        <span>{day.label}</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-              <div className="dash-side">
-                <div className="dash-panel">
-                  <div className="dash-panel-head"><span>版本进度</span></div>
-                  <div className="home-vers dash-vers">
-                    {homeStats.versionProgress.map((v) => (
-                      <div className="home-ver-row" key={v.id}>
-                        <span className="home-ver-name">v{v.version}</span>
-                        <div className="home-ver-bar"><i style={{ width: `${v.total ? (v.done / v.total) * 100 : 0}%` }} /></div>
-                        <span className="home-ver-num">{v.done}/{v.total}</span>
-                      </div>
-                    ))}
-                    {homeStats.versionProgress.length === 0 && <div className="home-ins-empty">暂无版本</div>}
-                  </div>
-                </div>
-                <div className="dash-panel">
-                  <div className="dash-panel-head"><span>灵感标签 TOP5</span></div>
-                  <div className="home-tags dash-tags">
-                    {homeStats.topTags.map(({ tag, count }) => (
-                      <span className="home-tag" key={tag}>#{tag}<em>{count}</em></span>
-                    ))}
-                    {homeStats.topTags.length === 0 && <div className="home-ins-empty">暂无标签</div>}
-                  </div>
-                </div>
+                <HomeTrendChart days={homeStats.trend} />
               </div>
             </section>
               </>
