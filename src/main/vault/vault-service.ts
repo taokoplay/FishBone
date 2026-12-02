@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { VaultBinding, VaultDocEntry, VaultDocument } from '../../shared/models'
+import { fileKindForExt } from '../../shared/file-types'
 import type { ProjectDatabase } from '../db/project-database'
 import { appDataDir, homeDir, tempDir } from '../platform-paths'
 
@@ -18,9 +19,7 @@ function electronShell(): typeof import('electron').shell {
 
 /** 不做文档扫描的目录（Obsidian 元数据、Git、依赖等） */
 const SKIP_DIRS = new Set(['.obsidian', '.trash', '.git', '.fishbone', 'node_modules', '.DS_Store'])
-const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'])
 const HEIC_EXT = new Set(['.heic', '.heif'])
-const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.ogv', '.mkv'])
 
 /** 去掉路径分隔符与非法字符，保留原文件名 */
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
@@ -218,13 +217,7 @@ export class VaultService {
         }
         if (!item.isFile() || item.name.startsWith('.')) continue
         const ext = path.extname(item.name).toLowerCase()
-        const kind = ext === '.md'
-          ? 'doc' as const
-          : IMAGE_EXT.has(ext) || HEIC_EXT.has(ext)
-            ? 'image' as const
-            : VIDEO_EXT.has(ext)
-              ? 'video' as const
-              : 'other' as const
+        const kind = fileKindForExt(ext)
         const full = path.join(dir, item.name)
         const stat = await fs.stat(full)
         const relative = path.relative(root, full).split(path.sep).join('/')
@@ -323,8 +316,9 @@ export class VaultService {
     let safeName = sanitizeFileName(input.fileName || 'file')
     let ext = path.extname(safeName).toLowerCase()
     const buffer = Buffer.from(input.dataBase64, 'base64')
+    const detectedKind = fileKindForExt(ext)
     const kind: 'image' | 'video' | 'other' =
-      IMAGE_EXT.has(ext) || HEIC_EXT.has(ext) ? 'image' : VIDEO_EXT.has(ext) ? 'video' : 'other'
+      detectedKind === 'image' ? 'image' : detectedKind === 'video' ? 'video' : 'other'
 
     // HEIC/HEIF：浏览器无法解码，先转成 JPEG 再入库
     if (HEIC_EXT.has(ext)) {

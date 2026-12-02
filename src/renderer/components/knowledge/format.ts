@@ -4,6 +4,13 @@ export const baseName = (value: string): string => {
   return trimmed.split(/[\\/]/).pop() || value
 }
 
+/** 取小写扩展名（含点）；没有扩展名时返回空串 */
+export const extName = (value: string): string => {
+  const name = baseName(value)
+  const index = name.lastIndexOf('.')
+  return index > 0 ? name.slice(index).toLowerCase() : ''
+}
+
 /** 知识库页面用到的日期与体积格式化 */
 export const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString('zh-CN') : '—')
 

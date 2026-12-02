@@ -224,8 +224,8 @@ export interface VaultDocument {
   size?: number
 }
 
-/** 树节点类型：Markdown 文档 / 图片 / 视频 / 其他文件 */
-export type VaultFileKind = 'doc' | 'image' | 'video' | 'other'
+/** 树节点类型：Markdown 文档 / 可预览纯文本 / 图片 / 视频 / 其他文件 */
+export type VaultFileKind = 'doc' | 'text' | 'image' | 'video' | 'other'
 
 /** 文档列表项（不含正文，避免整库读文件） */
 export interface VaultDocEntry {

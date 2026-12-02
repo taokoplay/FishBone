@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { promises as fsp } from 'node:fs'
 import fs from 'node:fs'
@@ -25,6 +26,11 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   // 知识库媒体：只读取已登记 Vault / 项目文件夹内的文件
   { scheme: 'fishbone-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  // HTML 网页预览：同一套 Vault 目录，保留相对路径结构，供 iframe 渲染
+  {
+    scheme: 'fishbone-preview',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
 ])
 
 const RENDERER_DIR = path.join(__dirname, '../renderer')
@@ -102,6 +108,12 @@ const appSettings = new AppSettings(userDataDir)
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const mcp = new McpService()
+
+/**
+ * 网页预览 token → Vault 根目录。
+ * 只存在主进程内存里，渲染层拿不到绝对路径；HTML 里的相对资源按同一目录树解析。
+ */
+const previewRoots = new Map<string, string>()
 
 function registerIpc(): void {
   ipcMain.handle('pet:get', () => pet.enabled)
@@ -240,6 +252,23 @@ function registerIpc(): void {
   ipcMain.handle('vault:create-in-project', (_event, projectId: string) => vault.createInProject(projectId))
   ipcMain.handle('vault:list-docs', (_event, projectId: string) => vault.listDocuments(projectId))
   ipcMain.handle('vault:read', (_event, projectId: string, relativePath: string) => vault.read(projectId, relativePath))
+  ipcMain.handle('vault:preview-url', async (_event, projectId: string, relativePath: string) => {
+    const root = await vault.root(projectId)
+    const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '')
+    if (!normalized || normalized.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+      throw new Error('预览路径无效')
+    }
+    let token = ''
+    for (const [candidate, value] of previewRoots) {
+      if (value === root) { token = candidate; break }
+    }
+    if (!token) {
+      token = randomBytes(12).toString('hex')
+      previewRoots.set(token, root)
+    }
+    const encoded = normalized.split('/').map((segment) => encodeURIComponent(segment)).join('/')
+    return `fishbone-preview://${token}/${encoded}`
+  })
   ipcMain.handle('vault:list-folders', (_event, projectId: string) => vault.listFolders(projectId))
   ipcMain.handle('vault:write-doc', (_event, projectId: string, relativePath: string, content: string) =>
     vault.writeDocument(projectId, relativePath, content))
@@ -628,6 +657,73 @@ function registerMediaProtocol(): void {
   })
 }
 
+/**
+ * HTML 网页预览协议：`fishbone-preview://<token>/<vault 相对路径>`。
+ * 保留目录层级，HTML 里的 ./style.css、../assets/a.png、/favicon.ico 都能按 Vault 根解析；
+ * token 只映射到主进程内存里的 Vault 根，渲染层拿不到绝对路径。
+ */
+function registerPreviewProtocol(): void {
+  const MIME: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.htm': 'text/html; charset=utf-8',
+    '.xhtml': 'application/xhtml+xml; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.mjs': 'text/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.map': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+    '.webp': 'image/webp', '.avif': 'image/avif', '.bmp': 'image/bmp', '.ico': 'image/x-icon',
+    '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+    '.eot': 'application/vnd.ms-fontobject', '.wasm': 'application/wasm',
+    '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav',
+    '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.pdf': 'application/pdf',
+    '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
+  }
+
+  protocol.handle('fishbone-preview', async (request) => {
+    try {
+      const url = new URL(request.url)
+      const root = previewRoots.get(url.hostname)
+      if (!root) return new Response('Not found', { status: 404 })
+
+      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '')
+      let target = path.resolve(root, relative)
+      if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+        return new Response('Forbidden', { status: 403 })
+      }
+
+      let stat = await fsp.stat(target).catch(() => null)
+      if (stat?.isDirectory()) {
+        target = path.join(target, 'index.html')
+        stat = await fsp.stat(target).catch(() => null)
+      }
+      if (!stat?.isFile()) return new Response('Not found', { status: 404 })
+
+      const ext = path.extname(target).toLowerCase()
+      const mime = MIME[ext] ?? 'application/octet-stream'
+      const headers: Record<string, string> = {
+        'Content-Type': mime,
+        'Content-Length': String(stat.size),
+        'Cache-Control': 'no-cache',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+      }
+      if (ext === '.html' || ext === '.htm' || ext === '.xhtml') {
+        // 双保险：iframe 本身 sandbox 无 allow-scripts，这里再禁脚本/表单/嵌套框架
+        headers['Content-Security-Policy'] = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
+      }
+
+      const stream = vault.createMediaStream(target)
+      return new Response(Readable.toWeb(stream) as unknown as ReadableStream, { status: 200, headers })
+    } catch (error) {
+      console.error('[preview] 读取失败:', (error as Error).message)
+      return new Response('Error', { status: 500 })
+    }
+  })
+}
+
 app.whenReady().then(async () => {
   if (!isPrimary) return
   // 沙箱：先恢复用户选过的项目目录 / Vault 的访问权，再让任何模块去读盘
@@ -644,6 +740,7 @@ app.whenReady().then(async () => {
   app.dock?.setIcon(APP_ICON)
   registerAppProtocol()
   registerMediaProtocol()
+  registerPreviewProtocol()
   pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow)
   registerIpc()
   registerUpdater()

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
-import { baseName, day, formatSize } from './knowledge/format'
+import { baseName, day, extName, formatSize } from './knowledge/format'
 import { buildTree, type TreeDir } from './knowledge/tree'
 import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
 import { collectMarkdownHeadings } from '../../shared/markdown-outline'
 import { resolveMediaCandidates } from '../../shared/media-path'
+import { TEXT_PREVIEW_MAX_BYTES } from '../../shared/text-highlight'
+import { vaultFileTypeForPath } from '../../shared/file-types'
 import { TreeView } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
@@ -14,6 +16,8 @@ import {
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { MediaLightbox } from './knowledge/MediaLightbox'
+import { pagePreviewForType } from './knowledge/page-previews'
+import { TextFileView } from './knowledge/TextFileView'
 import { CreateEntryModal } from './knowledge/CreateEntryModal'
 import { Splitter } from './Splitter'
 import { renderMarkdown } from './markdown'
@@ -46,6 +50,15 @@ export function KnowledgePanel({
   const [activePath, setActivePath] = useState<string | null>(null)
   const [doc, setDoc] = useState<VaultDocument | null>(null)
   const [docLoading, setDocLoading] = useState(false)
+  /** 超过预览上限的纯文本文件：不读正文，引导用默认应用打开 */
+  const [oversize, setOversize] = useState<{ path: string; size: number } | null>(null)
+  const [copied, setCopied] = useState(false)
+  /** page 类型：预览视图或源码，偏好持久化（当前只有 HTML 注册了 page 预览） */
+  const [pageMode, setPageMode] = useState<'page' | 'source'>(() => (
+    localStorage.getItem('fb.kbPageMode') === 'source' ? 'source' : 'page'
+  ))
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [previewError, setPreviewError] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [creating, setCreating] = useState(false)
   const [creatingKind, setCreatingKind] = useState<'doc' | 'folder'>('doc')
@@ -88,6 +101,8 @@ export function KnowledgePanel({
   /* 全局搜索指定要打开的文档 */
   useEffect(() => {
     if (!focusPath) return
+    // 从搜索跳转时也要先落盘当前编辑，避免防抖保存被取消
+    if (mode === 'edit') flushSave()
     pendingFocusRef.current = focusPath
     setActivePath(focusPath)
     onFocusConsumed?.()
@@ -141,9 +156,12 @@ export function KnowledgePanel({
         const wanted = pendingFocusRef.current
         pendingFocusRef.current = null
         setEntries(list)
+        /* 首次进入优先选 Markdown；没有文档时再选可预览的纯文本，图片/视频不自动进阅读区 */
+        const firstReadable = list.find((entry) => (entry.kind ?? 'doc') === 'doc')
+          ?? list.find((entry) => entry.kind === 'text')
         setActivePath((current) => {
           const target = wanted ?? current
-          return target && list.some((e) => e.path === target) ? target : (list[0]?.path ?? null)
+          return target && list.some((e) => e.path === target) ? target : (firstReadable?.path ?? null)
         })
       })
       .catch((err: Error) => { setEntries([]); setError(err.message || '读取 Vault 失败') })
@@ -196,17 +214,38 @@ export function KnowledgePanel({
     setDraft(doc.content)
     historyRef.current = []
     setSaveState('idle')
+    setCopied(false)
   }, [doc])
 
-  const dirty = Boolean(doc) && draft !== doc?.content
+  const activeEntry = useMemo(
+    () => entries.find((entry) => entry.path === activePath) ?? null,
+    [entries, activePath],
+  )
+  /* 文件类型统一由 shared/file-types 注册表决定，新增类型不用在这里加 if */
+  const docType = doc ? vaultFileTypeForPath(doc.path) : null
+  /* 纯文本 / 源码文件只读预览：不参与 Markdown 标题导航与编辑态 */
+  const isTextDoc = docType?.kind === 'text'
+  /* page 预览组件也走注册表；没有注册的类型自动退回源码视图 */
+  const pagePreview = pagePreviewForType(docType)
+  const PagePreviewComponent = pagePreview?.Component ?? null
+  const pageSourceAvailable = docType?.source !== false
+  const dirty = Boolean(doc) && !isTextDoc && draft !== doc?.content
   const headings = useMemo(
-    () => (doc && !docLoading ? collectMarkdownHeadings(doc.content) : []),
-    [doc, docLoading],
+    () => (doc && !docLoading && !isTextDoc ? collectMarkdownHeadings(doc.content) : []),
+    [doc, docLoading, isTextDoc],
   )
 
   useEffect(() => {
     localStorage.setItem('fb.kbOutlineOpen', outlineOpen ? '1' : '0')
   }, [outlineOpen])
+
+  useEffect(() => {
+    localStorage.setItem('fb.kbPageMode', pageMode)
+  }, [pageMode])
+
+  useEffect(() => {
+    if (pagePreview && !pageSourceAvailable) setPageMode('page')
+  }, [pagePreview, pageSourceAvailable])
 
   /* 正文滚动时高亮当前标题：取最后一个已经滚到顶部的标题 */
   useEffect(() => {
@@ -274,9 +313,24 @@ export function KnowledgePanel({
     return `fishbone-media://file?path=${encodeURIComponent(`${root}/${chosen}`)}`
   }, [vaultRoot, doc?.path, knownMediaPaths])
 
-  /* 选中文档后按需读取正文 */
+  /* 选中文档后按需读取正文；图片/视频/其他文件不进阅读区，超大纯文本不读取。
+     activeEntry 只在 activePath 变化的那次渲染里取值，故意不放进依赖，避免刷新目录时重复读文件。 */
   useEffect(() => {
-    if (!api || !activePath) { setDoc(null); return }
+    if (!api || !activePath) { setDoc(null); setOversize(null); return }
+    const kind = activeEntry?.kind ?? 'doc'
+    if (kind !== 'doc' && kind !== 'text') {
+      setDoc(null)
+      setDocLoading(false)
+      setOversize(null)
+      return
+    }
+    if (kind === 'text' && (activeEntry?.size ?? 0) > TEXT_PREVIEW_MAX_BYTES) {
+      setDoc(null)
+      setDocLoading(false)
+      setOversize({ path: activePath, size: activeEntry?.size ?? 0 })
+      return
+    }
+    setOversize(null)
     let cancelled = false
     setDocLoading(true)
     api.vault.read(project.id, activePath)
@@ -285,6 +339,22 @@ export function KnowledgePanel({
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
   }, [api, project.id, activePath])
+
+  /* HTML 网页预览 URL：由主进程按项目 Vault 根生成 token，不把绝对路径交给渲染层 */
+  useEffect(() => {
+    if (!api || !doc || !pagePreview || pagePreview.needsPreviewUrl === false || pageMode !== 'page') {
+      setPreviewUrl('')
+      setPreviewError('')
+      return
+    }
+    let cancelled = false
+    setPreviewUrl('')
+    setPreviewError('')
+    api.vault.previewUrl(project.id, doc.path)
+      .then((url) => { if (!cancelled) setPreviewUrl(url) })
+      .catch((err: Error) => { if (!cancelled) setPreviewError(err.message || '无法加载网页预览') })
+    return () => { cancelled = true }
+  }, [api, project.id, doc?.path, pagePreview, pageMode])
 
   /* 切换文档：正文回到顶部；双链带 #标题 时滚到对应标题 */
   useEffect(() => {
@@ -305,6 +375,17 @@ export function KnowledgePanel({
     })
     return () => cancelAnimationFrame(frame)
   }, [activePath, doc?.path, docLoading, navTick])
+
+  /* 纯文本只读：无论从哪条路径切进来，都退回预览态 */
+  useEffect(() => {
+    if (isTextDoc) setMode('preview')
+  }, [isTextDoc])
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1600)
+    return () => window.clearTimeout(timer)
+  }, [copied])
 
   /* 跳转后自动展开目标文档的上级目录，保证它在左树里可见 */
   useEffect(() => {
@@ -466,16 +547,28 @@ export function KnowledgePanel({
     load()
   }
 
-  /** 按文件类型打开：md 预览、图片/视频放大、其他用系统应用 */
+  /** 按文件类型打开：Markdown / 纯文本进阅读区，图片/视频放大，其他用系统应用 */
   function openFileEntry(entry: VaultDocEntry) {
+    // 切走前先把未落盘的编辑写入原文档，避免防抖定时器被取消而丢内容
+    if (mode === 'edit') flushSave()
     const kind = entry.kind ?? 'doc'
-    if (kind === 'doc') { setActivePath(entry.path); return }
+    if (kind === 'doc' || kind === 'text') {
+      if (kind === 'text') setMode('preview')
+      setActivePath(entry.path)
+      return
+    }
     if (kind === 'image' || kind === 'video') {
       setLightbox({ path: entry.path, kind })
       return
     }
-    const abs = `${(vaultRoot ?? '').replace(/\/+$/, '')}/${entry.path}`
-    api?.fs.openPath(abs).catch(() => undefined)
+    openWithDefaultApp(entry.path)
+  }
+
+  /** 复制整篇正文（只读文本预览时用） */
+  function copyContent(content: string) {
+    navigator.clipboard?.writeText(content)
+      .then(() => setCopied(true))
+      .catch(() => setError('复制失败，请重试'))
   }
 
   /** 用 Obsidian 打开（含未安装 / 需重启提示），target 为空表示整个库 */
@@ -495,9 +588,13 @@ export function KnowledgePanel({
     api?.vault.reveal(project.id, target).catch(() => undefined)
   }
 
-  /** 用系统默认应用打开非 Markdown 文件 */
+  /** 用系统默认应用打开非 Markdown 文件；失败时把原因显示出来 */
   function openWithDefaultApp(relativePath: string) {
-    api?.fs.openPath(`${(vaultRoot ?? '').replace(/\/+$/, '')}/${relativePath}`).catch(() => undefined)
+    api?.fs.openPath(`${(vaultRoot ?? '').replace(/\/+$/, '')}/${relativePath}`)
+      .then((result) => {
+        if (result && 'error' in result) setError(result.error || '无法用默认应用打开')
+      })
+      .catch((err: Error) => setError(err.message || '无法用默认应用打开'))
   }
 
   function trashNode(target: string, kind: 'file' | 'dir') {
@@ -635,16 +732,19 @@ export function KnowledgePanel({
             </button>
             {moreOpen && (
               <div className="menu kb-more-menu">
-                <button
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreOpen(false)
-                    openInObsidian(activePath ?? undefined)
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
-                  <span>在 Obsidian 打开</span>
-                </button>
+                {/* Obsidian 只认 Markdown；纯文本/媒体文件不提供这个入口 */}
+                {(!activePath || /\.md$/i.test(activePath)) && (
+                  <button
+                    className="menu-item"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      openInObsidian(activePath ?? undefined)
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
+                    <span>在 Obsidian 打开</span>
+                  </button>
+                )}
                 <button
                   className="menu-item"
                   onClick={() => { setMoreOpen(false); reveal(activePath ?? undefined) }}
@@ -803,6 +903,9 @@ export function KnowledgePanel({
               <div>
                 <div className="kb-doc-title-row">
                   <h3>{doc.title}</h3>
+                  {isTextDoc && (
+                    <span className="kb-doc-kind">{extName(doc.path).replace('.', '').toUpperCase()}</span>
+                  )}
                   {(() => {
                     const effective = accessFor(doc.path)
                     const own = ownPermissionFor(doc.path)
@@ -835,6 +938,42 @@ export function KnowledgePanel({
                       {saveState === 'saving' ? '保存中…' : dirty ? '未保存' : saveState === 'saved' ? '已保存' : ''}
                     </span>
                     <button className="btn-primary" onClick={exitEditMode}>预览</button>
+                  </>
+                ) : pagePreview ? (
+                  <>
+                    {pageSourceAvailable && (
+                      <div className="kb-mode-toggle" role="group" aria-label="文件视图">
+                        <button
+                          type="button"
+                          className={pageMode === 'page' ? 'on' : ''}
+                          aria-pressed={pageMode === 'page'}
+                          onClick={() => setPageMode('page')}
+                        >{pagePreview.pageLabel ?? '预览'}</button>
+                        <button
+                          type="button"
+                          className={pageMode === 'source' ? 'on' : ''}
+                          aria-pressed={pageMode === 'source'}
+                          onClick={() => setPageMode('source')}
+                        >{pagePreview.sourceLabel ?? '源码'}</button>
+                      </div>
+                    )}
+                    {pageSourceAvailable && pageMode === 'source' && (
+                      <button className="btn-ghost" onClick={() => copyContent(doc.content)}>
+                        {copied ? '已复制' : '复制全文'}
+                      </button>
+                    )}
+                    <button className="btn-ghost" onClick={() => openWithDefaultApp(doc.path)}>
+                      用默认应用打开
+                    </button>
+                  </>
+                ) : isTextDoc ? (
+                  <>
+                    <button className="btn-ghost" onClick={() => copyContent(doc.content)}>
+                      {copied ? '已复制' : '复制全文'}
+                    </button>
+                    <button className="btn-ghost" onClick={() => openWithDefaultApp(doc.path)}>
+                      用默认应用打开
+                    </button>
                   </>
                 ) : (
                   <>
@@ -908,6 +1047,15 @@ export function KnowledgePanel({
                 />
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </div>
+            ) : PagePreviewComponent && (pageMode === 'page' || !pageSourceAvailable) ? (
+              <PagePreviewComponent
+                path={doc.path}
+                content={doc.content}
+                url={previewUrl}
+                error={previewError}
+              />
+            ) : isTextDoc ? (
+              <TextFileView path={doc.path} content={doc.content} />
             ) : (
               <div className={`kb-reader${outlineOpen && headings.length > 0 ? ' with-outline' : ''}`}>
                 <article
@@ -971,6 +1119,17 @@ export function KnowledgePanel({
               </div>
             )}
           </>
+        ) : oversize && oversize.path === activePath ? (
+          <div className="kb-empty kb-oversize">
+            <p>文件较大，未在应用内预览</p>
+            <span title={oversize.path}>
+              {oversize.path} · {formatSize(oversize.size)}（预览上限 {formatSize(TEXT_PREVIEW_MAX_BYTES)}）
+            </span>
+            <div className="kb-oversize-actions">
+              <button className="btn-ghost" onClick={() => openWithDefaultApp(oversize.path)}>用默认应用打开</button>
+              <button className="btn-ghost" onClick={() => reveal(oversize.path)}>在访达显示</button>
+            </div>
+          </div>
         ) : (
           <div className="kb-empty">
             <p>{docLoading ? '读取中…' : '选择左侧文档开始阅读'}</p>

@@ -70,6 +70,13 @@ export const folderSmall = (
   </svg>
 )
 
+/** 可预览的纯文本（YAML / JSON 等）：文档轮廓 + 两行内容 */
+export const textGlyph = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /><path d="M9.5 12h5M9.5 15.5h3.5" />
+  </svg>
+)
+
 export const imageGlyph = (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
     <rect x="3" y="4.5" width="18" height="15" rx="2.5" /><circle cx="8.5" cy="9.5" r="1.4" /><path d="m4 17 5-5 4 4 3-3 4 4" />

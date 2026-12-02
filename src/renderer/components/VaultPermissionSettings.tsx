@@ -3,7 +3,7 @@ import type { Project, VaultDocEntry, VaultPermission } from '../../shared/model
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Icon } from './common/ui'
 import {
-  docSmall, folderSmall, fileGlyph, imageGlyph, denyReadGlyph, denyWriteGlyph, videoGlyph,
+  docSmall, folderSmall, fileGlyph, imageGlyph, denyReadGlyph, denyWriteGlyph, textGlyph, videoGlyph,
 } from './knowledge/icons'
 import './VaultPermissionSettings.css'
 
@@ -27,6 +27,7 @@ function rowGlyph(row: Row): ReactNode {
   if (row.kind === 'dir') return folderSmall
   if (row.fileKind === 'image') return imageGlyph
   if (row.fileKind === 'video') return videoGlyph
+  if (row.fileKind === 'text') return textGlyph
   if (row.fileKind === 'other') return fileGlyph
   return docSmall
 }

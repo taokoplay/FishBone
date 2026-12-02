@@ -2,7 +2,7 @@ import React from 'react'
 import type { VaultDocEntry } from '../../../shared/models'
 import type { VaultAccess } from '../../../shared/vault-permissions'
 import type { TreeDir } from './tree'
-import { docSmall, folderSmall, imageGlyph, videoGlyph, fileGlyph, denyReadGlyph, denyWriteGlyph } from './icons'
+import { docSmall, folderSmall, imageGlyph, videoGlyph, textGlyph, fileGlyph, denyReadGlyph, denyWriteGlyph } from './icons'
 
 /** 树行上的 MCP 访问限制标记：只在已开启时渲染，继承来的锁降透明度 */
 function LockMarks({ access }: { access?: VaultAccess }) {
@@ -114,7 +114,15 @@ export function TreeView({
       })}
       {node.files.map((file) => {
         const kind = file.kind ?? 'doc'
-        const icon = kind === 'image' ? imageGlyph : kind === 'video' ? videoGlyph : kind === 'other' ? fileGlyph : docSmall
+        const icon = kind === 'image'
+          ? imageGlyph
+          : kind === 'video'
+            ? videoGlyph
+            : kind === 'text'
+              ? textGlyph
+              : kind === 'other'
+                ? fileGlyph
+                : docSmall
         return (
           <button
             key={file.path}

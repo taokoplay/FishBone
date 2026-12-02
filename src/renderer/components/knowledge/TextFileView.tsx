@@ -1,0 +1,65 @@
+import { useMemo } from 'react'
+import {
+  highlightTextLines, TEXT_PREVIEW_MAX_LINES, type TextToken,
+} from '../../../shared/text-highlight'
+import { textLanguage } from '../../../shared/file-types'
+import { extName } from './format'
+
+/** 只读文本预览：行号 + YAML/JSON 键与注释高亮，超大文本按行数截断 */
+export function TextFileView({ path, content }: { path: string; content: string }) {
+  const view = useMemo(() => {
+    const ext = extName(path)
+    const language = textLanguage(ext)
+    // 去掉 BOM、统一换行，再按行切分；末尾换行不额外占一行
+    const normalized = (content.charCodeAt(0) === 0xfeff ? content.slice(1) : content).replace(/\r\n?/g, '\n')
+    const all = normalized.split('\n')
+    if (all.length > 1 && all[all.length - 1] === '') all.pop()
+    const lines = all.slice(0, TEXT_PREVIEW_MAX_LINES)
+    return {
+      label: (ext.replace('.', '') || 'TEXT').toUpperCase(),
+      total: all.length,
+      lines,
+      tokens: highlightTextLines(lines, language),
+    }
+  }, [path, content])
+
+  const truncated = view.lines.length < view.total
+
+  return (
+    <div className="kb-text">
+      <div className="kb-text-bar">
+        <span className="kb-text-lang">{view.label}</span>
+        <span className="kb-text-count">{view.total} 行</span>
+        <span className="kb-text-readonly">只读预览</span>
+      </div>
+
+      <div className="kb-text-scroll">
+        <pre className="kb-text-code" aria-label={`${view.label} 文件内容`}>
+          {view.lines.map((_, index) => (
+            <span className="kb-text-line" key={index}>
+              <span className="kb-text-ln" aria-hidden="true">{index + 1}</span>
+              <span className="kb-text-src">
+                {renderTokens(view.tokens[index])}
+              </span>
+            </span>
+          ))}
+        </pre>
+      </div>
+
+      {truncated && (
+        <p className="kb-text-note">
+          仅显示前 {TEXT_PREVIEW_MAX_LINES} 行（共 {view.total} 行），完整内容请用默认应用打开。
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** 普通文本不带包装类，只有键 / 注释 / 结构性符号需要着色 */
+function renderTokens(tokens: TextToken[]) {
+  return tokens.map((token, index) => (
+    token.kind === 'plain'
+      ? <span key={index}>{token.text}</span>
+      : <span key={index} className={`kb-tk-${token.kind}`}>{token.text}</span>
+  ))
+}

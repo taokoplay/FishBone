@@ -50,6 +50,7 @@
 | `requirements:list` / `bugs:list` / `versions:list` | 读取条目 |
 | `vault:bind/unbind/list-known/obsidian-status` | Vault 绑定、已登记库列表、Obsidian 安装检测 |
 | `vault:list-docs/list-folders/read/create-doc/create-folder` | 文档与目录读写（只读正文） |
+| `vault:preview-url` | 为 HTML 生成 `fishbone-preview://` 网页预览 URL |
 | `vault:write-doc` | 保存 Markdown 正文（编辑模式） |
 | `vault:import-asset` | 把拖入的图片/视频写入 Vault 的 `assets/` |
 | `vault:trash` | 软删除文档或文件夹（移入 Vault 的 `.trash`） |
@@ -68,6 +69,18 @@
 - Content-Type 按扩展名推断，图片与常见视频格式均已覆盖
 - HEIC/HEIF 浏览器无法解码：导入时用系统 `sips` 转成 JPEG 落盘；已有 `.heic` 文件在协议层按文件 mtime 缓存转码结果后返回 JPEG
 
+## HTML 网页预览协议
+
+HTML 网页模式使用 `fishbone-preview://<token>/<vault 相对路径>`：
+
+- token 由主进程随机生成并只存在内存，映射到 Vault 根；渲染层只拿 URL，不拿绝对路径
+- 保留目录层级，页面里的 `./style.css`、`../assets/logo.svg`、`/favicon.ico` 都按 Vault 根解析；目录请求回退到 `index.html`
+- MIME 覆盖 HTML / CSS / JS / 图片 / 字体 / 音视频 / JSON / XML 等；资源响应带 `Access-Control-Allow-Origin: *`
+- iframe 使用空 `sandbox`（无 allow-scripts），HTML 响应再加 CSP：`script-src 'none'`、`object-src 'none'`、`frame-src 'none'`、`form-action 'none'`
+- 路径越界返回 403，未知 token 返回 404；只读，不回写文件
+- `.html` / `.htm` / `.xhtml` 默认网页模式，可切回源码；其余源码文件仍走只读高亮；page 预览组件在 `renderer/components/knowledge/page-previews.tsx` 按文件类型 id 注册
+- 脚本禁用意味着依赖 JS 渲染的页面只能看到静态骨架；需要真实运行请用默认浏览器打开
+
 ## 关键设计取舍
 
 **编辑只改 Markdown 源文件。** 编辑模式直接写回 Vault 中的 `.md` 文件，不做副本、不做数据库同步，
@@ -75,6 +88,15 @@ Obsidian 与其他工具看到的始终是同一份内容；拖入的媒体写�
 
 **知识库只读正文（列表场景）。** 列表接口只返回元数据（路径、标题、大小、mtime），正文按需读取，
 避免大库一次性读入全部内容。实测 888 篇文档的仓库可秒开。
+
+**纯文本 / 源码只读预览。** 配置文件（YAML / JSON / TOML / INI / XML）与源码
+（Swift、HTML / CSS、JS / TS、Python、Shell、SQL、C-like 等）由 `shared/file-types.ts` 注册表决定种类与默认视图，
+`shared/text-highlight/` 按语言拆模块做高亮，在应用内按行只读预览：行号、按语言语法高亮
+（关键字、类型、字符串、数字、注释；YAML/JSON 额外识别键、布尔、锚点/标签），
+块注释与多行字符串会跨行保持状态。配色由 `--syntax-*` 主题令牌控制，浅色/深色各一套。
+HTML 另有网页模式（见上一节），源码模式仍可切换。
+不提供内置编辑，删除、打开位置、复制路径等操作与普通文件一致。超过 2 MB 不读取正文，超过 3000 行只渲染前面部分，
+两种情况都引导用默认应用打开；图片、视频与其他文件不会进入阅读区。高亮是轻量词法着色，不做完整语法解析。
 
 **项目文件夹是唯一真相。** 数据库只保存项目文件夹路径，`.fishbone/project.json` 作为文件夹归属凭据；
 换机或迁移目录后，凭该文件即可识别文件夹是否属于该项目。
@@ -113,3 +135,4 @@ MCP 与 `VaultService.resolveInside` 都拒绝绝对/盘符/UNC 路径，避免�
 - 提交前运行 `pnpm run typecheck` 与 `pnpm run build`
 - 新增 IPC 需同时更新：`main.ts`、`preload.ts`、`shared/desktop-api.ts`
 - 新增数据字段需在 `ensureColumns()` 中补迁移
+- 新增知识库文件类型见 [file-types.md](file-types.md)：扩展名/种类只改 `shared/file-types.ts`，语法高亮按语言拆在 `shared/text-highlight/`

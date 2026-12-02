@@ -26,6 +26,7 @@
     "verify:versions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-version-model.js",
     "verify:inspirations": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-inspiration-model.js",
     "verify:outline": "node scripts/verify-knowledge-outline.js",
+    "verify:text-preview": "node scripts/verify-text-preview.js",
     "verify:media-paths": "node scripts/verify-media-paths.js",
     "verify:release-notes": "node scripts/verify-release-notes.js",
     "verify:project-move": "node scripts/verify-project-move.js",
