@@ -41,39 +41,7 @@ def smooth(t):
     t = np.clip(t,0,1); return t*t*(3-2*t)
 
 
-def sheet_layer(t):
-    """One opaque leaf. Its bound edge stays on the gutter and its free edge travels right to left."""
-    page = Image.new('RGBA', (832, 1248))
-    if t <= 0 or t >= 1:
-        return page
-    draw = ImageDraw.Draw(page)
-    # Inner margins traced inside the ivory block on the original 416px-wide drawing.
-    xs = [120, 130, 143, 155, 164, 172, 181, 195, 210, 225, 237]
-    upper = [267, 269, 273, 278, 283, 291, 284, 278, 274, 272, 270]
-    lower = [270, 273, 278, 283, 288, 293, 289, 283, 279, 276, 273]
-    def point(x, depth):
-        top = np.interp(x, xs, upper)
-        bottom = np.interp(x, xs, lower)
-        return (round(x*2), round(2*(top + depth*(bottom-top))))
-    # Read the turn through the change of overlap inside the page stack. Keep both
-    # hinge endpoints stationary and the two free corners inside the traced rim.
-    angle = math.pi*t
-    wave = math.sin(angle)
-    corners = []
-    for depth in (0., 1.):
-        edge = math.cos(angle + (.18-.36*depth)*wave)
-        tip = 172 + (63 if edge>=0 else 50)*edge
-        line = [point(172 + (tip-172)*u, .12+.76*depth-.07*wave*math.sin(math.pi*u))
-                for u in np.linspace(0,1,48)]
-        corners.append(line)
-    outline = corners[0] + corners[1][::-1]
-    draw.polygon(outline, fill=(247,237,214,255))
-    draw.line(corners[0], fill=(152,127,102,255), width=2)
-    draw.line([corners[0][-1],corners[1][-1]], fill=(141,117,97,255), width=2)
-    rim = Image.new('L',page.size); boundary=[point(x,0) for x in xs]+[point(x,1) for x in xs[::-1]]
-    ImageDraw.Draw(rim).polygon(boundary,fill=255)
-    page.putalpha(Image.fromarray(np.minimum(np.asarray(page.getchannel('A')),np.asarray(rim))))
-    return page
+from reference_leaf import sheet_layer
 
 
 def build():
