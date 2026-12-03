@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Bug, Inspiration, Requirement, TaskAttachment } from '../../../shared/models'
 import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import type { VersionOption } from '../versions/VersionPanel'
-import { PROJECT_TYPES } from '../../../shared/models'
+import { PROJECT_TYPES, type ProjectType } from '../../../shared/models'
 import { ComboBox, Select } from '../common/Select'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { Popover } from '../common/Popover'
+import { DEVICE_TYPE_ICONS } from '../common/deviceTypeIcons'
 
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
@@ -112,6 +113,13 @@ export function TaskEditor({
   const drawerBodyRef = useRef<HTMLDivElement>(null)
   const [versionId, setVersionId] = useState(row?.versionId ?? '')
   const [types, setTypes] = useState<string[]>(row?.projectTypes ?? projectTypes ?? [])
+  /** 设备类型候选：优先当前项目的支持设备；项目没配置时退回全部类型，
+      并保留条目上已选但不在项目里的历史值，避免选中状态「消失」 */
+  const deviceOptions = useMemo<ProjectType[]>(() => {
+    const base: ProjectType[] = projectTypes?.length ? [...projectTypes] as ProjectType[] : [...PROJECT_TYPES]
+    const extras = types.filter((type): type is ProjectType => !base.includes(type as ProjectType))
+    return [...base, ...extras]
+  }, [projectTypes, types])
   const [acceptance, setAcceptance] = useState(req?.acceptance ?? bug?.acceptance ?? '')
   const [environment, setEnvironment] = useState(() => {
     const REPRO_LABEL: Record<string, string> = {
@@ -412,7 +420,6 @@ export function TaskEditor({
             <span>分类</span>
             <div className="meta-select" ref={categoryRef}>
               <button type="button" className="meta-select-btn" onClick={() => setCategoryOpen((v) => !v)}>
-                <span className={`meta-dot${isBug ? ' bug' : ''}`} />
                 {category}
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
               </button>
@@ -542,16 +549,25 @@ export function TaskEditor({
         </div>
 
         <div className="field">
-          <span>项目类型</span>
-          <div className="chip-row">
-            {PROJECT_TYPES.map((type) => (
-              <button
-                key={type}
-                type="button"
-                className={`chip${types.includes(type) ? ' active' : ''}`}
-                onClick={() => setTypes((current) => toggle(current, type))}
-              >{type}</button>
-            ))}
+          <span>设备类型</span>
+          <div className="seg-tabs ver-device-tabs" role="group" aria-label="设备类型">
+            {deviceOptions.map((type) => {
+              const Icon = DEVICE_TYPE_ICONS[type]
+              const on = types.includes(type)
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  className={on ? 'active' : ''}
+                  aria-pressed={on}
+                  title={type}
+                  onClick={() => setTypes((current) => toggle(current, type))}
+                >
+                  <Icon size={16} stroke={1.8} aria-hidden="true" />
+                  <span className="ver-device-label">{type}</span>
+                </button>
+              )
+            })}
           </div>
         </div>
 

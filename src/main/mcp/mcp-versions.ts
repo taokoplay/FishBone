@@ -19,7 +19,9 @@ const releaseAtProp = { type: 'string', description: '实际发布日期（ISO 8
 const notesProp = { type: 'string', description: '更新内容，可传空字符串清空' }
 const downloadUrlProp = { type: 'string', description: '下载地址或本地文件路径，可传空字符串清空' }
 const channelTypeProp = { type: 'string', description: '分发渠道，例如 App Store、TestFlight、官网直装；可传空字符串清空' }
-const deviceTypeProp = { type: 'string', enum: ['', ...PROJECT_TYPES], description: '当前项目配置的设备类型之一；可传空字符串清空' }
+const deviceTypesProp = { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '设备类型（可多选），取当前项目「支持设备」的子集；传 [] 清空' }
+/* 兼容旧调用：单值 deviceType，内部按一项数组处理 */
+const deviceTypeProp = { type: 'string', enum: ['', ...PROJECT_TYPES], description: '（兼容参数，建议改用 deviceTypes）单个设备类型；空字符串清空' }
 const buildNumberProp = { type: 'string', minLength: 1, description: 'Build 号，同一版本内唯一' }
 const scopeProps = {
   requirementIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '要操作的需求 ID（list_tasks 可查）' },
@@ -74,6 +76,13 @@ function dateField(value: unknown, field: string): string | undefined {
   throw new Error(`${field} 必须是有效的 ISO 8601 日期或时间`)
 }
 
+function deviceTypesArg(args: Args): VersionBuildInput['deviceTypes'] {
+  if (Array.isArray(args.deviceTypes)) return args.deviceTypes as VersionBuildInput['deviceTypes']
+  const single = args.deviceType as string | undefined
+  if (single === undefined) return undefined
+  return single === '' ? [] : [single] as VersionBuildInput['deviceTypes']
+}
+
 function buildFields(args: Args): Partial<Omit<VersionBuildInput, 'versionId'>> {
   return {
     kind: args.kind as VersionBuildKind | undefined,
@@ -81,7 +90,7 @@ function buildFields(args: Args): Partial<Omit<VersionBuildInput, 'versionId'>> 
     releasedAt: dateField(args.releasedAt, 'releasedAt'),
     downloadUrl: args.downloadUrl as string | undefined,
     channelType: args.channelType as string | undefined,
-    deviceType: args.deviceType as VersionBuildInput['deviceType'],
+    deviceTypes: deviceTypesArg(args),
     notes: args.notes as string | undefined,
     status: args.status as ReleaseVersionStatus | undefined,
   }
@@ -131,16 +140,16 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'create_version', description: '用户要开一个新版本时使用。新建正式版本容器，初始状态为规划中；测试包用 add_version_build。', group: 'versions', write: true,
-    inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['version']),
+    inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['version']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
-      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined, channelType: args.channelType as string | undefined, deviceType: args.deviceType as VersionContainerInput['deviceType'] })
+      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined, channelType: args.channelType as string | undefined, deviceTypes: deviceTypesArg(args) })
       return versionDetails(db, project.id, created.id)
     },
   },
   {
     name: 'update_version', description: '改版本号、状态、日期、下载地址或更新内容时使用；只更新传入的字段。', group: 'versions', write: true,
-    inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['versionId']),
+    inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const current = requireVersion(db, project.id, args.versionId as string)
@@ -152,7 +161,7 @@ export const versionTools: DomainTool[] = [
         notes: args.notes as string | undefined,
         downloadUrl: args.downloadUrl as string | undefined,
         channelType: args.channelType as string | undefined,
-        deviceType: args.deviceType as VersionContainerInput['deviceType'],
+        deviceTypes: deviceTypesArg(args),
       }
       if (Object.values(patch).every((value) => value === undefined)) throw new Error('请传入至少一个需要修改的版本字段')
       // 与桌面端的「标记已发布」一致，保留已有发布时间。
@@ -174,7 +183,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'add_version_build', description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。', group: 'versions', write: true,
-    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
+    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const version = requireVersion(db, project.id, args.versionId as string)
@@ -184,7 +193,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'update_version_build', description: '修改发布记录的类型、Build 号、状态、时间、更新内容或下载地址', group: 'versions', write: true,
-    inputSchema: schema({ buildId: buildIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['buildId']),
+    inputSchema: schema({ buildId: buildIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['buildId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const build = requireBuild(db, project.id, args.buildId as string)

@@ -46,8 +46,8 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
     format: '字符串数组', example: '["登录模块", "iOS"]',
   },
   {
-    field: 'projectTypes', label: '适用项目类型', appliesTo: 'both',
-    what: '这条需求/BUG 适用于哪些端：iOS / 安卓 APP / Mac 桌面端 / 安卓桌面端 / Web / Skills / SDK 的子集。全集之外会被拒绝。',
+    field: 'projectTypes', label: '设备类型', appliesTo: 'both',
+    what: '这条需求/BUG 适用于哪些设备（界面显示为「设备类型」，字段名沿用 projectTypes）：iOS / iPadOS / Apple Watch / 安卓 APP / 鸿蒙 APP / 微信小程序 / Mac 桌面端 / Windows 桌面端 / Linux / 安卓桌面端 / Web / Skills / SDK 的子集。全集之外会被拒绝。',
     format: 'PROJECT_TYPES 子集数组', example: '["iOS", "Mac 桌面端"]',
   },
   {

@@ -28,16 +28,43 @@ const attachmentTables: Record<AttachmentOwnerKind, string> = {
   bug: 'db_bugs',
 }
 
-function resolveVersionDeviceType(input: ProjectType | '' | undefined, current: ProjectType | undefined, project: Project | null): ProjectType | undefined {
-  if (input === undefined || input === current) return current
-  if (input === '') return undefined
-  if (!project?.types?.includes(input)) throw new Error('设备类型必须是当前项目已配置的类型')
-  return input
+/** 设备类型多选：去重后逐项校验，必须都在项目「支持设备」里 */
+function resolveVersionDeviceTypes(input: ProjectType[] | undefined, current: ProjectType[] | undefined, project: Project | null): ProjectType[] | undefined {
+  if (input === undefined) return current
+  if (input.length === 0) return undefined
+  const allowed = project?.types ?? []
+  const unique = [...new Set(input)]
+  const invalid = unique.filter((type) => !allowed.includes(type))
+  if (invalid.length) throw new Error(`设备类型必须是当前项目已配置的类型：${invalid.join('、')}`)
+  return unique
 }
 
-function inheritBuildMetadata(build: VersionBuild, parent: Pick<ReleaseVersion, 'channelType' | 'deviceType'> | null): VersionBuild {
+/** 旧数据是单个字符串，新数据存 JSON 数组；两种都能读 */
+function parseDeviceTypes(raw: unknown): ProjectType[] | undefined {
+  if (typeof raw !== 'string') return undefined
+  const text = raw.trim()
+  if (!text) return undefined
+  if (text.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (!Array.isArray(parsed)) return undefined
+      const list = parsed.filter((item): item is ProjectType => typeof item === 'string' && item.trim() !== '')
+      return list.length ? [...new Set(list)] : undefined
+    } catch {
+      return undefined
+    }
+  }
+  return [text as ProjectType]
+}
+
+/** 写入数据库：空列表写 NULL，否则存 JSON 数组 */
+function serializeDeviceTypes(list: ProjectType[] | undefined): string | null {
+  return list && list.length ? JSON.stringify(list) : null
+}
+
+function inheritBuildMetadata(build: VersionBuild, parent: Pick<ReleaseVersion, 'channelType' | 'deviceTypes'> | null): VersionBuild {
   if (build.kind !== 'internal') return build
-  return { ...build, channelType: parent?.channelType, deviceType: parent?.deviceType }
+  return { ...build, channelType: parent?.channelType, deviceTypes: parent?.deviceTypes }
 }
 
 const reservedCategoryNames = new Set(['全部项目', '未分类'])
@@ -1088,7 +1115,7 @@ class SqliteStorage implements Storage {
     return {
       ...(row as unknown as VersionBuild),
       channelType: (row.channelType as string | null) ?? undefined,
-      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
+      deviceTypes: parseDeviceTypes(row.deviceType),
       buildNumber: String(row.buildNumber),
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
       updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
@@ -1110,12 +1137,12 @@ class SqliteStorage implements Storage {
     return rows.map((row) => ({
       ...(row as unknown as ReleaseVersionWithBuilds),
       channelType: (row.channelType as string | null) ?? undefined,
-      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
+      deviceTypes: parseDeviceTypes(row.deviceType),
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
       updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
       builds: builds.filter((build) => build.versionId === row.id).map((build) => inheritBuildMetadata(build, {
         channelType: (row.channelType as string | null) ?? undefined,
-        deviceType: (row.deviceType as ProjectType | null) ?? undefined,
+        deviceTypes: parseDeviceTypes(row.deviceType),
       })),
     }))
   }
@@ -1126,7 +1153,7 @@ class SqliteStorage implements Storage {
     return {
       ...(row as unknown as ReleaseVersion),
       channelType: (row.channelType as string | null) ?? undefined,
-      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
+      deviceTypes: parseDeviceTypes(row.deviceType),
       createdAt: (row.createTime as string) ?? '',
       updatedAt: (row.updateTime as string) ?? '',
     }
@@ -1146,7 +1173,7 @@ class SqliteStorage implements Storage {
     const id = randomUUID()
     this.db
       .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, channelType, deviceType, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, resolveVersionDeviceType(input.deviceType, undefined, this.getProject(projectId)) ?? null, now, now)
+      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId))), now, now)
     return this.getReleaseVersion(id) as ReleaseVersion
   }
 
@@ -1167,7 +1194,7 @@ class SqliteStorage implements Storage {
         input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
         input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
         input.channelType !== undefined ? input.channelType.trim() || null : current.channelType ?? null,
-        resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)) ?? null,
+        serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, current.deviceTypes, this.getProject(current.projectId))),
         now, id,
       )
     // 版本号变化时同步需求/BUG 的文本快照
@@ -1211,7 +1238,7 @@ class SqliteStorage implements Storage {
       id, container.projectId, container.id, input.kind, buildNumber,
       input.downloadUrl ?? null, input.notes ?? null, status, input.releasedAt ?? now,
       input.kind === 'internal' ? null : input.channelType?.trim() || null,
-      input.kind === 'internal' ? null : resolveVersionDeviceType(input.deviceType, undefined, this.getProject(container.projectId)) ?? null,
+      input.kind === 'internal' ? null : serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(container.projectId))),
       now, now,
     )
     // 状态自动推进：首条内测/公测 → testing；正式包 → released（releaseAt 取该包发布时间）
@@ -1248,7 +1275,7 @@ class SqliteStorage implements Storage {
       input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt,
       input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
       kind !== 'internal' && input.channelType !== undefined ? input.channelType.trim() || null : current.channelType ?? null,
-      kind === 'internal' ? current.deviceType ?? null : resolveVersionDeviceType(input.deviceType, (current.deviceType as ProjectType | null) ?? undefined, this.getProject(current.projectId as string)) ?? null,
+      kind === 'internal' ? current.deviceType ?? null : serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, parseDeviceTypes(current.deviceType), this.getProject(current.projectId as string))),
       input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
       input.status !== undefined ? input.status ?? null : current.status ?? null,
       now, id,
@@ -1735,7 +1762,7 @@ class MemoryStorage implements Storage {
     }
     const now = new Date().toISOString()
     const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, downloadUrl: input.downloadUrl, channelType: input.channelType?.trim() || undefined,
-      deviceType: resolveVersionDeviceType(input.deviceType, undefined, this.getProject(projectId)), createdAt: now, updatedAt: now }
+      deviceTypes: resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId)), createdAt: now, updatedAt: now }
     this.vers.push(container)
     return container
   }
@@ -1757,7 +1784,7 @@ class MemoryStorage implements Storage {
       notes: input.notes !== undefined ? input.notes : current.notes,
       downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
       channelType: input.channelType !== undefined ? input.channelType.trim() || undefined : current.channelType,
-      deviceType: resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)),
+      deviceTypes: resolveVersionDeviceTypes(input.deviceTypes, current.deviceTypes, this.getProject(current.projectId)),
       updatedAt: new Date().toISOString(),
     }
     this.vers[index] = next
@@ -1801,7 +1828,7 @@ class MemoryStorage implements Storage {
       id: randomUUID(), projectId: container.projectId, versionId: container.id,
       kind: input.kind, buildNumber, downloadUrl: input.downloadUrl, notes: input.notes,
       channelType: input.kind === 'internal' ? undefined : input.channelType?.trim() || undefined,
-      deviceType: input.kind === 'internal' ? undefined : resolveVersionDeviceType(input.deviceType, undefined, this.getProject(container.projectId)),
+      deviceTypes: input.kind === 'internal' ? undefined : resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(container.projectId)),
       status: input.status ?? (input.kind === 'production' ? 'released' : 'testing'),
       releasedAt: input.releasedAt ?? now,
       createdAt: now, updatedAt: now,
@@ -1835,7 +1862,7 @@ class MemoryStorage implements Storage {
       kind, buildNumber, releasedAt,
       downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
       channelType: kind !== 'internal' && input.channelType !== undefined ? input.channelType.trim() || undefined : current.channelType,
-      deviceType: kind === 'internal' ? current.deviceType : resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)),
+      deviceTypes: kind === 'internal' ? current.deviceTypes : resolveVersionDeviceTypes(input.deviceTypes, current.deviceTypes, this.getProject(current.projectId)),
       notes: input.notes !== undefined ? input.notes : current.notes,
       status: input.status !== undefined ? input.status : current.status,
       updatedAt: new Date().toISOString(),

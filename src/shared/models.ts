@@ -1,6 +1,11 @@
 export type ProjectStatus = 'active' | 'archived'
 
-export const PROJECT_TYPES = ['iOS', '安卓 APP', 'Mac 桌面端', '安卓桌面端', 'Web', 'Skills', 'SDK'] as const
+export const PROJECT_TYPES = [
+  'iOS', 'iPadOS', 'Apple Watch',
+  '安卓 APP', '鸿蒙 APP', '微信小程序',
+  'Mac 桌面端', 'Windows 桌面端', 'Linux', '安卓桌面端',
+  'Web', 'Skills', 'SDK',
+] as const
 export type ProjectType = (typeof PROJECT_TYPES)[number]
 
 export interface Project {
@@ -165,8 +170,8 @@ export interface ReleaseVersion {
   downloadUrl?: string
   /** 分发渠道，例如 App Store、TestFlight、官网直装 */
   channelType?: string
-  /** 保存时所选的项目类型 */
-  deviceType?: ProjectType
+  /** 适用的设备类型（多选，取值来自项目「支持设备」） */
+  deviceTypes?: ProjectType[]
   createdAt: string
   updatedAt: string
 }
@@ -182,8 +187,8 @@ export interface VersionBuild {
   kind: VersionBuildKind
   /** 该包的分发渠道 */
   channelType?: string
-  /** 保存时所选的项目类型 */
-  deviceType?: ProjectType
+  /** 该包适用的设备类型（多选；内测跟随正式版本） */
+  deviceTypes?: ProjectType[]
   /** Build 号：字符串（各终端版号规则不同，如 Android versionCode / iOS build / 自定义） */
   buildNumber: string
   /** 下载地址：App Store 链接 / 直装包 URL / 本地文件路径 */

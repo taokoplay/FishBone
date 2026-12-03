@@ -78,8 +78,9 @@ const nowIso = () => new Date().toISOString()
 const EMPTY_FILTER = '__empty__'
 
 /** 版本及其测试包出现过的设备类型（内测已由数据层继承正式版本） */
-function deviceValuesOf(container: ReleaseVersionWithBuilds): Array<ProjectType | undefined> {
-  return [container.deviceType, ...container.builds.map((build) => build.deviceType)]
+function deviceValuesOf(container: ReleaseVersionWithBuilds): ProjectType[] {
+  const values = [...(container.deviceTypes ?? []), ...container.builds.flatMap((build) => build.deviceTypes ?? [])]
+  return [...new Set(values)]
 }
 
 /** 版本及其测试包出现过的渠道（内测已由数据层继承正式版本） */
@@ -132,6 +133,8 @@ const VERSION_HEAD_COLUMNS: TableColumn<VersionSortKey>[] = [
   { className: 'task-col-status', label: '状态' },
   { className: 'task-col-created', label: '创建时间', sortKey: 'created' },
   { className: 'task-col-access', label: '发布时间', sortKey: 'released' },
+  /* 空白列：把左侧列收紧后多出来的宽度吃掉，操作按钮仍贴右边 */
+  { className: 'ver-col-spacer', label: '' },
   { className: 'task-col-actions', label: '' },
 ]
 
@@ -151,29 +154,32 @@ function ChannelField({ value, options, onChange }: { value: string; options: st
   )
 }
 
-type DeviceSelection = ProjectType | ''
+type DeviceSelection = ProjectType[]
 
 function DeviceField({ value, projectTypes, onChange }: { value: DeviceSelection; projectTypes: readonly ProjectType[]; onChange: (value: DeviceSelection) => void }) {
   const labelId = useId()
-  const historicalValue = value && !projectTypes.includes(value) ? value : undefined
-  /** 不提供「不指定」：设备类型是必填项，只在项目已配置的类型里选 */
-  const options: readonly ProjectType[] = projectTypes
+  /** 历史值可能已不在项目的支持设备里：仍展示出来并保留，避免悄悄丢数据 */
+  const historical = value.filter((type) => !projectTypes.includes(type))
+  const options = [...projectTypes, ...historical]
+  const toggle = (type: ProjectType) =>
+    onChange(value.includes(type) ? value.filter((item) => item !== type) : [...value, type])
   return (
     <div className="field">
       <span id={labelId}>设备类型<em className="ver-required" aria-hidden="true">*</em></span>
-      {(projectTypes.length > 0 || historicalValue) && (
+      {options.length > 0 && (
         <div className="seg-tabs ver-device-tabs" role="group" aria-labelledby={labelId}>
           {options.map((type) => {
             const Icon = DEVICE_TYPE_ICONS[type]
+            const active = value.includes(type)
             return (
               <button
                 key={type}
                 type="button"
-                className={type === value ? 'active' : ''}
+                className={active ? 'active' : ''}
                 aria-label={type}
-                aria-pressed={type === value}
+                aria-pressed={active}
                 title={type}
-                onClick={() => onChange(type)}
+                onClick={() => toggle(type)}
               >
                 <Icon size={16} stroke={1.8} aria-hidden="true" />
                 <span className="ver-device-label">{type}</span>
@@ -182,9 +188,9 @@ function DeviceField({ value, projectTypes, onChange }: { value: DeviceSelection
           })}
         </div>
       )}
-      {historicalValue && <div className="ver-hint">{historicalValue}（已移出项目）</div>}
-      {!value && <div className="ver-hint ver-hint-required">请选择设备类型</div>}
-      {!projectTypes.length && !historicalValue && <div className="ver-hint">项目未配置支持设备</div>}
+      {historical.length > 0 && <div className="ver-hint">{historical.join('、')}（已移出项目）</div>}
+      {value.length === 0 && <div className="ver-hint ver-hint-required">请选择设备类型（可多选）</div>}
+      {!projectTypes.length && historical.length === 0 && <div className="ver-hint">项目未配置支持设备</div>}
     </div>
   )
 }
@@ -193,13 +199,24 @@ function MetadataCell({ column, value }: { column: 'channel' | 'device'; value?:
   return <div className={`ver-col-${column}`} title={value}>{value || '—'}</div>
 }
 
-/** 列表里的设备类型只显示图标，名称放到悬停提示与无障碍标签上 */
-function DeviceIconCell({ value }: { value?: ProjectType }) {
-  if (!value) return <div className="ver-col-device" title="未设置设备类型">—</div>
-  const Icon = DEVICE_TYPE_ICONS[value]
+/** 列表里的设备类型只显示图标（最多两个 + 「+n」），名称放到悬停提示里 */
+const DEVICE_ICON_INLINE_LIMIT = 4
+
+function DeviceIconCell({ value }: { value?: ProjectType[] }) {
+  if (!value || value.length === 0) return <div className="ver-col-device" title="未设置设备类型">—</div>
+  const shown = value.slice(0, DEVICE_ICON_INLINE_LIMIT)
+  const rest = value.length - shown.length
   return (
-    <div className="ver-col-device" title={value} aria-label={value}>
-      <Icon size={17} stroke={1.7} aria-hidden="true" />
+    <div className="ver-col-device" title={value.join('、')} aria-label={value.join('、')}>
+      {shown.map((type) => {
+        const Icon = DEVICE_TYPE_ICONS[type]
+        return (
+          <span key={type} className="ver-device-icon">
+            <Icon size={22} stroke={1.6} aria-hidden="true" />
+          </span>
+        )
+      })}
+      {rest > 0 && <span className="ver-device-icon ver-device-more">+{rest}</span>}
     </div>
   )
 }
@@ -368,7 +385,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   } | null>(null)
   const [vUrl, setVUrl] = useState('')
   const [vChannel, setVChannel] = useState('')
-  const [vDevice, setVDevice] = useState<DeviceSelection>('')
+  const [vDevice, setVDevice] = useState<DeviceSelection>([])
   const [vError, setVError] = useState('')
   const [vBusy, setVBusy] = useState(false)
   // 发布记录草稿（内测/公测的类型、Build、发布时间可修正）
@@ -377,7 +394,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   const [bDate, setBDate] = useState('')
   const [bUrl, setBUrl] = useState('')
   const [bChannel, setBChannel] = useState('')
-  const [bDevice, setBDevice] = useState<DeviceSelection>('')
+  const [bDevice, setBDevice] = useState<DeviceSelection>([])
   const [bNotes, setBNotes] = useState('')
   /* 日期选择：项目同款自绘月历弹层 */
   const [bDateOpen, setBDateOpen] = useState(false)
@@ -475,7 +492,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     setVStatus(container.status)
     setVUrl(container.downloadUrl ?? '')
     setVChannel(container.channelType ?? '')
-    setVDevice(container.deviceType ?? '')
+    setVDevice(container.deviceTypes ?? [])
     setVError('')
     setNotesDraft(container.notes ?? '')
     setDrawer({ kind: 'version', containerId: container.id })
@@ -499,7 +516,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     setVStatus('planning')
     setVUrl('')
     setVChannel('')
-    setVDevice('')
+    setVDevice([])
     setVVersion('')
     setVPlanned('')
     setVError('')
@@ -522,7 +539,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     setBNumber(build?.buildNumber ? String(build.buildNumber) : nextNumber)
     setBUrl(build?.downloadUrl ?? '')
     setBChannel(build?.kind === 'internal' ? '' : build?.channelType ?? '')
-    setBDevice(build?.kind === 'internal' ? '' : build?.deviceType ?? '')
+    setBDevice(build?.kind === 'internal' ? [] : build?.deviceTypes ?? [])
     setBNotes(build?.notes ?? '')
     setBDate((build?.releasedAt ?? nowIso()).slice(0, 10))
     setBStatus(build?.status ?? (build?.kind === 'production' ? 'released' : 'testing'))
@@ -539,8 +556,9 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     const values = new Set<ProjectType>()
     let hasEmpty = false
     for (const container of containers) {
-      if (container.deviceType) values.add(container.deviceType)
-      else hasEmpty = true
+      const list = container.deviceTypes ?? []
+      if (list.length === 0) hasEmpty = true
+      for (const type of list) values.add(type)
     }
     return [
       ...projectTypes.filter((type) => values.has(type)).map((type) => ({ value: type, label: type })),
@@ -607,7 +625,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
       if (deviceFilter) {
         const devices = deviceValuesOf(container)
         const matched = deviceFilter === EMPTY_FILTER
-          ? devices.every((device) => !device)
+          ? devices.length === 0
           : devices.includes(deviceFilter as ProjectType)
         if (!matched) return false
       }
@@ -635,14 +653,14 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   /* ── 版本：创建 / 保存 / 状态 / 删除 ── */
   const submitVersion = () => {
     if (!vVersion.trim()) { setVError('请填写版本号，例如 0.2.0'); return }
-    if (!vDevice) {
-      setVError(projectTypes.length ? '请选择设备类型' : '当前项目未配置支持设备，请先在项目设置中添加')
+    if (vDevice.length === 0) {
+      setVError(projectTypes.length ? '请选择设备类型（可多选）' : '当前项目未配置支持设备，请先在项目设置中添加')
       return
     }
     if (drawer?.kind !== 'version') return
     setVBusy(true)
     if (drawer.creating) {
-      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vPlanned || undefined, downloadUrl: vUrl.trim() || undefined, channelType: vChannel, deviceType: vDevice })
+      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vPlanned || undefined, downloadUrl: vUrl.trim() || undefined, channelType: vChannel, deviceTypes: vDevice })
         .then((container) => {
           setDrawer({ kind: 'version', containerId: container.id })
           onSelect(container.id)
@@ -655,7 +673,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     }
     const current = drawerContainer
     if (!current) { setVBusy(false); return }
-    api().versions.updateContainer(current.id, { version: vVersion.trim(), plannedAt: vPlanned || undefined, status: vStatus, notes: (notesDraft ?? '').trim(), downloadUrl: vUrl.trim(), channelType: vChannel, deviceType: vDevice })
+    api().versions.updateContainer(current.id, { version: vVersion.trim(), plannedAt: vPlanned || undefined, status: vStatus, notes: (notesDraft ?? '').trim(), downloadUrl: vUrl.trim(), channelType: vChannel, deviceTypes: vDevice })
       .then(() => { setDrawer(null); onChanged() })
       .catch((error: Error) => setVError(error.message || '保存失败'))
       .finally(() => setVBusy(false))
@@ -693,8 +711,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   const submitBuild = () => {
     if (drawer?.kind !== 'build') return
     /* 内测跟随正式版本；公测需要自己指定设备类型 */
-    if (bKind !== 'internal' && !bDevice) {
-      alertRef.current(projectTypes.length ? '请选择设备类型' : '当前项目未配置支持设备，请先在项目设置中添加')
+    if (bKind !== 'internal' && bDevice.length === 0) {
+      alertRef.current(projectTypes.length ? '请选择设备类型（可多选）' : '当前项目未配置支持设备，请先在项目设置中添加')
       return
     }
     const releasedAt = bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined
@@ -706,7 +724,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
         releasedAt: bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined,
         downloadUrl: bUrl.trim() || undefined,
         channelType: bKind === 'internal' ? undefined : bChannel,
-        deviceType: bKind === 'internal' ? undefined : bDevice,
+        deviceTypes: bKind === 'internal' ? undefined : bDevice,
         notes: bNotes.trim() || undefined,
         status: bStatus,
       })
@@ -721,7 +739,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
       buildNumber: bNumber.trim() || undefined,
       downloadUrl: bUrl.trim() || undefined,
       channelType: bKind === 'internal' ? undefined : bChannel,
-      deviceType: bKind === 'internal' ? undefined : bDevice,
+      deviceTypes: bKind === 'internal' ? undefined : bDevice,
       notes: bNotes.trim() || undefined,
       status: bStatus,
       releasedAt,
@@ -977,7 +995,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                   tabIndex={0}
                   onKeyDown={(event) => { if (event.key === 'Enter') openVersion(container) }}
                 >
-                  <DeviceIconCell value={container.deviceType} />
+                  <DeviceIconCell value={container.deviceTypes} />
                   <div className="task-col-title">
                     <div className="task-title-main">
                       <div className="task-title-line">
@@ -1004,6 +1022,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                   <div className="task-col-status"><span className="task-status">{VERSION_STATUS_LABELS[container.status]}</span></div>
                   <div className="task-col-created">{day(container.createdAt)}</div>
                   <div className="task-col-access">{day(releaseIsoOf(container))}</div>
+                  <div className="ver-col-spacer" aria-hidden="true" />
                   <div className="task-col-actions">
                     <button
                       type="button"
@@ -1028,7 +1047,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                     tabIndex={0}
                     onKeyDown={(event) => { if (event.key === 'Enter') openBuild(container.id, build) }}
                   >
-                    <div className="ver-col-device" />
+                    <DeviceIconCell value={build.kind === 'internal' ? container.deviceTypes : build.deviceTypes} />
                     <div className="task-col-title">
                       <div className="task-title-main">
                         <div className="task-title-line ver-build-line">
@@ -1053,6 +1072,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                     <div className="task-col-status"><span className="task-status ver-build-status">{build.status ? VERSION_STATUS_LABELS[build.status] : '测试包'}</span></div>
                     <div className="task-col-created">{day(build.createdAt)}</div>
                     <div className="task-col-access">{day(build.releasedAt)}</div>
+                    <div className="ver-col-spacer" aria-hidden="true" />
                     <div className="task-col-actions">
                       <BuildRowMenu
                         build={build}

@@ -90,8 +90,8 @@ export interface VersionContainerInput {
   downloadUrl?: string
   /** 分发渠道，空字符串清空 */
   channelType?: string
-  /** 当前项目配置的类型之一，空字符串清空 */
-  deviceType?: ProjectType | ''
+  /** 当前项目「支持设备」的子集（多选），传 [] 清空 */
+  deviceTypes?: ProjectType[]
 }
 
 /** 新增发布记录的输入 */
@@ -103,8 +103,8 @@ export interface VersionBuildInput {
   downloadUrl?: string
   /** 分发渠道，空字符串清空 */
   channelType?: string
-  /** 当前项目配置的类型之一，空字符串清空 */
-  deviceType?: ProjectType | ''
+  /** 当前项目「支持设备」的子集（多选），传 [] 清空 */
+  deviceTypes?: ProjectType[]
   /** 内容介绍（版本信息） */
   notes?: string
   /** 版本状态（缺省：内测/公测=测试中，正式=已发布） */

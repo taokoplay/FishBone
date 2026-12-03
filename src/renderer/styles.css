@@ -2647,14 +2647,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .meta-select-btn:hover { background: var(--fill); }
 
-.meta-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2f6feb;
-}
-.meta-dot.bug { background: #d9463b; }
-
 .meta-select-panel {
   position: absolute;
   top: calc(100% + 6px);
@@ -3320,8 +3312,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .ver-cell-text.danger { color: var(--danger); }
 
-/* 内测/公测子行：在版本行下方缩进 */
-.task-row.ver-build-row .task-col-title { padding-inline-start: 12px; }
+/* 内测/公测子行：与上方正式版本左对齐（不再额外缩进） */
+.task-row.ver-build-row .task-col-title { padding-inline-start: 0; }
 .ver-build-tag {
   flex: none; font-size: 11px; font-weight: 600; border-radius: 999px;
   padding: 2px 8px; border: 1px solid var(--line); color: var(--muted);
@@ -3353,8 +3345,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 操作列需要容纳两个 26px 按钮和 2px 间距；列宽同样走 --table-cols */
 .task-table.ver-table {
   --ver-actions-width: 54px;
-  --ver-device-width: 44px;
-  --table-cols: var(--ver-device-width) minmax(0, 1.7fr) minmax(96px, 0.9fr) 142px 80px 98px 98px var(--ver-actions-width);
+  --ver-device-width: 228px;
+  --table-cols: var(--ver-device-width) minmax(0, 370px) minmax(96px, 180px) 142px 80px 98px 98px 1fr var(--ver-actions-width);
 }
 
 .task-row .ver-col-channel,
@@ -3366,8 +3358,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 13px;
 }
 
-/* 设备类型列只放图标：与文字列左对齐，图标垂直居中 */
-.task-row .ver-col-device { display: flex; align-items: center; color: var(--ink-2); }
+/* 设备类型列：每个图标统一套一个浅灰底托，视觉尺寸一致；多选最多两个 + 「+n」 */
+.task-row .ver-col-device { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+.ver-device-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--fill);
+  flex: none;
+}
+.ver-device-icon > svg { display: block; }
+.ver-device-more { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+:root[data-theme='dark'] .ver-device-icon { background: #2b2b2e; }
 
 /* 渠道、版本号、发布时间、状态始终同排，弹层入口保留完整可访问名称。 */
 .ver-metadata-fields {
@@ -4068,7 +4073,7 @@ font-size: 11px;
 /* 版本表固定列收紧：窄窗口下给标题列（版本号）留足空间 */
 @media (max-width: 1240px) {
   .task-table.ver-table {
-    --table-cols: var(--ver-device-width) minmax(0, 1.2fr) minmax(88px, 0.6fr) 108px 64px 80px 80px var(--ver-actions-width);
+    --table-cols: var(--ver-device-width) minmax(0, 350px) minmax(88px, 160px) 108px 64px 80px 80px 1fr var(--ver-actions-width);
   }
 }
 .ver-build-line .task-title { flex: none; }
