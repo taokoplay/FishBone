@@ -23,8 +23,6 @@ export interface ActivityItem {
   phase: ActivityPhase
   startedAt: number
   updatedAt: number
-  /** 发起方：MCP 凭证名或「桌面端」 */
-  client: string | null
 }
 export interface ActivitySnapshot {
   cursor: number

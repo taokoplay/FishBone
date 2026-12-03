@@ -11,15 +11,6 @@ function readWindowMaterial(): DesktopApi['windowMaterial'] {
   }
 }
 
-/* 渲染性能信息：无硬件加速时降级毛玻璃 */
-function readPerfInfo(): DesktopApi['perf'] {
-  try {
-    return (ipcRenderer.sendSync('app:renderer-perf-info') as DesktopApi['perf'] | undefined) ?? { hardwareAcceleration: true }
-  } catch {
-    return { hardwareAcceleration: true }
-  }
-}
-
 // The host can open the panel as soon as navigation finishes, before React mounts.
 const activityOpenListeners = new Set<() => void>()
 let activityOpenPending = false
@@ -31,7 +22,6 @@ ipcRenderer.on('activity:open-panel', () => {
 const api: DesktopApi = {
   platform: process.platform,
   windowMaterial: readWindowMaterial(),
-  perf: readPerfInfo(),
   updater: {
     get: () => ipcRenderer.invoke('updater:get'),
     check: () => ipcRenderer.invoke('updater:check'),
@@ -55,8 +45,6 @@ const api: DesktopApi = {
   },
   activity: {
     get: () => ipcRenderer.invoke('activity:get'),
-    list: (query) => ipcRenderer.invoke('activity:list', query),
-    clear: () => ipcRenderer.invoke('activity:clear'),
     onChanged: (callback) => {
       const listener = (_event: unknown, snapshot: Parameters<typeof callback>[0]) => callback(snapshot)
       ipcRenderer.on('activity:changed', listener)
@@ -150,14 +138,9 @@ const api: DesktopApi = {
     preview: (change) => ipcRenderer.invoke('mcp:preview', change),
     approve: (changeId) => ipcRenderer.invoke('mcp:approve', changeId),
     status: () => ipcRenderer.invoke('mcp:status'),
-    addKey: (name) => ipcRenderer.invoke('mcp:add-key', name),
-    renameKey: (id, name) => ipcRenderer.invoke('mcp:rename-key', id, name),
-    rotateKey: (id) => ipcRenderer.invoke('mcp:rotate-key', id),
-    deleteKey: (id) => ipcRenderer.invoke('mcp:delete-key', id),
-    copyKey: (id) => ipcRenderer.invoke('mcp:copy-key', id),
+    rotateToken: () => ipcRenderer.invoke('mcp:rotate-token'),
     setConfig: (patch) => ipcRenderer.invoke('mcp:set-config', patch),
   },
-  copyText: (text) => ipcRenderer.invoke('app:copy-text', text),
   storageMode: () => ipcRenderer.invoke('app:storage'),
   localUser: () => ipcRenderer.invoke('app:local-user'),
   fs: {

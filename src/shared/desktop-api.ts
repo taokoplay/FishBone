@@ -18,7 +18,7 @@ import type {
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
 import type { ReleaseNoteEntry } from './release-notes'
-import type { ActivityItem, ActivitySnapshot } from './activity'
+import type { ActivitySnapshot } from './activity'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -145,8 +145,6 @@ export interface DesktopApi {
   platform: string
   /** Windows 11 窗口材质：当前值 + 是否支持（Win11 22H2+；其他平台 available=false） */
   windowMaterial: { value: WindowMaterial; available: boolean }
-  /** 渲染性能信息：hardwareAcceleration=false 时界面降级毛玻璃 */
-  perf: { hardwareAcceleration: boolean }
   updater: {
     get(): Promise<UpdateState>
     check(): Promise<UpdateState>
@@ -169,9 +167,6 @@ export interface DesktopApi {
   }
   activity: {
     get(): Promise<ActivitySnapshot>
-    /** 调用记录：按凭证与起始时间筛选，附带出现过的凭证名 */
-    list(query?: { client?: string | null; since?: number }): Promise<{ items: ActivityItem[]; clients: string[] }>
-    clear(): Promise<{ removed: number }>
     onChanged(callback: (snapshot: ActivitySnapshot) => void): () => void
     onOpenPanel(callback: () => void): () => void
   }
@@ -279,27 +274,14 @@ export interface DesktopApi {
     status(): Promise<{
       enabled: boolean
       allowWrite: boolean
-      http: {
-        enabled: boolean
-        port: number
-        keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
-        url: string | null
-        running: boolean
-        error: string | null
-      }
+      http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
       configPath: string
-      skills: ReadonlyArray<{ name: string; description: string }>
       tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
     }>
-    setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number } }): Promise<{ enabled: boolean; allowWrite: boolean }>
-    addKey(name: string): Promise<{ id: string; name: string; token: string }>
-    renameKey(id: string, name: string): Promise<{ ok?: true; error?: string }>
-    rotateKey(id: string): Promise<{ token?: string; error?: string }>
-    deleteKey(id: string): Promise<{ ok?: true; error?: string }>
-    copyKey(id: string): Promise<{ token: string }>
+    setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number; token?: string } }): Promise<{ enabled: boolean; allowWrite: boolean }>
+    rotateToken(): Promise<{ token: string }>
   }
-  copyText(text: string): Promise<{ ok: true }>
   storageMode(): Promise<'sqlite' | 'memory'>
   localUser(): Promise<{ name: string; initial: string }>
   fs: {

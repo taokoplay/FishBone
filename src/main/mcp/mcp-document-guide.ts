@@ -8,7 +8,7 @@ export const DOCUMENT_GUIDE_TYPES = ['general', 'database', 'api'] as const
 export type DocumentGuideType = (typeof DOCUMENT_GUIDE_TYPES)[number]
 
 /** 所有知识库文档共用的写作规范；与 ORGANIZATION_RULES（放哪里）互补，这里管怎么写 */
-const DOCUMENT_STYLE_GUIDE = [
+export const DOCUMENT_STYLE_GUIDE = [
   '## 通用写作规范',
   '1. 一文档一主题。超过 500 行或含 3 个以上独立主题时拆分，主文档只留索引与链接。',
   '2. 开头三行固定：标题；一行说明「这份文档解决什么问题、适用范围」；一行元信息「适用版本 vX.Y.Z · 最后核验 YYYY-MM-DD」。',
@@ -23,7 +23,7 @@ const DOCUMENT_STYLE_GUIDE = [
 ].join('\n')
 
 /** 数据库设计文档模板：字段表 + 引用行为 + 迁移与回滚是三个必填块 */
-const DATABASE_DOC_TEMPLATE = [
+export const DATABASE_DOC_TEMPLATE = [
   '# 数据库设计 · <模块>',
   '',
   '> 适用范围：<哪些功能读这套数据>　适用版本：vX.Y.Z　最后核验：YYYY-MM-DD',
@@ -61,7 +61,7 @@ const DATABASE_DOC_TEMPLATE = [
 ].join('\n')
 
 /** 接口文档模板：一个接口一个小节，请求/响应/错误/副作用四件套齐全 */
-const API_DOC_TEMPLATE = [
+export const API_DOC_TEMPLATE = [
   '# 接口文档 · <服务名>',
   '',
   '> Base URL：`https://…`　适用版本：vX　最后核验：YYYY-MM-DD　鉴权：`Authorization: Bearer <token>`',

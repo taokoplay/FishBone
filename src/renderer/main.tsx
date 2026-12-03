@@ -10,59 +10,6 @@ import { ProjectCategoryField } from './components/ProjectCategoryField'
 import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { HomeTrendChart, trendTotals, type TrendDay } from './components/HomeTrendChart'
-
-/** MCP 凭证的客户端类型标签 */
-const MCP_CLIENT_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  cursor: 'Cursor',
-  codex: 'Codex',
-  dsh: 'DSH',
-  generic: '通用',
-}
-
-const MCP_CLIENT_OPTIONS = ['claude-code', 'cursor', 'codex', 'dsh', 'generic'] as const
-
-/** 按凭证的客户端类型生成接入片段：命令 / TOML / YAML / JSON */
-/** 复制给 Agent 的接入话术：连接配置 + 安装内置技能的步骤 */
-function mcpKeySnippet(
-  client: string,
-  url: string,
-  token: string,
-  skills: ReadonlyArray<{ name: string }>,
-): string {
-  const connect = client === 'claude-code'
-    ? `claude mcp add --transport http fishbone ${url} --header "Authorization: Bearer ${token}"`
-    : client === 'codex'
-      ? `[mcp_servers.fishbone]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }`
-      : client === 'dsh'
-        ? [
-            '- insert:',
-            '    - id: mcp-fishbone',
-            "      name: '@deepseek-ai/dsh-mcp-client'",
-            '      config:',
-            '        serverName: fishbone',
-            '        transport: streamable-http',
-            `        url: ${url}`,
-            '        headers:',
-            `          Authorization: 'Bearer ${token}'`,
-          ].join('\n')
-        : JSON.stringify({
-            mcpServers: { fishbone: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } },
-          }, null, 2)
-  const resources = skills.map((skill) => `fishbone://skills/${skill.name}`).join('、') || '（暂无内置技能）'
-  return [
-    '把 FishBone 接入你的 MCP，并安装它自带的技能。',
-    '',
-    '【1】连接 FishBone（只监听本机回环，需 Bearer 令牌）',
-    connect,
-    '',
-    '【2】安装技能',
-    `连接成功后调用 list_mcp_resources，读取 ${resources}，把 SKILL.md 原文写入你的技能目录：`,
-    'Claude Code → ~/.claude/skills/，Codex → ~/.codex/skills/，DSH / PI-Desktop → ~/.agents/skills/。',
-    '客户端不支持 resources 时跳过这步，工具描述本身已够用。',
-  ].join('\n')
-}
-
 import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
@@ -72,10 +19,9 @@ import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
-import { CallRecordsSettings } from './components/CallRecordsSettings'
+import { ActivityPanel } from './components/ActivityPanel'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
-import { ToastHost, toast } from './components/common/Toast'
 import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
 import { Dropdown } from './components/common/Dropdown'
 import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
@@ -137,112 +83,11 @@ type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>
 const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
   { label: '项目', items: [['categories', '项目分类', 'folder']] },
-  { label: '集成', items: [['mcp', 'MCP 与技能', 'mcp'], ['calls', '调用记录', 'clock'], ['vault-permissions', '知识库权限', 'lock']] },
+  { label: '集成', items: [['mcp', 'MCP', 'mcp'], ['vault-permissions', '知识库权限', 'lock']] },
   { label: '其他', items: [['update', '更新', 'refresh'], ['about', '关于', 'info']] },
 ] as const
 
 /* ── 应用 ─────────────────────────────────────── */
-/** 复制命令弹窗：按客户端类型展示接入话术，底部一次性复制给 Agent */
-function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
-  open: boolean
-  onClose: () => void
-  keyId: string
-  keyName: string
-  url: string
-  skills: ReadonlyArray<{ name: string }>
-}): React.JSX.Element {
-  const [client, setClient] = useState('claude-code')
-  const [token, setToken] = useState('')
-
-  useEffect(() => {
-    if (!open) return
-    setClient('claude-code')
-    setToken('')
-    window.desktopApi?.mcp.copyKey(keyId).then(({ token: value }) => setToken(value)).catch(() => undefined)
-  }, [open, keyId])
-
-  const snippet = token ? mcpKeySnippet(client, url, token, skills) : '正在读取令牌…'
-
-  const copy = () => {
-    if (!token) return
-    window.desktopApi?.copyText(snippet)
-      .then(() => toast('已复制，粘贴给 Agent 即可'))
-      .catch(() => toast('复制失败，可手动选中文本复制'))
-  }
-
-  return (
-    <Modal
-      open={open}
-      title={`复制命令 · ${keyName}`}
-      onClose={onClose}
-      width={640}
-      footer={<>
-        <button className="btn-ghost" onClick={onClose}>关闭</button>
-        <button className="btn-primary" disabled={!token} onClick={copy}>复制给 Agent</button>
-      </>}
-    >
-      <div className="set-tabs">
-        {MCP_CLIENT_OPTIONS.map((option) => (
-          <button
-            key={option}
-            type="button"
-            className={`set-tab${client === option ? ' active' : ''}`}
-            onClick={() => setClient(option)}
-          >{MCP_CLIENT_LABELS[option]}</button>
-        ))}
-      </div>
-      <pre className="mcp-snippet">{snippet}</pre>
-      <p className="modal-text muted">话术已包含连接配置与内置技能的安装步骤；令牌只在本机可见，不会发送到任何服务器。</p>
-    </Modal>
-  )
-}
-
-/** 新建凭证弹窗：名称与类型状态都留在组件内，切换类型不会触发整页重渲染 */
-function NewCredentialDialog({ open, onClose, onCreate }: {
-  open: boolean
-  onClose: () => void
-  onCreate: (name: string) => void
-}): React.JSX.Element {
-  const [name, setName] = useState('')
-
-  useEffect(() => {
-    if (!open) return
-    setName('')
-  }, [open])
-
-  const submit = () => {
-    const trimmed = name.trim()
-    if (!trimmed) return
-    onCreate(trimmed)
-  }
-
-  return (
-    <Modal
-      open={open}
-      title="新建凭证"
-      onClose={onClose}
-      footer={<>
-        <button className="btn-ghost" onClick={onClose}>取消</button>
-        <button className="btn-primary" disabled={!name.trim()} onClick={submit}>新建</button>
-      </>}
-    >
-      <div className="field">
-        <label>名称</label>
-        <input
-          autoFocus
-          value={name}
-          placeholder="给客户端起个名字，如 Claude Code - 设计"
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
-          }}
-        />
-      </div>
-      <p className="modal-text muted">新建后自动生成一条 token；在凭证列表里选择要复制成哪种客户端格式即可，接入话术会连带内置技能的安装步骤。</p>
-    </Modal>
-  )
-}
-
 function App(): React.JSX.Element {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProject, setActiveProject] = useState<string | null>(null)
@@ -421,43 +266,19 @@ function App(): React.JSX.Element {
     () => window.desktopApi?.windowMaterial?.value ?? 'none',
   )
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
-
-  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 设置 → 集成 → 调用记录 */
-  useEffect(() => window.desktopApi?.activity?.onOpenPanel(() => {
-    setModule('settings')
-    setSetSection('calls')
-  }), [])
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
     allowWrite: boolean
-    http: {
-      enabled: boolean
-      port: number
-      keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
-      url: string | null
-      running: boolean
-      error: string | null
-    }
+    http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
     configPath: string
-    skills: ReadonlyArray<{ name: string; description: string }>
     tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
-  const [mcpTab, setMcpTab] = useState<'overview' | 'keys' | 'tools'>('overview')
-  const [keyDialogOpen, setKeyDialogOpen] = useState(false)
-  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string } | null>(null)
   const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
 
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
-  }
-
-  const createAccessKey = (name: string) => {
-    window.desktopApi?.mcp.addKey(name).then(() => {
-      setKeyDialogOpen(false)
-      loadMcp()
-    }).catch(() => undefined)
   }
   useEffect(() => { loadMcp() }, [])
 
@@ -1461,7 +1282,15 @@ function App(): React.JSX.Element {
         >
           <span className="fn-inspirations-icon" aria-hidden="true" />
         </button>
-
+        <ActivityPanel projects={projects} onNavigate={
+          module === 'home' && !modalMode && !folderIssue && !insDraft.trim() && !insEditorRow && !globalSearchOpen
+            ? (projectId, domain) => {
+              if (!projects.some(project => project.id === projectId)) return
+              revealProject(projectId)
+              const target = { knowledge: 'knowledge', version: 'versions', task: 'tasks', inspiration: 'inspirations', project: 'home', other: 'home' } as const
+              setModule(target[domain])
+            } : undefined
+        } />
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label="设置" aria-current={module === 'settings' ? 'page' : undefined} title="设置" onClick={() => setModule('settings')}>
         <span className="fn-settings-icon" aria-hidden="true" />
@@ -1832,36 +1661,12 @@ function App(): React.JSX.Element {
               )}
               {setSection === 'mcp' && (
                 <>
-                  <h4>MCP 与技能</h4>
+                  <h4>MCP 开放</h4>
                   <p className="set-hint">
-                    开启后，Agent（Claude Code、Cursor、DSH 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
-                    服务通过本地 HTTP 端点通信，每个客户端用各自的凭证接入，便于区分来源。
+                    开启后，Agent（Claude Desktop、Cursor 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
+                    服务通过 stdio 与客户端通信。
                   </p>
 
-                  <div className="set-tabs-row">
-                    <div className="set-tabs">
-                      <button
-                        className={`set-tab${mcpTab === 'overview' ? ' active' : ''}`}
-                        onClick={() => setMcpTab('overview')}
-                      >概览</button>
-                      <button
-                        className={`set-tab${mcpTab === 'keys' ? ' active' : ''}`}
-                        onClick={() => setMcpTab('keys')}
-                      >凭证{mcpInfo?.http.keys.length ? ` · ${mcpInfo.http.keys.length}` : ''}</button>
-                      <button
-                        className={`set-tab${mcpTab === 'tools' ? ' active' : ''}`}
-                        onClick={() => setMcpTab('tools')}
-                      >工具{mcpInfo?.tools.length ? ` · ${mcpInfo.tools.length}` : ''}</button>
-                    </div>
-                  {mcpInfo?.enabled && (
-                    <button
-                      className="set-btn"
-                      onClick={() => setKeyDialogOpen(true)}
-                    >＋ 新建</button>
-                  )}
-                  </div>
-
-                  {mcpTab === 'overview' && (<>
                   <div className="set-caption">开关</div>
                   <div className="set-group">
                     <div className="set-item">
@@ -1893,76 +1698,45 @@ function App(): React.JSX.Element {
 
                   <div className="set-caption">连接地址</div>
                   <div className="set-group">
-                    <div className="set-item set-item-path">
-                      <div className="set-item-path-main">
-                        <div className="t">{mcpInfo?.http.running ? '端点地址' : '未运行'}</div>
-                        <code className="set-path set-path-inline" title={mcpInfo?.http.url ?? undefined}>
-                          {mcpInfo?.http.url ?? mcpInfo?.http.error ?? '—'}
-                        </code>
+                    <div className="set-item">
+                      <div>
+                        <div className="t">本地 HTTP 端点</div>
+                        <div className="d">同机 Agent 用一个地址接入，不必各自拉起进程；只监听 127.0.0.1，请求需 Bearer 令牌</div>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="set-caption">内置技能</div>
-                  <div className="set-group">
-                    {(mcpInfo?.skills ?? []).length > 0 ? (mcpInfo?.skills ?? []).map((skill) => (
-                      <div className="set-item" key={skill.name}>
-                        <div>
-                          <div className="t">{skill.name}</div>
-                          <div className="d">{skill.description || '随 App 打包的 Agent 技能'}</div>
-                          <code className="set-path set-path-inline">{`fishbone://skills/${skill.name}`}</code>
+                    {mcpInfo?.enabled && (
+                      <div className="set-item set-item-path">
+                        <div className="set-item-path-main">
+                          <div className="t">{mcpInfo.http.running ? '连接地址' : '未运行'}</div>
+                          <code className="set-path set-path-inline" title={mcpInfo.http.url ?? undefined}>
+                            {mcpInfo.http.url ?? mcpInfo.http.error ?? '—'}
+                          </code>
                         </div>
-                      </div>
-                    )) : (
-                      <div className="set-item"><div className="d">没有随 App 打包的技能</div></div>
-                    )}
-                  </div>
-                  </>)}
-
-                  {mcpTab === 'keys' && (<>
-                  <div className="set-caption">客户端凭证</div>
-                  <div className="set-group">
-                    {mcpInfo?.enabled ? (
-                      <>
-                        {(mcpInfo?.http.keys ?? []).map((key) => (
-                          <div className="set-item set-item-path" key={key.id}>
-                            <div className="set-item-path-main">
-                              <div className="t">{key.name}</div>
-                              <code className="set-path set-path-inline" title={key.preview}>{key.preview}</code>
-                              <div className="d" style={{ marginTop: 2 }}>
-                                {key.lastUsedAt ? `最近使用 ${new Date(key.lastUsedAt).toLocaleString()}` : '尚未使用'}
-                              </div>
-                            </div>
-                            <div className="set-item-actions">
-                              <button
-                                className="set-btn"
-                                onClick={() => setCopyTarget({ id: key.id, name: key.name })}
-                              >复制命令</button>
-                              <button
-                                className="set-btn"
-                                onClick={() => { window.desktopApi?.mcp.rotateKey(key.id).then(loadMcp).catch(() => undefined) }}
-                              >重置</button>
-                              <button
-                                className="set-btn"
-                                disabled={(mcpInfo?.http.keys.length ?? 0) <= 1}
-                                onClick={() => { window.desktopApi?.mcp.deleteKey(key.id).then(loadMcp).catch(() => undefined) }}
-                              >删除</button>
-                            </div>
-                          </div>
-                        ))}
-                      </>
-                    ) : (
-                      <div className="set-item">
-                        <div>
-                          <div className="t">尚未启用</div>
-                          <div className="d">先在「概览」里开启 MCP 服务，凭证才可用于接入</div>
-                        </div>
+                        <button
+                          className="set-btn"
+                          onClick={() => {
+                            const url = mcpInfo?.http?.url
+                            navigator.clipboard?.writeText(JSON.stringify({
+                              mcpServers: {
+                                fishbone: {
+                                  type: 'http',
+                                  url,
+                                  headers: { Authorization: `Bearer ${mcpInfo?.http?.token ?? ''}` },
+                                },
+                              },
+                            }, null, 2)).catch(() => undefined)
+                          }}
+                        >复制 JSON</button>
+                        <button
+                          className="set-btn"
+                          onClick={() => {
+                            window.desktopApi?.mcp.rotateToken().then(loadMcp).catch(() => undefined)
+                          }}
+                        >换令牌</button>
                       </div>
                     )}
                   </div>
-                  </>)}
 
-                  {mcpTab === 'tools' && (<>
                   <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
                   <div className="mcp-group-tabs">
                     <button
@@ -2042,28 +1816,8 @@ function App(): React.JSX.Element {
                         </div>
                       </div>
                     )
-                    })}
-
-                  </>)}
-
-                  <NewCredentialDialog
-                    open={keyDialogOpen}
-                    onClose={() => setKeyDialogOpen(false)}
-                    onCreate={createAccessKey}
-                  />
-                  <CopyCommandDialog
-                    open={copyTarget !== null}
-                    onClose={() => setCopyTarget(null)}
-                    keyId={copyTarget?.id ?? ''}
-                    keyName={copyTarget?.name ?? ''}
-                    url={mcpInfo?.http?.url ?? ''}
-                    skills={mcpInfo?.skills ?? []}
-                  />
+                  })}
                 </>
-              )}
-
-              {setSection === 'calls' && (
-                <CallRecordsSettings projects={projects} />
               )}
 
               {setSection === 'vault-permissions' && (
@@ -2779,9 +2533,4 @@ function App(): React.JSX.Element {
   </DrawerTabContext.Provider>
 }
 
-/* 没有硬件加速时降级毛玻璃：backdrop-filter 在软件渲染下每次重绘要几十到上百毫秒 */
-if (window.desktopApi?.perf.hardwareAcceleration === false) {
-  document.body.classList.add('reduce-effects')
-}
-
-createRoot(document.getElementById('root')!).render(<><App /><ToastHost /></>)
+createRoot(document.getElementById('root')!).render(<App />)
