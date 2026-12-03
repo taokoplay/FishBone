@@ -89,11 +89,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 布局：顶条 + 功能栏 = 玻璃 L 形（原生 vibrancy 透出）；
    右侧「项目栏 + 内容区」合并为一张四角圆角的白色面板 */
-/* 让 --rail-w 可插值，供顶栏分割线/标题跟随动画 */
-@property --rail-w {
+/* 只动画项目栏的收展宽度，模块切换直接采用目标栏宽。 */
+@property --project-rail-width {
   syntax: '<length>';
   inherits: true;
-  initial-value: 220px;
+  initial-value: 252px;
 }
 
 .app-shell {
@@ -107,7 +107,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
     "topbar topbar"
     "fn work";
   background: var(--app-base, transparent);
-  transition: --rail-w 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  transition: --project-rail-width 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 /* 拖动过程中关闭过渡，保证跟手 */
@@ -224,7 +224,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .topbar-divider {
   position: absolute;
   left: calc(var(--function-rail-width) + var(--rail-w, 220px));
-  transition: left 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
   top: 10px;
   height: 20px;
   width: 1px;
@@ -234,7 +233,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .topbar-project {
   /* 标题与内容区左沿相隔 12px，扣除顶栏按钮区占用的 120px。 */
   margin-left: calc(var(--function-rail-width) + var(--rail-w, 220px) - 108px);
-  transition: margin-left 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
@@ -301,12 +299,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 /* ── 侧栏收起态：项目栏收成窄图标栏，子菜单移到顶部页签 ── */
-.app-shell.rail-dragging .work-area { transition: none; }
-.app-shell.rail-dragging .topbar-divider,
-.app-shell.rail-dragging .topbar-project { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell { transition: none; }
+}
 
 .app-shell.sidebar-collapsed .work-area {
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: var(--rail-w, 64px) minmax(0, 1fr);
 }
 
 /* 收缩态：按钮位置不变（仍由 .topbar 的 84px 决定），只移动分割线与标题 */
@@ -365,7 +363,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* ── 工作区：四角圆角白色面板，四周留玻璃边距 ── */
 .work-area {
   grid-area: work;
-  transition: grid-template-columns 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
   min-width: 0;
   display: grid;
   /* 第二栏宽度由 JS 写入 --rail-w（拖动/折叠/灵感栏），媒体查询才能接管窄窗布局 */

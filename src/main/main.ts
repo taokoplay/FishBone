@@ -326,6 +326,7 @@ function registerIpc(): void {
     return `fishbone-preview://${token}/${encoded}`
   })
   ipcMain.handle('vault:list-folders', (_event, projectId: string) => vault.listFolders(projectId))
+  ipcMain.handle('vault:stats', (_event, projectId: string) => vault.countEntries(projectId))
   ipcMain.handle('vault:write-doc', (_event, projectId: string, relativePath: string, content: string) =>
     tracked({ domain: 'knowledge', subject: 'document', action: 'update', projectId, resource: relativePath }, () => vault.writeDocument(projectId, relativePath, content)))
   ipcMain.handle('vault:import-asset', (_event, projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }) =>

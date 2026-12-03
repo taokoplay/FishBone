@@ -121,6 +121,7 @@ const api: DesktopApi = {
     createInProject: (projectId) => ipcRenderer.invoke('vault:create-in-project', projectId),
     listDocs: (projectId) => ipcRenderer.invoke('vault:list-docs', projectId),
     listFolders: (projectId) => ipcRenderer.invoke('vault:list-folders', projectId),
+    stats: (projectId) => ipcRenderer.invoke('vault:stats', projectId),
     read: (projectId, relativePath) => ipcRenderer.invoke('vault:read', projectId, relativePath),
     previewUrl: (projectId, relativePath) => ipcRenderer.invoke('vault:preview-url', projectId, relativePath),
     createDoc: (projectId, relativePath, content) => ipcRenderer.invoke('vault:create-doc', projectId, relativePath, content),

@@ -264,6 +264,29 @@ export class VaultService {
     return entries.sort((a, b) => a.path.localeCompare(b.path))
   }
 
+  /** 首页只需要条目数：一次遍历复用 Dirent，无需逐文件 stat。 */
+  async countEntries(projectId: string): Promise<{ docs: number; folders: number }> {
+    const root = await this.root(projectId)
+    let docs = 0
+    let folders = 0
+    const walk = async (dir: string, countFolders: boolean): Promise<void> => {
+      const items = await fs.readdir(dir, { withFileTypes: true })
+      for (const item of items) {
+        if (item.isDirectory()) {
+          if (SKIP_DIRS.has(item.name)) continue
+          // 与列表一致：隐藏目录内的文件计入条目数，但隐藏分支不计入目录数。
+          const visibleFolder = countFolders && !item.name.startsWith('.')
+          if (visibleFolder) folders += 1
+          await walk(path.join(dir, item.name), visibleFolder)
+        } else if (item.isFile() && !item.name.startsWith('.')) {
+          docs += 1
+        }
+      }
+    }
+    await walk(root, true)
+    return { docs, folders }
+  }
+
   /** 列出 Vault 内所有文件夹（含空目录），配合文档列表构建目录树 */
   async listFolders(projectId: string): Promise<string[]> {
     const root = await this.root(projectId)

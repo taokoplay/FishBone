@@ -347,7 +347,9 @@ function App(): React.JSX.Element {
   /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
   const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
   /** 项目概况「知识库」卡片：文档数与文件夹数；null = 尚未绑定知识库 */
-  const [vaultStats, setVaultStats] = useState<{ projectId: string; docs: number; folders: number } | null>(null)
+  const [vaultStatsByProject, setVaultStatsByProject] = useState(() => new Map<string, {
+    root: string; refreshTick: number; docs: number; folders: number
+  }>())
   const lastFocusRefreshRef = useRef(0)
   const [projectQuery, setProjectQuery] = useState('')
   const [appearance, setAppearance] = useState<'system' | 'light' | 'dark'>(
@@ -411,7 +413,8 @@ function App(): React.JSX.Element {
   const active = projects.find((p) => p.id === activeProject) ?? null
   const activeVaultRoot = active?.vaultRoot ?? ''
   /* 切项目后旧计数立即失效，避免先闪一下上一个项目的文档数 */
-  const activeVaultStats = vaultStats && vaultStats.projectId === activeProject ? vaultStats : null
+  const cachedVaultStats = activeProject ? vaultStatsByProject.get(activeProject) : undefined
+  const activeVaultStats = cachedVaultStats?.root === activeVaultRoot ? cachedVaultStats : undefined
   projectsRef.current = projects
   activeRef.current = activeProject
 
@@ -488,22 +491,30 @@ function App(): React.JSX.Element {
     })
   }, [activeProject])
 
-  /* 知识库计数：与知识库面板同一个只读接口；切回概况页 / 窗口重新聚焦后刷新 */
+  /* 项目往返时复用计数。访问知识库、变更绑定或窗口聚焦后按需重读。 */
   useEffect(() => {
-    const api = window.desktopApi
-    if (!activeVaultRoot) { setVaultStats(null); return }
-    if (!api || !activeProject || module !== 'home') return
-    let cancelled = false
-    Promise.all([
-      api.vault.listDocs(activeProject),
-      api.vault.listFolders(activeProject),
-    ]).then(([docs, folders]) => {
-      if (!cancelled) setVaultStats({ projectId: activeProject, docs: docs.length, folders: folders.length })
-    }).catch(() => {
-      if (!cancelled) setVaultStats(null)
+    if (!activeProject) return
+    const clearStats = () => setVaultStatsByProject((previous) => {
+      if (!previous.has(activeProject)) return previous
+      const next = new Map(previous)
+      next.delete(activeProject)
+      return next
     })
+    if (module === 'knowledge' || !activeVaultRoot) {
+      clearStats()
+      return
+    }
+    const api = window.desktopApi
+    if (!api || module !== 'home' || activeVaultStats?.refreshTick === knowledgeRefreshTick) return
+    let cancelled = false
+    api.vault.stats(activeProject).then(({ docs, folders }) => {
+      if (cancelled) return
+      setVaultStatsByProject((previous) => new Map(previous).set(activeProject, {
+        root: activeVaultRoot, refreshTick: knowledgeRefreshTick, docs, folders,
+      }))
+    }).catch(() => undefined) // 保留上次成功计数，下一次进入首页时再试。
     return () => { cancelled = true }
-  }, [activeProject, activeVaultRoot, module, knowledgeRefreshTick])
+  }, [activeProject, activeVaultRoot, activeVaultStats?.refreshTick, module, knowledgeRefreshTick])
 
   /* 窗口重新获得焦点时同步外部写入（MCP 是独立进程，写库不会触发渲染层事件）：
      项目列表、当前项目的任务/版本/灵感、知识库目录与文档。 */
@@ -1196,19 +1207,18 @@ function App(): React.JSX.Element {
   /* 灵感是全局模块（不依赖当前项目），与设置一样不属于项目工作区 */
   const isProjectWorkspace = module !== 'settings' && module !== 'inspirations'
   const needProject = active == null && isProjectWorkspace
-  /* 第二栏实际宽度：灵感模块固定 248（日历+标签），需同步进 --rail-w，顶栏分割线才与侧栏右缘对齐 */
-  const railW = module === 'inspirations'
-    ? 268
-    : module === 'settings' || !sidebarCollapsed
-      ? railWidth
-      : 64
+  /* 项目栏宽度独立于模块切换，只有主动收展侧栏才会改变动画属性。 */
+  const projectRailWidth = sidebarCollapsed ? 64 : railWidth
+  const railW = module === 'inspirations' ? '268px'
+    : module === 'settings' ? `${railWidth}px`
+      : 'var(--project-rail-width)'
 
   return <DrawerTabContext.Provider
     value={{ tab: drawerTab, setTab: setDrawerTab, width: drawerTabWidth, setWidth: setDrawerTabWidth }}
   >
   <div
     className={`app-shell${sidebarCollapsed && isProjectWorkspace ? ' sidebar-collapsed' : ''}${railDragging ? ' rail-dragging' : ''}`}
-    style={{ '--rail-w': `${railW}px` } as React.CSSProperties}
+    style={{ '--rail-w': railW, '--project-rail-width': `${projectRailWidth}px` } as React.CSSProperties}
   >
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
     <header

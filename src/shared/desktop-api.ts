@@ -247,6 +247,7 @@ export interface DesktopApi {
     createInProject(projectId: string): Promise<VaultBinding>
     listDocs(projectId: string): Promise<VaultDocEntry[]>
     listFolders(projectId: string): Promise<string[]>
+    stats(projectId: string): Promise<{ docs: number; folders: number }>
     read(projectId: string, path: string): Promise<VaultDocument>
     /** 生成 HTML 网页预览 URL（fishbone-preview://）；相对资源按 Vault 目录解析 */
     previewUrl(projectId: string, path: string): Promise<string>
