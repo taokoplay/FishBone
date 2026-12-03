@@ -22,6 +22,11 @@
   --rail-icon-active: #1a1c1f;
   --divider: rgba(0, 0, 0, 0.14); /* 顶栏分割线：浅色模式 */
   --danger: #c93a3a;
+  /* 需求 / 灵感 / BUG / 版本专属色：趋势曲线、KPI 迷你柱、甘特条共用同一套色 */
+  --type-req: #3b9cec;
+  --type-ins: #57c7d4;
+  --type-bug: #e57373;
+  --type-ver: #f97316;
   /* 开关打开色：取 iOS 系统绿的浅色值 */
   --switch-on: #34c759;
   --danger-soft: rgba(201, 58, 58, 0.12);
@@ -57,6 +62,10 @@
   --ink-2: #c8c8ca;
   --muted: #8a8a8d;
   --line: #333336;
+  /* 深色底面积叠色会发浑：同一色相提亮一档给渐变面积用 */
+  --type-req-soft: #6fb3f5;
+  --type-bug-soft: #f29a9a;
+  --type-ins-soft: #7fd9e6;
   --rail-icon: #b0b0b4;          /* 左侧功能图标：深色模式 */
   --rail-icon-active: #f2f2f2;
   --divider: rgba(255, 255, 255, 0.16); /* 顶栏分割线：深色模式 */
@@ -4708,9 +4717,9 @@ font-size: 11px;
 }
 
 .dash-spark i { width: 4px; border-radius: 2px 2px 0 0; background: var(--muted); }
-.dash-kpi--req .dash-spark i { background: #2f6feb; }
-.dash-kpi--bug .dash-spark i { background: #d14343; }
-.dash-kpi--ins .dash-spark i { background: #a1712a; }
+.dash-kpi--req .dash-spark i { background: var(--type-req); }
+.dash-kpi--bug .dash-spark i { background: var(--type-bug); }
+.dash-kpi--ins .dash-spark i { background: var(--type-ins); }
 
 /* 主工作面：新增趋势曲线独占整行（右侧栏已移除），压成矮条后把剩余高度还给下方内容 */
 .dash-main {
@@ -4810,9 +4819,9 @@ font-size: 11px;
 }
 
 .dash-legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
-.dash-legend i.req { background: #3b9cec; }
-.dash-legend i.bug { background: #e57373; }
-.dash-legend i.ins { background: #57c7d4; }
+.dash-legend i.req { background: var(--type-req); }
+.dash-legend i.bug { background: var(--type-bug); }
+.dash-legend i.ins { background: var(--type-ins); }
 
 /* 曲线图例：线段样式 + 所选区间合计 */
 .dash-legend-item { display: inline-flex; align-items: center; gap: 5px; }
@@ -4848,34 +4857,34 @@ font-size: 11px;
   stroke-linejoin: round;
 }
 
-.dash-chart-series.req .dash-chart-line { stroke: #3b9cec; }
-.dash-chart-series.bug .dash-chart-line { stroke: #e57373; }
-.dash-chart-series.ins .dash-chart-line { stroke: #57c7d4; }
+.dash-chart-series.req .dash-chart-line { stroke: var(--type-req); }
+.dash-chart-series.bug .dash-chart-line { stroke: var(--type-bug); }
+.dash-chart-series.ins .dash-chart-line { stroke: var(--type-ins); }
 
 /* 曲线下的渐变面积：颜色与曲线同源，浓度按主题给定（深色底面积叠加容易发浑，整体再压淡） */
 .dash-chart-area { stroke: none; }
-.dash-chart-area-stop.req { stop-color: #3b9cec; }
-.dash-chart-area-stop.bug { stop-color: #e57373; }
-.dash-chart-area-stop.ins { stop-color: #57c7d4; }
+.dash-chart-area-stop.req { stop-color: var(--type-req); }
+.dash-chart-area-stop.bug { stop-color: var(--type-bug); }
+.dash-chart-area-stop.ins { stop-color: var(--type-ins); }
 .dash-chart-area-stop.s0 { stop-opacity: 0.34; }
 .dash-chart-area-stop.s1 { stop-opacity: 0.12; }
 .dash-chart-area-stop.s2 { stop-opacity: 0.01; }
 /* 深色下三层面积叠色容易发浑：本色提亮、整体压淡，保住曲线本身的对比 */
-:root[data-theme='dark'] .dash-chart-area-stop.req { stop-color: #6fb3f5; }
-:root[data-theme='dark'] .dash-chart-area-stop.bug { stop-color: #f29a9a; }
-:root[data-theme='dark'] .dash-chart-area-stop.ins { stop-color: #7fd9e6; }
+:root[data-theme='dark'] .dash-chart-area-stop.req { stop-color: var(--type-req-soft); }
+:root[data-theme='dark'] .dash-chart-area-stop.bug { stop-color: var(--type-bug-soft); }
+:root[data-theme='dark'] .dash-chart-area-stop.ins { stop-color: var(--type-ins-soft); }
 :root[data-theme='dark'] .dash-chart-area-stop.s0 { stop-opacity: 0.16; }
 :root[data-theme='dark'] .dash-chart-area-stop.s1 { stop-opacity: 0.03; }
 :root[data-theme='dark'] .dash-chart-area-stop.s2 { stop-opacity: 0; }
 
 /* 数据点：默认空心白底，悬浮时填色放大 */
 .dash-chart-dot { fill: var(--surface); stroke-width: 2; }
-.dash-chart-series.req .dash-chart-dot { stroke: #3b9cec; }
-.dash-chart-series.bug .dash-chart-dot { stroke: #e57373; }
-.dash-chart-series.ins .dash-chart-dot { stroke: #57c7d4; }
-.dash-chart-series.req .dash-chart-dot.is-focus { fill: #3b9cec; }
-.dash-chart-series.bug .dash-chart-dot.is-focus { fill: #e57373; }
-.dash-chart-series.ins .dash-chart-dot.is-focus { fill: #57c7d4; }
+.dash-chart-series.req .dash-chart-dot { stroke: var(--type-req); }
+.dash-chart-series.bug .dash-chart-dot { stroke: var(--type-bug); }
+.dash-chart-series.ins .dash-chart-dot { stroke: var(--type-ins); }
+.dash-chart-series.req .dash-chart-dot.is-focus { fill: var(--type-req); }
+.dash-chart-series.bug .dash-chart-dot.is-focus { fill: var(--type-bug); }
+.dash-chart-series.ins .dash-chart-dot.is-focus { fill: var(--type-ins); }
 
 .dash-chart-hit { cursor: crosshair; }
 
@@ -4912,9 +4921,9 @@ font-size: 11px;
 
 .dash-chart-tip-row { display: flex; align-items: center; gap: 6px; line-height: 1.7; }
 .dash-chart-tip-row i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
-.dash-chart-tip-row i.req { background: #3b9cec; }
-.dash-chart-tip-row i.bug { background: #e57373; }
-.dash-chart-tip-row i.ins { background: #57c7d4; }
+.dash-chart-tip-row i.req { background: var(--type-req); }
+.dash-chart-tip-row i.bug { background: var(--type-bug); }
+.dash-chart-tip-row i.ins { background: var(--type-ins); }
 .dash-chart-tip-row span { flex: 1; }
 .dash-chart-tip-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dash-chart-tip-row.is-zero span, .dash-chart-tip-row.is-zero b { color: var(--muted); font-weight: 400; }
@@ -5859,31 +5868,25 @@ font-size: 11px;
 .g2-bar-label {
   font-size: 11.5px;
   font-weight: 600;
-  /* 文字实色白色（不随条形半透明变淡） */
-  color: #fff;
+  /* 文字跟随主题前景色：浅色底用深字、深色底用浅字，柔化后的专属色也保持可读 */
+  color: var(--ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 条形配色（红蓝紫橙） */
-.g2-bar.ver { background: #f9731680; }
-.g2-bar.ver.released { background: #ea580c80; }
-.g2-bar.req { background: #2563eb80; }
+/* 条形：类型专属色 + 透明度表达状态（不再用紫 / 灰换色） */
+.g2-bar.ver { background: color-mix(in srgb, var(--type-ver) 50%, transparent); }
+.g2-bar.ver.released { background: color-mix(in srgb, var(--type-ver) 72%, transparent); }
+.g2-bar.req { background: color-mix(in srgb, var(--type-req) 50%, transparent); }
 .g2-bar.req.req-doing,
-.g2-bar.req.req-verifying { background: #7c3aed80; }
-.g2-bar.req.req-done { background: #9ca3af80; }
-.g2-bar.req.req-dropped { background: #d1d5db80; }
-.g2-bar.bug { background: #ef444480; }
-.g2-bar.bug.bug-verified { background: #9ca3af80; }
+.g2-bar.req.req-verifying { background: color-mix(in srgb, var(--type-req) 70%, transparent); }
+.g2-bar.req.req-done { background: color-mix(in srgb, var(--type-req) 32%, transparent); }
+.g2-bar.req.req-dropped { background: color-mix(in srgb, var(--type-req) 18%, transparent); }
+.g2-bar.bug { background: color-mix(in srgb, var(--type-bug) 50%, transparent); }
+.g2-bar.bug.bug-verified { background: color-mix(in srgb, var(--type-bug) 32%, transparent); }
 .g2-bar.bug.bug-wontfix,
-.g2-bar.bug.bug-cannot_repro { background: #d1d5db80; }
-
-.g2-bar.req-done .g2-bar-label,
-.g2-bar.req-dropped .g2-bar-label,
-.g2-bar.bug-verified .g2-bar-label,
-.g2-bar.bug-wontfix .g2-bar-label,
-.g2-bar.bug-cannot_repro .g2-bar-label { color: var(--ink); }
+.g2-bar.bug.bug-cannot_repro { background: color-mix(in srgb, var(--type-bug) 18%, transparent); }
 
 /* 跨窗口延续：两端圆角收窄提示 */
 .g2-bar.clip-start { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
@@ -5979,9 +5982,9 @@ font-size: 11px;
   flex: none;
 }
 
-.g2-filter-btn i.req { background: #2563eb; }
-.g2-filter-btn i.bug { background: #ef4444; }
-.g2-filter-btn i.ver { background: #f97316; }
+.g2-filter-btn i.req { background: var(--type-req); }
+.g2-filter-btn i.bug { background: var(--type-bug); }
+.g2-filter-btn i.ver { background: var(--type-ver); }
 
 .g2-filter-caret {
   display: inline-flex;
