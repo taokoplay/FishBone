@@ -5,6 +5,12 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import path from 'node:path'
 import fs from 'node:fs/promises'
+import { currentRuntime, readMcpConfig } from './mcp-config'
+import { MCP_TOOLS, domainByName, toolCatalog } from './mcp-tools'
+import { registerSkillResources, type FishboneMcpOptions } from './mcp-skills'
+
+export { MCP_TOOL_GROUPS, MCP_TOOLS } from './mcp-tools'
+export type { McpToolEntry, McpToolParam } from './mcp-tools'
 import type { Bug, Project, Requirement } from '../../shared/models'
 import { PROJECT_TYPES } from '../../shared/models'
 import { normalizeVaultPath, resolveVaultAccess } from '../../shared/vault-permissions'
@@ -27,302 +33,11 @@ import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, 
 import { DOCUMENT_GUIDE_SUMMARY, DOCUMENT_GUIDE_TYPES, documentGuide } from './mcp-document-guide'
 import { auditDocuments, type AuditDocumentInput } from './mcp-document-audit'
 
-/**
- * MCP 运行环境。GUI 与 --mcp-http 进程都用 Electron app 懒加载得到；测试脚本可显式注入。
- */
-export interface McpRuntime {
-  version: string
-  userDataDir: string
-  exit(code: number): void
-}
-
-let mcpRuntime: McpRuntime | null = null
-
-export function setMcpRuntime(runtime: McpRuntime): void {
-  mcpRuntime = runtime
-}
-
-function currentRuntime(): McpRuntime {
-  if (!mcpRuntime) {
-    const { app } = require('electron') as typeof import('electron')
-    mcpRuntime = {
-      version: app.getVersion(),
-      userDataDir: process.env.FISHBONE_USER_DATA || app.getPath('userData'),
-      exit: (code) => app.exit(code),
-    }
-  }
-  return mcpRuntime
-}
-
-/** MCP 开放配置存放位置：<userData>/mcp.json */
-export function mcpConfigPath(): string {
-  return path.join(currentRuntime().userDataDir, 'mcp.json')
-}
-
-/** 本地 HTTP 端点默认端口 */
-export const DEFAULT_MCP_HTTP_PORT = 47821
-
-export interface McpHttpConfig {
-  enabled: boolean
-  port: number
-  token: string
-}
-
-export interface McpConfig {
-  enabled: boolean
-  allowWrite: boolean
-  /** 本地 HTTP 端点；stdio 与 HTTP 可同时开启 */
-  http: McpHttpConfig
-}
-
-const DEFAULT_CONFIG: McpConfig = { enabled: false, allowWrite: false, http: { enabled: false, port: DEFAULT_MCP_HTTP_PORT, token: '' } }
-
-/** 归一化 HTTP 配置：缺字段或非法端口回退默认值，旧版 mcp.json 没有 http 字段也能读 */
-function normalizeHttpConfig(raw: unknown): McpHttpConfig {
-  const value = (raw ?? {}) as Partial<McpHttpConfig>
-  const port = typeof value.port === 'number' && Number.isInteger(value.port) && value.port > 0 && value.port < 65536
-    ? value.port
-    : DEFAULT_MCP_HTTP_PORT
-  return { enabled: value.enabled === true, port, token: typeof value.token === 'string' ? value.token : '' }
-}
-
-export async function readMcpConfig(): Promise<McpConfig> {
-  try {
-    const raw = await fs.readFile(mcpConfigPath(), 'utf8')
-    const parsed = JSON.parse(raw) as Partial<McpConfig>
-    return {
-      enabled: parsed.enabled === true,
-      allowWrite: parsed.allowWrite === true,
-      // 旧配置只有 enabled：stdio 已下线，自动迁移为 HTTP 端点，避免升级后工具整体消失
-      http: normalizeHttpConfig(parsed.http === undefined ? { enabled: parsed.enabled === true } : parsed.http),
-    }
-  } catch {
-    return { ...DEFAULT_CONFIG, http: { ...DEFAULT_CONFIG.http } }
-  }
-}
-
-export async function writeMcpConfig(next: Partial<McpConfig>): Promise<McpConfig> {
-  const current = await readMcpConfig()
-  const merged: McpConfig = {
-    enabled: next.enabled ?? current.enabled,
-    allowWrite: next.allowWrite ?? current.allowWrite,
-    http: next.http ? normalizeHttpConfig({ ...current.http, ...next.http }) : current.http,
-  }
-  await fs.mkdir(path.dirname(mcpConfigPath()), { recursive: true })
-  // 文件里有 HTTP 端点令牌：先以 0600 创建，再修正已存在文件的权限
-  await fs.writeFile(mcpConfigPath(), JSON.stringify(merged, null, 2), { encoding: 'utf8', mode: 0o600 })
-  await fs.chmod(mcpConfigPath(), 0o600).catch(() => undefined)
-  return merged
-}
-
-/** 工具分类：新增能力（任务、版本、画布等）时在这里追加分组即可 */
-export const MCP_TOOL_GROUPS = [
-  { id: 'basic', label: '基础' },
-  { id: 'knowledge', label: '知识库' },
-  { id: 'tasks', label: '需求 / BUG' },
-  { id: 'inspirations', label: '灵感' },
-  { id: 'versions', label: '版本迭代' },
-] as const
-
-type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
-
-const TASK_PROJECT = { type: 'string', minLength: 1, description: '项目名称或 ID（list_projects 可查；列表省略时取第一个项目）' }
-const TASK_KIND = { type: 'string', description: '任务类型：requirement（需求）或 bug（BUG）；兼容复数和中文' }
-const TASK_ID = { type: 'string', minLength: 1, description: '任务 ID（可用 list_tasks 查询）' }
-const TASK_STATUS = { type: 'string', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名）' }
-const TASK_VERSION_ID = { type: ['string', 'null'], description: '同项目版本容器 ID（list_versions 可查），null 或空串表示无版本' }
-const TASK_BUILD_ID = { type: ['string', 'null'], description: '同项目版本发布记录 ID（list_versions 可查），null 或空串表示无测试包' }
-const TASK_PRIORITY = { type: 'string', description: '优先级（仅需求）：P0/P1/P2/P3；兼容 紧急/高/中/低' }
-const TASK_SEVERITY = { type: 'string', description: '严重程度（仅 BUG）：blocker/critical/major/minor；兼容 致命/严重/一般/轻微' }
-const TASK_CATEGORY = { type: 'string', description: '项目任务分类（自由文本）' }
-const TASK_RAW = { type: 'string', description: '仅新建可用。未传 description 时，原始反馈全文原样存入 description；仍需提供标题' }
-const TASK_WRITE_SCHEMA = {
-  title: { type: 'string', minLength: 1, description: '标题（必填），建议不超过 30 字；BUG 写条件与现象，需求写能力' },
-  description: { type: 'string', description: '详细描述（Markdown）；字段拆分与格式见 get_task_field_guide' },
-  status: TASK_STATUS,
-  category: TASK_CATEGORY,
-  tags: { type: 'array', items: { type: 'string' }, description: '标签数组；传 [] 清空' },
-  source: { type: 'string', description: '来源渠道（如 App Store 评论、用户访谈、自测）' },
-  contact: { type: 'string', description: '可直接联络的帐号或邮件地址；有昵称可用「昵称+帐号」' },
-  priority: TASK_PRIORITY,
-  severity: TASK_SEVERITY,
-  projectTypes: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '适用项目类型子集；传 [] 清空' },
-  version: { type: 'string', description: '同项目版本号，如 v0.2.0；空串清空；不能与 versionId 同传' },
-  versionId: TASK_VERSION_ID,
-  buildId: { ...TASK_BUILD_ID, description: `${TASK_BUILD_ID.description}；单传 ID 时自动归属对应版本，单传 null 时保留版本` },
-  inspirationIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '仅需求：完整灵感 ID 列表（list_inspirations 可查）；绑定会标记为已采纳，传 [] 取消关联，省略保留' },
-  acceptance: { type: 'string', description: '可独立验证的验收条件' },
-  fixVersion: { type: 'string', description: '修复版本文本（仅 BUG）；与版本容器和测试包关系独立' },
-  reproRate: { type: 'string', description: '复现概率（仅 BUG）：always/high/low/once，兼容中文名；空串清空' },
-  environment: { type: 'string', description: '运行环境或综合复现信息（仅 BUG），建议分行记录设备、系统、版本与网络' },
-  reproSteps: { type: 'string', description: '复现步骤（仅 BUG），编号一行一步' },
-  expected: { type: 'string', description: '期望结果（仅 BUG）' },
-  actual: { type: 'string', description: '实际结果（仅 BUG）' },
-  closeReason: { type: 'string', description: '关闭原因（仅 BUG）' },
-}
-const TASK_LIST_SCHEMA = {
-  project: TASK_PROJECT,
-  kind: TASK_KIND,
-  query: { type: 'string', description: '搜索任务标题（不区分大小写）' },
-  status: TASK_STATUS,
-  category: TASK_CATEGORY,
-  tag: { type: 'string', description: '按单个标签精确筛选' },
-  projectType: { type: 'string', enum: [...PROJECT_TYPES], description: '按适用项目类型筛选' },
-  version: { type: 'string', description: '按所属版本或 BUG 修复版本筛选（兼容 v 前缀）' },
-  versionId: TASK_VERSION_ID,
-  buildId: TASK_BUILD_ID,
-  priority: TASK_PRIORITY,
-  severity: TASK_SEVERITY,
-  hasInspiration: { type: 'boolean', description: '仅筛选需求：是否有关联灵感' },
-  sort: { type: 'string', enum: ['updated_desc', 'updated_asc'], description: '按更新时间排序，默认 updated_desc' },
-  limit: { type: 'integer', minimum: 1, maximum: 200, description: '本页最大总条数，省略时返回全部匹配项' },
-  offset: { type: 'integer', minimum: 0, description: '排序后跳过的条数，默认 0' },
-}
-
-/** 工具参数说明（设置页展开详情用；直接从 inputSchema 推导，避免与校验 schema 漂移） */
-export interface McpToolParam {
-  name: string
-  description: string
-  required?: boolean
-}
-
-export interface McpToolEntry {
-  name: string
-  description: string
-  write: boolean
-  group: McpToolGroupId
-  params?: ReadonlyArray<McpToolParam>
-}
-
-function schemaParams(schema: {
-  properties?: Record<string, unknown>
-  required?: readonly string[]
-}): McpToolParam[] {
-  return Object.entries(schema.properties ?? {}).map(([name, value]) => {
-    const field = (value ?? {}) as { description?: unknown }
-    return {
-      name,
-      description: typeof field.description === 'string' ? field.description : name,
-      required: schema.required?.includes(name) || undefined,
-    }
-  })
-}
-
-const domainTools = [...inspirationTools, ...versionTools, ...attachmentTools]
-const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
-
-/** 非领域工具：知识库 + 项目 + 任务。参数说明统一由 inputSchemaFor 生成 */
-const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
-  { name: 'list_projects', description: '用户问「有哪些项目 / 某个项目是做什么的」，或任何操作前需要确定项目时使用。返回 id、名称、分类、类型与简介；不返回本机路径，知识库操作用项目名/ID + 相对路径。', write: false, group: 'basic' },
-  {
-    name: 'create_project',
-    description: '用户要新建项目时使用。可带简介、分类、本地目录与项目类型；不写入示例数据，知识库绑定仍需在客户端操作。',
-    write: true, group: 'basic',
-  },
-  {
-    name: 'update_project',
-    description: '用户要改项目名称、简介、分类、项目类型或图标时使用。只更新传入的字段；icon 传 data URL 设置图标、传空串清除。项目目录与知识库绑定仍归客户端。',
-    write: true, group: 'basic',
-  },
-  {
-    name: 'get_organization_rules',
-    description: '整理或新建知识库文档前先调用。返回放置决策步骤、新建分组政策与当前可见分组列表（读锁分组不会列出）。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'get_document_guide',
-    description: '写知识库文档前先调用。返回通用写作规范，以及 database（数据库设计）、api（接口文档）模板；省略 type 只返回通用规范。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'audit_documents',
-    description: '用户说「知识库检查一下 / 有没有重复 / 文档规范吗 / 有没有断链」时使用。只读扫描：缺元信息、缺表格、空壳、过期、重复标题或开头、wiki 断链；不修改任何文件。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'list_documents',
-    description: '用户问知识库里有什么、或写文档前确认目录时使用。受知识库权限限制，writable=false 表示 MCP 不可写。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'read_document',
-    description: '需要读取文档正文时使用；读锁文件按不存在处理。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'search_documents',
-    description: '用户说「找一下之前写过的 / 知识库里关于 X 的」时使用。在 Markdown 正文中搜关键词；读锁文件不会出现在结果里。',
-    write: false, group: 'knowledge',
-  },
-  {
-    name: 'create_folder',
-    description: '用户要在知识库新建分组时使用。支持多级路径，目标分组写锁会拒绝；新建前先按 get_organization_rules 决策。',
-    write: true, group: 'knowledge',
-  },
-  {
-    name: 'create_document',
-    description: '用户说「把这份内容放进知识库 / 建个新文档」时使用。放置位置先看 get_organization_rules 与 list_documents，不要猜目录。',
-    write: true, group: 'knowledge',
-  },
-  {
-    name: 'write_document',
-    description: '整篇覆盖已有文档时使用。写锁会拒绝；想保留原文改用 append_to_document。',
-    write: true, group: 'knowledge',
-  },
-  {
-    name: 'append_to_document',
-    description: '在文档末尾追加内容时使用（自动补空行）；写锁会拒绝。',
-    write: true, group: 'knowledge',
-  },
-  {
-    name: 'move_document',
-    description: '整理知识库、把文档或文件夹挪到合适分组时使用。源或目标写锁会拒绝；批量收拢先出移动计划再逐条执行。',
-    write: true, group: 'knowledge',
-  },
-  {
-    name: 'delete_document',
-    description: '用户明确要删文档或文件夹时使用。移入 Vault 的 .trash 可在 Finder 恢复；目标或文件夹内有受限文件时拒绝。',
-    write: true, group: 'knowledge',
-  },
-  { name: 'get_task_field_guide', description: '建需求或 BUG 前先调用。返回字段拆分规则、任务关系与反馈采集模板。', write: false, group: 'tasks' },
-  {
-    name: 'list_tasks',
-    description: '用户问某个需求/BUG 做到哪了、或建任务前查重时使用。支持关键词、状态、版本、标签筛选；详情用 get_task。',
-    write: false, group: 'tasks',
-  },
-  {
-    name: 'get_task',
-    description: '读取单个需求或 BUG 的全部字段、版本与测试包、关联灵感与附件元数据；写完任务后回读核验。',
-    write: false, group: 'tasks',
-  },
-  {
-    name: 'create_task',
-    description: '用户口述反馈、贴需求、提 BUG、说「记一下 / 记到项目里」时使用。字段怎么拆先看 get_task_field_guide，疑似重复先用 list_tasks 查重。',
-    write: true, group: 'tasks',
-  },
-  {
-    name: 'update_task',
-    description: '推进状态、补字段或改优先级时使用。只改传入字段；状态推进要有依据（用户确认验收、构建已发布或测试结果）。',
-    write: true, group: 'tasks',
-  },
-  {
-    name: 'delete_task',
-    description: '用户明确要删除需求或 BUG 时使用；删除需求会解除灵感关联。',
-    write: true, group: 'tasks',
-  },
-]
-
-/** 对外暴露的工具清单（设置页展示；params 与 inputSchema 同源） */
-export const MCP_TOOLS: ReadonlyArray<McpToolEntry> = [
-  ...domainTools.map(({ name, description, write, group, inputSchema }) => ({
-    name, description, write, group,
-    params: schemaParams(inputSchema),
-  })),
-  ...LITERAL_TOOLS.map((tool) => ({
-    ...tool,
-    params: schemaParams(inputSchemaFor(tool.name)),
-  })),
-]
+export {
+  DEFAULT_MCP_HTTP_PORT, createMcpAccessKey, createMcpAccessToken, currentRuntime, mcpConfigPath,
+  readMcpConfig, setMcpRuntime, writeMcpConfig,
+} from './mcp-config'
+export type { McpAccessKey, McpConfig, McpHttpConfig, McpRuntime } from './mcp-config'
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
@@ -354,6 +69,41 @@ function knowledgePath(value: unknown, options: { addMarkdownExtension?: boolean
   return clean
 }
 
+/** 图标 data URL 的图片类型 → 文件后缀 */
+const PROJECT_ICON_EXT: Record<string, string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg',
+}
+
+/**
+ * 同步项目图标文件：与桌面端「编辑项目」一致，把 data URL 落到 `<项目目录>/.fishbone/icon.<ext>`。
+ * 只写数据库会让目录侧图标与列表不一致，所以 MCP 写入时一并处理。
+ * @returns written（已写入）/ removed（已清除）/ skipped（目录或数据格式不满足）/ failed（写盘失败）
+ */
+async function syncProjectIconFile(directory: string | undefined, icon: string): Promise<'written' | 'removed' | 'skipped' | 'failed'> {
+  if (!directory) return 'skipped'
+  const iconDir = path.join(directory, '.fishbone')
+  const removeAll = async () => {
+    await Promise.all(Object.values(PROJECT_ICON_EXT).map((ext) =>
+      fs.rm(path.join(iconDir, `icon.${ext}`), { force: true }).catch(() => undefined)))
+  }
+  try {
+    if (!icon) {
+      await removeAll()
+      return 'removed'
+    }
+    const matched = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(icon)
+    if (!matched) return 'skipped'
+    const ext = PROJECT_ICON_EXT[matched[1].toLowerCase()] ?? 'png'
+    await fs.mkdir(iconDir, { recursive: true })
+    await removeAll()
+    await fs.writeFile(path.join(iconDir, `icon.${ext}`), Buffer.from(matched[2], 'base64'))
+    return 'written'
+  } catch (error) {
+    process.stderr.write(`[mcp] 项目图标文件同步失败：${(error as Error).message}\n`)
+    return 'failed'
+  }
+}
+
 /** 单次工具调用内的权限视图：读锁隐藏、写锁只挡写入 */
 function knowledgeAccess(permissions: VaultPermissionService, project: Project) {
   const rows = permissions.list(project.id)
@@ -364,39 +114,18 @@ function knowledgeAccess(permissions: VaultPermissionService, project: Project) 
   }
 }
 
-/** 工具目录与校验器只依赖静态 schema：缓存一次，供每个 HTTP 会话复用 */
-function buildToolCatalog() {
-  const validator = new AjvJsonSchemaValidator()
-  const tools = MCP_TOOLS.map(tool => {
-    const inputSchema = domainByName.get(tool.name)?.inputSchema ?? inputSchemaFor(tool.name)
-    return { name: tool.name, description: tool.description, inputSchema,
-      annotations: { readOnlyHint: !tool.write, openWorldHint: false } }
-  })
-  const validators = new Map(tools.map(tool => [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)]))
-  return { tools, validators }
-}
-
-let catalogCache: ReturnType<typeof buildToolCatalog> | undefined
-
-function toolCatalog(): ReturnType<typeof buildToolCatalog> {
-  catalogCache ??= buildToolCatalog()
-  return catalogCache
-}
-
-/**
- * 构建一份 FishBone MCP 服务实例（不含传输层）。
- * stdio 与 HTTP 共用；HTTP 每个会话使用独立实例，服务本体不持有连接状态。
- */
 export function createFishboneMcpServer(
   database: ProjectDatabase,
   vault: VaultService,
   vaultPermissions: VaultPermissionService,
+  options: FishboneMcpOptions = {},
 ): Server {
   const server = new Server(
     { name: 'fishbone', version: currentRuntime().version },
-    { capabilities: { tools: {} }, instructions: [
+    { capabilities: { tools: {}, resources: {} }, instructions: [
       'list_projects 返回项目 ID。通过 list_inspirations、list_tasks 和 list_versions 查找记录；关联需求、灵感、版本和测试包时使用返回的 ID。',
       '知识库文件可能被用户设置为「禁止读取」或「禁止写入」：被禁止读取的文件不会出现在 list_documents 与 search_documents 中，不要猜测路径或反复重试；list_documents 返回的 writable=false 表示该文件不可写。',
+      '技能分发：fishbone://skills/<name> 是随 FishBone 打包的 Agent 技能（SKILL.md 原文）。用户要「安装技能」时，读取对应 resource 后写入你自己的技能目录，不要修改 FishBone 数据。',
       ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY, DOCUMENT_GUIDE_SUMMARY,
     ].join('\n\n') },
   )
@@ -419,7 +148,7 @@ export function createFishboneMcpServer(
     let committed = false
     let finish: ReturnType<ActivityRecorder['begin']> | undefined
     const begin = () => {
-      if (!finish) finish = activities.begin({ ...descriptor, projectId })
+      if (!finish) finish = activities.begin({ ...descriptor, projectId, client: options.clientName ?? null })
     }
     const rejected = (message: string) => {
       begin()
@@ -515,6 +244,8 @@ export function createFishboneMcpServer(
           begin()
           const updated = database.updateProject(target.id, patch)
           if (!updated) return fail('找不到该项目，请先调用 list_projects 确认项目名称或 ID')
+          /* 图标是双写结构：数据库 data URL + 项目目录下的图标文件 */
+          const iconFile = patch.icon === undefined ? null : await syncProjectIconFile(updated.directory, patch.icon)
           projectId = resource = updated.id
           /* 图标数据较长，回执只报状态，不回显内容 */
           return text({
@@ -525,6 +256,7 @@ export function createFishboneMcpServer(
             description: updated.description,
             types: updated.types ?? [],
             icon: updated.icon ? '已设置' : null,
+            iconFile,
           })
         }
         case 'get_document_guide': {
@@ -852,6 +584,8 @@ export function createFishboneMcpServer(
     return result
   })
 
+  registerSkillResources(server, options.skillsDir)
+
   return server
 }
 
@@ -868,130 +602,6 @@ function resolveProject(database: ProjectDatabase, args: Record<string, unknown>
     ? projects.find((project) => project.name === wanted || project.id === wanted)
     : projects.find((project) => (requireVault ? project.vaultRoot : true))
   return hit && (!requireVault || hit.vaultRoot) ? hit : undefined
-}
-
-function inputSchemaFor(name: string) {
-  const projectProp = { type: 'string', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }
-  switch (name) {
-    case 'list_projects':
-      return { type: 'object', properties: {}, additionalProperties: false }
-    case 'create_project':
-      return {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: '项目名称（必填）' },
-          description: { type: 'string', description: '项目简介' },
-          category: { type: 'string', description: '项目分类（自由文本；不存在时自动创建）' },
-          directory: { type: 'string', description: '本地目录（可选，全库内不可与其他项目重复）' },
-          types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '项目类型子集' },
-        },
-        required: ['name'],
-        additionalProperties: false,
-      }
-    case 'update_project':
-      return {
-        type: 'object',
-        properties: {
-          project: projectProp,
-          name: { type: 'string', minLength: 1, description: '新的项目名称（省略则不改）' },
-          description: { type: 'string', description: '新的项目简介（省略则不改）' },
-          category: { type: 'string', description: '新的项目分类（省略则不改；空串表示清空）' },
-          types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '新的项目类型子集（省略则不改；[] 清空）' },
-          icon: { type: 'string', description: '项目图标：data:image/...;base64,... 形式的图片数据；空串表示清除图标' },
-        },
-        required: ['project'],
-        additionalProperties: false,
-      }
-    case 'get_document_guide':
-      return {
-        type: 'object',
-        properties: {
-          type: { type: 'string', enum: [...DOCUMENT_GUIDE_TYPES], description: '文档类型：general 通用、database 数据库设计、api 接口文档；省略按 general' },
-        },
-        additionalProperties: false,
-      }
-    case 'audit_documents':
-      return {
-        type: 'object',
-        properties: {
-          project: projectProp,
-          staleDays: { type: 'integer', minimum: 30, maximum: 3650, description: '「最后核验」超过多少天算过期，默认 180' },
-          limit: { type: 'integer', minimum: 1, maximum: 500, description: '最多扫描多少篇文档，默认 200' },
-        },
-        additionalProperties: false,
-      }
-    case 'list_documents':
-      return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
-    case 'read_document':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径' } }, required: ['path'], additionalProperties: false }
-    case 'search_documents':
-      return { type: 'object', properties: { project: projectProp, query: { type: 'string', description: '关键词' } }, required: ['query'], additionalProperties: false }
-    case 'create_folder':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的文件夹路径，可多级，如 "02 设计/组件"' } }, required: ['path'], additionalProperties: false }
-    case 'create_document':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径，分组文件夹遵循整理规则' }, content: { type: 'string' } }, required: ['path'], additionalProperties: false }
-    case 'get_organization_rules':
-      return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
-    case 'move_document':
-      return {
-        type: 'object',
-        properties: {
-          project: projectProp,
-          from: { type: 'string', description: '源路径（文档或文件夹）' },
-          to: { type: 'string', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径' },
-        },
-        required: ['from', 'to'],
-        additionalProperties: false,
-      }
-    case 'delete_document':
-      return {
-        type: 'object',
-        properties: {
-          project: projectProp,
-          path: { type: 'string', description: '相对知识库根目录的路径（文档或文件夹）' },
-        },
-        required: ['path'],
-        additionalProperties: false,
-      }
-    case 'write_document':
-      return {
-        type: 'object',
-        properties: {
-          project: projectProp,
-          path: { type: 'string' },
-          content: { type: 'string' },
-          expectedRevision: { type: 'string', minLength: 6, maxLength: 64, description: '可选：read_document 返回的 revision；与磁盘内容不一致时拒绝写入，避免并发覆盖' },
-        },
-        required: ['path', 'content'],
-        additionalProperties: false,
-      }
-    case 'append_to_document':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
-    case 'get_task_field_guide':
-      return { type: 'object', properties: {}, additionalProperties: false }
-    case 'list_tasks':
-      return { type: 'object', properties: TASK_LIST_SCHEMA, additionalProperties: false }
-    case 'get_task':
-    case 'delete_task':
-      return { type: 'object', properties: { id: TASK_ID }, required: ['id'], additionalProperties: false }
-    case 'create_task':
-      return {
-        type: 'object', properties: { project: TASK_PROJECT, kind: TASK_KIND, ...TASK_WRITE_SCHEMA, raw: TASK_RAW },
-        required: ['project', 'kind', 'title'], additionalProperties: false,
-      }
-    case 'update_task':
-      return {
-        type: 'object',
-        properties: {
-          id: TASK_ID,
-          ...TASK_WRITE_SCHEMA,
-          expectedStatus: { type: 'string', description: '可选：get_task 拿到的当前状态；不一致时拒绝更新，避免覆盖别人的状态迁移' },
-        },
-        required: ['id'], minProperties: 2, additionalProperties: false,
-      }
-    default:
-      return { type: 'object', properties: {}, additionalProperties: false }
-  }
 }
 
 function listTaskResults(database: ProjectDatabase, args: Record<string, unknown>) {

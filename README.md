@@ -225,7 +225,7 @@ MCP **不向 Agent 返回本机绝对路径**：`list_projects` 只有项目 ID 
 在「设置 → MCP → 可用工具」可按分组查看每个工具的用途、参数及读写权限。客户端可通过 `tools/list` 获取对应的输入结构。更新 FishBone 后，重新连接客户端即可刷新工具目录。
 
 客户端配置（`~/Library/Application Support/FishBone/mcp.json` 保存开关、端口与令牌），
-开启「HTTP 端点」后，把设置页「复制 JSON」得到的内容粘贴到客户端即可：
+开启「HTTP 端点」后，在「凭证」里建一条令牌（凭证本身不绑定客户端），在列表里选择要复制的格式——Claude Code 是一行命令，Cursor / Claude Desktop 是 JSON，Codex 是 TOML 片段，DSH 是 YAML 片段，通用是 JSON。复制出来的内容是给 Agent 的完整接入话术，末尾带上内置技能的安装步骤。
 
 ```json
 {
@@ -248,8 +248,19 @@ claude mcp add --transport http fishbone http://127.0.0.1:47821/mcp \
 
 - 端点只绑定 `127.0.0.1`，不接受局域网连接；请求必须带 Bearer 令牌，非本机 `Origin`/`Host` 直接拒绝
 - 单次请求体上限 2 MiB，超出返回 413；请求 30s、请求头 10s 超时，最多 32 个并发会话
-- 改端口或「换令牌」后端点会自动重建，旧客户端需要更新配置
+- 改端口或点「重置」换了令牌后端点会自动重建，旧客户端需要更新配置
 - 旧版只有 `--mcp-stdio` 的配置在升级后会被自动迁移为 HTTP 端点（首次启动时生成令牌）
+
+### 技能（Skills）
+
+随 App 打包的 Agent 技能放在 `skills/`，打包时复制到 `Resources/skills`，并通过 MCP resources 暴露为 `fishbone://skills/<name>`（`SKILL.md` 原文）。Agent 读到后自行写入技能目录即可，FishBone 不写宿主目录。
+
+```bash
+pnpm skills:sync     # 把仓库 skills/ 同步到 ~/.agents/skills（个人技能不受影响）
+pnpm verify:skills   # 检查工具名漂移与仓库/本机技能是否一致
+```
+
+仓库只放通用技能；含本机路径或项目 ID 的个人工作流技能留在本机，不进公开仓库。
 
 ### 任务清单字段与附件
 

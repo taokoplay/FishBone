@@ -1,14 +1,14 @@
 import http from 'node:http'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { timingSafeEqual } from 'node:crypto'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { ProjectDatabase } from '../db/project-database'
 import type { VaultService } from '../vault/vault-service'
 import type { VaultPermissionService } from '../vault/vault-permissions'
-import { DEFAULT_MCP_HTTP_PORT, createFishboneMcpServer } from './mcp-server'
+import { DEFAULT_MCP_HTTP_PORT, createFishboneMcpServer, type McpAccessKey } from './mcp-server'
 
 /** HTTP 端点的固定路径：客户端配置里只需填 host + 端口 */
-export const MCP_HTTP_PATH = '/mcp'
+const MCP_HTTP_PATH = '/mcp'
 
 /** 单次请求体上限：MCP 参数都是小 JSON，超过即拒绝，避免内存被大包拖垮 */
 const MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -16,11 +16,6 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024
 const MAX_SESSIONS = 32
 /** 本地回环常见写法；Host/Origin 不是这些一律拒绝，挡 DNS 重绑定 */
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
-
-/** 生成端点令牌：只在首次开启时写入 mcp.json，之后复用 */
-export function createMcpHttpToken(): string {
-  return randomBytes(24).toString('base64url')
-}
 
 export interface McpHttpHandle {
   url: string
@@ -30,7 +25,10 @@ export interface McpHttpHandle {
 
 export interface McpHttpOptions {
   port?: number
-  token: string
+  /** 当前凭证列表：每次请求实时读取，增删凭证无需重启端点 */
+  keys: () => McpAccessKey[]
+  /** 鉴权成功后回调，用于记录最近使用时间 */
+  onUsed?: (key: McpAccessKey) => void
   /** 默认只绑回环地址，避免把项目数据暴露到局域网 */
   host?: string
   log?: (message: string) => void
@@ -41,12 +39,18 @@ interface Session {
   transport: StreamableHTTPServerTransport
 }
 
-/** 恒定时间比较 Authorization 头，避免按前缀猜测令牌 */
-function authorized(header: string | undefined, token: string): boolean {
-  if (!header || !token) return false
+/**
+ * 恒定时间比较 Authorization 头，返回命中的凭证。
+ * 逐条比较且早退只发生在长度不等时，避免按前缀猜测 token。
+ */
+function resolveKey(header: string | undefined, keys: readonly McpAccessKey[]): McpAccessKey | null {
+  if (!header) return null
   const actual = Buffer.from(header)
-  const expected = Buffer.from(`Bearer ${token}`)
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
+  for (const key of keys) {
+    const expected = Buffer.from(`Bearer ${key.token}`)
+    if (actual.length === expected.length && timingSafeEqual(actual, expected)) return key
+  }
+  return null
 }
 
 function localHostname(value: string | undefined): boolean {
@@ -79,7 +83,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
  * @returns 端点 URL、实际端口与关闭函数
  */
 export async function startMcpHttpServer(
-  deps: { database: ProjectDatabase; vault: VaultService; vaultPermissions: VaultPermissionService },
+  deps: { database: ProjectDatabase; vault: VaultService; vaultPermissions: VaultPermissionService; skillsDir?: string },
   options: McpHttpOptions,
 ): Promise<McpHttpHandle> {
   const host = options.host ?? '127.0.0.1'
@@ -96,10 +100,12 @@ export async function startMcpHttpServer(
       sendJson(res, 403, { error: 'forbidden_host', hint: '只接受本机回环地址的请求' })
       return
     }
-    if (!authorized(req.headers.authorization, options.token)) {
+    const key = resolveKey(req.headers.authorization, options.keys())
+    if (!key) {
       sendJson(res, 401, { error: 'unauthorized', hint: '需要 Authorization: Bearer <token>' })
       return
     }
+    options.onUsed?.(key)
     if (req.method !== 'POST') {
       res.setHeader('allow', 'POST')
       sendJson(res, 405, { error: 'method_not_allowed', hint: '无状态模式只接受 POST' })
@@ -116,7 +122,7 @@ export async function startMcpHttpServer(
       sendJson(res, 429, { error: 'too_many_requests', hint: '并发请求过多，稍后重试' })
       return
     }
-    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions)
+    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name })
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

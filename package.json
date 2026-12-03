@@ -30,8 +30,10 @@
     "verify:media-paths": "node scripts/verify-media-paths.js",
     "verify:release-notes": "node scripts/verify-release-notes.js",
     "verify:project-move": "node scripts/verify-project-move.js",
-    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-document-lock.js && node scripts/verify-document-audit.js && node scripts/verify-mcp-http.js",
-    "verify:vault-permissions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js"
+    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-document-lock.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-project-icon.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-skills-resources.js && node scripts/verify-document-audit.js && node scripts/verify-mcp-http.js",
+    "verify:vault-permissions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js",
+    "verify:skills": "node scripts/sync-skills.js --check && node scripts/verify-skill-tool-names.js",
+    "skills:sync": "node scripts/sync-skills.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
@@ -164,6 +166,12 @@
       ],
       "icon": "build/icon.png",
       "category": "Office"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "skills",
+        "to": "skills"
+      }
+    ]
   }
 }
