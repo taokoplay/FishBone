@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReleaseVersionWithBuilds, VersionBuild, VersionBuildKind } from '../../../shared/models'
+import type { ProjectType, ReleaseVersionWithBuilds, VersionBuild, VersionBuildKind } from '../../../shared/models'
 import { VERSION_BUILD_KIND_LABELS, VERSION_STATUS_LABELS, buildDisplayName } from '../../../shared/models'
 import type { ReleaseVersionStatus } from '../../../shared/models'
 import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
@@ -30,16 +30,21 @@ export interface VersionOption {
 
 interface Props {
   projectId: string
+  projectTypes: readonly ProjectType[]
   containers: ReleaseVersionWithBuilds[]
   reqs: WorkRow[]
   bugs: WorkRow[]
   selectedId: string | null
   onSelect: (id: string | null) => void
-  /** 项目概况甘特图点版本条：进入本页后展开该版本抽屉（一次性请求） */
+  /** 指定版本时展开该版本抽屉（一次性请求） */
   focusVersionId?: string | null
   onFocusConsumed?: () => void
   /** 任何数据变更后由父级重新加载（版本 + 需求 + BUG） */
   onChanged: () => void
+  /** 只渲染详情抽屉、不渲染版本列表页（项目概况甘特图点条直接看详情用） */
+  drawerOnly?: boolean
+  /** drawerOnly 模式下抽屉被关掉时通知父级卸载自身 */
+  onDrawerClosed?: () => void
 }
 
 /* 需求/BUG 状态枚举值 → 中文标签（范围列表右侧显示） */
@@ -252,7 +257,7 @@ function BuildRowMenu({
   )
 }
 
-export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, onSelect, focusVersionId, onFocusConsumed, onChanged }: Props) {
+export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, selectedId, onSelect, focusVersionId, onFocusConsumed, onChanged, drawerOnly, onDrawerClosed }: Props) {
   const [tab, setTab] = useState<string>('all')
   const [search, setSearch] = useState('')
   const [reqFilter, setReqFilter] = useState('')
@@ -350,6 +355,16 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
   useEffect(() => {
     if (drawer && !drawerContainer && !(drawer.kind === 'version' && drawer.creating)) setDrawer(null)
   }, [drawer, drawerContainer])
+
+  /* drawerOnly：抽屉被关掉（点外部 / 顶栏关闭 / 删除）后通知父级卸载，避免甘特图上方留空壳；
+     版本在打开前被删掉（聚焦请求已消费但没有抽屉）时同样通知父级，避免挂着一个空组件 */
+  const openedOnceRef = useRef(false)
+  useEffect(() => {
+    if (!drawerOnly) return
+    if (drawer) { openedOnceRef.current = true; return }
+    if (openedOnceRef.current) { onDrawerClosed?.(); return }
+    if (!focusVersionId) onDrawerClosed?.()
+  }, [drawerOnly, drawer, focusVersionId, onDrawerClosed])
 
   const run = (action: Promise<unknown>, done?: () => void) => {
     action.then(() => { done?.(); onChanged() }).catch((error: Error) => alertRef.current(error.message || '操作失败'))
@@ -696,6 +711,8 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
 
   return (
     <>
+      {!drawerOnly && (
+        <>
       {/* ── 顶栏：标签页 + 新建版本 ── */}
       <div className="task-bar">
         <div className="task-tabs">
@@ -867,6 +884,9 @@ export function VersionPanel({ projectId, containers, reqs, bugs, selectedId, on
         </div>
         {rows.length === 0 && <Empty title={emptyCopy.title} hint={emptyCopy.hint} />}
         </div>
+      )}
+
+        </>
       )}
 
       {/* ── 统一详情抽屉（任务清单同款）：版本内容 / 发布记录内容 ── */}

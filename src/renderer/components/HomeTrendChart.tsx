@@ -1,9 +1,9 @@
 /**
- * 项目概况：最近 14 天新增折线图。
- * 需求 / BUG / 灵感 三条曲线 + X/Y 轴 + 悬停读数。
+ * 项目概况：新增趋势面积曲线（时间窗由外部切换，长区间按周聚合）。
+ * 需求 / BUG / 灵感 三条曲线 + 曲线下渐变面积 + 空心数据点 + 悬停读数。
  * 纯 SVG 手绘：尺寸跟随容器，Y 轴取整数刻度，曲线用单调三次插值（不过冲、不画到负值）。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 
 export interface TrendDay {
@@ -27,10 +27,12 @@ const SERIES = [
 type SeriesKey = (typeof SERIES)[number]['key']
 
 /** 面板被拉高时的最小绘图高度；实际高度由容器决定（见 .dash-chart flex:1） */
-const MIN_CHART_HEIGHT = 208
-const MARGIN = { top: 14, right: 16, bottom: 26, left: 38 }
+const MIN_CHART_HEIGHT = 150
+const MARGIN = { top: 10, right: 16, bottom: 24, left: 38 }
 /** 命中区左右各外扩，补上点位于边缘时的手感 */
 const HIT_PAD = 10
+/** 曲线下渐变面积：贴着曲线处最浓，落到底部消失（浓度按主题在 CSS 里调，按各自面积 bbox 计算） */
+const AREA_STOPS = ['0%', '55%', '100%'] as const
 
 /** 14 天合计（图例与 aria 文案共用） */
 export function trendTotals(days: TrendDay[]): Record<SeriesKey, number> {
@@ -93,11 +95,29 @@ function monotonePath(points: Array<[number, number]>): string {
   return path
 }
 
-export function HomeTrendChart({ days }: { days: TrendDay[] }) {
+/** 曲线闭合到底线：与曲线同一条描边，保证面积贴边不露缝 */
+function areaPath(points: Array<[number, number]>, baseline: number): string {
+  if (points.length === 0) return ''
+  const first = points[0][0]
+  const last = points[points.length - 1][0]
+  return `${monotonePath(points)} L ${round(last)} ${round(baseline)} L ${round(first)} ${round(baseline)} Z`
+}
+
+export interface HomeTrendChartProps {
+  days: TrendDay[]
+  /** 时间窗文案（空态与读屏提示）：如「最近 30 天」 */
+  rangeLabel?: string
+  /** 长区间按周聚合：读屏文案补充「按周汇总」 */
+  weekly?: boolean
+}
+
+export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = false }: HomeTrendChartProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
+  /* 渐变 id 必须全页唯一：项目概况与窗口重挂载时同 id 会互相抢色 */
+  const gradientId = `trend-area-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
 
   /* 跟随容器尺寸重算几何：拉伸 viewBox 会把文字和圆点一起拉变形 */
   useEffect(() => {
@@ -137,6 +157,10 @@ export function HomeTrendChart({ days }: { days: TrendDay[] }) {
   const hasLabel = (index: number) => labelStride === 1 || (count - 1 - index) % labelStride === 0
   const activeSeries = SERIES.filter((series) => days.some((day) => day[series.key] > 0))
   const hoverDay = hover !== null ? days[hover] : undefined
+  /* 30 天这种密点位收小圆点，避免点连成串；悬浮点始终比常态大一圈 */
+  const dotRadius = count > 18 ? 2.4 : 3.2
+  const focusRadius = dotRadius + 1.4
+  const rangeText = `${rangeLabel}${weekly ? '（按周汇总）' : ''}`
 
   const pointerToIndex = (event: ReactPointerEvent<SVGRectElement>) => {
     if (count === 0) return null
@@ -151,7 +175,7 @@ export function HomeTrendChart({ days }: { days: TrendDay[] }) {
       {empty ? (
         <div className="dash-chart-empty" style={{ height: chartHeight }}>
           <img className="dash-chart-empty-art" src="./branding/empty-state.png" alt="" draggable={false} />
-          <span>最近 14 天暂无新增</span>
+          <span>{rangeLabel}暂无新增</span>
           <em>新建需求 / BUG 或记录灵感后，这里会画出趋势</em>
         </div>
       ) : width > 0 && (
@@ -161,59 +185,71 @@ export function HomeTrendChart({ days }: { days: TrendDay[] }) {
           height={chartHeight}
           viewBox={`0 0 ${width} ${chartHeight}`}
           role="img"
-          aria-label={`最近 14 天新增：需求 ${totals.req} 条，BUG ${totals.bug} 条，灵感 ${totals.ins} 条`}
+          aria-label={`${rangeText}新增：需求 ${totals.req} 条，BUG ${totals.bug} 条，灵感 ${totals.ins} 条`}
         >
-          {/* Y 轴：横向网格 + 整数刻度 */}
+          {/* 渐变面积：每个序列一条自上而下淡出的填充（颜色留在 CSS，主题切换不用改这里） */}
+          <defs>
+            {activeSeries.map((series) => (
+              <linearGradient
+                id={`${gradientId}-${series.key}`}
+                key={`area-${series.key}`}
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="1"
+              >
+                {AREA_STOPS.map((offset, index) => (
+                  <stop
+                    key={offset}
+                    offset={offset}
+                    className={`dash-chart-area-stop ${series.key} s${index}`}
+                  />
+                ))}
+              </linearGradient>
+            ))}
+          </defs>
+
+          {/* 网格：只有淡横线与日期对齐的竖线，不画坐标轴线与刻度短线 */}
           {scale.ticks.map((tick) => (
-            <g key={`y-${tick}`}>
-              <line
-                className={`dash-chart-grid${tick === 0 ? ' is-base' : ''}`}
-                x1={MARGIN.left}
-                x2={width - MARGIN.right}
-                y1={yAt(tick)}
-                y2={yAt(tick)}
-              />
-              <text
-                className="dash-chart-axis"
-                x={MARGIN.left - 8}
-                y={yAt(tick)}
-                textAnchor="end"
-                dominantBaseline="middle"
-              >{tick}</text>
-            </g>
+            <line
+              key={`y-${tick}`}
+              className="dash-chart-grid"
+              x1={MARGIN.left}
+              x2={width - MARGIN.right}
+              y1={yAt(tick)}
+              y2={yAt(tick)}
+            />
           ))}
-          {/* 轴线：左侧 Y 轴 + 底部 X 轴 */}
-          <line
-            className="dash-chart-axis-line"
-            x1={MARGIN.left}
-            x2={MARGIN.left}
-            y1={MARGIN.top}
-            y2={baseline}
-          />
-          <line
-            className="dash-chart-axis-line"
-            x1={MARGIN.left}
-            x2={width - MARGIN.right}
-            y1={baseline}
-            y2={baseline}
-          />
-          {/* X 轴刻度：日期 + 短刻度线 */}
-          {days.map((day, index) => (hasLabel(index) ? (
-            <g key={`x-${day.key}`}>
+          {days.map((day, index) => (
+            hasLabel(index) && index > 0 && index < count - 1 ? (
               <line
-                className="dash-chart-tick"
+                key={`v-${day.key}`}
+                className="dash-chart-vgrid"
                 x1={xAt(index)}
                 x2={xAt(index)}
-                y1={baseline}
-                y2={baseline + 4}
+                y1={MARGIN.top}
+                y2={baseline}
               />
-              <text
-                className="dash-chart-axis"
-                x={xAt(index)}
-                y={baseline + 17}
-                textAnchor="middle"
-              >{day.label}</text>
-            </g>
+            ) : null
+          ))}
+          {scale.ticks.map((tick) => (
+            <text
+              key={`tick-${tick}`}
+              className="dash-chart-axis"
+              x={MARGIN.left - 10}
+              y={yAt(tick)}
+              textAnchor="end"
+              dominantBaseline="middle"
+            >{tick}</text>
+          ))}
+          {days.map((day, index) => (hasLabel(index) ? (
+            <text
+              key={`x-${day.key}`}
+              className="dash-chart-axis"
+              x={xAt(index)}
+              y={baseline + 18}
+              textAnchor="middle"
+            >{day.label}</text>
           ) : null))}
 
           {/* 悬浮竖线：先画在曲线下面，避免压住读数点 */}
@@ -227,6 +263,15 @@ export function HomeTrendChart({ days }: { days: TrendDay[] }) {
             />
           )}
 
+          {/* 先铺所有面积，再画曲线与数据点：后画的面积不会盖住前一条曲线 */}
+          {activeSeries.map((series) => (
+            <path
+              key={`fill-${series.key}`}
+              className={`dash-chart-area ${series.key}`}
+              fill={`url(#${gradientId}-${series.key})`}
+              d={areaPath(days.map((day, index) => [xAt(index), yAt(day[series.key])] as [number, number]), baseline)}
+            />
+          ))}
           {/* 三条曲线 + 数据点；全 0 的序列不画线，避免三条线在基线上互相遮住 */}
           {activeSeries.map((series) => (
             <g className={`dash-chart-series ${series.key}`} key={series.key}>
@@ -244,7 +289,7 @@ export function HomeTrendChart({ days }: { days: TrendDay[] }) {
                     className={`dash-chart-dot${focused ? ' is-focus' : ''}`}
                     cx={xAt(index)}
                     cy={yAt(day[series.key])}
-                    r={focused ? 3.4 : 2.2}
+                    r={focused ? focusRadius : dotRadius}
                   />
                 )
               })}

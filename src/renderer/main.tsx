@@ -9,7 +9,8 @@ import { ProjectCategorySettings } from './components/ProjectCategorySettings'
 import { ProjectCategoryField } from './components/ProjectCategoryField'
 import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel } from './components/KnowledgePanel'
-import { HomeTrendChart, trendTotals, type TrendDay } from './components/HomeTrendChart'
+import { HomeTrendChart, trendTotals } from './components/HomeTrendChart'
+import { buildTrendSeries } from './trendSeries'
 import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
@@ -133,6 +134,11 @@ function App(): React.JSX.Element {
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
+  /* 项目概况甘特图：点条只在原位开抽屉，不切到任务清单 / 版本迭代页 */
+  const [ganttTaskDrawer, setGanttTaskDrawer] = useState<{ kind: TaskKind; row: TaskRow } | null>(null)
+  const [ganttVersionDrawer, setGanttVersionDrawer] = useState<string | null>(null)
+  /* 一次性聚焦请求：抽屉打开后立即消费，避免版本数据刷新时重置抽屉里的草稿 */
+  const [ganttVersionFocus, setGanttVersionFocus] = useState<string | null>(null)
   const [taskBusy, setTaskBusy] = useState(false)
   const [taskMeta, setTaskMeta] = useState<TaskMeta>(() => loadTaskMeta('default'))
   // 切换项目时同步标签库/分类库
@@ -167,6 +173,8 @@ function App(): React.JSX.Element {
   const [homeInsFilter, setHomeInsFilter] = useState<'all' | 'adopted' | 'storage' | 'dropped'>('all')
   const homeInsIconBtnRef = useRef<HTMLButtonElement | null>(null)
   const [homeInsIconOpen, setHomeInsIconOpen] = useState(false)
+  /* 项目概况：新增趋势时间窗（7/14/30 天按日聚合，90 天按周聚合） */
+  const [trendRange, setTrendRange] = useState<'7' | '14' | '30' | '90'>('14')
   /* 项目概况：甘特时间范围（月 / 季） */
   const [ganttRange, setGanttRange] = useState<'month' | 'quarter' | 'year'>('month')
   /* 甘特当前查看的月份/季度锚点（默认今天） */
@@ -210,6 +218,12 @@ function App(): React.JSX.Element {
 
   /* 项目概况：视图切换（数据 / 灵感 / 甘特图） */
   const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt'>('data')
+  /* 离开项目概况 / 切换子页签 / 换项目时收起甘特抽屉，回来不再自动弹 */
+  useEffect(() => {
+    setGanttTaskDrawer(null)
+    setGanttVersionDrawer(null)
+    setGanttVersionFocus(null)
+  }, [module, homeTab, activeProject])
   /* 打开甘特视图时默认滚动到今天（锚点在当月/当季时） */
   useEffect(() => {
     if (homeTab !== 'gantt') return
@@ -237,7 +251,6 @@ function App(): React.JSX.Element {
   const [insDrawerOpen, setInsDrawerOpen] = useState(false)
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   /** 甘特图点版本条：切到版本迭代后展开该版本抽屉，用完即清空 */
-  const [focusVersionId, setFocusVersionId] = useState<string | null>(null)
   const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -592,7 +605,6 @@ function App(): React.JSX.Element {
 
   /* ── 项目概况：分析数据 ── */
   const homeStats = useMemo(() => {
-    const now = Date.now()
     const reqDone = reqs.filter((r) => r.status === 'done').length
     const bugFixed = bugs.filter((b) => b.status === 'verified').length
     const insAdopted = projectIns.filter((i) => i.status === 'adopted').length
@@ -620,47 +632,17 @@ function App(): React.JSX.Element {
     const severities = [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({
       label, count: bugs.filter((b) => b.severity === value).length,
     }))
-    /* 14 天趋势（需求/BUG/灵感新增）：按本地年月日聚合成曲线数据 */
-    const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-    const dayKey = (iso?: string) => {
-      if (!iso) return ''
-      const d = new Date(iso)
-      return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
-    }
-    const countByDay = (rows: Array<{ iso?: string }>) => {
-      const counts = new Map<string, number>()
-      for (const row of rows) {
-        const key = dayKey(row.iso)
-        if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
-      }
-      return counts
-    }
-    const reqByDay = countByDay(reqs.map((r) => ({ iso: r.createTime })))
-    const bugByDay = countByDay(bugs.map((b) => ({ iso: b.createTime })))
-    const insByDay = countByDay(projectIns.map((x) => ({ iso: x.createdAt })))
-    const trend: TrendDay[] = []
-    for (let i = 13; i >= 0; i -= 1) {
-      const d = new Date(now)
-      d.setDate(d.getDate() - i)
-      const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
-      trend.push({
-        key,
-        label: `${d.getMonth() + 1}/${d.getDate()}`,
-        weekday: WEEKDAYS[d.getDay()],
-        req: reqByDay.get(key) ?? 0,
-        bug: bugByDay.get(key) ?? 0,
-        ins: insByDay.get(key) ?? 0,
-      })
-    }
-    /* 7 天迷你趋势（KPI 卡片 sparkline） */
-    const last7 = trend.slice(-7)
+    /* 新增趋势（需求/BUG/灵感）：按所选时间窗聚合；KPI 迷你柱固定近 7 天 */
+    const { trend, spark7 } = buildTrendSeries({
+      reqTimes: reqs.map((r) => r.createTime),
+      bugTimes: bugs.map((b) => b.createTime),
+      insTimes: projectIns.map((x) => x.createdAt),
+      windowDays: Number(trendRange),
+    })
+
     return {
       reqPipeline, bugPipeline,
-      spark7: {
-        req: last7.map((d) => d.req),
-        bug: last7.map((d) => d.bug),
-        ins: last7.map((d) => d.ins),
-      },
+      spark7,
       reqTotal: reqs.length, reqDone,
       bugTotal: bugs.length, bugFixed,
       insTotal: projectIns.length, insAdopted,
@@ -669,7 +651,7 @@ function App(): React.JSX.Element {
       bugRate: bugs.length ? Math.round((bugFixed / bugs.length) * 100) : 0,
       insRate: projectIns.length ? Math.round((insAdopted / projectIns.length) * 100) : 0,
     }
-  }, [reqs, bugs, projectIns])
+  }, [reqs, bugs, projectIns, trendRange])
 
   /* 甘特数据：月 / 季窗口（跨窗口任务两端加延续标记） */
   const ganttData = useMemo(() => {
@@ -795,19 +777,18 @@ function App(): React.JSX.Element {
     [ganttData.vers, ganttVerFilter],
   )
 
-  /** 甘特条点击：切到对应模块并直接打开该条目的抽屉 */
+  /** 甘特条点击：只打开该条目的详情抽屉，停留在项目概况（不切页） */
   function openGanttItem(kind: TaskKind | 'versions', id: string) {
     if (kind === 'versions') {
-      setSelectedVersionId(id)
-      setFocusVersionId(id)
-      setModule('versions')
+      setGanttTaskDrawer(null)
+      setGanttVersionDrawer(id)
+      setGanttVersionFocus(id)
       return
     }
     const target = (kind === 'requirements' ? reqs : bugs).find((item) => item.id === id)
     if (!target) return
-    setModule('tasks')
-    setTaskTab(kind)
-    setTaskEditor({ kind, row: target as TaskRow })
+    setGanttVersionDrawer(null)
+    setGanttTaskDrawer({ kind, row: target as TaskRow })
   }
 
   /** 项目概况页：快速添加本项目灵感 */
@@ -879,6 +860,7 @@ function App(): React.JSX.Element {
           if (toLink.length || toUnlink.length) reloadInspirations()
         }
         setTaskEditor(null)
+        setGanttTaskDrawer(null)
         loadTasks(projectId)
       })
       .catch((err: Error) => window.alert(err.message || '保存失败'))
@@ -1506,11 +1488,11 @@ function App(): React.JSX.Element {
               : undefined
         }
         onClick={(event) => {
-          // 点击内容区空白处关闭右侧详情面板
-          if (!taskEditor || module !== 'tasks') return
+          // 点击内容区空白处关闭右侧详情面板（任务清单 / 项目概况甘特抽屉共用）
           const target = event.target as HTMLElement
           if (target.closest('.task-row, .menu, .popover-layer, .task-drawer, .task-create, button, input, textarea, select, a, [role="button"]')) return
-          setTaskEditor(null)
+          if (taskEditor && module === 'tasks') setTaskEditor(null)
+          if (ganttTaskDrawer && module === 'home') setGanttTaskDrawer(null)
         }}
       >
         {module === 'settings' ? (
@@ -1882,6 +1864,7 @@ function App(): React.JSX.Element {
         ) : needProject ? (
           <Empty title={categoryFilter === null ? "还没有项目" : "此分类还没有项目"} hint="点击左侧「＋ 新项目」开始" />
         ) : module === 'home' ? (
+          <>
           <div className="home dash">
             {/* HERO：项目身份 + 关键元信息 */}
             <header className="dash-hero">
@@ -1934,18 +1917,38 @@ function App(): React.JSX.Element {
               ))}
             </section>
 
-            {/* 主工作面：14 天新增曲线（X 轴日期 + Y 轴条数） */}
+            {/* 主工作面：新增趋势曲线（时间窗切换 + X 轴日期 + Y 轴条数） */}
             <section className="dash-main">
               <div className="dash-panel dash-panel--wide">
                 <div className="dash-panel-head">
-                  <span>最近 14 天新增</span>
-                  <span className="dash-legend">
-                    <span className="dash-legend-item"><i className="req" />需求<em>{homeStats.trendTotals.req}</em></span>
-                    <span className="dash-legend-item"><i className="bug" />BUG<em>{homeStats.trendTotals.bug}</em></span>
-                    <span className="dash-legend-item"><i className="ins" />灵感<em>{homeStats.trendTotals.ins}</em></span>
+                  <span className="dash-panel-title">
+                    新增趋势
+                    {trendRange === '90' && <em className="dash-panel-note">按周汇总</em>}
+                  </span>
+                  <span className="dash-panel-tools">
+                    <span className="dash-range" role="group" aria-label="趋势时间范围">
+                      {([['7', '7 天'], ['14', '14 天'], ['30', '30 天'], ['90', '90 天']] as const).map(([value, label]) => (
+                        <button
+                          type="button"
+                          key={value}
+                          className={trendRange === value ? 'active' : ''}
+                          aria-pressed={trendRange === value}
+                          onClick={() => setTrendRange(value)}
+                        >{label}</button>
+                      ))}
+                    </span>
+                    <span className="dash-legend">
+                      <span className="dash-legend-item"><i className="req" />需求<em>{homeStats.trendTotals.req}</em></span>
+                      <span className="dash-legend-item"><i className="bug" />BUG<em>{homeStats.trendTotals.bug}</em></span>
+                      <span className="dash-legend-item"><i className="ins" />灵感<em>{homeStats.trendTotals.ins}</em></span>
+                    </span>
                   </span>
                 </div>
-                <HomeTrendChart days={homeStats.trend} />
+                <HomeTrendChart
+                  days={homeStats.trend}
+                  rangeLabel={`最近 ${trendRange} 天`}
+                  weekly={trendRange === '90'}
+                />
               </div>
             </section>
               </>
@@ -2242,6 +2245,42 @@ function App(): React.JSX.Element {
               />
             )}
           </div>
+          {ganttTaskDrawer && activeProject && (
+            <TaskEditor
+              key={`gantt-${ganttTaskDrawer.kind}-${ganttTaskDrawer.row.id}`}
+              open
+              kind={ganttTaskDrawer.kind}
+              meta={taskMeta}
+              onMetaChange={(next) => {
+                setTaskMeta(next)
+                if (activeProject) saveTaskMeta(activeProject, next)
+              }}
+              row={ganttTaskDrawer.row}
+              versions={vers.map((v) => ({ id: v.id, version: v.version, statusLabel: VERSION_STATUS_LABELS[v.status] }))}
+              projectTypes={active?.types ?? []}
+              busy={taskBusy}
+              inspirations={insRows}
+              onClose={() => setGanttTaskDrawer(null)}
+              onSubmit={(input, linkedIds) => saveTask(ganttTaskDrawer.kind, ganttTaskDrawer.row, input, linkedIds)}
+            />
+          )}
+          {ganttVersionDrawer && activeProject && (
+            <VersionPanel
+              drawerOnly
+              projectId={activeProject}
+              projectTypes={active?.types ?? []}
+              containers={vers}
+              reqs={reqs}
+              bugs={bugs}
+              selectedId={ganttVersionDrawer}
+              onSelect={() => undefined}
+              focusVersionId={ganttVersionFocus}
+              onFocusConsumed={() => setGanttVersionFocus(null)}
+              onDrawerClosed={() => setGanttVersionDrawer(null)}
+              onChanged={() => reloadAll(activeProject)}
+            />
+          )}
+          </>
         ) : module === 'knowledge' ? (
           active ? (
             <KnowledgePanel
@@ -2310,13 +2349,12 @@ function App(): React.JSX.Element {
           activeProject && (
             <VersionPanel
               projectId={activeProject}
+              projectTypes={active?.types ?? []}
               containers={vers}
               reqs={reqs}
               bugs={bugs}
               selectedId={selectedVersionId}
               onSelect={setSelectedVersionId}
-              focusVersionId={focusVersionId}
-              onFocusConsumed={() => setFocusVersionId(null)}
               onChanged={() => reloadAll(activeProject)}
             />
           )
