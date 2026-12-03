@@ -23,7 +23,6 @@ export function ProjectCategoryField({ value = '', categories, onChange }: Proje
         align="left"
         menuClassName="project-category-menu"
       />
-      {options.length === 0 && <span className="hint">可在设置中添加项目分类。</span>}
     </div>
   )
 }

@@ -1,0 +1,365 @@
+/** MCP 工具目录：分组、工具定义、参数 schema 与校验器缓存 */
+
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js'
+import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation/types.js'
+import { PROJECT_TYPES } from '../../shared/models'
+import { attachmentTools } from './mcp-attachments'
+import { inspirationTools } from './mcp-inspirations'
+import { versionTools } from './mcp-versions'
+import { DOCUMENT_GUIDE_TYPES } from './mcp-document-guide'
+
+/** 工具分类：新增能力（任务、版本、画布等）时在这里追加分组即可 */
+export const MCP_TOOL_GROUPS = [
+  { id: 'basic', label: '基础' },
+  { id: 'knowledge', label: '知识库' },
+  { id: 'tasks', label: '需求 / BUG' },
+  { id: 'inspirations', label: '灵感' },
+  { id: 'versions', label: '版本迭代' },
+] as const
+
+type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
+
+const TASK_PROJECT = { type: 'string', minLength: 1, description: '项目名称或 ID（list_projects 可查；列表省略时取第一个项目）' }
+const TASK_KIND = { type: 'string', description: '任务类型：requirement（需求）或 bug（BUG）；兼容复数和中文' }
+const TASK_ID = { type: 'string', minLength: 1, description: '任务 ID（可用 list_tasks 查询）' }
+const TASK_STATUS = { type: 'string', description: '需求：inbox/evaluating/planned/doing/verifying/done/dropped；BUG：open/in_progress/pending_verify/verified/cannot_repro/wontfix（兼容中文名）' }
+const TASK_VERSION_ID = { type: ['string', 'null'], description: '同项目版本容器 ID（list_versions 可查），null 或空串表示无版本' }
+const TASK_BUILD_ID = { type: ['string', 'null'], description: '同项目版本发布记录 ID（list_versions 可查），null 或空串表示无测试包' }
+const TASK_PRIORITY = { type: 'string', description: '优先级（仅需求）：P0/P1/P2/P3；兼容 紧急/高/中/低' }
+const TASK_SEVERITY = { type: 'string', description: '严重程度（仅 BUG）：blocker/critical/major/minor；兼容 致命/严重/一般/轻微' }
+const TASK_CATEGORY = { type: 'string', description: '项目任务分类（自由文本）' }
+const TASK_RAW = { type: 'string', description: '仅新建可用。未传 description 时，原始反馈全文原样存入 description；仍需提供标题' }
+const TASK_WRITE_SCHEMA = {
+  title: { type: 'string', minLength: 1, description: '标题（必填），建议不超过 30 字；BUG 写条件与现象，需求写能力' },
+  description: { type: 'string', description: '详细描述（Markdown）；字段拆分与格式见 get_task_field_guide' },
+  status: TASK_STATUS,
+  category: TASK_CATEGORY,
+  tags: { type: 'array', items: { type: 'string' }, description: '标签数组；传 [] 清空' },
+  source: { type: 'string', description: '来源渠道（如 App Store 评论、用户访谈、自测）' },
+  contact: { type: 'string', description: '可直接联络的帐号或邮件地址；有昵称可用「昵称+帐号」' },
+  priority: TASK_PRIORITY,
+  severity: TASK_SEVERITY,
+  projectTypes: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '适用项目类型子集；传 [] 清空' },
+  version: { type: 'string', description: '同项目版本号，如 v0.2.0；空串清空；不能与 versionId 同传' },
+  versionId: TASK_VERSION_ID,
+  buildId: { ...TASK_BUILD_ID, description: `${TASK_BUILD_ID.description}；单传 ID 时自动归属对应版本，单传 null 时保留版本` },
+  inspirationIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '仅需求：完整灵感 ID 列表（list_inspirations 可查）；绑定会标记为已采纳，传 [] 取消关联，省略保留' },
+  acceptance: { type: 'string', description: '可独立验证的验收条件' },
+  fixVersion: { type: 'string', description: '修复版本文本（仅 BUG）；与版本容器和测试包关系独立' },
+  reproRate: { type: 'string', description: '复现概率（仅 BUG）：always/high/low/once，兼容中文名；空串清空' },
+  environment: { type: 'string', description: '运行环境或综合复现信息（仅 BUG），建议分行记录设备、系统、版本与网络' },
+  reproSteps: { type: 'string', description: '复现步骤（仅 BUG），编号一行一步' },
+  expected: { type: 'string', description: '期望结果（仅 BUG）' },
+  actual: { type: 'string', description: '实际结果（仅 BUG）' },
+  closeReason: { type: 'string', description: '关闭原因（仅 BUG）' },
+}
+const TASK_LIST_SCHEMA = {
+  project: TASK_PROJECT,
+  kind: TASK_KIND,
+  query: { type: 'string', description: '搜索任务标题（不区分大小写）' },
+  status: TASK_STATUS,
+  category: TASK_CATEGORY,
+  tag: { type: 'string', description: '按单个标签精确筛选' },
+  projectType: { type: 'string', enum: [...PROJECT_TYPES], description: '按适用项目类型筛选' },
+  version: { type: 'string', description: '按所属版本或 BUG 修复版本筛选（兼容 v 前缀）' },
+  versionId: TASK_VERSION_ID,
+  buildId: TASK_BUILD_ID,
+  priority: TASK_PRIORITY,
+  severity: TASK_SEVERITY,
+  hasInspiration: { type: 'boolean', description: '仅筛选需求：是否有关联灵感' },
+  sort: { type: 'string', enum: ['updated_desc', 'updated_asc'], description: '按更新时间排序，默认 updated_desc' },
+  limit: { type: 'integer', minimum: 1, maximum: 200, description: '本页最大总条数，省略时返回全部匹配项' },
+  offset: { type: 'integer', minimum: 0, description: '排序后跳过的条数，默认 0' },
+}
+
+/** 工具参数说明（设置页展开详情用；直接从 inputSchema 推导，避免与校验 schema 漂移） */
+export interface McpToolParam {
+  name: string
+  description: string
+  required?: boolean
+}
+
+export interface McpToolEntry {
+  name: string
+  description: string
+  write: boolean
+  group: McpToolGroupId
+  params?: ReadonlyArray<McpToolParam>
+}
+
+function schemaParams(schema: {
+  properties?: Record<string, unknown>
+  required?: readonly string[]
+}): McpToolParam[] {
+  return Object.entries(schema.properties ?? {}).map(([name, value]) => {
+    const field = (value ?? {}) as { description?: unknown }
+    return {
+      name,
+      description: typeof field.description === 'string' ? field.description : name,
+      required: schema.required?.includes(name) || undefined,
+    }
+  })
+}
+
+const domainTools = [...inspirationTools, ...versionTools, ...attachmentTools]
+export const domainByName = new Map(domainTools.map(tool => [tool.name, tool]))
+
+/** 非领域工具：知识库 + 项目 + 任务。参数说明统一由 inputSchemaFor 生成 */
+const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
+  { name: 'list_projects', description: '用户问「有哪些项目 / 某个项目是做什么的」，或任何操作前需要确定项目时使用。返回 id、名称、分类、类型与简介；不返回本机路径，知识库操作用项目名/ID + 相对路径。', write: false, group: 'basic' },
+  {
+    name: 'create_project',
+    description: '用户要新建项目时使用。可带简介、分类、本地目录与项目类型；不写入示例数据，知识库绑定仍需在客户端操作。',
+    write: true, group: 'basic',
+  },
+  {
+    name: 'update_project',
+    description: '用户要改项目名称、简介、分类、项目类型或图标时使用。只更新传入的字段；icon 传 data URL 设置图标、传空串清除。项目目录与知识库绑定仍归客户端。',
+    write: true, group: 'basic',
+  },
+  {
+    name: 'get_organization_rules',
+    description: '整理或新建知识库文档前先调用。返回放置决策步骤、新建分组政策与当前可见分组列表（读锁分组不会列出）。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'get_document_guide',
+    description: '写知识库文档前先调用。返回通用写作规范，以及 database（数据库设计）、api（接口文档）模板；省略 type 只返回通用规范。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'audit_documents',
+    description: '用户说「知识库检查一下 / 有没有重复 / 文档规范吗 / 有没有断链」时使用。只读扫描：缺元信息、缺表格、空壳、过期、重复标题或开头、wiki 断链；不修改任何文件。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'list_documents',
+    description: '用户问知识库里有什么、或写文档前确认目录时使用。受知识库权限限制，writable=false 表示 MCP 不可写。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'read_document',
+    description: '需要读取文档正文时使用；读锁文件按不存在处理。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'search_documents',
+    description: '用户说「找一下之前写过的 / 知识库里关于 X 的」时使用。在 Markdown 正文中搜关键词；读锁文件不会出现在结果里。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'create_folder',
+    description: '用户要在知识库新建分组时使用。支持多级路径，目标分组写锁会拒绝；新建前先按 get_organization_rules 决策。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'create_document',
+    description: '用户说「把这份内容放进知识库 / 建个新文档」时使用。放置位置先看 get_organization_rules 与 list_documents，不要猜目录。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'write_document',
+    description: '整篇覆盖已有文档时使用。写锁会拒绝；想保留原文改用 append_to_document。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'append_to_document',
+    description: '在文档末尾追加内容时使用（自动补空行）；写锁会拒绝。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'move_document',
+    description: '整理知识库、把文档或文件夹挪到合适分组时使用。源或目标写锁会拒绝；批量收拢先出移动计划再逐条执行。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'delete_document',
+    description: '用户明确要删文档或文件夹时使用。移入 Vault 的 .trash 可在 Finder 恢复；目标或文件夹内有受限文件时拒绝。',
+    write: true, group: 'knowledge',
+  },
+  { name: 'get_task_field_guide', description: '建需求或 BUG 前先调用。返回字段拆分规则、任务关系与反馈采集模板。', write: false, group: 'tasks' },
+  {
+    name: 'list_tasks',
+    description: '用户问某个需求/BUG 做到哪了、或建任务前查重时使用。支持关键词、状态、版本、标签筛选；详情用 get_task。',
+    write: false, group: 'tasks',
+  },
+  {
+    name: 'get_task',
+    description: '读取单个需求或 BUG 的全部字段、版本与测试包、关联灵感与附件元数据；写完任务后回读核验。',
+    write: false, group: 'tasks',
+  },
+  {
+    name: 'create_task',
+    description: '用户口述反馈、贴需求、提 BUG、说「记一下 / 记到项目里」时使用。字段怎么拆先看 get_task_field_guide，疑似重复先用 list_tasks 查重。',
+    write: true, group: 'tasks',
+  },
+  {
+    name: 'update_task',
+    description: '推进状态、补字段或改优先级时使用。只改传入字段；状态推进要有依据（用户确认验收、构建已发布或测试结果）。',
+    write: true, group: 'tasks',
+  },
+  {
+    name: 'delete_task',
+    description: '用户明确要删除需求或 BUG 时使用；删除需求会解除灵感关联。',
+    write: true, group: 'tasks',
+  },
+]
+
+/** 对外暴露的工具清单（设置页展示；params 与 inputSchema 同源） */
+export const MCP_TOOLS: ReadonlyArray<McpToolEntry> = [
+  ...domainTools.map(({ name, description, write, group, inputSchema }) => ({
+    name, description, write, group,
+    params: schemaParams(inputSchema),
+  })),
+  ...LITERAL_TOOLS.map((tool) => ({
+    ...tool,
+    params: schemaParams(inputSchemaFor(tool.name)),
+  })),
+]
+
+function buildToolCatalog() {
+  const validator = new AjvJsonSchemaValidator()
+  const tools = MCP_TOOLS.map(tool => {
+    const inputSchema = domainByName.get(tool.name)?.inputSchema ?? inputSchemaFor(tool.name)
+    return { name: tool.name, description: tool.description, inputSchema,
+      annotations: { readOnlyHint: !tool.write, openWorldHint: false } }
+  })
+  const validators = new Map(tools.map(tool => [tool.name, validator.getValidator(tool.inputSchema as JsonSchemaType)]))
+  return { tools, validators }
+}
+
+let catalogCache: ReturnType<typeof buildToolCatalog> | undefined
+
+export function toolCatalog(): ReturnType<typeof buildToolCatalog> {
+  catalogCache ??= buildToolCatalog()
+  return catalogCache
+}
+
+/**
+ * 构建一份 FishBone MCP 服务实例（不含传输层）。
+ * stdio 与 HTTP 共用；HTTP 每个会话使用独立实例，服务本体不持有连接状态。
+ */
+function inputSchemaFor(name: string) {
+  const projectProp = { type: 'string', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }
+  switch (name) {
+    case 'list_projects':
+      return { type: 'object', properties: {}, additionalProperties: false }
+    case 'create_project':
+      return {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '项目名称（必填）' },
+          description: { type: 'string', description: '项目简介' },
+          category: { type: 'string', description: '项目分类（自由文本；不存在时自动创建）' },
+          directory: { type: 'string', description: '本地目录（可选，全库内不可与其他项目重复）' },
+          types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '项目类型子集' },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      }
+    case 'update_project':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          name: { type: 'string', minLength: 1, description: '新的项目名称（省略则不改）' },
+          description: { type: 'string', description: '新的项目简介（省略则不改）' },
+          category: { type: 'string', description: '新的项目分类（省略则不改；空串表示清空）' },
+          types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '新的项目类型子集（省略则不改；[] 清空）' },
+          icon: { type: 'string', description: '项目图标：data:image/...;base64,... 形式的图片数据；空串表示清除图标' },
+        },
+        required: ['project'],
+        additionalProperties: false,
+      }
+    case 'get_document_guide':
+      return {
+        type: 'object',
+        properties: {
+          type: { type: 'string', enum: [...DOCUMENT_GUIDE_TYPES], description: '文档类型：general 通用、database 数据库设计、api 接口文档；省略按 general' },
+        },
+        additionalProperties: false,
+      }
+    case 'audit_documents':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          staleDays: { type: 'integer', minimum: 30, maximum: 3650, description: '「最后核验」超过多少天算过期，默认 180' },
+          limit: { type: 'integer', minimum: 1, maximum: 500, description: '最多扫描多少篇文档，默认 200' },
+        },
+        additionalProperties: false,
+      }
+    case 'list_documents':
+      return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
+    case 'read_document':
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径' } }, required: ['path'], additionalProperties: false }
+    case 'search_documents':
+      return { type: 'object', properties: { project: projectProp, query: { type: 'string', description: '关键词' } }, required: ['query'], additionalProperties: false }
+    case 'create_folder':
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的文件夹路径，可多级，如 "02 设计/组件"' } }, required: ['path'], additionalProperties: false }
+    case 'create_document':
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径，分组文件夹遵循整理规则' }, content: { type: 'string' } }, required: ['path'], additionalProperties: false }
+    case 'get_organization_rules':
+      return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
+    case 'move_document':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          from: { type: 'string', description: '源路径（文档或文件夹）' },
+          to: { type: 'string', description: '目标路径：可以是目标分组文件夹（保留原文件名）或完整目标路径' },
+        },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      }
+    case 'delete_document':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          path: { type: 'string', description: '相对知识库根目录的路径（文档或文件夹）' },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      }
+    case 'write_document':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          path: { type: 'string' },
+          content: { type: 'string' },
+          expectedRevision: { type: 'string', minLength: 6, maxLength: 64, description: '可选：read_document 返回的 revision；与磁盘内容不一致时拒绝写入，避免并发覆盖' },
+        },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      }
+    case 'append_to_document':
+      return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
+    case 'get_task_field_guide':
+      return { type: 'object', properties: {}, additionalProperties: false }
+    case 'list_tasks':
+      return { type: 'object', properties: TASK_LIST_SCHEMA, additionalProperties: false }
+    case 'get_task':
+    case 'delete_task':
+      return { type: 'object', properties: { id: TASK_ID }, required: ['id'], additionalProperties: false }
+    case 'create_task':
+      return {
+        type: 'object', properties: { project: TASK_PROJECT, kind: TASK_KIND, ...TASK_WRITE_SCHEMA, raw: TASK_RAW },
+        required: ['project', 'kind', 'title'], additionalProperties: false,
+      }
+    case 'update_task':
+      return {
+        type: 'object',
+        properties: {
+          id: TASK_ID,
+          ...TASK_WRITE_SCHEMA,
+          expectedStatus: { type: 'string', description: '可选：get_task 拿到的当前状态；不一致时拒绝更新，避免覆盖别人的状态迁移' },
+        },
+        required: ['id'], minProperties: 2, additionalProperties: false,
+      }
+    default:
+      return { type: 'object', properties: {}, additionalProperties: false }
+  }
+}
+

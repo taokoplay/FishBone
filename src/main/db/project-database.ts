@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
 import type {
-  Project, Requirement, Bug, Inspiration,
+  Project, ProjectType, Requirement, Bug, Inspiration,
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
   VersionBuild, VersionBuildKind, TaskAttachment, VaultPermission,
 } from '../../shared/models'
@@ -26,6 +26,18 @@ const attachmentTables: Record<AttachmentOwnerKind, string> = {
   inspiration: 'db_inspirations',
   requirement: 'db_requirements',
   bug: 'db_bugs',
+}
+
+function resolveVersionDeviceType(input: ProjectType | '' | undefined, current: ProjectType | undefined, project: Project | null): ProjectType | undefined {
+  if (input === undefined || input === current) return current
+  if (input === '') return undefined
+  if (!project?.types?.includes(input)) throw new Error('设备类型必须是当前项目已配置的类型')
+  return input
+}
+
+function inheritBuildMetadata(build: VersionBuild, parent: Pick<ReleaseVersion, 'channelType' | 'deviceType'> | null): VersionBuild {
+  if (build.kind !== 'internal') return build
+  return { ...build, channelType: parent?.channelType, deviceType: parent?.deviceType }
 }
 
 const reservedCategoryNames = new Set(['全部项目', '未分类'])
@@ -304,6 +316,12 @@ class SqliteStorage implements Storage {
     this.ensureColumns()
     this.migrateProjectCategories()
     this.migrateVersionsV2(databasePath)
+    this.db.transaction(() => {
+      this.addColumnIfMissing('db_versions', 'channelType', 'TEXT')
+      this.addColumnIfMissing('db_versions', 'deviceType', 'TEXT')
+      this.addColumnIfMissing('db_version_builds', 'channelType', 'TEXT')
+      this.addColumnIfMissing('db_version_builds', 'deviceType', 'TEXT')
+    }).immediate()
     this.trimBuildColumns()
     this.migrateTaskStatuses()
     this.createVersionIndexes()
@@ -1069,6 +1087,8 @@ class SqliteStorage implements Storage {
   private mapVersionBuild(row: Record<string, unknown>): VersionBuild {
     return {
       ...(row as unknown as VersionBuild),
+      channelType: (row.channelType as string | null) ?? undefined,
+      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
       buildNumber: String(row.buildNumber),
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
       updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
@@ -1089,9 +1109,14 @@ class SqliteStorage implements Storage {
     const builds: VersionBuild[] = buildRows.map((row) => this.mapVersionBuild(row))
     return rows.map((row) => ({
       ...(row as unknown as ReleaseVersionWithBuilds),
+      channelType: (row.channelType as string | null) ?? undefined,
+      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
       updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
-      builds: builds.filter((build) => build.versionId === row.id),
+      builds: builds.filter((build) => build.versionId === row.id).map((build) => inheritBuildMetadata(build, {
+        channelType: (row.channelType as string | null) ?? undefined,
+        deviceType: (row.deviceType as ProjectType | null) ?? undefined,
+      })),
     }))
   }
 
@@ -1100,6 +1125,8 @@ class SqliteStorage implements Storage {
     if (!row) return null
     return {
       ...(row as unknown as ReleaseVersion),
+      channelType: (row.channelType as string | null) ?? undefined,
+      deviceType: (row.deviceType as ProjectType | null) ?? undefined,
       createdAt: (row.createTime as string) ?? '',
       updatedAt: (row.updateTime as string) ?? '',
     }
@@ -1118,8 +1145,8 @@ class SqliteStorage implements Storage {
     const now = new Date().toISOString()
     const id = randomUUID()
     this.db
-      .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, now, now)
+      .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, channelType, deviceType, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, resolveVersionDeviceType(input.deviceType, undefined, this.getProject(projectId)) ?? null, now, now)
     return this.getReleaseVersion(id) as ReleaseVersion
   }
 
@@ -1131,7 +1158,7 @@ class SqliteStorage implements Storage {
     const now = new Date().toISOString()
     this.db
       .prepare(`UPDATE db_versions SET
-        version = ?, status = ?, plannedAt = ?, releaseAt = ?, notes = ?, downloadUrl = ?, updateTime = ? WHERE id = ?`)
+        version = ?, status = ?, plannedAt = ?, releaseAt = ?, notes = ?, downloadUrl = ?, channelType = ?, deviceType = ?, updateTime = ? WHERE id = ?`)
       .run(
         version,
         input.status ?? current.status,
@@ -1139,6 +1166,8 @@ class SqliteStorage implements Storage {
         input.releaseAt !== undefined ? input.releaseAt ?? null : current.releaseAt ?? null,
         input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
         input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
+        input.channelType !== undefined ? input.channelType.trim() || null : current.channelType ?? null,
+        resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)) ?? null,
         now, id,
       )
     // 版本号变化时同步需求/BUG 的文本快照
@@ -1176,11 +1205,14 @@ class SqliteStorage implements Storage {
     const status = input.status ?? (input.kind === 'production' ? 'released' : 'testing')
     this.db.prepare(
       `INSERT INTO db_version_builds
-        (id, projectId, versionId, kind, buildNumber, downloadUrl, notes, status, releasedAt, createTime, updateTime)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (id, projectId, versionId, kind, buildNumber, downloadUrl, notes, status, releasedAt, channelType, deviceType, createTime, updateTime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, container.projectId, container.id, input.kind, buildNumber,
-      input.downloadUrl ?? null, input.notes ?? null, status, input.releasedAt ?? now, now, now,
+      input.downloadUrl ?? null, input.notes ?? null, status, input.releasedAt ?? now,
+      input.kind === 'internal' ? null : input.channelType?.trim() || null,
+      input.kind === 'internal' ? null : resolveVersionDeviceType(input.deviceType, undefined, this.getProject(container.projectId)) ?? null,
+      now, now,
     )
     // 状态自动推进：首条内测/公测 → testing；正式包 → released（releaseAt 取该包发布时间）
     if (input.kind === 'production') {
@@ -1192,12 +1224,13 @@ class SqliteStorage implements Storage {
     }
     const created = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown> | undefined
     if (!created) throw new Error('发布记录写入失败')
-    return this.mapVersionBuild(created)
+    return inheritBuildMetadata(this.mapVersionBuild(created), container)
   }
 
   updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): VersionBuild | null {
     const current = this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown> | undefined
     if (!current) return null
+    const kind = input.kind ?? current.kind
     const nextBuildNumber = input.buildNumber === undefined ? undefined : String(input.buildNumber).trim()
     if (nextBuildNumber !== undefined && nextBuildNumber !== String(current.buildNumber)) {
       if (!nextBuildNumber) throw new Error('Build 号不能为空')
@@ -1208,17 +1241,20 @@ class SqliteStorage implements Storage {
     }
     const now = new Date().toISOString()
     this.db.prepare(
-      'UPDATE db_version_builds SET kind = ?, buildNumber = ?, releasedAt = ?, downloadUrl = ?, notes = ?, status = ?, updateTime = ? WHERE id = ?',
+      'UPDATE db_version_builds SET kind = ?, buildNumber = ?, releasedAt = ?, downloadUrl = ?, channelType = ?, deviceType = ?, notes = ?, status = ?, updateTime = ? WHERE id = ?',
     ).run(
-      input.kind !== undefined ? input.kind : current.kind,
+      kind,
       nextBuildNumber !== undefined ? nextBuildNumber : current.buildNumber,
       input.releasedAt !== undefined ? input.releasedAt ?? current.releasedAt : current.releasedAt,
       input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
+      kind !== 'internal' && input.channelType !== undefined ? input.channelType.trim() || null : current.channelType ?? null,
+      kind === 'internal' ? current.deviceType ?? null : resolveVersionDeviceType(input.deviceType, (current.deviceType as ProjectType | null) ?? undefined, this.getProject(current.projectId as string)) ?? null,
       input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
       input.status !== undefined ? input.status ?? null : current.status ?? null,
       now, id,
     )
-    return this.mapVersionBuild(this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown>)
+    const updated = this.mapVersionBuild(this.db.prepare('SELECT * FROM db_version_builds WHERE id = ?').get(id) as Record<string, unknown>)
+    return inheritBuildMetadata(updated, updated.kind === 'internal' ? this.getReleaseVersion(updated.versionId) : null)
   }
 
   removeVersionBuild(id: string): void {
@@ -1681,7 +1717,8 @@ class MemoryStorage implements Storage {
         ...container,
         builds: this.builds
           .filter((build) => build.versionId === container.id)
-          .sort((a, b) => b.buildNumber.localeCompare(a.buildNumber)),
+          .sort((a, b) => b.buildNumber.localeCompare(a.buildNumber))
+          .map((build) => inheritBuildMetadata(build, container)),
         requirementCount: this.reqs.filter((r) => r.versionId === container.id && r.projectId === projectId).length,
         bugCount: this.bugs.filter((b) => b.versionId === container.id && b.projectId === projectId).length,
       }))
@@ -1697,7 +1734,8 @@ class MemoryStorage implements Storage {
       throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
     }
     const now = new Date().toISOString()
-    const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, downloadUrl: input.downloadUrl, createdAt: now, updatedAt: now }
+    const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, downloadUrl: input.downloadUrl, channelType: input.channelType?.trim() || undefined,
+      deviceType: resolveVersionDeviceType(input.deviceType, undefined, this.getProject(projectId)), createdAt: now, updatedAt: now }
     this.vers.push(container)
     return container
   }
@@ -1718,6 +1756,8 @@ class MemoryStorage implements Storage {
       releaseAt: input.releaseAt !== undefined ? input.releaseAt : current.releaseAt,
       notes: input.notes !== undefined ? input.notes : current.notes,
       downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
+      channelType: input.channelType !== undefined ? input.channelType.trim() || undefined : current.channelType,
+      deviceType: resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)),
       updatedAt: new Date().toISOString(),
     }
     this.vers[index] = next
@@ -1760,6 +1800,8 @@ class MemoryStorage implements Storage {
     const build: VersionBuild = {
       id: randomUUID(), projectId: container.projectId, versionId: container.id,
       kind: input.kind, buildNumber, downloadUrl: input.downloadUrl, notes: input.notes,
+      channelType: input.kind === 'internal' ? undefined : input.channelType?.trim() || undefined,
+      deviceType: input.kind === 'internal' ? undefined : resolveVersionDeviceType(input.deviceType, undefined, this.getProject(container.projectId)),
       status: input.status ?? (input.kind === 'production' ? 'released' : 'testing'),
       releasedAt: input.releasedAt ?? now,
       createdAt: now, updatedAt: now,
@@ -1772,7 +1814,7 @@ class MemoryStorage implements Storage {
       container.status = 'testing'
     }
     container.updatedAt = now
-    return build
+    return inheritBuildMetadata(build, container)
   }
 
   updateVersionBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): VersionBuild | null {
@@ -1792,11 +1834,13 @@ class MemoryStorage implements Storage {
       ...current,
       kind, buildNumber, releasedAt,
       downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
+      channelType: kind !== 'internal' && input.channelType !== undefined ? input.channelType.trim() || undefined : current.channelType,
+      deviceType: kind === 'internal' ? current.deviceType : resolveVersionDeviceType(input.deviceType, current.deviceType, this.getProject(current.projectId)),
       notes: input.notes !== undefined ? input.notes : current.notes,
       status: input.status !== undefined ? input.status : current.status,
       updatedAt: new Date().toISOString(),
     }
-    return this.builds[index]
+    return inheritBuildMetadata(this.builds[index], this.getReleaseVersion(current.versionId))
   }
 
   removeVersionBuild(id: string): void {

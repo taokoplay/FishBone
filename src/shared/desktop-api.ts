@@ -1,5 +1,6 @@
 import type {
   Project,
+  ProjectType,
   Requirement,
   Bug,
   Inspiration,
@@ -18,7 +19,7 @@ import type {
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
 import type { ReleaseNoteEntry } from './release-notes'
-import type { ActivitySnapshot } from './activity'
+import type { ActivityItem, ActivitySnapshot } from './activity'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -87,6 +88,10 @@ export interface VersionContainerInput {
   plannedAt?: string
   /** 下载地址（正式版也可填写） */
   downloadUrl?: string
+  /** 分发渠道，空字符串清空 */
+  channelType?: string
+  /** 当前项目配置的类型之一，空字符串清空 */
+  deviceType?: ProjectType | ''
 }
 
 /** 新增发布记录的输入 */
@@ -96,6 +101,10 @@ export interface VersionBuildInput {
   /** Build 号（字符串，缺省自动生成 "1"、"2"…） */
   buildNumber?: string
   downloadUrl?: string
+  /** 分发渠道，空字符串清空 */
+  channelType?: string
+  /** 当前项目配置的类型之一，空字符串清空 */
+  deviceType?: ProjectType | ''
   /** 内容介绍（版本信息） */
   notes?: string
   /** 版本状态（缺省：内测/公测=测试中，正式=已发布） */
@@ -145,6 +154,8 @@ export interface DesktopApi {
   platform: string
   /** Windows 11 窗口材质：当前值 + 是否支持（Win11 22H2+；其他平台 available=false） */
   windowMaterial: { value: WindowMaterial; available: boolean }
+  /** 渲染性能信息：hardwareAcceleration=false 时界面降级毛玻璃 */
+  perf: { hardwareAcceleration: boolean }
   updater: {
     get(): Promise<UpdateState>
     check(): Promise<UpdateState>
@@ -167,6 +178,9 @@ export interface DesktopApi {
   }
   activity: {
     get(): Promise<ActivitySnapshot>
+    /** 调用记录：按凭证与起始时间筛选，附带出现过的凭证名 */
+    list(query?: { client?: string | null; since?: number }): Promise<{ items: ActivityItem[]; clients: string[] }>
+    clear(): Promise<{ removed: number }>
     onChanged(callback: (snapshot: ActivitySnapshot) => void): () => void
     onOpenPanel(callback: () => void): () => void
   }
@@ -275,29 +289,36 @@ export interface DesktopApi {
     status(): Promise<{
       enabled: boolean
       allowWrite: boolean
-      http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
+      http: {
+        enabled: boolean
+        port: number
+        keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
+        url: string | null
+        running: boolean
+        error: string | null
+      }
       configPath: string
+      skills: ReadonlyArray<{ name: string; description: string }>
       tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
     }>
-    setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number; token?: string } }): Promise<{ enabled: boolean; allowWrite: boolean }>
-    rotateToken(): Promise<{ token: string }>
+    setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number } }): Promise<{ enabled: boolean; allowWrite: boolean }>
+    addKey(name: string): Promise<{ id: string; name: string; token: string }>
+    renameKey(id: string, name: string): Promise<{ ok?: true; error?: string }>
+    rotateKey(id: string): Promise<{ token?: string; error?: string }>
+    deleteKey(id: string): Promise<{ ok?: true; error?: string }>
+    copyKey(id: string): Promise<{ token: string }>
   }
+  copyText(text: string): Promise<{ ok: true }>
   storageMode(): Promise<'sqlite' | 'memory'>
   localUser(): Promise<{ name: string; initial: string }>
   fs: {
     /** 新建项目默认保存根目录；默认 文档/FishBoneLib */
     defaultDir(): Promise<string>
-    /** 默认存储目录状态：是否显式配置 / 可写 / 是否需要先引导用户选择（MAS 未配置时不能静默用它） */
-    storageStatus(): Promise<{
-      path: string
-      configured: boolean
-      accessible: boolean
-      needsChoice: boolean
-      pickerPath: string | null
-    }>
     setDefaultDir(dir: string): Promise<{ path: string } | { error: string }>
-    ensureProjectFolder(baseDir: string, projectName: string): Promise<{ path: string; created: boolean } | { error: string }>
+    ensureProjectFolder(baseDir: string, projectName: string, mode?: 'create-default' | 'create-explicit'): Promise<
+      { path: string; created: boolean; selectedBase?: string } | { canceled: true } | { error: string }
+    >
     saveProjectIcon(directory: string, dataUrl: string): Promise<{ path: string } | { error: string }>
     removeProjectIcon(directory: string): Promise<{ ok: true } | { error: string }>
     pathExists(target: string): Promise<boolean>

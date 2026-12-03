@@ -18,7 +18,7 @@ function enable(frame: HTMLElement, input: Input) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const isBookmark = (x: number, y: number) => {
     const button = document.querySelector<HTMLButtonElement>('.activity-bookmark')
-    if (!button || button.hidden || button.disabled || !button.getClientRects().length) return false
+    if (!button || button.hidden || button.disabled || !button.getClientRects().length || getComputedStyle(button).visibility === 'hidden') return false
     const b = button.getBoundingClientRect()
     return x >= b.left && x < b.right && y >= b.top && y < b.bottom
   }

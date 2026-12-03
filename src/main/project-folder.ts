@@ -19,24 +19,38 @@ const isInside = (child: string, parent: string): boolean => {
   return Boolean(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
-/** 目标目录（可以还不存在）是否可写：向上找到最近一层已存在的目录判断权限 */
-export async function canCreateDirectory(target: string): Promise<boolean> {
-  let current = path.resolve(target)
-  for (let depth = 0; depth < 32; depth += 1) {
-    const stat = await fsp.stat(current).catch(() => null)
-    if (stat) {
-      if (!stat.isDirectory()) return false
-      return fsp.access(current, fsConstants.W_OK).then(() => true).catch(() => false)
-    }
-    const parent = path.dirname(current)
-    if (!parent || parent === current) return false
-    current = parent
-  }
-  return false
-}
-
 const folderName = (name: string): string =>
   name.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() || '未命名项目'
+
+export async function ensureProjectFolder(
+  base: string,
+  projectName: string,
+  authorization?: {
+    choose: (defaultPath?: string) => Promise<string | null>
+    firstUse: boolean
+  },
+): Promise<{ path: string; created: boolean; selectedBase?: string } | { canceled: true }> {
+  const safe = folderName(projectName)
+  const create = async (root: string) => {
+    const target = path.basename(root) === safe ? root : path.join(root, safe)
+    const created = !!(await fsp.mkdir(target, { recursive: true }))
+    if (authorization && !created) await fsp.access(target, fsConstants.W_OK)
+    return { path: target, created }
+  }
+
+  if (!authorization?.firstUse) {
+    try {
+      return await create(base)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (!authorization || (code !== 'EPERM' && code !== 'EACCES')) throw error
+    }
+  }
+
+  const selectedBase = await authorization.choose(authorization.firstUse ? undefined : base)
+  if (!selectedBase) return { canceled: true }
+  return { ...await create(selectedBase), selectedBase }
+}
 
 /**
  * 把项目文件夹整体移动到目标父目录：目标为 <targetBase>/<项目名>。

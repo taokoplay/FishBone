@@ -23,10 +23,14 @@ let lastTerminal = 0
 let shownAt = 0
 let summary = ''
 let issue = false
+let receiptUntil = 0
 let held = false
 
+let notifiedDomain: string | undefined
 function paint(state: State, text = '') {
-  if (document.body.dataset.workState !== state) {
+  const domain = document.body.dataset.workDomain
+  if (document.body.dataset.workState !== state || domain !== notifiedDomain) {
+    notifiedDomain = domain
     document.body.dataset.workState = state
     window.dispatchEvent(new CustomEvent('pet-work-state', { detail: state }))
   }
@@ -61,6 +65,9 @@ function redraw() {
     let label = row.subject === 'vault' ? row.action === 'bind' ? '正在连接知识库' : '正在创建知识库' : row.domain === 'knowledge' ? '知识库正在更新' : row.subject === 'version' && row.action === 'create' ? '正在创建版本' : '正在写入项目'
     if (writes.length > 1) label += ` · ${writes.length} 项`
     paint('write', label)
+  } else if (!writes.length && now < receiptUntil) {
+    document.body.dataset.workDomain = 'knowledge'
+    paint('write', '知识库已更新')
   } else if (!writes.length && reads.length) {
     document.body.dataset.workDomain = reads[0].domain
     paint('read', '正在读取项目')
@@ -72,6 +79,7 @@ function redraw() {
   // Sleep when idle. Advance only at the next relevant deadline.
   const deadlines = active.map(row => row.startedAt + (row.action === 'read' ? 600 : 400))
   if (batch.size && !writes.length && !held) deadlines.push(lastTerminal + 2000)
+  if (receiptUntil > now) deadlines.push(receiptUntil)
   if (summary) deadlines.push(shownAt + 6000)
   const next = Math.min(...deadlines.filter(t => t > now))
   if (Number.isFinite(next)) timer = window.setTimeout(redraw, Math.max(20, next - now + 1))
@@ -84,6 +92,7 @@ function accept(snapshot: ActivitySnapshot) {
     if (item.action === 'read' || item.updatedAt < opened || lastSeen.get(item.id) === item.phase) continue
     if (item.source === 'gui' && item.phase === 'succeeded' && ['task','inspiration'].includes(item.domain)) continue
     if (!baseline || item.startedAt >= opened) {
+      if (item.domain === 'knowledge' && item.phase === 'succeeded') receiptUntil = Date.now() + 1800
       batch.set(item.id, item); lastTerminal = Math.max(lastTerminal, item.updatedAt)
     }
   }
@@ -99,4 +108,6 @@ window.addEventListener('pet-gesture', (event) => {
   const gesture = (event as CustomEvent).detail
   if (gesture === 'lift' || gesture === 'drop') { held = gesture === 'lift'; redraw() }
 })
-window.addEventListener('pagehide', () => { clearTimeout(timer); unsubscribe?.() }, { once: true })
+const feedbackObserver = new MutationObserver(() => window.dispatchEvent(new Event('pet-activity-layout')))
+feedbackObserver.observe(document.body, { attributes: true, attributeFilter: ['data-feedback'] })
+window.addEventListener('pagehide', () => { feedbackObserver.disconnect(); clearTimeout(timer); unsubscribe?.() }, { once: true })

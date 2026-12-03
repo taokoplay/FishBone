@@ -1,6 +1,6 @@
 import type { ProjectDatabase } from '../db/project-database'
-import type { VersionBuildInput } from '../../shared/desktop-api'
-import { VERSION_BUILD_KIND_LABELS, VERSION_STATUS_LABELS, type ReleaseVersionStatus, type VersionBuildKind } from '../../shared/models'
+import type { VersionBuildInput, VersionContainerInput } from '../../shared/desktop-api'
+import { PROJECT_TYPES, VERSION_BUILD_KIND_LABELS, VERSION_STATUS_LABELS, type ReleaseVersionStatus, type VersionBuildKind } from '../../shared/models'
 import { resolveDomainProject } from './mcp-domain'
 import type { DomainTool } from './mcp-domain'
 
@@ -18,6 +18,8 @@ const plannedAtProp = { type: 'string', description: '计划发布日期（ISO 8
 const releaseAtProp = { type: 'string', description: '实际发布日期（ISO 8601）' }
 const notesProp = { type: 'string', description: '更新内容，可传空字符串清空' }
 const downloadUrlProp = { type: 'string', description: '下载地址或本地文件路径，可传空字符串清空' }
+const channelTypeProp = { type: 'string', description: '分发渠道，例如 App Store、TestFlight、官网直装；可传空字符串清空' }
+const deviceTypeProp = { type: 'string', enum: ['', ...PROJECT_TYPES], description: '当前项目配置的设备类型之一；可传空字符串清空' }
 const buildNumberProp = { type: 'string', minLength: 1, description: 'Build 号，同一版本内唯一' }
 const scopeProps = {
   requirementIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '要操作的需求 ID（list_tasks 可查）' },
@@ -78,6 +80,8 @@ function buildFields(args: Args): Partial<Omit<VersionBuildInput, 'versionId'>> 
     buildNumber: (args.buildNumber as string | undefined)?.trim(),
     releasedAt: dateField(args.releasedAt, 'releasedAt'),
     downloadUrl: args.downloadUrl as string | undefined,
+    channelType: args.channelType as string | undefined,
+    deviceType: args.deviceType as VersionBuildInput['deviceType'],
     notes: args.notes as string | undefined,
     status: args.status as ReleaseVersionStatus | undefined,
   }
@@ -127,16 +131,16 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'create_version', description: '用户要开一个新版本时使用。新建正式版本容器，初始状态为规划中；测试包用 add_version_build。', group: 'versions', write: true,
-    inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp }, ['version']),
+    inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['version']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
-      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined })
+      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined, channelType: args.channelType as string | undefined, deviceType: args.deviceType as VersionContainerInput['deviceType'] })
       return versionDetails(db, project.id, created.id)
     },
   },
   {
     name: 'update_version', description: '改版本号、状态、日期、下载地址或更新内容时使用；只更新传入的字段。', group: 'versions', write: true,
-    inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp }, ['versionId']),
+    inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const current = requireVersion(db, project.id, args.versionId as string)
@@ -147,6 +151,8 @@ export const versionTools: DomainTool[] = [
         releaseAt: dateField(args.releaseAt, 'releaseAt'),
         notes: args.notes as string | undefined,
         downloadUrl: args.downloadUrl as string | undefined,
+        channelType: args.channelType as string | undefined,
+        deviceType: args.deviceType as VersionContainerInput['deviceType'],
       }
       if (Object.values(patch).every((value) => value === undefined)) throw new Error('请传入至少一个需要修改的版本字段')
       // 与桌面端的「标记已发布」一致，保留已有发布时间。
@@ -168,7 +174,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'add_version_build', description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。', group: 'versions', write: true,
-    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp }, ['versionId', 'kind']),
+    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const version = requireVersion(db, project.id, args.versionId as string)
@@ -178,7 +184,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'update_version_build', description: '修改发布记录的类型、Build 号、状态、时间、更新内容或下载地址', group: 'versions', write: true,
-    inputSchema: schema({ buildId: buildIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp }, ['buildId']),
+    inputSchema: schema({ buildId: buildIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceType: deviceTypeProp }, ['buildId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const build = requireBuild(db, project.id, args.buildId as string)

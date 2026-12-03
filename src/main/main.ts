@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, protocol, shell } from 'electron'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { promises as fsp } from 'node:fs'
@@ -18,10 +18,11 @@ import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service
 import { VaultPermissionService } from './vault/vault-permissions'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
-import { canCreateDirectory, moveProjectFolder } from './project-folder'
+import { ensureProjectFolder, moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
-import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, type McpHttpConfig } from './mcp/mcp-server'
-import { startMcpHttpServer, createMcpHttpToken } from './mcp/mcp-http'
+import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, createMcpAccessKey, createMcpAccessToken, type McpHttpConfig, type McpAccessKey } from './mcp/mcp-server'
+import { listBundledSkills } from './mcp/mcp-skills'
+import { startMcpHttpServer } from './mcp/mcp-http'
 import type { VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { ReleaseVersionStatus } from '../shared/models'
 
@@ -141,17 +142,18 @@ function publishActivity(): void {
   const next = guiActivity.snapshot(activityCache.cursor)
   if (!next) return
   activityCache = next
+  pet?.publishVersionNotices(next.cursor)
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed() && trustedActivityPage(win.webContents.getURL())) win.webContents.send('activity:changed', next)
   }
 }
 async function tracked<T>(descriptor: ActivityDescriptor, work: () => T | Promise<T>): Promise<T> {
-  const finish = guiActivity.begin(descriptor)
+  const finish = guiActivity.begin({ ...descriptor, client: '桌面端' })
   try {
     const result = await work()
     const row = result && typeof result === 'object' ? result as Record<string, unknown> : {}
     const resource = typeof row.id === 'string' ? row.id : typeof row.path === 'string' ? row.path : undefined
-    finish(result === null || row.ok === false || row.error ? 'failed' : 'succeeded', resource)
+    finish(result === null || row.ok === false || row.error ? 'failed' : 'succeeded', resource, undefined, row.version)
     return result
   } catch (error) { finish('failed'); throw error }
 }
@@ -166,6 +168,14 @@ const previewRoots = new Map<string, string>()
 function registerIpc(): void {
   ipcMain.handle('activity:get', event => { authorizeActivity(event); publishActivity(); return activityCache })
   ipcMain.handle('activity:open', event => { authorizeActivity(event); openActivityPanel() })
+  ipcMain.handle('activity:list', (event, query?: { client?: string | null; since?: number }) => {
+    authorizeActivity(event)
+    return {
+      items: guiActivity.list({ client: query?.client ?? null, since: query?.since ?? 0 }),
+      clients: guiActivity.clients(),
+    }
+  })
+  ipcMain.handle('activity:clear', (event) => { authorizeActivity(event); return { removed: guiActivity.clear() } })
   ipcMain.handle('pet:get', () => pet.enabled)
   ipcMain.handle('pet:set', (event, enabled: boolean) => {
     if (event.sender !== mainWindow?.webContents) throw new Error('设置来源无效')
@@ -364,6 +374,12 @@ function registerIpc(): void {
     }
   })
   /* preload 首屏同步读取：主进程在创建窗口前已注册，避免材质样式闪一帧 */
+  /* 渲染层启动时读一次：没有硬件加速就降级毛玻璃，避免 backdrop-filter 每帧重算 */
+  ipcMain.on('app:renderer-perf-info', (event) => {
+    let hardwareAcceleration = true
+    try { hardwareAcceleration = app.isHardwareAccelerationEnabled() } catch { hardwareAcceleration = true }
+    event.returnValue = { hardwareAcceleration }
+  })
   ipcMain.on('app:window-material-info', (event) => {
     event.returnValue = { value: effectiveWindowMaterial(), available: windowMaterialAvailable }
   })
@@ -402,46 +418,105 @@ function registerIpc(): void {
     const config = await readMcpConfig()
     return {
       ...config,
-      http: { ...config.http, url: mcpHttpServer?.url ?? null, running: Boolean(mcpHttpServer), error: mcpHttpError },
+      http: {
+        enabled: config.http.enabled,
+        port: config.http.port,
+        // 不把 token 交给渲染层：只给预览，复制走 mcp:copy-key
+        keys: config.http.keys.map((key) => ({
+          id: key.id,
+          name: key.name,
+          createdAt: key.createdAt,
+          lastUsedAt: key.lastUsedAt ?? null,
+          preview: `${key.token.slice(0, 16)}…${key.token.slice(-6)}`,
+        })),
+        url: mcpHttpServer?.url ?? null,
+        running: Boolean(mcpHttpServer),
+        error: mcpHttpError,
+      },
       configPath: mcpConfigPath(),
+      // 随 App 打包的技能：概览展示，接入话术里带上安装步骤
+      skills: (await listBundledSkills(bundledSkillsDir())).map((skill) => ({ name: skill.name, description: skill.description })),
       tools: MCP_TOOLS,
       groups: MCP_TOOL_GROUPS,
     }
   })
-  ipcMain.handle('mcp:rotate-token', async () => {
+  ipcMain.handle('mcp:add-key', async (_event, name: string) => {
     const current = await readMcpConfig()
-    const token = createMcpHttpToken()
-    await writeMcpConfig({ http: { ...current.http, token } })
+    const key = createMcpAccessKey(typeof name === 'string' ? name : '')
+    await writeMcpConfig({ http: { ...current.http, keys: [...current.http.keys, key] } })
+    await syncMcpHttp()
+    return { id: key.id, name: key.name, token: key.token }
+  })
+  ipcMain.handle('mcp:rename-key', async (_event, id: string, name: string) => {
+    const current = await readMcpConfig()
+    const renamed = String(name ?? '').trim().slice(0, 60)
+    if (!renamed) return { error: '名称不能为空' }
+    await writeMcpConfig({
+      http: { ...current.http, keys: current.http.keys.map((key) => (key.id === id ? { ...key, name: renamed } : key)) },
+    })
+    await syncMcpHttp()
+    return { ok: true }
+  })
+  ipcMain.handle('mcp:rotate-key', async (_event, id: string) => {
+    const current = await readMcpConfig()
+    let token = ''
+    const keys = current.http.keys.map((key) => {
+      if (key.id !== id) return key
+      token = createMcpAccessToken()
+      return { ...key, token, lastUsedAt: null }
+    })
+    if (!token) return { error: '找不到该凭证' }
+    await writeMcpConfig({ http: { ...current.http, keys } })
     await syncMcpHttp()
     return { token }
   })
-  ipcMain.handle('mcp:set-config', async (_event, patch: { enabled?: boolean; allowWrite?: boolean; http?: Partial<McpHttpConfig> }) => {
+  ipcMain.handle('mcp:delete-key', async (_event, id: string) => {
     const current = await readMcpConfig()
-    const httpPatch: Partial<McpHttpConfig> = { ...(patch.http ?? {}) }
+    const keys = current.http.keys.filter((key) => key.id !== id)
+    // 至少保留一条：删空后所有客户端都会 401，且无从恢复
+    if (keys.length === 0) return { error: '至少保留一条凭证' }
+    await writeMcpConfig({ http: { ...current.http, keys } })
+    await syncMcpHttp()
+    return { ok: true }
+  })
+  /* 复制走主进程剪贴板：渲染层在窗口失焦时 navigator.clipboard 会被拒绝 */
+  ipcMain.handle('app:copy-text', async (_event, value: string) => {
+    clipboard.writeText(typeof value === 'string' ? value : '')
+    return { ok: true } as const
+  })
+
+  ipcMain.handle('mcp:copy-key', async (_event, id: string) => {
+    const current = await readMcpConfig()
+    return { token: current.http.keys.find((key) => key.id === id)?.token ?? '' }
+  })
+  ipcMain.handle('mcp:set-config', async (_event, patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number } }) => {
+    const current = await readMcpConfig()
+    const httpPatch = { ...(patch.http ?? {}) }
     // 只有一个传输：MCP 总开关同时控制端点，避免两个开关互相打架
     if (patch.enabled !== undefined && httpPatch.enabled === undefined) httpPatch.enabled = patch.enabled
-    if (httpPatch.enabled === true && !httpPatch.token && !current.http.token) httpPatch.token = createMcpHttpToken()
-    const nextHttp: McpHttpConfig = { ...current.http, ...httpPatch }
+    const nextHttp: McpHttpConfig = { ...current.http, ...httpPatch, keys: current.http.keys }
     const saved = await writeMcpConfig({ enabled: patch.enabled, allowWrite: patch.allowWrite, http: nextHttp })
     await syncMcpHttp()
     return saved
   })
   ipcMain.handle('fs:default-dir', () => appSettings.defaultProjectDir())
 
-  /* 新建项目前确认默认存储目录：MAS 未配置时不能静默落到沙箱容器里；不可写时引导用户重选 */
-  ipcMain.handle('fs:storage-status', async () => {
-    const target = appSettings.defaultProjectDir()
-    const configured = appSettings.hasDefaultProjectDir()
-    const accessible = await canCreateDirectory(target)
-    return {
-      path: target,
-      configured,
-      accessible,
-      needsChoice: (process.mas && !configured) || !accessible,
-      /* 选择器的起始位置：MAS 默认路径在容器里，不作为起点，交给系统记忆上次位置 */
-      pickerPath: process.mas && !configured ? null : target,
+  async function pickProjectDirectory(defaultPath?: string, authorize = false): Promise<string | null> {
+    const options: Electron.OpenDialogOptions = {
+      title: authorize ? '授权 FishBone 写入项目目录' : '选择项目保存目录',
+      properties: ['openDirectory', 'createDirectory'],
+      ...(authorize ? { message: '请选择项目的保存位置。确认后将继续创建项目。', buttonLabel: '授权并创建' } : {}),
+      ...(defaultPath ? { defaultPath } : {}),
+      ...(process.mas ? { securityScopedBookmarks: true } : {}),
     }
-  })
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || !result.filePaths[0]) return null
+    const directory = result.filePaths[0]
+    rememberDirectoryBookmark(directory, result.bookmarks?.[0])
+    return directory
+  }
 
   ipcMain.handle('fs:set-default-dir', (_event, dir: string) => {
     try {
@@ -451,17 +526,21 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string) => {
+  ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string, mode?: 'create-default' | 'create-explicit') => {
     try {
-      const base = baseDir && baseDir.trim() ? baseDir.trim() : appSettings.defaultProjectDir()
-      const safe = projectName.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() || '未命名项目'
-      // 若所选目录本身就是同名项目文件夹，则直接使用，不再套一层
-      const target = path.basename(base) === safe ? base : path.join(base, safe)
-      const existed = await fsp.stat(target).then(() => true).catch(() => false)
-      await fsp.mkdir(target, { recursive: true })
-      return { path: target, created: !existed }
+      const usesDefault = mode === 'create-default'
+      const base = usesDefault ? appSettings.defaultProjectDir() : baseDir.trim() || appSettings.defaultProjectDir()
+      ensureDirectoryAccess(base)
+      const canChooseFolder = usesDefault || (process.platform === 'darwin' && mode === 'create-explicit')
+      return await ensureProjectFolder(base, projectName, canChooseFolder ? {
+        firstUse: Boolean(process.mas && usesDefault && !appSettings.hasDefaultProjectDir()),
+        choose: (defaultPath) => pickProjectDirectory(defaultPath, process.platform === 'darwin'),
+      } : undefined)
     } catch (error) {
-      return { error: (error as Error).message }
+      const { code, message } = error as NodeJS.ErrnoException
+      return { error: code === 'EPERM' || code === 'EACCES'
+        ? 'FishBone 无法写入所选目录，请选择另一个可写的文件夹。'
+        : message }
     }
   })
 
@@ -547,19 +626,7 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('dialog:pick-directory', async (_event, defaultPath?: string) => {
-    const result = await dialog.showOpenDialog({
-      title: '选择项目保存目录',
-      properties: ['openDirectory', 'createDirectory'],
-      ...(defaultPath ? { defaultPath } : {}),
-      // MAS 沙箱下顺带拿 bookmark 持久化，重启后才能继续访问该目录；非 MAS 构建不传（会被忽略）
-      ...(process.mas ? { securityScopedBookmarks: true } : {}),
-    })
-    if (result.canceled) return null
-    const dir = result.filePaths[0] ?? null
-    rememberDirectoryBookmark(dir, result.bookmarks?.[0])
-    return dir
-  })
+  ipcMain.handle('dialog:pick-directory', (_event, defaultPath?: string) => pickProjectDirectory(defaultPath))
 
   ipcMain.handle('dialog:pick-image', async () => {
     const result = await dialog.showOpenDialog({
@@ -726,33 +793,60 @@ function createWindow(): void {
 let mcpHttpServer: Awaited<ReturnType<typeof startMcpHttpServer>> | null = null
 let mcpHttpError: string | null = null
 /** 端点当前使用的令牌：换令牌时据此重建端点 */
-let mcpHttpToken: string | null = null
+/** 随 App 打包的技能目录：开发时在仓库 skills/，打包后在 Resources/skills */
+function bundledSkillsDir(): string {
+  return app.isPackaged ? path.join(process.resourcesPath, 'skills') : path.join(app.getAppPath(), 'skills')
+}
+
+/** 端点当前使用的凭证列表：请求时实时读取，增删凭证不需要重建端点 */
+let mcpHttpKeys: McpAccessKey[] = []
+let keyFlushTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 记录凭证最近使用时间：内存立即生效，30 秒内的多次调用合并成一次落盘 */
+function touchAccessKey(key: McpAccessKey): void {
+  const target = mcpHttpKeys.find((item) => item.id === key.id)
+  if (target) target.lastUsedAt = new Date().toISOString()
+  if (keyFlushTimer) return
+  keyFlushTimer = setTimeout(() => {
+    keyFlushTimer = null
+    void persistAccessKeys()
+  }, 30_000)
+  keyFlushTimer.unref?.()
+}
+
+async function persistAccessKeys(): Promise<void> {
+  const current = await readMcpConfig()
+  await writeMcpConfig({ http: { ...current.http, keys: mcpHttpKeys } })
+}
 
 /**
  * 按当前配置同步 HTTP 端点：关闭、换端口、首次启动都在这里收敛。
- * 令牌缺失时自动生成并写回 mcp.json，避免端点起来但所有请求 401。
+ * 凭证列表随配置刷新；一条凭证都没有时补一条「默认客户端」，避免端点起来后所有请求 401。
  */
 async function syncMcpHttp(): Promise<void> {
   const config = await readMcpConfig()
   const wanted = config.enabled && config.http.enabled
-  if (mcpHttpServer && (!wanted || mcpHttpServer.port !== config.http.port || mcpHttpToken !== config.http.token)) {
+  if (mcpHttpServer && (!wanted || mcpHttpServer.port !== config.http.port)) {
     await mcpHttpServer.close().catch(() => undefined)
     mcpHttpServer = null
-    mcpHttpToken = null
   }
+  mcpHttpKeys = config.http.keys
   if (!wanted) return
-  if (!config.http.token) {
-    const token = createMcpHttpToken()
-    await writeMcpConfig({ http: { ...config.http, token } })
-    config.http.token = token
+  if (mcpHttpKeys.length === 0) {
+    mcpHttpKeys = [createMcpAccessKey('默认客户端')]
+    await writeMcpConfig({ http: { ...config.http, keys: mcpHttpKeys } })
   }
   if (mcpHttpServer) return
   try {
     mcpHttpServer = await startMcpHttpServer(
-      { database, vault, vaultPermissions },
-      { port: config.http.port, token: config.http.token, log: (message) => process.stderr.write(`${message}\n`) },
+      { database, vault, vaultPermissions, skillsDir: bundledSkillsDir() },
+      {
+        port: config.http.port,
+        keys: () => mcpHttpKeys,
+        onUsed: touchAccessKey,
+        log: (message) => process.stderr.write(`${message}\n`),
+      },
     )
-    mcpHttpToken = config.http.token
     mcpHttpError = null
   } catch (error) {
     mcpHttpError = (error as Error).message
@@ -953,7 +1047,7 @@ app.whenReady().then(async () => {
   registerAppProtocol()
   registerMediaProtocol()
   registerPreviewProtocol()
-  pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel)
+  pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel, () => guiActivity.store())
   registerIpc()
   registerUpdater()
   registerTaokoPlay(userDataDir, () => mainWindow)
@@ -967,6 +1061,7 @@ app.whenReady().then(async () => {
     guiActivity.close()
     pet.dispose()
     if (mcpHttpServer) { void mcpHttpServer.close(); mcpHttpServer = null }
+    if (keyFlushTimer) { clearTimeout(keyFlushTimer); keyFlushTimer = null; void persistAccessKeys() }
   })
   if (pet.enabled) {
     try { await pet.setEnabled(true) } catch (error) { console.error('[pet] 启动失败', error); await pet.setEnabled(false) }

@@ -11,6 +11,59 @@ import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel } from './components/KnowledgePanel'
 import { HomeTrendChart, trendTotals } from './components/HomeTrendChart'
 import { buildTrendSeries } from './trendSeries'
+
+/** MCP 凭证的客户端类型标签 */
+const MCP_CLIENT_LABELS: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  cursor: 'Cursor',
+  codex: 'Codex',
+  dsh: 'DSH',
+  generic: '通用',
+}
+
+const MCP_CLIENT_OPTIONS = ['claude-code', 'cursor', 'codex', 'dsh', 'generic'] as const
+
+/** 按凭证的客户端类型生成接入片段：命令 / TOML / YAML / JSON */
+/** 复制给 Agent 的接入话术：连接配置 + 安装内置技能的步骤 */
+function mcpKeySnippet(
+  client: string,
+  url: string,
+  token: string,
+  skills: ReadonlyArray<{ name: string }>,
+): string {
+  const connect = client === 'claude-code'
+    ? `claude mcp add --transport http fishbone ${url} --header "Authorization: Bearer ${token}"`
+    : client === 'codex'
+      ? `[mcp_servers.fishbone]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${token}" }`
+      : client === 'dsh'
+        ? [
+            '- insert:',
+            '    - id: mcp-fishbone',
+            "      name: '@deepseek-ai/dsh-mcp-client'",
+            '      config:',
+            '        serverName: fishbone',
+            '        transport: streamable-http',
+            `        url: ${url}`,
+            '        headers:',
+            `          Authorization: 'Bearer ${token}'`,
+          ].join('\n')
+        : JSON.stringify({
+            mcpServers: { fishbone: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } },
+          }, null, 2)
+  const resources = skills.map((skill) => `fishbone://skills/${skill.name}`).join('、') || '（暂无内置技能）'
+  return [
+    '把 FishBone 接入你的 MCP，并安装它自带的技能。',
+    '',
+    '【1】连接 FishBone（只监听本机回环，需 Bearer 令牌）',
+    connect,
+    '',
+    '【2】安装技能',
+    `连接成功后调用 list_mcp_resources，读取 ${resources}，把 SKILL.md 原文写入你的技能目录：`,
+    'Claude Code → ~/.claude/skills/，Codex → ~/.codex/skills/，DSH / PI-Desktop → ~/.agents/skills/。',
+    '客户端不支持 resources 时跳过这步，工具描述本身已够用。',
+  ].join('\n')
+}
+
 import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
@@ -20,9 +73,11 @@ import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
-import { ActivityPanel } from './components/ActivityPanel'
+import { CallRecordsSettings } from './components/CallRecordsSettings'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
+import { DEVICE_TYPE_ICONS } from './components/common/deviceTypeIcons'
+import { ToastHost, toast } from './components/common/Toast'
 import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
 import { Dropdown } from './components/common/Dropdown'
 import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
@@ -84,11 +139,112 @@ type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>
 const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
   { label: '项目', items: [['categories', '项目分类', 'folder']] },
-  { label: '集成', items: [['mcp', 'MCP', 'mcp'], ['vault-permissions', '知识库权限', 'lock']] },
+  { label: '集成', items: [['mcp', 'MCP 与技能', 'mcp'], ['calls', '调用记录', 'clock'], ['vault-permissions', '知识库权限', 'lock']] },
   { label: '其他', items: [['update', '更新', 'refresh'], ['about', '关于', 'info']] },
 ] as const
 
 /* ── 应用 ─────────────────────────────────────── */
+/** 复制命令弹窗：按客户端类型展示接入话术，底部一次性复制给 Agent */
+function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
+  open: boolean
+  onClose: () => void
+  keyId: string
+  keyName: string
+  url: string
+  skills: ReadonlyArray<{ name: string }>
+}): React.JSX.Element {
+  const [client, setClient] = useState('claude-code')
+  const [token, setToken] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    setClient('claude-code')
+    setToken('')
+    window.desktopApi?.mcp.copyKey(keyId).then(({ token: value }) => setToken(value)).catch(() => undefined)
+  }, [open, keyId])
+
+  const snippet = token ? mcpKeySnippet(client, url, token, skills) : '正在读取令牌…'
+
+  const copy = () => {
+    if (!token) return
+    window.desktopApi?.copyText(snippet)
+      .then(() => toast('已复制，粘贴给 Agent 即可'))
+      .catch(() => toast('复制失败，可手动选中文本复制'))
+  }
+
+  return (
+    <Modal
+      open={open}
+      title={`复制命令 · ${keyName}`}
+      onClose={onClose}
+      width={640}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>关闭</button>
+        <button className="btn-primary" disabled={!token} onClick={copy}>复制给 Agent</button>
+      </>}
+    >
+      <div className="set-tabs">
+        {MCP_CLIENT_OPTIONS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            className={`set-tab${client === option ? ' active' : ''}`}
+            onClick={() => setClient(option)}
+          >{MCP_CLIENT_LABELS[option]}</button>
+        ))}
+      </div>
+      <pre className="mcp-snippet">{snippet}</pre>
+      <p className="modal-text muted">话术已包含连接配置与内置技能的安装步骤；令牌只在本机可见，不会发送到任何服务器。</p>
+    </Modal>
+  )
+}
+
+/** 新建凭证弹窗：名称与类型状态都留在组件内，切换类型不会触发整页重渲染 */
+function NewCredentialDialog({ open, onClose, onCreate }: {
+  open: boolean
+  onClose: () => void
+  onCreate: (name: string) => void
+}): React.JSX.Element {
+  const [name, setName] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    setName('')
+  }, [open])
+
+  const submit = () => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    onCreate(trimmed)
+  }
+
+  return (
+    <Modal
+      open={open}
+      title="新建凭证"
+      onClose={onClose}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>取消</button>
+        <button className="btn-primary" disabled={!name.trim()} onClick={submit}>新建</button>
+      </>}
+    >
+      <div className="field">
+        <label>名称</label>
+        <input
+          autoFocus
+          value={name}
+          placeholder="给客户端起个名字，如 Claude Code - 设计"
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
+          }}
+        />
+      </div>
+      <p className="modal-text muted">新建后自动生成一条 token；在凭证列表里选择要复制成哪种客户端格式即可，接入话术会连带内置技能的安装步骤。</p>
+    </Modal>
+  )
+}
+
 function App(): React.JSX.Element {
   const [projects, setProjects] = useState<Project[]>([])
   const [activeProject, setActiveProject] = useState<string | null>(null)
@@ -270,6 +426,8 @@ function App(): React.JSX.Element {
   const [folderIssue, setFolderIssue] = useState<{ project: Project; status: 'missing' | 'incomplete' | 'unset' } | null>(null)
   const dismissedFolders = useRef<Set<string>>(new Set())
   const [formError, setFormError] = useState('')
+  const [projectSubmitting, setProjectSubmitting] = useState(false)
+  const projectSubmittingRef = useRef(false)
   const [info, setInfo] = useState<AppInfo | null>(null)
   /** 更新渠道；null 表示尚未读取。App Store 版不渲染任何更新入口 */
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
@@ -279,19 +437,43 @@ function App(): React.JSX.Element {
     () => window.desktopApi?.windowMaterial?.value ?? 'none',
   )
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
+
+  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 设置 → 集成 → 调用记录 */
+  useEffect(() => window.desktopApi?.activity?.onOpenPanel(() => {
+    setModule('settings')
+    setSetSection('calls')
+  }), [])
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
     allowWrite: boolean
-    http: { enabled: boolean; port: number; token: string; url: string | null; running: boolean; error: string | null }
+    http: {
+      enabled: boolean
+      port: number
+      keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
+      url: string | null
+      running: boolean
+      error: string | null
+    }
     configPath: string
+    skills: ReadonlyArray<{ name: string; description: string }>
     tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
+  const [mcpTab, setMcpTab] = useState<'overview' | 'keys' | 'tools'>('overview')
+  const [keyDialogOpen, setKeyDialogOpen] = useState(false)
+  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string } | null>(null)
   const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
 
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
+  }
+
+  const createAccessKey = (name: string) => {
+    window.desktopApi?.mcp.addKey(name).then(() => {
+      setKeyDialogOpen(false)
+      loadMcp()
+    }).catch(() => undefined)
   }
   useEffect(() => { loadMcp() }, [])
 
@@ -924,65 +1106,50 @@ function App(): React.JSX.Element {
     setModalMode('edit')
   }
 
-  /**
-   * 默认存储目录可用性：MAS 未配置（默认值在沙箱容器里、用户在 Finder 看不到）或目录不可写时，
-   * 先让用户选一个可见目录并保存为默认值；取消则返回 null，本次不创建文件夹。
-   */
-  async function ensureStorageBase(): Promise<string | null> {
-    const api = window.desktopApi
-    if (!api) return null
-    const status = await api.fs.storageStatus().catch(() => null)
-    if (!status) {
-      const fallback = defaultDir || await api.fs.defaultDir().catch(() => '')
-      if (!fallback) window.alert('无法读取默认存储目录，请稍后重试，或在 设置 → 默认存储目录 里选择。')
-      return fallback || null
-    }
-    if (!status.needsChoice) return status.path
-    const picked = await api.dialog.pickDirectory(status.pickerPath ?? undefined).catch(() => null)
-    if (!picked) {
-      window.alert('未选择存储目录，本次没有创建项目文件夹。\n\nMac App Store 版需要把项目放在你能在 Finder 里看到的文件夹中；稍后可在 设置 → 默认存储目录 里选择。')
-      return null
-    }
-    const result: { path: string } | { error: string } = await api.fs.setDefaultDir(picked)
-      .catch((error: Error) => ({ error: error.message }))
-    if ('error' in result) {
-      window.alert(`保存默认存储目录失败：${result.error}`)
-      return null
-    }
-    setDefaultDir(result.path)
-    return result.path
-  }
-
   async function submitForm() {
+    const api = window.desktopApi
     const name = form.name.trim()
-    if (!name) return
-    const explicit = form.directory.trim()
-    const usesDefault = !explicit || explicit === defaultDir.trim()
-    /* 只在新建时引导；编辑已有项目不改目录语义，避免改名被授权弹窗挡住 */
-    const base = modalMode === 'create' && usesDefault
-      ? await ensureStorageBase()
-      : (explicit || defaultDir)
-    if (!base) return
-    window.desktopApi?.fs.ensureProjectFolder(base, name)
-      .then((res) => {
-        if (res && 'error' in res && res.error) {
-          setFormError(`创建项目文件夹失败：${res.error}`)
-          return
-        }
-        const directory = res && 'path' in res ? res.path : base
-        const icon = form.iconImage
-        if (icon && icon.startsWith('data:')) {
-          window.desktopApi?.fs.saveProjectIcon(directory, icon).catch(() => undefined)
-        } else if (!icon) {
-          window.desktopApi?.fs.removeProjectIcon(directory).catch(() => undefined)
-        }
-        finishSubmit(name, directory)
-      })
-      .catch(() => finishSubmit(name, base))
+    if (!api || !name || !modalMode || projectSubmittingRef.current) return
+    /* 新建项目必须选类型：类型决定版本迭代里可选的设备类型 */
+    if (modalMode === 'create' && form.types.length === 0) {
+      setFormError('请至少选择一个支持设备')
+      return
+    }
+
+    projectSubmittingRef.current = true
+    setProjectSubmitting(true)
+    setFormError('')
+    try {
+      const explicit = form.directory.trim()
+      const usesDefault = !explicit || explicit === defaultDir.trim()
+      const mode = modalMode === 'create' ? (usesDefault ? 'create-default' : 'create-explicit') : undefined
+      const result = await api.fs.ensureProjectFolder(explicit || defaultDir, name, mode)
+      if ('canceled' in result) return
+      if ('error' in result) {
+        setFormError(result.error)
+        return
+      }
+      const { path: directory, selectedBase } = result
+      const icon = form.iconImage
+      if (icon?.startsWith('data:')) {
+        api.fs.saveProjectIcon(directory, icon).catch(() => undefined)
+      } else if (!icon) {
+        api.fs.removeProjectIcon(directory).catch(() => undefined)
+      }
+      if (await finishSubmit(name, directory) && mode === 'create-default') {
+        await rememberSelectedDefault(selectedBase, directory)
+      }
+    } catch (error) {
+      setFormError((error as Error).message)
+    } finally {
+      projectSubmittingRef.current = false
+      setProjectSubmitting(false)
+    }
   }
 
   /** 写入数据库（新建或更新）：同一文件夹只允许一个项目 */
-  function finishSubmit(name: string, directory: string) {
+  async function finishSubmit(name: string, directory: string): Promise<boolean> {
+    const api = window.desktopApi
     const payload = {
       name,
       category: form.category.trim(),
@@ -991,45 +1158,36 @@ function App(): React.JSX.Element {
       directory: directory || undefined,
       types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
     }
-    const doSubmit = () => {
-      if (modalMode === 'edit' && editingId) {
-        window.desktopApi?.projects.update(editingId, payload)
-          .then((updated) => {
-            if (updated) {
-              setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
-              if (categoryFilter !== null && categoryFilter !== (updated.category || '')) {
-                const remaining = categoryProjects.filter(p => p.id !== updated.id)
-                if (!remaining.length) setCategoryFilter(null)
-                else if (activeProject === updated.id) selectProject(remaining[0].id)
-              }
-              writeManifest(updated)
-            }
-            setModalMode(null)
-          })
-          .catch((err: Error) => setFormError(err.message))
-        return
+    if (directory) {
+      const result = await api.projects.checkDirectory(directory, editingId ?? undefined).catch(() => null)
+      if (result?.ok === false) {
+        setFormError(`该文件夹已被项目「${result.name}」使用，无法重复加入`)
+        return false
       }
-      window.desktopApi?.projects.create(payload)
-        .then((p) => {
-          if (categoryFilter !== null) setCategoryFilter(p.category || '')
-          setProjects((all) => [p, ...all])
-          setActiveProject(p.id)
-          setExpanded(p.id)
-          setModule('home')
-          writeManifest(p)
-          setModalMode(null)
-        })
-        .catch((err: Error) => setFormError(err.message))
     }
 
-    if (!directory) { doSubmit(); return }
-    window.desktopApi?.projects.checkDirectory(directory, editingId ?? undefined).then((res) => {
-      if (res && 'ok' in res && res.ok === false) {
-        setFormError(`该文件夹已被项目「${res.name}」使用，无法重复加入`)
-        return
+    if (modalMode === 'edit' && editingId) {
+      const updated = await api.projects.update(editingId, payload)
+      if (updated) {
+        setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+        if (categoryFilter !== null && categoryFilter !== (updated.category || '')) {
+          const remaining = categoryProjects.filter(p => p.id !== updated.id)
+          if (!remaining.length) setCategoryFilter(null)
+          else if (activeProject === updated.id) selectProject(remaining[0].id)
+        }
+        writeManifest(updated)
       }
-      doSubmit()
-    }).catch(() => doSubmit())
+    } else {
+      const project = await api.projects.create(payload)
+      if (categoryFilter !== null) setCategoryFilter(project.category || '')
+      setProjects((all) => [project, ...all])
+      setActiveProject(project.id)
+      setExpanded(project.id)
+      setModule('home')
+      writeManifest(project)
+    }
+    setModalMode(null)
+    return true
   }
 
   function pickIcon() {
@@ -1096,26 +1254,31 @@ function App(): React.JSX.Element {
     }).catch(() => undefined)
   }
 
+  async function rememberSelectedDefault(selectedBase: string | undefined, directory: string) {
+    // 若选中的是项目文件夹本身，不将它设为以后项目的默认父目录。
+    if (!selectedBase || selectedBase === directory) return
+    const saved = await window.desktopApi.fs.setDefaultDir(selectedBase).catch(() => null)
+    if (saved && 'path' in saved) setDefaultDir(saved.path)
+  }
+
   /** 未设置目录的项目：在默认存储目录下创建项目文件夹（MAS 首次走到这里也会先引导选目录） */
   async function createDefaultFolder(p: Project) {
     const api = window.desktopApi
     if (!api) return
-    const base = await ensureStorageBase()
-    if (!base) return
-    api.fs.ensureProjectFolder(base, p.name).then((res) => {
-      if (res && 'error' in res && res.error) {
-        window.alert(`创建项目文件夹失败：${res.error}`)
-        return
+    try {
+      const result = await api.fs.ensureProjectFolder('', p.name, 'create-default')
+      if ('canceled' in result) return
+      if ('error' in result) { window.alert(result.error); return }
+      const updated = await api.projects.update(p.id, { directory: result.path })
+      if (updated) {
+        setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+        writeManifest(updated)
+        await rememberSelectedDefault(result.selectedBase, result.path)
       }
-      const directory = res && 'path' in res ? res.path : base
-      api.projects.update(p.id, { directory }).then((updated) => {
-        if (updated) {
-          setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
-          writeManifest(updated)
-        }
-        setFolderIssue(null)
-      }).catch((err: Error) => window.alert(err.message))
-    }).catch(() => undefined)
+      setFolderIssue(null)
+    } catch (error) {
+      window.alert((error as Error).message)
+    }
   }
 
   /** 稍后处理：本次会话内不再提示该项目 */
@@ -1274,15 +1437,7 @@ function App(): React.JSX.Element {
         >
           <span className="fn-inspirations-icon" aria-hidden="true" />
         </button>
-        <ActivityPanel projects={projects} onNavigate={
-          module === 'home' && !modalMode && !folderIssue && !insDraft.trim() && !insEditorRow && !globalSearchOpen
-            ? (projectId, domain) => {
-              if (!projects.some(project => project.id === projectId)) return
-              revealProject(projectId)
-              const target = { knowledge: 'knowledge', version: 'versions', task: 'tasks', inspiration: 'inspirations', project: 'home', other: 'home' } as const
-              setModule(target[domain])
-            } : undefined
-        } />
+
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label="设置" aria-current={module === 'settings' ? 'page' : undefined} title="设置" onClick={() => setModule('settings')}>
         <span className="fn-settings-icon" aria-hidden="true" />
@@ -1653,12 +1808,36 @@ function App(): React.JSX.Element {
               )}
               {setSection === 'mcp' && (
                 <>
-                  <h4>MCP 开放</h4>
+                  <h4>MCP 与技能</h4>
                   <p className="set-hint">
-                    开启后，Agent（Claude Desktop、Cursor 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
-                    服务通过 stdio 与客户端通信。
+                    开启后，Agent（Claude Code、Cursor、DSH 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
+                    服务通过本地 HTTP 端点通信，每个客户端用各自的凭证接入，便于区分来源。
                   </p>
 
+                  <div className="set-tabs-row">
+                    <div className="set-tabs">
+                      <button
+                        className={`set-tab${mcpTab === 'overview' ? ' active' : ''}`}
+                        onClick={() => setMcpTab('overview')}
+                      >概览</button>
+                      <button
+                        className={`set-tab${mcpTab === 'keys' ? ' active' : ''}`}
+                        onClick={() => setMcpTab('keys')}
+                      >凭证{mcpInfo?.http.keys.length ? ` · ${mcpInfo.http.keys.length}` : ''}</button>
+                      <button
+                        className={`set-tab${mcpTab === 'tools' ? ' active' : ''}`}
+                        onClick={() => setMcpTab('tools')}
+                      >工具{mcpInfo?.tools.length ? ` · ${mcpInfo.tools.length}` : ''}</button>
+                    </div>
+                  {mcpInfo?.enabled && (
+                    <button
+                      className="set-btn"
+                      onClick={() => setKeyDialogOpen(true)}
+                    >＋ 新建</button>
+                  )}
+                  </div>
+
+                  {mcpTab === 'overview' && (<>
                   <div className="set-caption">开关</div>
                   <div className="set-group">
                     <div className="set-item">
@@ -1690,45 +1869,76 @@ function App(): React.JSX.Element {
 
                   <div className="set-caption">连接地址</div>
                   <div className="set-group">
-                    <div className="set-item">
-                      <div>
-                        <div className="t">本地 HTTP 端点</div>
-                        <div className="d">同机 Agent 用一个地址接入，不必各自拉起进程；只监听 127.0.0.1，请求需 Bearer 令牌</div>
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
+                        <div className="t">{mcpInfo?.http.running ? '端点地址' : '未运行'}</div>
+                        <code className="set-path set-path-inline" title={mcpInfo?.http.url ?? undefined}>
+                          {mcpInfo?.http.url ?? mcpInfo?.http.error ?? '—'}
+                        </code>
                       </div>
                     </div>
-                    {mcpInfo?.enabled && (
-                      <div className="set-item set-item-path">
-                        <div className="set-item-path-main">
-                          <div className="t">{mcpInfo.http.running ? '连接地址' : '未运行'}</div>
-                          <code className="set-path set-path-inline" title={mcpInfo.http.url ?? undefined}>
-                            {mcpInfo.http.url ?? mcpInfo.http.error ?? '—'}
-                          </code>
+                  </div>
+
+                  <div className="set-caption">内置技能</div>
+                  <div className="set-group">
+                    {(mcpInfo?.skills ?? []).length > 0 ? (mcpInfo?.skills ?? []).map((skill) => (
+                      <div className="set-item" key={skill.name}>
+                        <div>
+                          <div className="t">{skill.name}</div>
+                          <div className="d">{skill.description || '随 App 打包的 Agent 技能'}</div>
+                          <code className="set-path set-path-inline">{`fishbone://skills/${skill.name}`}</code>
                         </div>
-                        <button
-                          className="set-btn"
-                          onClick={() => {
-                            const url = mcpInfo?.http?.url
-                            navigator.clipboard?.writeText(JSON.stringify({
-                              mcpServers: {
-                                fishbone: {
-                                  type: 'http',
-                                  url,
-                                  headers: { Authorization: `Bearer ${mcpInfo?.http?.token ?? ''}` },
-                                },
-                              },
-                            }, null, 2)).catch(() => undefined)
-                          }}
-                        >复制 JSON</button>
-                        <button
-                          className="set-btn"
-                          onClick={() => {
-                            window.desktopApi?.mcp.rotateToken().then(loadMcp).catch(() => undefined)
-                          }}
-                        >换令牌</button>
+                      </div>
+                    )) : (
+                      <div className="set-item"><div className="d">没有随 App 打包的技能</div></div>
+                    )}
+                  </div>
+                  </>)}
+
+                  {mcpTab === 'keys' && (<>
+                  <div className="set-caption">客户端凭证</div>
+                  <div className="set-group">
+                    {mcpInfo?.enabled ? (
+                      <>
+                        {(mcpInfo?.http.keys ?? []).map((key) => (
+                          <div className="set-item set-item-path" key={key.id}>
+                            <div className="set-item-path-main">
+                              <div className="t">{key.name}</div>
+                              <code className="set-path set-path-inline" title={key.preview}>{key.preview}</code>
+                              <div className="d" style={{ marginTop: 2 }}>
+                                {key.lastUsedAt ? `最近使用 ${new Date(key.lastUsedAt).toLocaleString()}` : '尚未使用'}
+                              </div>
+                            </div>
+                            <div className="set-item-actions">
+                              <button
+                                className="set-btn"
+                                onClick={() => setCopyTarget({ id: key.id, name: key.name })}
+                              >复制命令</button>
+                              <button
+                                className="set-btn"
+                                onClick={() => { window.desktopApi?.mcp.rotateKey(key.id).then(loadMcp).catch(() => undefined) }}
+                              >重置</button>
+                              <button
+                                className="set-btn"
+                                disabled={(mcpInfo?.http.keys.length ?? 0) <= 1}
+                                onClick={() => { window.desktopApi?.mcp.deleteKey(key.id).then(loadMcp).catch(() => undefined) }}
+                              >删除</button>
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    ) : (
+                      <div className="set-item">
+                        <div>
+                          <div className="t">尚未启用</div>
+                          <div className="d">先在「概览」里开启 MCP 服务，凭证才可用于接入</div>
+                        </div>
                       </div>
                     )}
                   </div>
+                  </>)}
 
+                  {mcpTab === 'tools' && (<>
                   <div className="set-caption">可用工具（{mcpInfo?.tools.length ?? 0}）</div>
                   <div className="mcp-group-tabs">
                     <button
@@ -1808,8 +2018,28 @@ function App(): React.JSX.Element {
                         </div>
                       </div>
                     )
-                  })}
+                    })}
+
+                  </>)}
+
+                  <NewCredentialDialog
+                    open={keyDialogOpen}
+                    onClose={() => setKeyDialogOpen(false)}
+                    onCreate={createAccessKey}
+                  />
+                  <CopyCommandDialog
+                    open={copyTarget !== null}
+                    onClose={() => setCopyTarget(null)}
+                    keyId={copyTarget?.id ?? ''}
+                    keyName={copyTarget?.name ?? ''}
+                    url={mcpInfo?.http?.url ?? ''}
+                    skills={mcpInfo?.skills ?? []}
+                  />
                 </>
+              )}
+
+              {setSection === 'calls' && (
+                <CallRecordsSettings projects={projects} />
               )}
 
               {setSection === 'vault-permissions' && (
@@ -2474,26 +2704,30 @@ function App(): React.JSX.Element {
     <Modal
       open={modalMode !== null}
       title={modalMode === 'edit' ? '编辑项目' : '新建项目'}
-      onClose={() => setModalMode(null)}
+      width={640}
+      className="project-modal"
+      onClose={() => { if (!projectSubmittingRef.current) setModalMode(null) }}
       footer={<>
-        <button className="btn-ghost" onClick={() => setModalMode(null)}>取消</button>
-        <button className="btn-primary" disabled={!form.name.trim()} onClick={submitForm}>
+        <button className="btn-ghost" disabled={projectSubmitting} onClick={() => setModalMode(null)}>取消</button>
+        <button className="btn-primary" disabled={projectSubmitting || !form.name.trim()} onClick={submitForm}>
           {modalMode === 'edit' ? '保存' : '创建项目'}
         </button>
       </>}
     >
-      <div className="field">
-        <label>项目名称</label>
-        <input
-          ref={nameRef}
-          value={form.name}
-          placeholder="例如：FishBone"
-          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitForm() }}
-        />
-      </div>
+      <div className="form-row form-row-2">
+        <div className="field">
+          <label>项目名称</label>
+          <input
+            ref={nameRef}
+            value={form.name}
+            placeholder="例如：FishBone"
+            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) submitForm() }}
+          />
+        </div>
 
-      <ProjectCategoryField value={form.category} categories={categories} onChange={category => setForm(f => ({ ...f, category }))} />
+        <ProjectCategoryField value={form.category} categories={categories} onChange={category => setForm(f => ({ ...f, category }))} />
+      </div>
 
       <div className="field">
         <label>保存目录</label>
@@ -2557,19 +2791,29 @@ function App(): React.JSX.Element {
       </div>
 
       <div className="field">
-        <label>项目类型（可多选）</label>
-        <div className="type-chips">
+        <label>支持设备（{modalMode === 'create' ? '必选，可多选' : '可多选'}）</label>
+        <div className="seg-tabs ver-device-tabs project-types" role="group" aria-label="支持设备">
           {PROJECT_TYPES.map((type) => {
             const on = form.types.includes(type)
+            const Icon = DEVICE_TYPE_ICONS[type]
             return (
               <button
                 key={type}
-                className={`type-chip${on ? ' on' : ''}`}
-                onClick={() => setForm((f) => ({
-                  ...f,
-                  types: on ? f.types.filter((x) => x !== type) : [...f.types, type],
-                }))}
-              >{type}</button>
+                type="button"
+                className={on ? 'active' : ''}
+                aria-pressed={on}
+                title={type}
+                onClick={() => {
+                  setFormError('')
+                  setForm((f) => ({
+                    ...f,
+                    types: on ? f.types.filter((x) => x !== type) : [...f.types, type],
+                  }))
+                }}
+              >
+                <Icon size={16} stroke={1.8} aria-hidden="true" />
+                <span className="ver-device-label">{type}</span>
+              </button>
             )
           })}
         </div>
@@ -2581,4 +2825,9 @@ function App(): React.JSX.Element {
   </DrawerTabContext.Provider>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+/* 没有硬件加速时降级毛玻璃：backdrop-filter 在软件渲染下每次重绘要几十到上百毫秒 */
+if (window.desktopApi?.perf.hardwareAcceleration === false) {
+  document.body.classList.add('reduce-effects')
+}
+
+createRoot(document.getElementById('root')!).render(<><App /><ToastHost /></>)

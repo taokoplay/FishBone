@@ -372,3 +372,72 @@
 }
 .update-changelog-error { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .update-changelog-error .form-error { flex: 1; margin: 0; }
+
+/* MCP 设置分页：概览 / 凭证 / 工具 */
+.set-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  margin: 0 0 14px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+
+.set-tab {
+  height: 26px;
+  padding: 0 12px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.set-tab:hover { color: var(--ink-2); }
+
+.set-tab.active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* 页签与右侧动作（新建）同一行 */
+.set-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.set-tabs-row .set-tabs { margin: 0; }
+
+/* 行内操作按钮靠拢成一组 */
+.set-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* 复制命令弹窗里的话术预览：等宽、可滚动、保留换行 */
+.mcp-snippet {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--ink);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}

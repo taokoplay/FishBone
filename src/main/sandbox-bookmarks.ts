@@ -55,8 +55,9 @@ export function rememberDirectoryBookmark(directory: string | undefined, bookmar
   if (!enabled || !directory || !bookmark) return
   const map = { ...readAll(), [directory]: bookmark }
   writeAll(map)
-  /* 当前进程已经持有这次选择带来的访问权，标记为已恢复即可 */
-  granted.add(normalized(directory))
+  // 显式启动刚选中的安全作用域，随后即可在当前进程中创建子目录。
+  granted.delete(normalized(directory))
+  ensureDirectoryAccess(directory)
 }
 
 /** 项目删除后不再需要它的访问权 */

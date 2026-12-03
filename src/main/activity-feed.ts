@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync } from 'node:fs'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
+import { petVersionLabel, type PetVersionCreated } from '../shared/pet-version'
 import type {
   ActivityAction,
   ActivityDomain,
@@ -18,13 +19,15 @@ export interface ActivityDescriptor {
   projectId?: string | null
   /** Trusted resource identity (never stored or exported literally). */
   resource?: string
+  /** 发起这次操作的客户端名（MCP 凭证名或「桌面端」），用于调用记录筛选 */
+  client?: string | null
 }
 export type ActivityOutcome = Exclude<ActivityPhase, 'started' | 'unknown'>
 const LEASE_MS = 60_000
 const RECENT_LIMIT = 200
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const itemColumns =
-  'id, source, sessionId, projectId, resourceKey, domain, subject, action, phase, startedAt, updatedAt'
+  'id, source, sessionId, projectId, resourceKey, domain, subject, action, phase, startedAt, updatedAt, client'
 export const emptyActivitySnapshot = (): ActivitySnapshot => ({
   cursor: 0,
   active: [],
@@ -51,14 +54,29 @@ export class ActivityFeed {
       .exec(`CREATE TABLE IF NOT EXISTS feed_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cursor INTEGER NOT NULL, secret BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, source TEXT NOT NULL,
         sessionId TEXT NOT NULL, projectId TEXT, resourceKey TEXT, domain TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL,
-        phase TEXT NOT NULL, startedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, leaseUntil INTEGER NOT NULL);
+        phase TEXT NOT NULL, startedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, leaseUntil INTEGER NOT NULL, client TEXT);
       CREATE INDEX IF NOT EXISTS operations_lease ON operations(phase,leaseUntil);
       CREATE TABLE IF NOT EXISTS activity_changes AS SELECT seq,${itemColumns} FROM operations WHERE 0;
       CREATE UNIQUE INDEX IF NOT EXISTS changes_cursor ON activity_changes(seq);
-      CREATE TRIGGER IF NOT EXISTS track_start AFTER INSERT ON operations BEGIN
+      CREATE TABLE IF NOT EXISTS version_notices(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, version TEXT NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS purge_version_notice AFTER DELETE ON operations BEGIN
+        DELETE FROM version_notices WHERE id=OLD.id;
+      END;`)
+    // 旧库补 client 列，并按最新列集重建触发器（changes 表也要补列，否则 SELECT 会缺字段）
+    const columns = this.db.prepare('PRAGMA table_info(operations)').all() as Array<{ name: string }>
+    if (!columns.some((column) => column.name === 'client')) {
+      this.db.exec('ALTER TABLE operations ADD COLUMN client TEXT')
+    }
+    const changeColumns = this.db.prepare('PRAGMA table_info(activity_changes)').all() as Array<{ name: string }>
+    if (!changeColumns.some((column) => column.name === 'client')) {
+      this.db.exec('ALTER TABLE activity_changes ADD COLUMN client TEXT')
+    }
+    this.db.exec(`DROP TRIGGER IF EXISTS track_start;
+      DROP TRIGGER IF EXISTS track_finish;
+      CREATE TRIGGER track_start AFTER INSERT ON operations BEGIN
         INSERT INTO activity_changes SELECT seq,${itemColumns} FROM operations WHERE id=NEW.id;
       END;
-      CREATE TRIGGER IF NOT EXISTS track_finish AFTER UPDATE OF seq ON operations BEGIN
+      CREATE TRIGGER track_finish AFTER UPDATE OF seq ON operations BEGIN
         INSERT INTO activity_changes SELECT seq,${itemColumns} FROM operations WHERE id=NEW.id;
       END;`)
     this.db.prepare('INSERT OR IGNORE INTO feed_meta VALUES(1,0,?)').run(randomBytes(32))
@@ -90,7 +108,7 @@ export class ActivityFeed {
       .transaction(() => {
         const seq = this.seq()
         this.db
-          .prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
           .run(
             id,
             seq,
@@ -105,6 +123,7 @@ export class ActivityFeed {
             now,
             now,
             now + LEASE_MS,
+            descriptor.client ?? null,
           )
         if (seq % 64 < 2) {
           this.db
@@ -131,21 +150,27 @@ export class ActivityFeed {
     resource?: string,
     now = Date.now(),
     project?: string,
+    committedVersion?: unknown,
   ): void {
     this.db
       .transaction(() => {
         const row = this.db
           .prepare(
-            "SELECT projectId,subject FROM operations WHERE id=? AND sessionId=? AND phase IN ('started','unknown')",
+            "SELECT projectId,domain,subject,action FROM operations WHERE id=? AND sessionId=? AND phase IN ('started','unknown')",
           )
-          .get(id, this.sessionId) as Pick<ActivityItem, 'projectId' | 'subject'> | undefined
+          .get(id, this.sessionId) as Pick<ActivityItem, 'projectId' | 'domain' | 'subject' | 'action'> | undefined
         if (!row) return
         const projectId = project && UUID.test(project) ? project : row.projectId
+        const seq = this.seq()
         this.db
           .prepare(
             `UPDATE operations SET seq=?,phase=?,updatedAt=?,leaseUntil=0,projectId=?,resourceKey=COALESCE(?,resourceKey) WHERE id=?`,
           )
-          .run(this.seq(), phase, now, projectId, this.resource(resource, projectId, row.subject), id)
+          .run(seq, phase, now, projectId, this.resource(resource, projectId, row.subject), id)
+        if (phase === 'succeeded' && row.domain === 'version' && row.subject === 'version' && row.action === 'create') {
+          const version = petVersionLabel(committedVersion)
+          if (version) this.db.prepare('INSERT INTO version_notices(seq,id,version) VALUES(?,?,?)').run(seq, id, version)
+        }
       })
       .immediate()
   }
@@ -191,6 +216,40 @@ export class ActivityFeed {
       .prepare(`SELECT seq,${itemColumns} FROM activity_changes WHERE seq>? ORDER BY seq LIMIT ?`)
       .all(cursor, Math.min(1024, Math.max(1, limit))) as Array<ActivityItem & { seq: number }>
   }
+  versionWatermark(): number {
+    return (this.db.prepare('SELECT cursor FROM feed_meta').get() as { cursor: number }).cursor
+  }
+  versionNoticesAfter(after: number, through: number): PetVersionCreated[] {
+    return this.db.prepare('SELECT id,version FROM version_notices WHERE seq>? AND seq<=? ORDER BY seq')
+      .all(after, through) as PetVersionCreated[]
+  }
+  /** 调用记录列表：只取已结束的操作，支持凭证与起始时间筛选 */
+  list(options: { client?: string | null; since?: number; limit?: number } = {}): ActivityItem[] {
+    const where = ["phase <> 'started'"]
+    const params: Array<string | number> = []
+    if (options.client) { where.push('client = ?'); params.push(options.client) }
+    if (options.since) { where.push('updatedAt >= ?'); params.push(options.since) }
+    const limit = Math.min(500, Math.max(1, options.limit ?? 200))
+    return this.db
+      .prepare(`SELECT ${itemColumns} FROM operations WHERE ${where.join(' AND ')} ORDER BY updatedAt DESC LIMIT ?`)
+      .all(...params, limit) as ActivityItem[]
+  }
+
+  /** 出现过的凭证名（含桌面端），按最近使用排序 */
+  clients(): string[] {
+    return (this.db
+      .prepare("SELECT client FROM operations WHERE client IS NOT NULL AND client <> '' GROUP BY client ORDER BY MAX(updatedAt) DESC")
+      .all() as Array<{ client: string }>).map((row) => row.client)
+  }
+
+  /** 清理调用记录：before 为空则清空全部，返回删除条数 */
+  clear(before?: number): number {
+    const result = before
+      ? this.db.prepare('DELETE FROM operations WHERE updatedAt < ?').run(before)
+      : this.db.prepare('DELETE FROM operations').run()
+    return result.changes
+  }
+
   close(): void {
     this.db.close()
   }
@@ -233,11 +292,11 @@ export class ActivityRecorder {
           }, LEASE_MS / 3)
         : undefined
     timer?.unref()
-    return (phase: ActivityOutcome, resource?: string, projectId?: string) => {
+    return (phase: ActivityOutcome, resource?: string, projectId?: string, committedVersion?: unknown) => {
       clearInterval(timer)
       if (feed && id)
         try {
-          feed.finish(id, phase, resource, Date.now(), projectId)
+          feed.finish(id, phase, resource, Date.now(), projectId, committedVersion)
         } catch {
           /* abandoned start becomes unknown */
         }
@@ -248,6 +307,27 @@ export class ActivityRecorder {
       return this.store()?.snapshot(after) ?? null
     } catch {
       return null
+    }
+  }
+  list(options: Parameters<ActivityFeed['list']>[0] = {}): ActivityItem[] {
+    try {
+      return this.store()?.list(options) ?? []
+    } catch {
+      return []
+    }
+  }
+  clients(): string[] {
+    try {
+      return this.store()?.clients() ?? []
+    } catch {
+      return []
+    }
+  }
+  clear(before?: number): number {
+    try {
+      return this.store()?.clear(before) ?? 0
+    } catch {
+      return 0
     }
   }
   close(): void {

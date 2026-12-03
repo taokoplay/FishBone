@@ -36,7 +36,7 @@ async function verify() {
     pet.webContents.sendInputEvent({ type, x:90, y:77, globalX:b.x+90, globalY:b.y+77, button:'left', clickCount:1 })
     await wait(25)
   }
-  await until('peak palm visible',() => visiblePlate('wave-2'))
+  await until('peak palm visible', () => js(`document.body.dataset.pose === 'wave' && Number(document.body.dataset.waveFrame) >= 18 && Number(document.body.dataset.waveFrame) <= 35 && document.querySelector('canvas[data-layer="greetingWave"]')?.hidden === false`))
   await snap('greeting')
   await until('wave recovers',() => js(`document.body.dataset.pose==='rest'`))
   pet.webContents.send('pet:nearby-pointer',null)

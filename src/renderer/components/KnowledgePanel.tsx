@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
@@ -73,6 +74,7 @@ function KnowledgeWorkspace({
   const [moreOpen, setMoreOpen] = useState(false)
   const [installTip, setInstallTip] = useState(false)
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
+  const [documentExpanded, setDocumentExpanded] = useState(false)
   const [draft, setDraft] = useState('')
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const draftRef = useRef('')
@@ -131,10 +133,17 @@ function KnowledgeWorkspace({
     return () => { cancelled = true }
   }, [focusPath, onFocusConsumed])
 
+  const expanded = documentExpanded && !!doc
+  const expandLabel = expanded ? '还原文档布局' : '放大文档'
+
+  useEffect(() => {
+    if (!doc) setDocumentExpanded(false)
+  }, [doc])
+
   /* 所有浮层统一行为：点击外部收起、Esc 关闭 */
   useEffect(() => {
     const anyOpen = addMenuOpen || moreOpen || switcherOpen || !!mediaMenu || !!nodeMenu || !!lightbox
-    if (!anyOpen) return
+    if (!anyOpen && !expanded) return
 
     const closeAll = () => {
       setAddMenuOpen(false)
@@ -145,7 +154,11 @@ function KnowledgeWorkspace({
       setLightbox(null)
     }
 
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') closeAll() }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (anyOpen) closeAll()
+      else if (!document.querySelector('[aria-modal="true"], .gs-overlay')) setDocumentExpanded(false)
+    }
     const onDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('.kb-add-menu') || target?.closest('.kb-add-wrap')) { /* keep */ } else setAddMenuOpen(false)
@@ -157,12 +170,12 @@ function KnowledgeWorkspace({
     }
 
     window.addEventListener('keydown', onKey)
-    window.addEventListener('mousedown', onDown)
+    if (anyOpen) window.addEventListener('mousedown', onDown)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('mousedown', onDown)
     }
-  }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox])
+  }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox, expanded])
 
   const load = useCallback(() => {
     if (!api || !vaultRoot) { setEntries([]); return }
@@ -804,7 +817,10 @@ function KnowledgeWorkspace({
 
   /* ── 已绑定：左右两栏 ── */
   return (
-    <div className="kb" style={{ gridTemplateColumns: `${sideWidth}px minmax(0, 1fr)` }}>
+    <div
+      className={`kb${expanded ? ' kb-expanded' : ''}`}
+      style={expanded ? undefined : { gridTemplateColumns: `${sideWidth}px minmax(0, 1fr)` }}
+    >
       <Splitter
         width={sideWidth}
         min={200}
@@ -947,36 +963,38 @@ function KnowledgeWorkspace({
           </span>
         </div>
 
-        <div className="kb-tree">
-          {loading && <p className="kb-hint">加载中…</p>}
-          {!loading && entries.length === 0 && <p className="kb-hint">这个 Vault 里还没有 Markdown 文档</p>}
-          {!loading && entries.length > 0 && filtered.length === 0 && <p className="kb-hint">没有匹配「{query}」的文档</p>}
-          <TreeView
-            node={tree}
-            depth={0}
-            activePath={activePath}
-            collapsed={collapsed}
-            forceOpen={query.trim().length > 0}
-            onToggle={(path) => setCollapsed((current) => {
-              const next = new Set(current)
-              if (next.has(path)) next.delete(path); else next.add(path)
-              return next
-            })}
-            onPick={setActivePath}
-            onPickFile={openFileEntry}
-            access={accessFor}
-            onContextMenu={(path, kind, event) => {
-              event.preventDefault()
-              setMediaMenu(null)
-              setNodeMenu({
-                path,
-                kind,
-                arming: false,
-                x: Math.min(event.clientX, window.innerWidth - 220),
-                y: Math.max(8, Math.min(event.clientY, window.innerHeight - 380)),
-              })
-            }}
-          />
+        <div className="kb-tree-viewport">
+          <div className="kb-tree">
+            {loading && <p className="kb-hint">加载中…</p>}
+            {!loading && entries.length === 0 && <p className="kb-hint">这个 Vault 里还没有 Markdown 文档</p>}
+            {!loading && entries.length > 0 && filtered.length === 0 && <p className="kb-hint">没有匹配「{query}」的文档</p>}
+            <TreeView
+              node={tree}
+              depth={0}
+              activePath={activePath}
+              collapsed={collapsed}
+              forceOpen={query.trim().length > 0}
+              onToggle={(path) => setCollapsed((current) => {
+                const next = new Set(current)
+                if (next.has(path)) next.delete(path); else next.add(path)
+                return next
+              })}
+              onPick={setActivePath}
+              onPickFile={openFileEntry}
+              access={accessFor}
+              onContextMenu={(path, kind, event) => {
+                event.preventDefault()
+                setMediaMenu(null)
+                setNodeMenu({
+                  path,
+                  kind,
+                  arming: false,
+                  x: Math.min(event.clientX, window.innerWidth - 220),
+                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 380)),
+                })
+              }}
+            />
+          </div>
         </div>
 
         <div className="kb-vault-bar">
@@ -1060,7 +1078,9 @@ function KnowledgeWorkspace({
                     <span className="kb-save-state">
                       {conflict ? '暂停保存' : saveState === 'saving' ? '保存中…' : dirty ? '未保存' : saveState === 'saved' ? '已保存' : ''}
                     </span>
-                    <button className="btn-primary" onClick={exitEditMode}>预览</button>
+                    <button type="button" className="btn-primary kb-doc-icon" title="预览" aria-label="预览" onClick={exitEditMode}>
+                      <IconEye size={16} stroke={1.7} aria-hidden="true" />
+                    </button>
                   </>
                 ) : pagePreview ? (
                   <>
@@ -1102,17 +1122,21 @@ function KnowledgeWorkspace({
                   <>
                     {headings.length > 0 && (
                       <button
-                        className={`btn-ghost kb-outline-toggle${outlineOpen ? ' on' : ''}`}
+                        type="button"
+                        className="btn-ghost kb-doc-icon"
                         title={outlineOpen ? '隐藏文档导航' : '显示文档导航'}
+                        aria-label="文档导航"
                         aria-pressed={outlineOpen}
                         onClick={() => setOutlineOpen((open) => !open)}
                       >
                         {outlineGlyph}
-                        <span>导航</span>
                       </button>
                     )}
                     <button
-                      className="btn-ghost"
+                      type="button"
+                      className="btn-ghost kb-doc-icon"
+                      title="编辑文档"
+                      aria-label="编辑文档"
                       onClick={() => {
                         setDraft(doc.content)
                         setMode('edit')
@@ -1122,9 +1146,22 @@ function KnowledgeWorkspace({
                           if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) }
                         })
                       }}
-                    >编辑</button>
+                    >
+                      <IconPencil size={16} stroke={1.7} aria-hidden="true" />
+                    </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  className="btn-ghost kb-doc-icon"
+                  title={expanded ? `${expandLabel}（Esc）` : expandLabel}
+                  aria-label={expandLabel}
+                  onClick={() => setDocumentExpanded((value) => !value)}
+                >
+                  {expanded
+                    ? <IconMinimize size={16} stroke={1.7} aria-hidden="true" />
+                    : <IconMaximize size={16} stroke={1.7} aria-hidden="true" />}
+                </button>
               </div>
             </header>
 

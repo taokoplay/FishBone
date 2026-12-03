@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
-import { gesturePlateAt, nextGestureBoundary, liftAt, motionTime, poseAt } from './motion'
+import { loadWritingPose } from './knowledge-writing'
+import { loadGreeting } from './greeting'
+import { loadVersionCelebration, versionDurationMs, reducedVersionDurationMs, type VersionCreated } from './version-celebration'
+import { greetingFrameAt, gesturePlateAt, nextGestureBoundary, liftAt, motionTime, poseAt } from './motion'
 import { WIDTH, HEIGHT, names, parts, registerAlpha, setHitFrame, rigFrame, type RigFrame, type Walk, type Lid } from './rig'
 
 type Feedback = 'requirement' | 'inspiration'
@@ -7,6 +10,7 @@ type Gaze = { x: number; y: number }
 declare global {
   interface Window {
     fishbonePet?: {
+      onVersionCreated?(handler: (event: VersionCreated) => void): () => void
       onNearbyPointer?(handler: (point: Gaze | null) => void): () => void
       onGaze(handler: (point: Gaze) => void): () => void
       onWalk?(handler: (event: Walk) => void): () => void
@@ -35,6 +39,32 @@ const images = names.map(name => {
   return image
 })
 
+const waveCanvas = document.createElement('canvas')
+waveCanvas.dataset.layer = 'greetingWave'
+waveCanvas.setAttribute('aria-hidden', 'true')
+waveCanvas.hidden = true
+waveCanvas.style.transformOrigin = '0 0'
+layers.prepend(waveCanvas)
+let greeting: Awaited<ReturnType<typeof loadGreeting>> | undefined
+let writing: Awaited<ReturnType<typeof loadWritingPose>> | undefined
+let celebration: Awaited<ReturnType<typeof loadVersionCelebration>> | undefined
+let versionStart = -Infinity
+let pendingVersion: VersionCreated | undefined
+let playingVersion: VersionCreated | undefined
+const seenVersions = new Set<string>()
+function endVersion() {
+  playingVersion = undefined
+  celebration?.hide()
+}
+function versionCreated(event: VersionCreated) {
+  if (disposed || document.hidden || !event || typeof event.id !== 'string' || seenVersions.has(event.id) ||
+      typeof event.version !== 'string' || !/^v\d+\.\d+\.\d+$/.test(event.version)) return
+  seenVersions.add(event.id)
+  if (seenVersions.size > 256) seenVersions.delete(seenVersions.values().next().value!)
+  // While busy keep only the newest confirmed version. The activity panel retains the history.
+  pendingVersion = event
+  wake()
+}
 const target = { x: 0, y: 0 }
 const current = { x: 0, y: 0 }
 let kind: Feedback | null = null
@@ -43,7 +73,7 @@ let frameId = 0
 let poseTimer = 0
 let previous = 0
 let hideTimer = 0
-let paint: ((frame: RigFrame) => void) | undefined
+let paint: ((frame: RigFrame, waveFrame?: number) => void) | undefined
 let held = false
 let liftFrom = 0
 let liftStart = -Infinity
@@ -104,6 +134,38 @@ function draw(time: number) {
   previous = time
   const mix = reduced.matches ? 1 : 1 - Math.exp(-dt / 65)
   const work = isWorking()
+  const total = reduced.matches ? reducedVersionDurationMs : versionDurationMs
+  if (playingVersion && time - versionStart >= total) endVersion()
+  if (celebration && pendingVersion && !playingVersion && !held && !kind && !work && time - liftStart >= motionTime.drop) {
+    playingVersion = pendingVersion
+    pendingVersion = undefined
+    versionStart = time
+    cancelPlay()
+  }
+  const showBook = work && document.body.dataset.workState === 'write' && document.body.dataset.workDomain === 'knowledge' && !held && !kind && !playingVersion && time - liftStart >= motionTime.drop
+  if (writing && showBook) {
+    writing.show(reduced.matches)
+    for (const image of images) image.hidden = true
+    waveCanvas.hidden = flourish.hidden = true
+    delete document.body.dataset.waveFrame
+    document.body.dataset.pose = 'knowledge-writing'
+    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, writing.mask)
+    clearTimeout(poseTimer)
+    return
+  }
+  writing?.hide()
+  if (celebration && playingVersion) {
+    const result = celebration.draw(time - versionStart, playingVersion.version, reduced.matches)
+    for (const image of images) image.hidden = true
+    waveCanvas.hidden = flourish.hidden = true
+    delete document.body.dataset.waveFrame
+    document.body.dataset.pose = 'version-celebration'
+    document.body.dataset.rig = 'stand'
+    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, result.mask)
+    clearTimeout(poseTimer)
+    poseTimer = window.setTimeout(wake, Math.ceil(result.untilNext) + 1)
+    return
+  }
   const dizzyTime = time - dizzyStart, struggleTime = time - struggleStart, headTime = time - headStart
   const dizzy = !reduced.matches && !held && !work && !kind && dizzyTime < motionTime.dizzy
   const struggle = !reduced.matches && held && struggleTime < motionTime.struggle
@@ -115,7 +177,8 @@ function draw(time: number) {
   const progress = (start: number, duration: number) => Math.max(0, Math.min(1, (time - start) / duration))
   const p = progress(started, kind === 'requirement' ? 400 : 500)
   const pulse = reduced.matches || !kind || p >= 1 ? 0 : Math.sin(p * Math.PI) ** 2
-  const wave = progress(waveStart, motionTime.wave)
+  const waveTime = Math.max(0, time - waveStart)
+  const waveFrame = greetingFrameAt(waveTime)
   const idle = progress(idleStart, motionTime.idle)
   const lift = reduced.matches ? 0 : liftAt(held, liftFrom, time - liftStart)
   let state = 'rest'
@@ -125,7 +188,7 @@ function draw(time: number) {
   else if (work) state = `work-${document.body.dataset.workState}`
   else if (!reduced.matches) {
     if (dizzy) state = 'dizzy'
-    else if (wave < 1) state = 'wave'
+    else if (greeting && waveFrame !== undefined) state = 'wave'
     else if (walking.active) state = traveled ? 'walk' : 'glance'
     else if (idle < 1) state = 'idle'
   }
@@ -148,10 +211,12 @@ function draw(time: number) {
   const brace = struggle ? Math.sin(Math.PI * struggleTime / motionTime.struggle) ** 2 : 0
   if (struggle) pose.lean += 2.4 * brace * Math.sin(struggleTime * Math.PI * 4 / motionTime.struggle)
   if (state === 'walk' || state === 'glance') pose.eyeX += current.x * 2
-  paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace, lid, stepping))
+  const index = state === 'wave' ? waveFrame : undefined
+  const sockets = index === undefined ? undefined : greeting?.eyeMatrices[index]
+  paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace, lid, stepping, sockets), index)
   if (idle === 1 && Number.isFinite(idleStart)) scheduleIdle()
   const settling = time - liftStart < (held ? motionTime.lift : motionTime.drop)
-  const elapsed = state === 'dizzy' ? dizzyTime : time - waveStart
+  const elapsed = state === 'dizzy' ? dizzyTime : waveTime
   const nextBoundary = nextGestureBoundary(state, elapsed)
   clearTimeout(poseTimer)
   if ((!reduced.matches && ((kind && p < 1) || idle < 1 || settling || struggle || headTime < 220 || Number.isFinite(blinkStart))) ||
@@ -169,6 +234,7 @@ function gaze(point: Gaze) {
 }
 function feedback(next: Feedback) {
   if (next !== 'requirement' && next !== 'inspiration') return
+  endVersion()
   cancelPlay()
   // Bursts extend the confirmation without repeatedly restarting the gesture.
   if (next !== kind || performance.now() - started > 650) started = performance.now()
@@ -185,7 +251,7 @@ function gesture(event: Event) {
   const now = performance.now()
   switch (event.detail) {
     case 'dizzy':
-      if (held || kind || isWorking() || reduced.matches || now < nextDizzy) return
+      if (playingVersion || held || kind || isWorking() || reduced.matches || now < nextDizzy) return
       cancelPlay(); dizzyStart = now; nextDizzy = now + 15000
       break
     case 'struggle':
@@ -193,7 +259,7 @@ function gesture(event: Event) {
       struggleStart = now; nextStruggle = now + 1800
       break
     case 'tap':
-      if (held || kind || isWorking() || reduced.matches || now - waveStart < motionTime.wave) return
+      if (!greeting || playingVersion || document.hidden || held || kind || isWorking() || reduced.matches || now - waveStart < motionTime.wave) return
       cancelPlay(); waveStart = now
       break
     case 'lift':
@@ -201,6 +267,7 @@ function gesture(event: Event) {
       const nextHeld = event.detail === 'lift'
       if (held === nextHeld) return
       liftFrom = liftAt(held, liftFrom, now - liftStart)
+      if (nextHeld) endVersion()
       held = nextHeld
       liftStart = now
       cancelPlay()
@@ -213,11 +280,12 @@ function gesture(event: Event) {
 }
 function visibilityChanged() {
   resetBlink()
-  if (document.hidden) { clearTimeout(poseTimer); held = false; liftFrom = 0; liftStart = -Infinity; cancelPlay(); flourish.hidden = true }
+  if (document.hidden) { endVersion(); pendingVersion = undefined; clearTimeout(poseTimer); held = false; liftFrom = 0; liftStart = -Infinity; cancelPlay(); flourish.hidden = true; waveCanvas.hidden = true; delete document.body.dataset.waveFrame }
   scheduleIdle()
   wake()
 }
 function motionChanged() {
+  if (playingVersion) versionStart = performance.now()
   walking = stopped
   resetBlink()
   cancelPlay()
@@ -229,9 +297,10 @@ function headTap() {
     headStart = performance.now(); wake()
   }
 }
-function workChanged() { if (isWorking()) cancelPlay(); scheduleIdle(); wake() }
+function workChanged() { if (isWorking()) { endVersion(); cancelPlay() } scheduleIdle(); wake() }
 window.addEventListener('pet-head-tap', headTap)
 window.addEventListener('pet-work-state', workChanged)
+const stopVersion = window.fishbonePet?.onVersionCreated?.(versionCreated)
 const stopGaze = window.fishbonePet?.onGaze(gaze)
 const stopWalk = window.fishbonePet?.onWalk?.(walk)
 const stopFeedback = window.fishbonePet?.onFeedback(feedback)
@@ -242,7 +311,16 @@ scheduleIdle()
 resetBlink()
 
 async function init() {
-  await Promise.all(images.map(image => image.decode()))
+  const [ready, versionArt, writingArt] = await Promise.all([
+    loadGreeting(waveCanvas).catch(error => { console.error('挥手素材加载失败', error); return undefined }),
+    loadVersionCelebration(frame).catch(error => { console.error('版本庆祝素材加载失败', error); return undefined }),
+    loadWritingPose(frame).catch(error => { console.error('翻页素材加载失败', error); return undefined }),
+    Promise.all(images.map(image => image.decode())),
+  ])
+  if (disposed) { versionArt?.dispose(); writingArt?.dispose(); return }
+  writing = writingArt
+  celebration = versionArt
+  greeting = ready
   const canvas = document.createElement('canvas')
   canvas.width = WIDTH / 2
   canvas.height = HEIGHT / 2
@@ -253,11 +331,11 @@ async function init() {
   // Create no continuous render loop: update visible images only when a pose changes.
   images.forEach(image => { image.style.transformOrigin = '0 0' })
   const previousTransforms: string[] = []
-  paint = state => {
+  paint = (state, waveFrame) => {
     const sx = frame.clientWidth / WIDTH, sy = frame.clientHeight / HEIGHT
     names.forEach((name, index) => {
       const matrix = state[name], image = images[index]
-      if (!matrix) {
+      if (!matrix || (waveFrame !== undefined && name === 'idle')) {
         if (!image.hidden) image.hidden = true
         return
       }
@@ -268,7 +346,18 @@ async function init() {
         image.style.transform = transform
       }
     })
-    setHitFrame(state)
+    let mask: Uint8Array | undefined
+    if (waveFrame !== undefined && greeting && state.idle) {
+      const m = state.idle
+      mask = greeting.draw(waveFrame)
+      waveCanvas.style.transform = `matrix(${m.a},${m.b},${m.c},${m.d},${m.tx * sx},${m.ty * sy})`
+      waveCanvas.hidden = false
+      document.body.dataset.waveFrame = String(waveFrame)
+    } else {
+      waveCanvas.hidden = true
+      delete document.body.dataset.waveFrame
+    }
+    setHitFrame(state, mask)
   }
   document.body.dataset.engine = 'layers'
   document.body.dataset.art = 'pet-master'
@@ -278,6 +367,9 @@ async function init() {
 void init().catch(error => console.error('桌宠素材加载失败', error))
 window.addEventListener('pagehide', () => {
   disposed = true
+  stopVersion?.(); pendingVersion = undefined; endVersion(); celebration?.dispose(); celebration = undefined
+  writing?.dispose(); writing = undefined
+  greeting = undefined; waveCanvas.remove(); delete document.body.dataset.waveFrame
   window.removeEventListener('pet-gesture', gesture)
   window.removeEventListener('pet-head-tap', headTap)
   window.removeEventListener('pet-work-state', workChanged)

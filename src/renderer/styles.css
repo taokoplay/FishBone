@@ -742,10 +742,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* ── 内容区 ───────────────────────────────── */
 .content-area {
+  --content-surface: var(--surface);
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--content-surface);
   border-left: 1px solid var(--line);
   overflow: hidden;
 }
@@ -1002,6 +1003,15 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .modal h3 { margin: 0; font-size: 16px; font-weight: 700; padding-right: 30px; }
 
+/* 弹窗内并排字段（项目名称 / 项目分类）：等宽两列，窄窗口自动改为上下排 */
+.form-row { display: grid; gap: 14px; align-items: start; }
+.form-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 720px) {
+  .form-row-2 { grid-template-columns: minmax(0, 1fr); }
+}
+.form-row > .field { min-width: 0; }
+.form-row .set-select-wrap { width: 100%; }
+
 .modal-close {
   position: absolute;
   top: 12px;
@@ -1076,6 +1086,15 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .dir-row { display: flex; gap: 8px; }
 .dir-row input { flex: 1; min-width: 0; }
 
+/* 项目弹窗：次要按钮与图标拖拽区比弹窗底色再压深一档，
+   否则浅色下和弹窗白底、深色下和弹窗灰底几乎融在一起，看不出可点击区域 */
+:root[data-theme='light'] .project-modal .btn-soft,
+:root[data-theme='light'] .project-modal .icon-drop { background: #e8e8e8; }
+:root[data-theme='light'] .project-modal .btn-soft:hover { background: #dedede; }
+:root[data-theme='dark'] .project-modal .btn-soft,
+:root[data-theme='dark'] .project-modal .icon-drop { background: #232326; }
+:root[data-theme='dark'] .project-modal .btn-soft:hover { background: #2f2f33; }
+
 .btn-soft {
   height: 34px;
   padding: 0 12px;
@@ -1091,28 +1110,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .btn-soft:hover { background: var(--fill-hover); color: var(--ink); }
 
-/* 项目类型多选 */
-.type-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-
-.type-chip {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: transparent;
-  font-size: 13px;
-  color: var(--ink-2);
-  text-align: center;
-}
-
-.type-chip:hover { border-color: var(--muted); }
-
-.type-chip.on {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--surface);
-  font-weight: 600;
-}
+/* 项目类型多选：与版本抽屉的设备类型同一套图标 + 文字 tabs */
+.seg-tabs.project-types { max-width: 100%; }
 
 .form-error { font-size: 12px; color: var(--danger); }
 
@@ -1200,6 +1199,25 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   margin: 0;
 }
 
+/* 文档放大只重排布局，保留同一个阅读区 / 编辑器和原生窗口拖动区。 */
+.app-shell:has(.kb-expanded) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "topbar" "work";
+  background: var(--surface);
+}
+.app-shell:has(.kb-expanded) > .function-rail,
+.app-shell:has(.kb-expanded) > .topbar > *,
+.work-area:has(.kb-expanded) > :is(.project-rail, .splitter-rail),
+.kb-expanded > :is(.kb-side, .splitter-kb) { display: none; }
+.app-shell:has(.kb-expanded) > .work-area {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  border-radius: 0;
+  transition: none;
+}
+.work-area:has(.kb-expanded) > .content-area { border-left: 0; }
+.kb-expanded { grid-template-columns: minmax(0, 1fr); }
+
 /* 未绑定引导：两张并排卡片 */
 .kb-onboard { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 380px; padding: 24px; }
 .kb-onboard-inner { width: 100%; max-width: 720px; }
@@ -1238,8 +1256,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   border-right: 1px solid var(--line);
   --kb-side-inset: 12px;
   padding: 18px var(--kb-side-inset) 12px;
-  gap: 10px;
 }
+.kb-side > :is(.kb-meta-line, .kb-tree-viewport) { margin-top: 10px; }
 .kb-side-top { display: flex; align-items: center; gap: 6px; }
 .kb-search {
   flex: 1;
@@ -1268,14 +1286,45 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-vault-name { font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.kb-tree-viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .kb-tree {
   /* 右移原生滚动条并等量补回内边距，给跨过分隔线的拖拽热区留出 3px。 */
   --kb-scrollbar-shift: calc(var(--kb-side-inset) - 3px);
+  container-type: scroll-state;
   flex: 1;
-  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   margin-right: calc(-1 * var(--kb-scrollbar-shift));
   padding: 2px var(--kb-scrollbar-shift) 2px 0;
+}
+/* 仅在对应方向还有内容可滚动时，淡出目录视口的边缘。 */
+@media (forced-colors: none) {
+  .kb-tree::before,
+  .kb-tree::after {
+    position: absolute;
+    inset-inline: 0;
+    height: min(20px, 30%);
+    pointer-events: none;
+  }
+  @container scroll-state(scrollable: top) {
+    .kb-tree::before {
+      content: '';
+      top: 0;
+      background: linear-gradient(to bottom, var(--content-surface), transparent);
+    }
+  }
+  @container scroll-state(scrollable: bottom) {
+    .kb-tree::after {
+      content: '';
+      bottom: 0;
+      background: linear-gradient(to bottom, transparent, var(--content-surface));
+    }
+  }
 }
 .kb-hint { margin: 8px 6px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 
@@ -1531,7 +1580,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* ══ 知识库底部 Vault 切换器 ══ */
 .kb-side { position: relative; }
 
-.kb-vault-bar { position: relative; padding-top: 8px; margin-top: auto; }
+.kb-vault-bar { position: relative; flex: none; }
 
 .kb-vault-switch {
   display: flex;
@@ -1771,8 +1820,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-doc-actions .btn-primary { background: var(--ink); color: var(--surface); font-weight: 600; }
 .kb-doc-actions button:disabled { opacity: 0.45; }
 .kb-save-state { font-size: 11.5px; color: var(--muted); }
-.kb-outline-toggle { display: inline-flex; align-items: center; gap: 5px; }
-.kb-outline-toggle.on { background: var(--fill); color: var(--ink); }
+.kb-doc-actions .kb-doc-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+}
+.kb-doc-actions .kb-doc-icon[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
+.kb-doc-actions .kb-doc-icon:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
 
 /* 文档导航：浅灰卡片（标题 + 数量 + 右上角收起），列表在卡片内滚动 */
 .kb-outline {
@@ -3104,6 +3159,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .ver-section-head .task-tabs button { font-size: 12.5px; }
 .ver-section-actions { display: flex; gap: 8px; align-items: center; }
 .ver-hint { margin: 0; font-size: 12.5px; color: var(--muted); }
+/* 必填项：字段名后的星号与未选择时的提示（设备类型 / 项目类型） */
+.ver-required { margin-left: 2px; font-style: normal; color: var(--danger); }
+.ver-hint.ver-hint-required { color: var(--muted); }
 .ver-notes {
   margin: 0; white-space: pre-wrap; font-size: 13px; line-height: 1.6;
   font-family: var(--font); color: var(--ink-2);
@@ -3193,11 +3251,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   padding: 2px 2px 10px; cursor: pointer;
 }
 .ver-group-head:hover .ver-group-name { color: var(--ink); }
-.ver-dot { width: 10px; height: 10px; border-radius: 999px; flex: none; background: var(--muted); }
-.ver-dot.developing { background: #4a7fd8; }
-.ver-dot.testing { background: #d69e2e; }
-.ver-dot.released { background: #34996e; }
-.ver-dot.deprecated { background: #d84a4a; }
 .ver-group-name { font-size: 15px; font-weight: 700; letter-spacing: -0.2px; }
 .ver-group-count {
   font-size: 11px; font-weight: 650; border-radius: 6px; padding: 1px 6px;
@@ -3267,11 +3320,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .ver-cell-text.danger { color: var(--danger); }
 
-/* 版本行首状态圈：与标题首行对齐 */
-.task-row .task-col-title > .ver-dot { flex: none; margin-top: 3px; }
-
 /* 内测/公测子行：在版本行下方缩进 */
-.task-row.ver-build-row .task-col-title { padding-left: 34px; }
+.task-row.ver-build-row .task-col-title { padding-inline-start: 12px; }
 .ver-build-tag {
   flex: none; font-size: 11px; font-weight: 600; border-radius: 999px;
   padding: 2px 8px; border: 1px solid var(--line); color: var(--muted);
@@ -3303,11 +3353,74 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 操作列需要容纳两个 26px 按钮和 2px 间距；列宽同样走 --table-cols */
 .task-table.ver-table {
   --ver-actions-width: 54px;
-  --table-cols: minmax(0, 1fr) 150px 96px 110px 148px var(--ver-actions-width);
+  --ver-device-width: 44px;
+  --table-cols: var(--ver-device-width) minmax(0, 1.7fr) minmax(96px, 0.9fr) 142px 80px 98px 98px var(--ver-actions-width);
 }
 
-/* 版本筛选：需求 / BUG 下拉宽度（标题过长时省略，悬停看全称） */
-.task-table.ver-table .task-filters .set-select-wrap { flex: 0 0 148px; width: 148px; }
+.task-row .ver-col-channel,
+.task-row .ver-col-device {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+/* 设备类型列只放图标：与文字列左对齐，图标垂直居中 */
+.task-row .ver-col-device { display: flex; align-items: center; color: var(--ink-2); }
+
+/* 渠道、版本号、发布时间、状态始终同排，弹层入口保留完整可访问名称。 */
+.ver-metadata-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  container-type: inline-size;
+}
+.ver-metadata-fields > .field { min-width: 0; }
+.ver-metadata-fields .date-pick-btn,
+.ver-metadata-fields .set-select { height: 28px; }
+.ver-metadata-fields .date-pick-btn { gap: 4px; padding-inline: 10px 8px; font-size: 12px; }
+.ver-metadata-fields .date-pick-btn.is-empty > span { color: var(--muted); }
+.ver-metadata-fields .date-pick-btn > .date-pick-chev { width: 9px; }
+.ver-metadata-fields .date-pick-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (max-width: 420px) {
+  .ver-metadata-fields .date-pick-btn { gap: 2px; padding-inline-end: 2px; font-size: 11px; }
+}
+.ver-metadata-fields .field > .set-select-wrap > .set-select { width: 100%; min-width: 0; }
+.ver-channel-input { display: flex; align-items: center; gap: 4px; }
+.ver-channel-input > input { min-width: 0; }
+.ver-channel-input > .set-select-wrap { flex: none; }
+.ver-channel-input > .set-select-wrap > .set-select { width: 28px; min-width: 0; padding: 0; justify-content: center; }
+.ver-channel-input > .set-select-wrap > .set-select > .set-select-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.seg-tabs.ver-build-kind-tabs { width: 100%; }
+.seg-tabs.ver-build-kind-tabs > button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+.seg-tabs.ver-device-tabs { flex-wrap: wrap; max-width: 100%; height: auto; }
+.seg-tabs.ver-device-tabs > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  height: 28px;
+  padding: 0 8px;
+}
+.ver-device-tabs .ver-device-label { font-size: 12px; line-height: 1; white-space: nowrap; }
+.ver-device-tabs > button:hover { color: var(--ink); }
+.ver-device-tabs > button:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+
+/* 版本筛选：需求 / BUG / 设备 / 渠道四个下拉等宽（标题过长时省略，悬停看全称） */
+.task-table.ver-table .task-filters .set-select-wrap { flex: 0 0 128px; width: 128px; }
 
 /* 任务/版本列表：表格与空态共享剩余高度，筛选为空时插图在表头下方垂直居中 */
 .task-list,
@@ -3951,12 +4064,11 @@ font-size: 11px;
 
 /* 版本抽屉使用浮层，打开时仍显示全部列（上面的隐藏规则已排除版本表）。 */
 .ver-build-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.task-row.ver-build-row .task-col-title { padding-left: 22px; }
 
 /* 版本表固定列收紧：窄窗口下给标题列（版本号）留足空间 */
 @media (max-width: 1240px) {
   .task-table.ver-table {
-    --table-cols: minmax(0, 1fr) 118px 80px 96px 118px var(--ver-actions-width);
+    --table-cols: var(--ver-device-width) minmax(0, 1.2fr) minmax(88px, 0.6fr) 108px 64px 80px 80px var(--ver-actions-width);
   }
 }
 .ver-build-line .task-title { flex: none; }
@@ -5326,7 +5438,7 @@ font-size: 11px;
 
 /* 3 层：内容页实色更深 */
 :root[data-theme='dark'] .content-area {
-  background: #191919;
+  --content-surface: #191919;
 }
 
 /* ── Windows / Linux：没有窗口 vibrancy ──
@@ -6327,4 +6439,44 @@ font-size: 11px;
   font-size: 11px;
   line-height: 1.6;
   font-weight: 400;
+}
+
+/* 无硬件加速时关掉毛玻璃：软件渲染下 backdrop-filter 重绘代价极高 */
+body.reduce-effects .overlay,
+body.reduce-effects .modal {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+body.reduce-effects .modal {
+  background: rgba(255, 255, 255, 0.98);
+}
+
+/* 全局轻提示：底部居中，2.2s 自动消失 */
+.toast-stack {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 200;
+  pointer-events: none;
+}
+
+.toast-item {
+  padding: 9px 16px;
+  border-radius: 10px;
+  background: rgba(28, 28, 30, 0.92);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  animation: toast-in 0.16s ease-out;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }

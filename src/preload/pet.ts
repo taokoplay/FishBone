@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { PetVersionCreated } from '../shared/pet-version'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload)
@@ -16,6 +17,7 @@ document.addEventListener('visibilitychange', publishTrackingPreference)
 window.addEventListener('DOMContentLoaded', publishTrackingPreference, { once: true })
 
 contextBridge.exposeInMainWorld('fishbonePet', {
+  onVersionCreated: (callback: (event: PetVersionCreated) => void) => subscribe('pet:version-created', callback),
   onNearbyPointer: (callback: (point: { x: number; y: number } | null) => void) => subscribe('pet:nearby-pointer', callback),
   onWalk: (callback: (event: { phase: number; direction: -1 | 1; active: boolean }) => void) => subscribe('pet:walk', callback),
   onGaze: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:gaze', callback),

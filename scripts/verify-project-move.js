@@ -60,21 +60,40 @@ async function main() {
   const same = await moveProjectFolder(db.getProject(project.id), targetBase, db, permissions)
   assert.equal(same.directory, target)
 
-  // 默认存储目录可写性判断（新建项目前 needsChoice 的依据）
-  const { canCreateDirectory } = require('../dist/main/project-folder.js')
-  assert.equal(await canCreateDirectory(path.join(root, 'a', 'b', 'c')), true, '不存在的多级路径应由可写祖先判定为可创建')
+  const { ensureProjectFolder } = require('../dist/main/project-folder.js')
+  const writable = path.join(root, 'a', 'b', 'c')
+  const noPrompt = () => assert.fail('可写目录及非授权错误无需弹窗')
+  assert.equal((await ensureProjectFolder(writable, 'Demo', { choose: noPrompt, firstUse: false })).created, true)
   const blocked = path.join(root, 'readonly')
   fs.mkdirSync(blocked)
   fs.chmodSync(blocked, 0o500)
   try {
-    assert.equal(await canCreateDirectory(path.join(blocked, 'nested')), false, '只读目录下不应判定为可创建')
+    const canceled = await ensureProjectFolder(blocked, 'Canceled', {
+      firstUse: false,
+      choose: async (start) => { assert.equal(start, blocked); return null },
+    })
+    assert.deepEqual(canceled, { canceled: true })
+    assert.ok(!fs.existsSync(path.join(blocked, 'Canceled')))
+    const authorized = await ensureProjectFolder(blocked, 'Authorized', {
+      firstUse: false,
+      choose: async (start) => { assert.equal(start, blocked); return writable },
+    })
+    assert.deepEqual(authorized, { path: path.join(writable, 'Authorized'), created: true, selectedBase: writable })
+    assert.ok(fs.statSync(authorized.path).isDirectory())
   } finally {
     fs.chmodSync(blocked, 0o700)
   }
-  fs.writeFileSync(path.join(root, 'plain.txt'), 'x')
-  assert.equal(await canCreateDirectory(path.join(root, 'plain.txt')), false, '目标是文件时不能当作可创建目录')
+  const firstUse = await ensureProjectFolder(writable, 'Demo', {
+    firstUse: true,
+    choose: async (start) => { assert.equal(start, undefined); return path.join(writable, 'Demo') },
+  })
+  assert.equal(firstUse.path, path.join(writable, 'Demo'))
+  assert.equal(firstUse.created, false)
+  const plainFile = path.join(root, 'plain.txt')
+  fs.writeFileSync(plainFile, 'x')
+  await assert.rejects(() => ensureProjectFolder(plainFile, 'Demo', { choose: noPrompt, firstUse: false }), /ENOTDIR/)
 
-  console.log('Project move verified: files+vault moved, vaultRoot/permissions rebased, conflict/subdirectory rejected, same path idempotent.')
+  console.log('Project folders verified: move, permission retry, cancellation, first-use selection and non-permission errors.')
 }
 
 main().catch((error) => {

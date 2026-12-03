@@ -17,9 +17,13 @@
     body[data-feedback] .response { opacity: 1 }
     .spark { position: absolute; left: 10.7%; top: 51.3%; transform: translate(-50%, -50%); font: 18px/1 system-ui; color: #ffdc8b; text-shadow: 0 1px 2px #765627; opacity: 0 }
     body[data-feedback="inspiration"] .spark { opacity: 1 }
-    .activity-bookmark { position: absolute; z-index: 2; bottom: 2px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 8px); padding: 3px 8px; color: #334b42; background: #f1faf4; border: 1px solid #91ac99; border-radius: 8px; font: 500 11px/1.35 system-ui, sans-serif; pointer-events: auto; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .version-sign-label { position: absolute; transform: translate(-50%, -50%); overflow: hidden; line-height: 1; font: 700 100px/1 system-ui, sans-serif; white-space: nowrap; color: #3b3333; pointer-events: none; }
+    .version-sign-label > span { position: absolute; top: 50%; left: 50%; width: max-content; transform-origin: center; }
+    body[data-feedback] .activity-bookmark:not([data-state="attention"]) { visibility: hidden; }
+    .activity-bookmark { position: absolute; z-index: 2; top: 2px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 8px); height: 19px; padding: 1px 8px; color: #334b42; background: #f1faf4; border: 1px solid #91ac99; border-radius: 8px; font: 500 11px/1.35 system-ui, sans-serif; pointer-events: auto; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .activity-bookmark[data-state="attention"] { color: #78421a; border-color: #b99370; background: #fff5e8; }
     .activity-bookmark[hidden] { display: none; }
+    .knowledge-writing { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; pointer-events: none; }
     .work-prop { display: none; position: absolute; left: 33%; top: 49%; font: 16px/1 system-ui; filter: drop-shadow(0 1px 1px #27232955); }
     body[data-pose="work-write"] .work-prop, body[data-pose="work-read"] .work-prop { display: block; }
     body[data-work-domain="knowledge"] .work-prop::before { content: '📖'; }

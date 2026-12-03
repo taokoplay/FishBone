@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, nativeImage, screen, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import type { ActivityFeed } from './activity-feed'
 
 const WIDTH = 180
 const HEIGHT = 220
@@ -11,6 +12,7 @@ export class DesktopPet {
   private tray: Tray | null = null
   private timer?: ReturnType<typeof setInterval>
   private loading?: Promise<void>
+  private versionCursor?: number
   private trackingAllowed = false
   private stroll = false
   private nextWalkAt = 0
@@ -24,7 +26,7 @@ export class DesktopPet {
   private readonly prefs: string
   enabled = false
 
-  constructor(userData: string, private icon: string, private openMain: () => void, private openActivity: () => void = openMain) {
+  constructor(userData: string, private icon: string, private openMain: () => void, private openActivity: () => void = openMain, private versionFeed?: () => Pick<ActivityFeed, 'versionWatermark' | 'versionNoticesAfter'> | undefined) {
     this.prefs = path.join(userData, 'desktop-pet.json')
     if (fs.existsSync(this.prefs)) {
       try {
@@ -108,7 +110,11 @@ export class DesktopPet {
         if (!this.trackingAllowed) this.pauseWalk()
         this.syncTracking(win)
       })
-      win.on('show', () => this.syncTracking(win))
+      const baseline = () => {
+        try { this.versionCursor = this.versionFeed?.()?.versionWatermark() } catch { this.versionCursor = undefined }
+      }
+      win.webContents.on('did-finish-load', baseline)
+      win.on('show', () => { baseline(); this.syncTracking(win) })
       win.on('hide', () => { this.press = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
       win.once('closed', () => {
         if (this.window !== win) return
@@ -289,6 +295,20 @@ export class DesktopPet {
       const key = `${gaze.x},${gaze.y}`
       if (key !== lastGaze) { win.webContents.send('pet:gaze', gaze); lastGaze = key }
     }, 75)
+  }
+
+  publishVersionNotices(through: number): void {
+    const win = this.window
+    if (!win || !win.isVisible() || win.webContents.isLoadingMainFrame()) return
+    const after = this.versionCursor
+    if (after !== undefined && after >= through) return
+    this.versionCursor = through
+    if (after === undefined) return
+    try {
+      for (const event of this.versionFeed?.()?.versionNoticesAfter(after, through) ?? []) {
+        win.webContents.send('pet:version-created', event)
+      }
+    } catch { /* A presentation failure cannot change a committed version. */ }
   }
 
   feedback(kind: 'requirement' | 'inspiration'): void {

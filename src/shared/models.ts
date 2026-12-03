@@ -163,6 +163,10 @@ export interface ReleaseVersion {
   notes?: string
   /** 正式发布下载地址（App Store / 直装包 URL 等） */
   downloadUrl?: string
+  /** 分发渠道，例如 App Store、TestFlight、官网直装 */
+  channelType?: string
+  /** 保存时所选的项目类型 */
+  deviceType?: ProjectType
   createdAt: string
   updatedAt: string
 }
@@ -176,6 +180,10 @@ export interface VersionBuild {
   /** 所属版本容器（db_versions.id） */
   versionId: string
   kind: VersionBuildKind
+  /** 该包的分发渠道 */
+  channelType?: string
+  /** 保存时所选的项目类型 */
+  deviceType?: ProjectType
   /** Build 号：字符串（各终端版号规则不同，如 Android versionCode / iOS build / 自定义） */
   buildNumber: string
   /** 下载地址：App Store 链接 / 直装包 URL / 本地文件路径 */

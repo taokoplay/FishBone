@@ -5,8 +5,10 @@ const assert = require('node:assert')
 const Database = require('../node_modules/better-sqlite3')
 const { ProjectDatabase } = require('../dist/main/db/project-database.js')
 
-const dbPath = '/tmp/ver-smoke/legacy.sqlite'
-require('node:fs').rmSync(dbPath, { force: true })
+const fs = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const dbPath = join(fs.mkdtempSync(join(tmpdir(), 'fishbone-ver-smoke-')), 'legacy.sqlite')
 
 // ── 1. 造一个 v1 形状的旧库 ──
 const legacy = new Database(dbPath)
@@ -40,6 +42,10 @@ assert(v1 && v2, '容器版本号应为 0.1.0 / 0.2.0（去 v 前缀）')
 assert.equal(v1.status, 'released', 'v0.1.0 → released')
 assert.equal(v1.builds.length, 1, 'v0.1.0 应生成 1 条发布记录')
 assert.equal(v1.builds[0].kind, 'internal', 'test 通道 → internal')
+assert.equal(v1.channelType, undefined, '旧版本未填写分发渠道')
+assert.equal(v1.builds[0].channelType, undefined, '旧测试包未填写分发渠道')
+assert.equal(app.updateVersionContainer(v1.id, { channelType: 'App Store' }).channelType, 'App Store')
+assert.equal(app.updateVersionBuild(v1.builds[0].id, { channelType: 'TestFlight' }).channelType, 'App Store', '旧内测记录沿用正式版本渠道')
 assert.equal(v2.status, 'planning', 'draft → planning')
 assert.equal(v2.builds.length, 0, '无发布痕迹的草稿不生成发布记录')
 assert.equal(require('node:fs').existsSync(dbPath + '.bak-migrate-v2'), true, '应生成迁移备份')

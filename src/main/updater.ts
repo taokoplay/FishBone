@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain, net, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, net, session, shell } from 'electron'
+import type { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import type { UpdateChannel, UpdateChangelog, UpdateState } from '../shared/desktop-api'
 import { parseReleaseAtom } from '../shared/release-notes'
+import { addMacParallelDownload } from './mac-update-download'
 
 const REPO = 'taokoplay/FishBone'
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`
@@ -92,8 +94,23 @@ function autoUpdater(): AutoUpdater {
   autoUpdater.autoDownload = false
   /* 安装必须由用户点击「立即更新」触发，退出应用时不静默替换 */
   autoUpdater.autoInstallOnAppQuit = false
+  const macZipSizes = new Map<string, number>()
+  if (process.platform === 'darwin') {
+    // electron-updater 6.8 的内部入口只负责整包传输，缺失时保留库的默认行为。
+    const executor = (autoUpdater as AutoUpdater & { httpExecutor?: ElectronHttpExecutor }).httpExecutor
+    if (typeof executor?.download === 'function') {
+      addMacParallelDownload(executor,
+        (url, init) => session.fromPartition('electron-updater', { cache: false }).fetch(url.toString(), init),
+        (sha512) => macZipSizes.get(sha512),
+      )
+    }
+  }
   autoUpdater.on('checking-for-update', () => publish({ status: 'checking', message: undefined }))
   autoUpdater.on('update-available', (info) => {
+    macZipSizes.clear()
+    for (const file of info.files ?? []) {
+      if (file.sha512 && typeof file.size === 'number') macZipSizes.set(file.sha512, file.size)
+    }
     publish({ status: 'available', version: info.version, releaseUrl: releaseTagUrl(info.version), message: undefined })
     /* 检测到就自动下载；安装仍等用户点「立即更新」 */
     if (state.channel === 'auto') void download()

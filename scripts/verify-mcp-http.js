@@ -11,7 +11,8 @@ const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/cli
 const electron = require('electron')
 
 const appPath = path.resolve(__dirname, '..')
-const token = 'verify-http-token'
+const token = 'fbk_verify-primary-token-0000000000'
+const secondToken = 'fbk_verify-secondary-token-1111111111'
 const port = 47300 + (process.pid % 200)
 const timeout = 20_000
 
@@ -41,7 +42,14 @@ async function main() {
   await fs.writeFile(path.join(profile, 'mcp.json'), JSON.stringify({
     enabled: true,
     allowWrite: false,
-    http: { enabled: true, port, token },
+    http: {
+      enabled: true,
+      port,
+      keys: [
+        { id: 'k_primary', name: '主客户端', token, createdAt: '2026-12-02T00:00:00.000Z', lastUsedAt: null },
+        { id: 'k_second', name: '第二客户端', token: secondToken, createdAt: '2026-12-02T00:00:00.000Z', lastUsedAt: null },
+      ],
+    },
   }), { mode: 0o600 })
 
   const env = { ...process.env, FISHBONE_USER_DATA: profile }
@@ -78,6 +86,14 @@ async function main() {
     const transport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${token}` } } })
     client = new Client({ name: 'fishbone-http-verification', version: '1.0.0' })
     await client.connect(transport, { timeout })
+
+    // 第二条凭证同样能通过鉴权：多客户端共用端点、各自可追溯
+    const second = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${secondToken}` } } })
+    const secondClient = new Client({ name: 'fishbone-http-verification-2', version: '1.0.0' })
+    await secondClient.connect(second, { timeout })
+    const secondTools = await secondClient.listTools({}, { timeout })
+    assert.equal(secondTools.tools.length, 43, '第二条凭证应看到同一套工具')
+    await secondClient.close()
 
     const { tools } = await client.listTools({}, { timeout })
     assert.equal(tools.length, 43, '应暴露全部 43 个工具')

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ProjectType, ReleaseVersionWithBuilds, VersionBuild, VersionBuildKind } from '../../../shared/models'
 import { VERSION_BUILD_KIND_LABELS, VERSION_STATUS_LABELS, buildDisplayName } from '../../../shared/models'
 import type { ReleaseVersionStatus } from '../../../shared/models'
@@ -8,6 +8,7 @@ import { Popover } from '../common/Popover'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { Modal } from '../Modal'
 import { Select } from '../common/Select'
+import { DEVICE_TYPE_ICONS } from '../common/deviceTypeIcons'
 import { Dropdown } from '../common/Dropdown'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
@@ -17,7 +18,7 @@ import { TableHead, timeValue, useTableSort, type SortState, type TableColumn } 
 
 /**
  * 版本迭代 · 两层模型界面
- * 列表 = 分组式（组头 = 正式版本，色点 = 状态；组内表格 = 内测/公测记录）。
+ * 列表 = 分组式（组头 = 正式版本；组内表格 = 内测/公测记录）。
  * 点击组头 / 子行统一打开右侧抽屉（任务清单同款）：抽屉内是「当前对象自己的字段内容」，
  * 版本抽屉再往下才是子版本（发布记录）清单。规则见 04-development/版本迭代-数据字典.md。
  */
@@ -73,6 +74,19 @@ const TABS: Array<[string, string]> = [
 
 const nowIso = () => new Date().toISOString()
 
+/** 设备筛选里「未设置」的哨兵值（空值不能直接作为 Select 的选中值） */
+const EMPTY_FILTER = '__empty__'
+
+/** 版本及其测试包出现过的设备类型（内测已由数据层继承正式版本） */
+function deviceValuesOf(container: ReleaseVersionWithBuilds): Array<ProjectType | undefined> {
+  return [container.deviceType, ...container.builds.map((build) => build.deviceType)]
+}
+
+/** 版本及其测试包出现过的渠道（内测已由数据层继承正式版本） */
+function channelValuesOf(container: ReleaseVersionWithBuilds): Array<string | undefined> {
+  return [container.channelType, ...container.builds.map((build) => build.channelType)]
+}
+
 /** 需求 / BUG 实际归属的版本容器：优先 versionId，其次通过测试包 buildId 反查 */
 function containerIdOf(row: WorkRow, containers: ReleaseVersionWithBuilds[]): string {
   if (row.versionId) return row.versionId
@@ -111,13 +125,84 @@ function sortContainers(containers: ReleaseVersionWithBuilds[], sort: SortState<
 
 /** 版本列表表头：列宽由 .task-table.ver-table 的 --table-cols 决定 */
 const VERSION_HEAD_COLUMNS: TableColumn<VersionSortKey>[] = [
+  { className: 'ver-col-device', label: '设备' },
   { className: 'task-col-title', label: '版本' },
+  { className: 'ver-col-channel', label: '渠道' },
   { className: 'task-col-assoc', label: '关联' },
   { className: 'task-col-status', label: '状态' },
   { className: 'task-col-created', label: '创建时间', sortKey: 'created' },
   { className: 'task-col-access', label: '发布时间', sortKey: 'released' },
   { className: 'task-col-actions', label: '' },
 ]
+
+function ChannelField({ value, options, onChange }: { value: string; options: string[]; onChange: (value: string) => void }) {
+  const inputId = useId()
+  return (
+    <div className="field">
+      <span><label htmlFor={inputId}>渠道</label></span>
+      <div className="ver-channel-input">
+        <input id={inputId} value={value} onChange={(event) => onChange(event.target.value)} placeholder="输入渠道" />
+        {options.length > 0 && (
+          <Select value="" options={options.map((channel) => ({ value: channel, label: channel }))}
+            placeholder="已用渠道" title="选择当前项目用过的渠道" searchable onChange={onChange} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+type DeviceSelection = ProjectType | ''
+
+function DeviceField({ value, projectTypes, onChange }: { value: DeviceSelection; projectTypes: readonly ProjectType[]; onChange: (value: DeviceSelection) => void }) {
+  const labelId = useId()
+  const historicalValue = value && !projectTypes.includes(value) ? value : undefined
+  /** 不提供「不指定」：设备类型是必填项，只在项目已配置的类型里选 */
+  const options: readonly ProjectType[] = projectTypes
+  return (
+    <div className="field">
+      <span id={labelId}>设备类型<em className="ver-required" aria-hidden="true">*</em></span>
+      {(projectTypes.length > 0 || historicalValue) && (
+        <div className="seg-tabs ver-device-tabs" role="group" aria-labelledby={labelId}>
+          {options.map((type) => {
+            const Icon = DEVICE_TYPE_ICONS[type]
+            return (
+              <button
+                key={type}
+                type="button"
+                className={type === value ? 'active' : ''}
+                aria-label={type}
+                aria-pressed={type === value}
+                title={type}
+                onClick={() => onChange(type)}
+              >
+                <Icon size={16} stroke={1.8} aria-hidden="true" />
+                <span className="ver-device-label">{type}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {historicalValue && <div className="ver-hint">{historicalValue}（已移出项目）</div>}
+      {!value && <div className="ver-hint ver-hint-required">请选择设备类型</div>}
+      {!projectTypes.length && !historicalValue && <div className="ver-hint">项目未配置支持设备</div>}
+    </div>
+  )
+}
+
+function MetadataCell({ column, value }: { column: 'channel' | 'device'; value?: string }) {
+  return <div className={`ver-col-${column}`} title={value}>{value || '—'}</div>
+}
+
+/** 列表里的设备类型只显示图标，名称放到悬停提示与无障碍标签上 */
+function DeviceIconCell({ value }: { value?: ProjectType }) {
+  if (!value) return <div className="ver-col-device" title="未设置设备类型">—</div>
+  const Icon = DEVICE_TYPE_ICONS[value]
+  return (
+    <div className="ver-col-device" title={value} aria-label={value}>
+      <Icon size={17} stroke={1.7} aria-hidden="true" />
+    </div>
+  )
+}
 
 type Drawer =
   | { kind: 'version'; containerId: string; creating?: boolean }
@@ -262,6 +347,9 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   const [search, setSearch] = useState('')
   const [reqFilter, setReqFilter] = useState('')
   const [bugFilter, setBugFilter] = useState('')
+  /** 设备类型 / 渠道筛选：值取自版本行自身（内测行跟随正式版本） */
+  const [deviceFilter, setDeviceFilter] = useState('')
+  const [channelFilter, setChannelFilter] = useState('')
   /** 版本列表排序：创建时间 / 发布时间，默认创建时间倒序（与任务清单共用同一套表头） */
   const [sort, toggleSort] = useTableSort<VersionSortKey>('created')
 
@@ -279,6 +367,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     onConfirm: () => void
   } | null>(null)
   const [vUrl, setVUrl] = useState('')
+  const [vChannel, setVChannel] = useState('')
+  const [vDevice, setVDevice] = useState<DeviceSelection>('')
   const [vError, setVError] = useState('')
   const [vBusy, setVBusy] = useState(false)
   // 发布记录草稿（内测/公测的类型、Build、发布时间可修正）
@@ -286,6 +376,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   const [bNumber, setBNumber] = useState('1')
   const [bDate, setBDate] = useState('')
   const [bUrl, setBUrl] = useState('')
+  const [bChannel, setBChannel] = useState('')
+  const [bDevice, setBDevice] = useState<DeviceSelection>('')
   const [bNotes, setBNotes] = useState('')
   /* 日期选择：项目同款自绘月历弹层 */
   const [bDateOpen, setBDateOpen] = useState(false)
@@ -382,6 +474,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     setVPlanned(container.plannedAt?.slice(0, 10) ?? '')
     setVStatus(container.status)
     setVUrl(container.downloadUrl ?? '')
+    setVChannel(container.channelType ?? '')
+    setVDevice(container.deviceType ?? '')
     setVError('')
     setNotesDraft(container.notes ?? '')
     setDrawer({ kind: 'version', containerId: container.id })
@@ -404,6 +498,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     setNotesDraft('')
     setVStatus('planning')
     setVUrl('')
+    setVChannel('')
+    setVDevice('')
     setVVersion('')
     setVPlanned('')
     setVError('')
@@ -425,11 +521,38 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     }
     setBNumber(build?.buildNumber ? String(build.buildNumber) : nextNumber)
     setBUrl(build?.downloadUrl ?? '')
+    setBChannel(build?.kind === 'internal' ? '' : build?.channelType ?? '')
+    setBDevice(build?.kind === 'internal' ? '' : build?.deviceType ?? '')
     setBNotes(build?.notes ?? '')
     setBDate((build?.releasedAt ?? nowIso()).slice(0, 10))
     setBStatus(build?.status ?? (build?.kind === 'production' ? 'released' : 'testing'))
     setDrawer({ kind: 'build', versionId, build })
   }
+
+  const usedChannels = useMemo(() => {
+    const channels = containers.flatMap((version) => [version.channelType, ...version.builds.map((build) => build.channelType)])
+    return [...new Set(channels.filter((channel): channel is string => Boolean(channel)))]
+  }, [containers])
+
+  /** 设备筛选项：项目类型 + 「未设置」，只列当前版本里实际出现的值 */
+  const deviceFilterOptions = useMemo(() => {
+    const values = new Set<ProjectType>()
+    let hasEmpty = false
+    for (const container of containers) {
+      if (container.deviceType) values.add(container.deviceType)
+      else hasEmpty = true
+    }
+    return [
+      ...projectTypes.filter((type) => values.has(type)).map((type) => ({ value: type, label: type })),
+      ...(hasEmpty ? [{ value: EMPTY_FILTER, label: '未设置' }] : []),
+    ]
+  }, [containers, projectTypes])
+
+  /** 渠道筛选项：只列当前版本里实际出现过的渠道值 */
+  const channelFilterOptions = useMemo(
+    () => usedChannels.map((channel) => ({ value: channel, label: channel })),
+    [usedChannels],
+  )
 
   /* ── 列表：筛选 + 排序 ── */
   const counts = useMemo(() => ({
@@ -460,6 +583,14 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     if (bugFilter && !bugs.some((row) => row.id === bugFilter)) setBugFilter('')
   }, [reqs, bugs, reqFilter, bugFilter])
 
+  /* 设备 / 渠道筛选值不再存在时同样自动清空，避免列表被隐形条件卡住 */
+  useEffect(() => {
+    if (deviceFilter && !deviceFilterOptions.some((option) => option.value === deviceFilter)) setDeviceFilter('')
+  }, [deviceFilterOptions, deviceFilter])
+  useEffect(() => {
+    if (channelFilter && !channelFilterOptions.some((option) => option.value === channelFilter)) setChannelFilter('')
+  }, [channelFilterOptions, channelFilter])
+
   const rows = useMemo(() => {
     const keyword = search.trim().toLowerCase()
     const reqTarget = reqFilter ? reqs.find((row) => row.id === reqFilter) : null
@@ -473,18 +604,26 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
       if (keyword && !`v${container.version} ${container.notes ?? ''}`.toLowerCase().includes(keyword)) return false
       if (reqFilter && reqContainerId !== container.id) return false
       if (bugFilter && bugContainerId !== container.id) return false
+      if (deviceFilter) {
+        const devices = deviceValuesOf(container)
+        const matched = deviceFilter === EMPTY_FILTER
+          ? devices.every((device) => !device)
+          : devices.includes(deviceFilter as ProjectType)
+        if (!matched) return false
+      }
+      if (channelFilter && !channelValuesOf(container).includes(channelFilter)) return false
       return true
     })
     return sortContainers(filtered, sort)
-  }, [containers, tab, search, sort, reqFilter, bugFilter, reqs, bugs])
+  }, [containers, tab, search, sort, reqFilter, bugFilter, reqs, bugs, deviceFilter, channelFilter])
 
-  const hasFilter = Boolean(search.trim() || reqFilter || bugFilter)
+  const hasFilter = Boolean(search.trim() || reqFilter || bugFilter || deviceFilter || channelFilter)
 
-  /** 列表为空时的文案：搜索 / 需求 / BUG 筛选优先，其次按当前状态页说明 */
+  /** 列表为空时的文案：搜索 / 需求 / BUG / 设备 / 渠道筛选优先，其次按当前状态页说明 */
   const emptyCopy = search.trim()
     ? { title: '没有匹配的版本', hint: '换个关键词，或清空搜索' }
-    : reqFilter || bugFilter
-      ? { title: '没有符合条件的版本', hint: '调整需求 / BUG 筛选，或切换上方状态' }
+    : reqFilter || bugFilter || deviceFilter || channelFilter
+      ? { title: '没有符合条件的版本', hint: '调整需求 / BUG / 设备 / 渠道筛选，或切换上方状态' }
       : tab === 'open'
         ? { title: '没有进行中的版本', hint: '处于「进行中」的版本会出现在这里' }
         : tab === 'released'
@@ -496,10 +635,14 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   /* ── 版本：创建 / 保存 / 状态 / 删除 ── */
   const submitVersion = () => {
     if (!vVersion.trim()) { setVError('请填写版本号，例如 0.2.0'); return }
+    if (!vDevice) {
+      setVError(projectTypes.length ? '请选择设备类型' : '当前项目未配置支持设备，请先在项目设置中添加')
+      return
+    }
     if (drawer?.kind !== 'version') return
     setVBusy(true)
     if (drawer.creating) {
-      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vPlanned || undefined, downloadUrl: vUrl.trim() || undefined })
+      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vPlanned || undefined, downloadUrl: vUrl.trim() || undefined, channelType: vChannel, deviceType: vDevice })
         .then((container) => {
           setDrawer({ kind: 'version', containerId: container.id })
           onSelect(container.id)
@@ -512,7 +655,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
     }
     const current = drawerContainer
     if (!current) { setVBusy(false); return }
-    api().versions.updateContainer(current.id, { version: vVersion.trim(), plannedAt: vPlanned || undefined, status: vStatus, notes: (notesDraft ?? '').trim(), downloadUrl: vUrl.trim() })
+    api().versions.updateContainer(current.id, { version: vVersion.trim(), plannedAt: vPlanned || undefined, status: vStatus, notes: (notesDraft ?? '').trim(), downloadUrl: vUrl.trim(), channelType: vChannel, deviceType: vDevice })
       .then(() => { setDrawer(null); onChanged() })
       .catch((error: Error) => setVError(error.message || '保存失败'))
       .finally(() => setVBusy(false))
@@ -549,6 +692,11 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
   /* ── 发布记录 ── */
   const submitBuild = () => {
     if (drawer?.kind !== 'build') return
+    /* 内测跟随正式版本；公测需要自己指定设备类型 */
+    if (bKind !== 'internal' && !bDevice) {
+      alertRef.current(projectTypes.length ? '请选择设备类型' : '当前项目未配置支持设备，请先在项目设置中添加')
+      return
+    }
     const releasedAt = bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined
     setBBusy(true)
     if (drawer.build) {
@@ -557,6 +705,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
         buildNumber: bNumber.trim() || '1',
         releasedAt: bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined,
         downloadUrl: bUrl.trim() || undefined,
+        channelType: bKind === 'internal' ? undefined : bChannel,
+        deviceType: bKind === 'internal' ? undefined : bDevice,
         notes: bNotes.trim() || undefined,
         status: bStatus,
       })
@@ -570,6 +720,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
       kind: bKind,
       buildNumber: bNumber.trim() || undefined,
       downloadUrl: bUrl.trim() || undefined,
+      channelType: bKind === 'internal' ? undefined : bChannel,
+      deviceType: bKind === 'internal' ? undefined : bDevice,
       notes: bNotes.trim() || undefined,
       status: bStatus,
       releasedAt,
@@ -771,11 +923,42 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
               placeholder="筛选BUG"
               title="按 BUG 筛选版本"
             />
+            <Select
+              value={deviceFilter}
+              options={deviceFilterOptions}
+              onChange={setDeviceFilter}
+              align="left"
+              clearable
+              showClearAlways
+              menuWidth={160}
+              menuClassName="ver-filter-menu"
+              placeholder="筛选设备"
+              title="按设备类型筛选版本"
+            />
+            <Select
+              value={channelFilter}
+              options={channelFilterOptions}
+              onChange={setChannelFilter}
+              align="left"
+              clearable
+              showClearAlways
+              searchable
+              menuWidth={200}
+              menuClassName="ver-filter-menu"
+              placeholder="筛选渠道"
+              title="按渠道筛选版本"
+            />
             {hasFilter && (
               <button
                 type="button"
                 className="task-filter-clear"
-                onClick={() => { setSearch(''); setReqFilter(''); setBugFilter('') }}
+                onClick={() => {
+                  setSearch('')
+                  setReqFilter('')
+                  setBugFilter('')
+                  setDeviceFilter('')
+                  setChannelFilter('')
+                }}
               >清空筛选</button>
             )}
           </div>
@@ -786,7 +969,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
             const testBuilds = container.builds.filter((build) => build.kind !== 'production')
             return (
               <Fragment key={container.id}>
-                {/* 正式版本行：行首状态圈 */}
+                {/* 正式版本行 */}
                 <div
                   className="task-row ver-row"
                   onClick={() => openVersion(container)}
@@ -794,8 +977,8 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                   tabIndex={0}
                   onKeyDown={(event) => { if (event.key === 'Enter') openVersion(container) }}
                 >
+                  <DeviceIconCell value={container.deviceType} />
                   <div className="task-col-title">
-                    <span className={`ver-dot ${container.status}`} title={VERSION_STATUS_LABELS[container.status]} />
                     <div className="task-title-main">
                       <div className="task-title-line">
                         <span className="task-title">v{container.version}</span>
@@ -808,6 +991,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                       )}
                     </div>
                   </div>
+                  <MetadataCell column="channel" value={container.channelType} />
                   <div className="task-col-assoc">
                     <span
                       className="task-chip"
@@ -844,6 +1028,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                     tabIndex={0}
                     onKeyDown={(event) => { if (event.key === 'Enter') openBuild(container.id, build) }}
                   >
+                    <div className="ver-col-device" />
                     <div className="task-col-title">
                       <div className="task-title-main">
                         <div className="task-title-line ver-build-line">
@@ -859,6 +1044,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                         </div>
                       </div>
                     </div>
+                    <MetadataCell column="channel" value={build.kind === 'internal' ? container.channelType : build.channelType} />
                     <div className="task-col-assoc">
                       <span className="task-chip" title={`需求 ${reqs.filter((row) => row.buildId === build.id).length} · BUG ${bugs.filter((row) => row.buildId === build.id).length}`}>
                         需求 {reqs.filter((row) => row.buildId === build.id).length} · BUG {bugs.filter((row) => row.buildId === build.id).length}
@@ -898,7 +1084,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
               /* ═══ 版本抽屉：当前版本自身内容（与测试包抽屉同款式） ═══ */
               <>
                 <div className="task-form">
-                  <div className="task-form-row task-form-row-auto">
+                  <div className="task-form-row ver-metadata-fields">
                     <label className="field">
                       <span>版本号</span>
                       <input
@@ -907,12 +1093,13 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                         placeholder="0.3.0（可带 v 前缀）"
                       />
                     </label>
+                    <ChannelField value={vChannel} options={usedChannels} onChange={setVChannel} />
                     <label className="field">
                       <span>发布时间</span>
                       <button
                         type="button"
                         ref={vPlannedBtnRef}
-                        className="date-pick-btn"
+                        className={`date-pick-btn${vPlanned ? '' : ' is-empty'}`}
                         onClick={() => setVPlannedOpen((v) => !v)}
                       ><span>{vPlanned || '选择日期'}</span><svg className="date-pick-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></button>
                       <Popover
@@ -944,6 +1131,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                       />
                     </label>
                   </div>
+                  <DeviceField value={vDevice} projectTypes={projectTypes} onChange={setVDevice} />
                   <label className="field">
                     <span>内容介绍</span>
                     <textarea
@@ -1021,20 +1209,21 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                 return (
                   <>
                     <div className="task-form">
-                      <label className="field">
-                        <span>类型</span>
-                        <div className="seg-tabs">
-                          {KIND_OPTIONS.map(([value, label]) => (
-                            <button
-                              type="button"
-                              key={value}
-                              className={bKind === value ? 'active' : ''}
-                              onClick={() => setBKind(value)}
-                            >{label}</button>
-                          ))}
+                      <div className="task-form-row ver-metadata-fields">
+                        <div className="field">
+                          <span>类型</span>
+                          <div className="seg-tabs ver-build-kind-tabs" role="group" aria-label="测试版本类型">
+                            {KIND_OPTIONS.map(([value, label]) => (
+                              <button
+                                type="button"
+                                key={value}
+                                className={bKind === value ? 'active' : ''}
+                                aria-pressed={bKind === value}
+                                onClick={() => setBKind(value)}
+                              >{label}</button>
+                            ))}
+                          </div>
                         </div>
-                      </label>
-                      <div className="task-form-row task-form-row-auto">
                         <label className="field">
                           <span>Build 号</span>
                           <input value={bNumber} onChange={(event) => setBNumber(event.target.value)} placeholder="如 1 / 128 / beta.3" />
@@ -1044,7 +1233,7 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                           <button
                             type="button"
                             ref={bDateBtnRef}
-                            className="date-pick-btn"
+                            className={`date-pick-btn${bDate ? '' : ' is-empty'}`}
                             onClick={() => setBDateOpen((v) => !v)}
                           ><span>{bDate || '选择日期'}</span><svg className="date-pick-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></button>
                           <Popover
@@ -1076,6 +1265,12 @@ export function VersionPanel({ projectId, projectTypes, containers, reqs, bugs, 
                           />
                         </label>
                       </div>
+                      {bKind !== 'internal' && (
+                        <div className="task-form-row">
+                          <ChannelField value={bChannel} options={usedChannels} onChange={setBChannel} />
+                          <DeviceField value={bDevice} projectTypes={projectTypes} onChange={setBDevice} />
+                        </div>
+                      )}
                       <label className="field">
                         <span>内容介绍</span>
                         <textarea
