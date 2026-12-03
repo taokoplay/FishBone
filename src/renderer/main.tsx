@@ -155,15 +155,22 @@ function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
 }): React.JSX.Element {
   const [client, setClient] = useState('claude-code')
   const [token, setToken] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     if (!open) return
     setClient('claude-code')
     setToken('')
-    window.desktopApi?.mcp.copyKey(keyId).then(({ token: value }) => setToken(value)).catch(() => undefined)
+    setLoadError('')
+    window.desktopApi?.mcp.copyKey(keyId)
+      .then(({ token: value }) => {
+        if (value) setToken(value)
+        else setLoadError('未能读取该凭证的令牌，可能已被删除，请刷新后重试')
+      })
+      .catch(() => setLoadError('读取令牌失败，请重试'))
   }, [open, keyId])
 
-  const snippet = token ? mcpKeySnippet(client, url, token, skills) : '正在读取令牌…'
+  const snippet = token ? mcpKeySnippet(client, url, token, skills) : (loadError || '正在读取令牌…')
 
   const copy = () => {
     if (!token) return
@@ -1916,7 +1923,15 @@ function App(): React.JSX.Element {
                               >复制命令</button>
                               <button
                                 className="set-btn"
-                                onClick={() => { window.desktopApi?.mcp.rotateKey(key.id).then(loadMcp).catch(() => undefined) }}
+                                onClick={() => {
+                                  window.desktopApi?.mcp.rotateKey(key.id)
+                                    .then((result) => {
+                                      if ('error' in result && result.error) { toast(result.error); return }
+                                      toast('已重置，旧令牌立即失效')
+                                      return loadMcp()
+                                    })
+                                    .catch((error: Error) => toast(error.message || '重置失败'))
+                                }}
                               >重置</button>
                               <button
                                 className="set-btn"

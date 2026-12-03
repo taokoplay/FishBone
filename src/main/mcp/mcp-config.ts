@@ -2,7 +2,7 @@
 
 import path from 'node:path'
 import fs from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 /**
  * MCP 运行环境。GUI 与 --mcp-http 进程都用 Electron app 懒加载得到；测试脚本可显式注入。
@@ -71,6 +71,15 @@ export function createMcpAccessKey(name: string): McpAccessKey {
   }
 }
 
+/**
+ * 归一化时补出来的稳定 id：旧版只有一个 token、没有 keys，
+ * 若每次读配置都随机生成 id，列表里的 id 与 copy-key / rotate-key 查到的 id 就对不上，
+ * 表现为「复制命令一直读取令牌」「重置无反应」。这里用 token 哈希派生，读多少次都一致。
+ */
+function stableKeyId(token: string): string {
+  return `k_${createHash('sha256').update(token).digest('hex').slice(0, 8)}`
+}
+
 export interface McpConfig {
   enabled: boolean
   allowWrite: boolean
@@ -91,7 +100,7 @@ function normalizeAccessKeys(raw: unknown, legacyToken?: unknown): McpAccessKey[
     const value = (item ?? {}) as Partial<McpAccessKey>
     if (typeof value.token !== 'string' || !value.token.trim()) continue
     keys.push({
-      id: typeof value.id === 'string' && value.id ? value.id : `k_${randomBytes(4).toString('hex')}`,
+      id: typeof value.id === 'string' && value.id ? value.id : stableKeyId(value.token),
       name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 60) : '未命名凭证',
       token: value.token,
       createdAt: typeof value.createdAt === 'string' ? value.createdAt : new Date().toISOString(),
@@ -100,7 +109,7 @@ function normalizeAccessKeys(raw: unknown, legacyToken?: unknown): McpAccessKey[
   }
   if (keys.length === 0 && typeof legacyToken === 'string' && legacyToken) {
     keys.push({
-      id: `k_${randomBytes(4).toString('hex')}`,
+      id: stableKeyId(legacyToken),
       name: '默认客户端',
       token: legacyToken,
       createdAt: new Date().toISOString(),
