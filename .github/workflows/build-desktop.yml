@@ -153,7 +153,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-          merge-multiple: true
+
+      - name: 合并并校验 macOS 双架构更新清单
+        run: ruby scripts/collect-release-assets.rb artifacts release-assets
 
       - name: 创建或更新 Release
         env:
@@ -165,10 +167,10 @@ jobs:
           git fetch --tags --force
           notes="$(git tag -l --format='%(contents)' "$tag" || true)"
           [ -n "$notes" ] || notes="FishBone 桌面客户端 $tag"
-          ls -lh artifacts
+          ls -lh release-assets
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" artifacts/* --clobber
+            gh release upload "$tag" release-assets/* --clobber
           else
             printf '%s\n' "$notes" > /tmp/notes.md
-            gh release create "$tag" artifacts/* --title "FishBone $tag" --notes-file /tmp/notes.md
+            gh release create "$tag" release-assets/* --title "FishBone $tag" --notes-file /tmp/notes.md
           fi
