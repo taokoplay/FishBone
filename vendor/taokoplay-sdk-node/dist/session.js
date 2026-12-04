@@ -33,9 +33,9 @@ export class SessionManager {
      * @param preserveRetryMetadata 为 true 时保留 5xx 的 Retry-After（登录补传层需要）。
      * @returns 解密后的响应载荷（JSON 字节）。
      */
-    async send(path, payload, preserveRetryMetadata = false) {
+    async send(path, payload, preserveRetryMetadata = false, maySend) {
         try {
-            return await this.sendInternal(path, payload);
+            return await this.sendInternal(path, payload, maySend);
         }
         catch (error) {
             if (error instanceof RetryableServiceError && !preserveRetryMetadata) {
@@ -54,7 +54,7 @@ export class SessionManager {
     get hasActiveSession() {
         return this.active !== null && Date.now() + V2_RENEW_BEFORE_MS < this.active.expiresAt;
     }
-    async sendInternal(path, payload) {
+    async sendInternal(path, payload, maySend) {
         // 每次请求都校验配置成本极低，却能在第一时间拦住「生产用错公钥」这类问题。
         this.configuration.validate();
         await this.acquire();
@@ -64,7 +64,11 @@ export class SessionManager {
             while (true) {
                 if (this.generation !== ownedGeneration)
                     throw new TaokoPlayError("cleared", "会话已被丢弃");
+                if (maySend?.() === false)
+                    throw new TaokoPlayError("cleared", "上报已关闭");
                 const session = await this.currentSession();
+                if (maySend?.() === false)
+                    throw new TaokoPlayError("cleared", "上报已关闭");
                 try {
                     return await this.perform(path, payload, session);
                 }

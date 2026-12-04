@@ -1,6 +1,6 @@
 {
   "name": "@taokoplay/sdk-node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TaokoPlay 开放接口 Node/Electron SDK：v2 加密会话、可靠登录上报与桌面端完整性守卫",
   "type": "module",
   "main": "./dist/index.js",
@@ -24,7 +24,9 @@
       ]
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "license": "UNLICENSED",
   "private": true,
   "engines": {

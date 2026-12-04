@@ -1,10 +1,11 @@
 import { type TaokoPlayConfigurationOptions } from "./config.js";
 import { type HTTPTransport } from "./transport.js";
 import { type AppVersionInfo, type ClientInfo } from "./device.js";
+import { type UsageStartReason } from "./usage.js";
 import { type LoginReceipt, type LoginStatus, type LoginPersistence } from "./login.js";
 import type { ArticleDetail, ArticlePage, MessageReceipt, OtherProductsPage, ProductPlatform, ProductType } from "./models.js";
 /** SDK 发行版本；与服务端无关，单独演进。 */
-export declare const SDK_VERSION = "0.1.0";
+export declare const SDK_VERSION = "0.2.0";
 /** 当前 SDK 的平台标识，会随 `client_info` 上报。 */
 export declare const SDK_PLATFORM = "electron";
 /** `TaokoPlayClient` 构造选项。 */
@@ -47,6 +48,7 @@ export declare class TaokoPlayClient {
     private readonly loginPersistence;
     private loginCoordinator;
     private loginScope;
+    private readonly usage;
     /**
      * @param options appKey 必填；`storageDirectory` 必填（登录账本与设备身份存在这里）。
      */
@@ -91,6 +93,16 @@ export declare class TaokoPlayClient {
     loginReportStatus(): LoginStatus;
     /** 清理本域待发登录事件；不删除服务端已接收记录。 */
     clearPendingLoginReports(): void;
+    /** Start a foreground session. The host controls when collection is enabled. */
+    beginUsageSession(reason: UsageStartReason): void;
+    /** Persist foreground time to the current checkpoint without a network request. */
+    checkpointUsageSession(): void;
+    /** Complete the current foreground session and persist it for delivery. */
+    endUsageSession(): void;
+    /** Clear the local queue and prevent any late response from restoring it. */
+    clearPendingUsageReports(): void;
+    /** Upload one bounded batch of durable snapshots and return the accepted count. */
+    flushUsageReports(): Promise<number>;
     /** 当前设备标识（随机 UUID，不是硬件指纹）。 */
     deviceId(): string;
     /** 当前采集到的设备信息快照。 */

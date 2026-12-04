@@ -28,7 +28,7 @@ export declare function createClient(app: ElectronAppLike, appKey: string, optio
  */
 export declare function startupIntegrityCheck(app: ElectronAppLike, sdkDirectory?: string): IntegrityReport;
 /** 当前 SDK 版本。 */
-export declare const version = "0.1.0";
+export declare const version = "0.2.0";
 export { TaokoPlayClient } from "../client.js";
 export type { TaokoPlayClientOptions } from "../client.js";
 export type { IntegrityReport, IntegrityFlag } from "../integrity.js";

@@ -26,7 +26,7 @@ export declare class SessionManager {
      * @param preserveRetryMetadata 为 true 时保留 5xx 的 Retry-After（登录补传层需要）。
      * @returns 解密后的响应载荷（JSON 字节）。
      */
-    send(path: string, payload: Buffer, preserveRetryMetadata?: boolean): Promise<Buffer>;
+    send(path: string, payload: Buffer, preserveRetryMetadata?: boolean, maySend?: () => boolean): Promise<Buffer>;
     /** 主动丢弃当前会话（例如退出登录、或需要强制换密钥时）。 */
     discardSession(): void;
     /** 当前是否持有可用会话（仅用于诊断，不触发握手）。 */
