@@ -3,9 +3,12 @@ import { SessionManager } from "./session.js";
 import { FetchTransport } from "./transport.js";
 import { TaokoPlayError } from "./errors.js";
 import { collectClientInfo, DeviceIdentifier } from "./device.js";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { UsageReports } from "./usage.js";
 import { FileLoginPersistence, LoginCoordinator, createLoginEvent } from "./login.js";
 /** SDK 发行版本；与服务端无关，单独演进。 */
-export const SDK_VERSION = "0.1.0";
+export const SDK_VERSION = "0.2.0";
 /** 当前 SDK 的平台标识，会随 `client_info` 上报。 */
 export const SDK_PLATFORM = "electron";
 /**
@@ -31,6 +34,7 @@ export class TaokoPlayClient {
     loginPersistence;
     loginCoordinator = null;
     loginScope;
+    usage;
     /**
      * @param options appKey 必填；`storageDirectory` 必填（登录账本与设备身份存在这里）。
      */
@@ -46,6 +50,8 @@ export class TaokoPlayClient {
         this.appVersion = appVersion;
         this.loginPersistence = loginPersistence ?? new FileLoginPersistence(`${storageDirectory}/taokoplay/${safeName(product)}.login.json`);
         this.loginScope = `${this.configuration.fingerprint()}|login-events-v1`;
+        const usageScope = createHash("sha256").update(this.configuration.fingerprint()).digest("hex").slice(0, 24);
+        this.usage = new UsageReports(join(storageDirectory, "taokoplay", `${safeName(product)}.${usageScope}.usage.json`), () => this.deviceId(), () => this.configuration.attachesDeviceInfo ? this.clientInfo() : {}, SDK_VERSION);
     }
     /** 丢弃当前会话，下次调用会重新握手。用于强制换密钥或排障。 */
     discardSession() {
@@ -128,6 +134,18 @@ export class TaokoPlayClient {
     /** 清理本域待发登录事件；不删除服务端已接收记录。 */
     clearPendingLoginReports() {
         this.login().clear();
+    }
+    /** Start a foreground session. The host controls when collection is enabled. */
+    beginUsageSession(reason) { this.usage.begin(reason); }
+    /** Persist foreground time to the current checkpoint without a network request. */
+    checkpointUsageSession() { this.usage.checkpoint(); }
+    /** Complete the current foreground session and persist it for delivery. */
+    endUsageSession() { this.usage.end(); }
+    /** Clear the local queue and prevent any late response from restoring it. */
+    clearPendingUsageReports() { this.usage.clear(); }
+    /** Upload one bounded batch of durable snapshots and return the accepted count. */
+    async flushUsageReports() {
+        return this.usage.flush((payload, maySend) => this.session.send("/api/open/v2/stats/usage", payload, true, maySend));
     }
     /** 当前设备标识（随机 UUID，不是硬件指纹）。 */
     deviceId() {

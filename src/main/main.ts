@@ -95,6 +95,7 @@ migrateLegacyDatabase()
 // MCP HTTP 无窗口模式：由 --mcp-http 拉起，用于服务器/CI 常驻
 
 let mainWindow: BrowserWindow | null = null
+let attachTaokoPlayWindow: ReturnType<typeof registerTaokoPlay> | undefined
 let pet: DesktopPet
 function openMainWindow(): void {
   if (!app.isReady()) return
@@ -764,6 +765,7 @@ function createWindow(): void {
 
   mainWindow = window
   window.once('closed', () => { mainWindow = null })
+  attachTaokoPlayWindow?.(window)
   window.webContents.on('did-finish-load', () => {
     console.log('[window] did-finish-load', window.getBounds(), 'visible=', window.isVisible())
   })
@@ -1050,7 +1052,7 @@ app.whenReady().then(async () => {
   pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel, () => guiActivity.store())
   registerIpc()
   registerUpdater()
-  registerTaokoPlay(userDataDir, () => mainWindow)
+  attachTaokoPlayWindow = registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
   void syncMcpHttp()
   app.on('activate', openMainWindow)

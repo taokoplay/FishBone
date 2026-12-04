@@ -65,7 +65,7 @@ function mcpKeySnippet(
 }
 
 import { Splitter } from './components/Splitter'
-import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
+import { OfficialWebsite, TaokoPlaySettings, UsageReportingSettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
@@ -1698,6 +1698,7 @@ function App(): React.JSX.Element {
                   </div>
 
                   <PetSetting />
+                  <UsageReportingSettings />
                 </>
               )}
               {setSection === 'categories' && (

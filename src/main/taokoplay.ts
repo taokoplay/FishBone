@@ -1,4 +1,5 @@
-import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, powerMonitor, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { DesktopUsage } from './taokoplay-usage'
 import { feedbackIssue, feedbackLimits } from '../shared/feedback-validation'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -30,6 +31,16 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
     reported = true
     void active.reportLogin().catch(unavailable)
   }
+  const usage = app.isPackaged && !process.env.VITE_DEV_SERVER_URL
+    ? new DesktopUsage(sdk, unavailable, enabled)
+    : undefined
+  if (usage) {
+    powerMonitor.on('suspend', () => usage.suspend())
+    powerMonitor.on('resume', () => usage.resume())
+    app.once('before-quit', () => usage.quit())
+    const window = mainWindow()
+    if (window) usage.attach(window)
+  }
   const documentURL = process.env.VITE_DEV_SERVER_URL || 'app://bundle/index.html'
   const trusted = new URL(documentURL)
   function check(event: IpcMainInvokeEvent) {
@@ -54,6 +65,7 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
     fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 })
     fs.renameSync(temporary, preference)
     enabled = value
+    usage?.setEnabled(enabled)
     if (enabled) reportStartup()
     else sdk().clearPendingLoginReports()
     return enabled
@@ -86,6 +98,7 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
       try { void sdk().flushLoginReports().catch(unavailable) } catch { unavailable() }
     }
   })
+  return (window: BrowserWindow) => usage?.attach(window)
 }
 
 function text(input: unknown, limit: number, label: string) {

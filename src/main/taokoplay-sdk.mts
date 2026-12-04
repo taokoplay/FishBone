@@ -12,7 +12,8 @@ export function createFishBoneClient(userData: string, version: string, appPath:
   }
   return new TaokoPlayClient({
     appKey: 'tp_client_ab9e51560c864a0183246720c156fc0c',
+    // 附带设备信息（平台、系统版本、App 版本、架构、机型），后台「客户端统计」按此统计机型与版本分布。
+    // 不含主机名、序列号或 IP；服务端只按 Client ID 绑定产品保存这些自报字段。
     productName: 'FishBone', storageDirectory: userData, appVersion: { version },
-    attachesDeviceInfo: false,
   })
 }
