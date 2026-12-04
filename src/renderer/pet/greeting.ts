@@ -1,6 +1,6 @@
-import sheet0Url from './art/production/greeting-0.webp'
-import sheet1Url from './art/production/greeting-1.webp'
-import manifestJson from './art/production/greeting.json?raw'
+import sheet0Url from './art/production/illustrated/greeting-0.webp'
+import sheet1Url from './art/production/illustrated/greeting-1.webp'
+import manifestJson from './art/production/illustrated/greeting.json?raw'
 import { greetingFrameCount, motionTime } from './motion'
 import { WIDTH, HEIGHT, type Matrix } from './rig'
 

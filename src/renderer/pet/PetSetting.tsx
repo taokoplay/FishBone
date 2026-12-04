@@ -35,10 +35,10 @@ export function PetSetting() {
   return <>
     <div className="set-caption">桌面伙伴</div>
     <div className="set-group"><div className="set-item">
-      <div><div className="t">显示 FishBone 桌宠</div>
+      <div><div className="t">显示桌宠</div>
         <div className="d" role="status">{error || (api ? '轻点招手，按住拖动。可在菜单栏或托盘选择「附近散步」或「跟随鼠标」。' : '请在 FishBone 桌面端开启。')}</div>
       </div>
-      <button type="button" role="switch" aria-label="显示 FishBone 桌宠" aria-checked={enabled === true}
+      <button type="button" role="switch" aria-label="显示桌宠" aria-checked={enabled === true}
         className={`switch${enabled ? ' on' : ''}`} disabled={!api || enabled === null || busy} onClick={toggle}>
         <span className="switch-knob" />
       </button>

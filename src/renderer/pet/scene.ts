@@ -1,4 +1,6 @@
 /// <reference types="vite/client" />
+import { loadAmbient } from './ambient'
+import type { AmbientEvent } from '../../shared/pet-ambient'
 import { loadWritingPose } from './knowledge-writing'
 import { loadGreeting } from './greeting'
 import { loadVersionCelebration, versionDurationMs, reducedVersionDurationMs, type VersionCreated } from './version-celebration'
@@ -10,6 +12,8 @@ type Gaze = { x: number; y: number }
 declare global {
   interface Window {
     fishbonePet?: {
+      onAmbient?(handler: (event: AmbientEvent) => void): () => void
+      setAmbientBusy?(busy: boolean): void
       onVersionCreated?(handler: (event: VersionCreated) => void): () => void
       onNearbyPointer?(handler: (point: Gaze | null) => void): () => void
       onGaze(handler: (point: Gaze) => void): () => void
@@ -78,8 +82,18 @@ let held = false
 let liftFrom = 0
 let liftStart = -Infinity
 let waveStart = -Infinity
-let idleStart = -Infinity
-let idleDirection = 1
+let ambientArt: Awaited<ReturnType<typeof loadAmbient>> | undefined
+let ambient: AmbientEvent = { pose: 'rest', direction: 1, phase: 0 }
+let idleStart = Infinity
+let ambientSince = 0
+let lastBusy: boolean | undefined
+function publishBusy(busy: boolean) {
+  if (busy === lastBusy) return
+  lastBusy = busy
+  window.fishbonePet?.setAmbientBusy?.(busy)
+  if (busy) ambient = { pose: 'rest', direction: 1, phase: 0 }
+  scheduleIdle()
+}
 let idleTimer = 0
 let dizzyStart = -Infinity, struggleStart = -Infinity, headStart = -Infinity
 let nextDizzy = 0, nextStruggle = 0
@@ -111,20 +125,16 @@ function walk(event: Walk) {
   if (!walking.active || !event.active) traveled = false
   if (event.active && event.phase !== 0) traveled = true
   walking = event.active && !reduced.matches ? { ...event, phase: ((event.phase % 1) + 1) % 1 } : stopped
-  if (!walking.active || Number.isFinite(idleStart)) scheduleIdle()
+  if (!walking.active || idleStart !== Infinity) scheduleIdle()
   wake()
 }
 
 function scheduleIdle() {
   clearTimeout(idleTimer)
-  idleStart = -Infinity
-  if (disposed || document.hidden || held || walking.active || reduced.matches) return
-  idleTimer = window.setTimeout(() => {
-    if (kind || held || walking.active || document.hidden || reduced.matches) return
-    idleDirection *= -1
-    idleStart = performance.now()
-    wake()
-  }, 11000 + Math.random() * 9000)
+  idleStart = Infinity
+  if (disposed || document.hidden || lastBusy || held || walking.active || reduced.matches) return
+  idleStart = performance.now() + 6000
+  idleTimer = window.setTimeout(wake, 6001)
 }
 
 function draw(time: number) {
@@ -142,6 +152,24 @@ function draw(time: number) {
     versionStart = time
     cancelPlay()
   }
+  const busy = Boolean(work || held || kind || playingVersion || pendingVersion || time - liftStart < motionTime.drop || time - dizzyStart < motionTime.dizzy || time - waveStart < motionTime.wave || reduced.matches)
+  publishBusy(busy)
+  // Return to the gaze/blink rig between long swaying phrases.
+  if (ambientArt && time - idleStart >= 2 * ambientArt.duration('gentle')) scheduleIdle()
+  const artKey = busy || walking.active ? undefined : ambient.pose === 'affection' ? 'affection' : ambient.pose === 'corner-settle' ? 'settle' : ambient.pose === 'corner-poke' ? 'twig' : ambient.pose === 'rest' && time >= idleStart ? 'gentle' : undefined
+  if (artKey && ambientArt?.supports(artKey)) {
+    const result = ambientArt.draw(artKey, artKey === 'gentle' ? time - idleStart : time - ambientSince)
+    for (const image of images) image.hidden = true
+    waveCanvas.hidden = flourish.hidden = true
+    delete document.body.dataset.waveFrame
+    document.body.dataset.pose = `ambient-${artKey}`
+    document.body.dataset.rig = 'stand'
+    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, result.mask)
+    clearTimeout(poseTimer)
+    poseTimer = window.setTimeout(wake, Math.ceil(result.next) + 1)
+    return
+  }
+  ambientArt?.hide()
   const showBook = work && document.body.dataset.workState === 'write' && document.body.dataset.workDomain === 'knowledge' && !held && !kind && !playingVersion && time - liftStart >= motionTime.drop
   if (writing && showBook) {
     writing.show(reduced.matches)
@@ -179,7 +207,6 @@ function draw(time: number) {
   const pulse = reduced.matches || !kind || p >= 1 ? 0 : Math.sin(p * Math.PI) ** 2
   const waveTime = Math.max(0, time - waveStart)
   const waveFrame = greetingFrameAt(waveTime)
-  const idle = progress(idleStart, motionTime.idle)
   const lift = reduced.matches ? 0 : liftAt(held, liftFrom, time - liftStart)
   let state = 'rest'
   if (held && !reduced.matches) state = struggle ? 'struggle' : 'held'
@@ -190,7 +217,7 @@ function draw(time: number) {
     if (dizzy) state = 'dizzy'
     else if (greeting && waveFrame !== undefined) state = 'wave'
     else if (walking.active) state = traveled ? 'walk' : 'glance'
-    else if (idle < 1) state = 'idle'
+    else if (ambient.pose === 'corner-walk') state = 'ambient-corner-walk'
   }
   if (document.body.dataset.pose !== state) document.body.dataset.pose = state
   let lid = blinking(time)
@@ -201,11 +228,11 @@ function draw(time: number) {
   // Contact and posture carry the reaction; the small marker stays still at the peak.
   flourish.hidden = plate !== 'dizzyHold'
   const waveRig = state === 'wave' || (state === 'inspiration' && !reduced.matches)
-  const stepping = state === 'walk' ? walking : stopped
+  const stepping = state === 'ambient-corner-walk' ? { phase: ambient.phase, direction: ambient.direction, active: true } : state === 'walk' ? walking : stopped
   document.body.dataset.blink = lid
   document.body.dataset.rig = waveRig ? 'wave' : 'stand'
   document.body.dataset.walkPhase = String(stepping.phase)
-  const pose = poseAt(current.x, current.y, lift, state === 'idle' ? idle : 0, idleDirection)
+  const pose = poseAt(current.x, current.y, lift, 0, 1)
   // Transform the whole registered character while it is held, keeping the native
   // window at its original grab point. A single reach plate briefly braces the hand.
   const brace = struggle ? Math.sin(Math.PI * struggleTime / motionTime.struggle) ** 2 : 0
@@ -214,12 +241,11 @@ function draw(time: number) {
   const index = state === 'wave' ? waveFrame : undefined
   const sockets = index === undefined ? undefined : greeting?.eyeMatrices[index]
   paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace, lid, stepping, sockets), index)
-  if (idle === 1 && Number.isFinite(idleStart)) scheduleIdle()
   const settling = time - liftStart < (held ? motionTime.lift : motionTime.drop)
   const elapsed = state === 'dizzy' ? dizzyTime : waveTime
   const nextBoundary = nextGestureBoundary(state, elapsed)
   clearTimeout(poseTimer)
-  if ((!reduced.matches && ((kind && p < 1) || idle < 1 || settling || struggle || headTime < 220 || Number.isFinite(blinkStart))) ||
+  if ((!reduced.matches && ((kind && p < 1) || settling || struggle || headTime < 220 || Number.isFinite(blinkStart))) ||
     Math.abs(lookX - current.x) + Math.abs(lookY - current.y) > 0.005) wake()
   else if (nextBoundary !== undefined) poseTimer = window.setTimeout(wake, Math.ceil(nextBoundary - elapsed) + 1)
 }
@@ -280,7 +306,7 @@ function gesture(event: Event) {
 }
 function visibilityChanged() {
   resetBlink()
-  if (document.hidden) { endVersion(); pendingVersion = undefined; clearTimeout(poseTimer); held = false; liftFrom = 0; liftStart = -Infinity; cancelPlay(); flourish.hidden = true; waveCanvas.hidden = true; delete document.body.dataset.waveFrame }
+  if (document.hidden) { publishBusy(true); endVersion(); pendingVersion = undefined; clearTimeout(poseTimer); held = false; liftFrom = 0; liftStart = -Infinity; cancelPlay(); flourish.hidden = true; waveCanvas.hidden = true; delete document.body.dataset.waveFrame }
   scheduleIdle()
   wake()
 }
@@ -300,7 +326,14 @@ function headTap() {
 function workChanged() { if (isWorking()) { endVersion(); cancelPlay() } scheduleIdle(); wake() }
 window.addEventListener('pet-head-tap', headTap)
 window.addEventListener('pet-work-state', workChanged)
+const stopAmbient = window.fishbonePet?.onAmbient?.(event => {
+  if (event.pose !== 'rest' && (lastBusy || disposed || document.hidden || reduced.matches || isWorking())) return
+  if (event.pose !== ambient.pose) ambientSince = performance.now()
+  ambient = event
+  wake()
+})
 const stopVersion = window.fishbonePet?.onVersionCreated?.(versionCreated)
+const stopNearbyIdle = window.fishbonePet?.onNearbyPointer?.(point => { if (point) { scheduleIdle(); wake() } })
 const stopGaze = window.fishbonePet?.onGaze(gaze)
 const stopWalk = window.fishbonePet?.onWalk?.(walk)
 const stopFeedback = window.fishbonePet?.onFeedback(feedback)
@@ -311,13 +344,15 @@ scheduleIdle()
 resetBlink()
 
 async function init() {
-  const [ready, versionArt, writingArt] = await Promise.all([
+  const [ready, versionArt, writingArt, ambientSprites] = await Promise.all([
     loadGreeting(waveCanvas).catch(error => { console.error('挥手素材加载失败', error); return undefined }),
     loadVersionCelebration(frame).catch(error => { console.error('版本庆祝素材加载失败', error); return undefined }),
     loadWritingPose(frame).catch(error => { console.error('翻页素材加载失败', error); return undefined }),
+    loadAmbient(frame).catch(error => { console.error('闲置动作加载失败', error); return undefined }),
     Promise.all(images.map(image => image.decode())),
   ])
-  if (disposed) { versionArt?.dispose(); writingArt?.dispose(); return }
+  if (disposed) { versionArt?.dispose(); writingArt?.dispose(); ambientSprites?.dispose(); return }
+  ambientArt = ambientSprites
   writing = writingArt
   celebration = versionArt
   greeting = ready
@@ -367,6 +402,7 @@ async function init() {
 void init().catch(error => console.error('桌宠素材加载失败', error))
 window.addEventListener('pagehide', () => {
   disposed = true
+  stopNearbyIdle?.(); stopAmbient?.(); ambientArt?.dispose()
   stopVersion?.(); pendingVersion = undefined; endVersion(); celebration?.dispose(); celebration = undefined
   writing?.dispose(); writing = undefined
   greeting = undefined; waveCanvas.remove(); delete document.body.dataset.waveFrame

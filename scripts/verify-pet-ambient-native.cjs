@@ -1,0 +1,86 @@
+// Desktop-only integration probe. Host clock offsets exist exclusively in this test process.
+const { app, BrowserWindow, screen } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const profile = fs.mkdtempSync(path.join(os.tmpdir(),'fishbone-ambient-'))
+const output = process.env.FISHBONE_AMBIENT_CAPTURE || path.join(profile,'captures')
+fs.mkdirSync(output,{recursive:true})
+app.setPath('userData',profile)
+process.env.FISHBONE_USER_DATA = profile
+process.env.FISHBONE_ALLOW_MULTI = '1'
+delete process.env.VITE_DEV_SERVER_URL
+let advance = 0
+const { AmbientClock } = require('../dist/shared/pet-ambient.js')
+for (const name of ['sample','reset']) {
+  const fn = AmbientClock.prototype[name]
+  AmbientClock.prototype[name] = function(now,...args) { return fn.call(this, now + advance,...args) }
+}
+require('../dist/main/main.js')
+const wait = ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function until(name, check) {
+  const deadline=Date.now()+15000
+  do { if (await check()) return; await wait(35) } while(Date.now()<deadline)
+  throw Error('Timed out: '+name)
+}
+const page = filename=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith(filename+'.html'))
+async function verify() {
+  await app.whenReady()
+  await until('main',()=>page('index'))
+  await page('index').webContents.executeJavaScript('desktopApi.pet.set(true)')
+  await until('pet',()=>page('pet'))
+  const pet=page('pet'), js=source=>pet.webContents.executeJavaScript(source)
+  pet.webContents.on('console-message', (_e,level,message)=>{if(level>=2) console.error('[pet]',message)})
+  const at=name=>js(`document.body.dataset.pose===${JSON.stringify(name)}`)
+  const area=screen.getDisplayMatching(pet.getBounds()).workArea
+  const cursor=screen.getCursorScreenPoint()
+  const x=cursor.x>area.x+area.width/2 ? area.x+30 : area.x+area.width-210
+  pet.setPosition(x,area.y+45)
+  async function capture(name) {
+    await until(name,()=>at(name))
+    const pixels=(await js(`(()=>{const c=document.querySelector('canvas[data-layer=ambient]');return c && !c.hidden && c.getContext('2d').getImageData(0,0,c.width,c.height).data.filter((v,i)=>i%4===3&&v>150).length})()`))
+    assert.ok(pixels>2000, name+' must paint character pixels')
+    const shot=await pet.webContents.capturePage()
+    fs.writeFileSync(path.join(output,name+'.png'),shot.toPNG())
+  }
+  await capture('ambient-gentle')
+  const first=await js(`document.querySelector('[data-layer=ambient]').dataset.frame`)
+  await until('gentle advances',()=>js(`document.querySelector('[data-layer=ambient]').dataset.frame!==${JSON.stringify(first)}`))
+  advance+=91_000
+  await capture('ambient-affection')
+  advance+=310_000
+  await until('corner walk',()=>at('ambient-corner-walk'))
+  const anchor=pet.getBounds()
+  const recording=[]
+  async function record() {
+    const pose=await js(`({name:document.body.dataset.pose,frame:Number(document.querySelector('[data-layer=ambient]').dataset.frame)})`)
+    const filename=`transition-${String(recording.length).padStart(3,'0')}.png`
+    const time=Date.now(); fs.writeFileSync(path.join(output,filename),(await pet.webContents.capturePage()).toPNG())
+    recording.push({...pose,time,filename})
+  }
+  for(let i=0;i<5;i++){await record();await wait(35)}
+  advance+=45_000
+  await until('corner settle',()=>at('ambient-settle'))
+  while(await at('ambient-settle')) {await record();await wait(25)}
+  const observed=recording.filter(f=>f.name==='ambient-settle').map(f=>f.frame)
+  assert.ok(new Set(observed).size>=6 && observed.every((v,i)=>i===0 || v>=observed[i-1]),'settling pose advances once')
+  await capture('ambient-twig')
+  for(let i=0;i<12;i++){await record();await wait(40)}
+  fs.writeFileSync(path.join(output,'transition.json'),JSON.stringify(recording))
+  const corner=pet.getBounds()
+  assert.ok(corner.y>anchor.y && corner.y+corner.height<=area.y+area.height)
+  assert.ok(Math.min(corner.x-area.x,area.x+area.width-corner.x-corner.width)<=16)
+  const { ActivityFeed }=require('../dist/main/activity-feed.js')
+  const feed=new ActivityFeed(profile,'mcp')
+  const op=feed.start({domain:'knowledge',subject:'document',action:'append'})
+  await until('writing interrupts twig',()=>at('knowledge-writing'))
+  advance+=320_000;await wait(240);assert.deepEqual(pet.getBounds(),corner)
+  feed.finish(op,'succeeded'); feed.close()
+  await until('receipt ends',()=>js(`document.body.dataset.workState==='idle'`))
+  const dbg=pet.webContents.debugger;dbg.attach('1.3');await dbg.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await until('reduced',()=>js(`matchMedia('(prefers-reduced-motion:reduce)').matches && document.querySelector('canvas[data-layer=ambient]').hidden`))
+  advance+=320_000;await wait(250);assert.deepEqual(pet.getBounds(),corner);assert.ok(await at('rest'))
+  dbg.detach();console.log('PASS ambient native movement, artwork, work priority, reduced motion',{anchor,corner,output})
+}
+verify().then(()=>app.exit(0)).catch(e=>{console.error(e);app.exit(1)})

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, nativeImage, screen, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { AmbientClock, type AmbientPose } from '../shared/pet-ambient'
 import type { ActivityFeed } from './activity-feed'
 
 const WIDTH = 180
@@ -14,6 +15,9 @@ export class DesktopPet {
   private loading?: Promise<void>
   private versionCursor?: number
   private trackingAllowed = false
+  private readonly ambient = new AmbientClock(performance.now())
+  private ambientBusy = false
+  private lastAmbient: AmbientPose = 'rest'
   private stroll = false
   private nextWalkAt = 0
   private walk?: { from: number; to: number; starts: number; direction: -1 | 1 }
@@ -78,7 +82,9 @@ export class DesktopPet {
         show: false, alwaysOnTop: true, focusable: false, resizable: false, skipTaskbar: true,
         webPreferences: { preload: path.join(__dirname, '../preload/pet.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
       })
+      this.ambientBusy = false
       this.window = win
+      this.resetAmbient()
       this.dock = position
       this.restBetweenWalks()
       this.setInteractive(win, false)
@@ -90,7 +96,14 @@ export class DesktopPet {
       win.webContents.ipc.on('pet:drag', (_event, phase: string, x: number, y: number) => {
         if (this.window === win) this.drag(win, phase, x, y)
       })
+      win.webContents.ipc.on('pet:ambient-busy', (_event, busy: boolean) => {
+        if (this.window !== win || typeof busy !== 'boolean') return
+        this.ambientBusy = busy
+        this.resetAmbient()
+        if (busy) this.pauseWalk()
+      })
       const relocate = () => {
+        this.resetAmbient()
         if (!this.supportsCursor) return
         this.pauseWalk()
         if (this.dock) this.dock = this.clampDock(this.dock)
@@ -106,6 +119,7 @@ export class DesktopPet {
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       win.webContents.on('will-navigate', event => event.preventDefault())
       win.webContents.ipc.on('pet:tracking-allowed', (_event, allowed: boolean) => {
+        this.resetAmbient()
         this.trackingAllowed = allowed === true
         if (!this.trackingAllowed) this.pauseWalk()
         this.syncTracking(win)
@@ -115,7 +129,7 @@ export class DesktopPet {
       }
       win.webContents.on('did-finish-load', baseline)
       win.on('show', () => { baseline(); this.syncTracking(win) })
-      win.on('hide', () => { this.press = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
+      win.on('hide', () => { this.resetAmbient(); this.press = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
       win.once('closed', () => {
         if (this.window !== win) return
         this.window = null
@@ -143,6 +157,7 @@ export class DesktopPet {
         { label: '打开 FishBone', click: this.openMain },
         { label: '跟随鼠标', type: 'checkbox', checked: this.follow && this.supportsCursor, enabled: this.supportsCursor,
           click: item => {
+            this.resetAmbient()
             this.follow = item.checked
             if (this.follow) this.stroll = false
             this.pauseWalk()
@@ -151,6 +166,7 @@ export class DesktopPet {
           } },
         { label: '附近散步', type: 'checkbox', checked: this.stroll && this.supportsCursor, enabled: this.supportsCursor,
           click: item => {
+            this.resetAmbient()
             this.stroll = item.checked
             if (this.stroll && this.window) {
               this.follow = false
@@ -173,6 +189,7 @@ export class DesktopPet {
   }
 
   private setInteractive(win: BrowserWindow, interactive: boolean): void {
+    if (this.interactive !== interactive) this.resetAmbient()
     this.interactive = interactive
     if (interactive) this.pauseWalk()
     if (!interactive && this.forwardedMouse) win.setIgnoreMouseEvents(true, { forward: true })
@@ -247,12 +264,35 @@ export class DesktopPet {
     if (x === to) this.pauseWalk()
   }
 
+  private resetAmbient(): void {
+    this.ambient.reset(performance.now())
+    if (this.lastAmbient !== 'rest' && this.window && !this.window.isDestroyed()) {
+      this.window.webContents.send('pet:ambient', { pose: 'rest', phase: 0, direction: 1 })
+    }
+    this.lastAmbient = 'rest'
+  }
+
+  private advanceAmbient(win: BrowserWindow, bounds: Electron.Rectangle): boolean {
+    const area = screen.getDisplayMatching(bounds).workArea
+    const sample = this.ambient.sample(performance.now(), bounds, area, !this.follow && !this.walk)
+    if (sample.position && (bounds.x !== sample.position.x || bounds.y !== sample.position.y)) {
+      win.setPosition(sample.position.x, sample.position.y)
+    }
+    if (sample.pose === 'corner-walk' || sample.pose !== this.lastAmbient) {
+      if (sample.pose !== 'rest' && this.walk) this.pauseWalk()
+      win.webContents.send('pet:ambient', { pose: sample.pose, direction: sample.direction, phase: sample.phase })
+    }
+    this.lastAmbient = sample.pose
+    return sample.pose !== 'rest'
+  }
+
   private stopTracking(): void {
     clearInterval(this.timer)
     this.timer = undefined
   }
 
   private syncTracking(win: BrowserWindow): void {
+    if (win.isDestroyed() || this.window !== win) return
     if ((!this.trackingAllowed && this.forwardedMouse) || !this.supportsCursor || !win.isVisible()) { this.stopTracking(); return }
     if (this.timer) return
     let lastGaze = ''
@@ -278,7 +318,12 @@ export class DesktopPet {
         win.webContents.send('pet:nearby-pointer', near ? relative : null)
         nearbyKey = positionKey
       }
+      const nearbyInteraction = near && physical !== lastPhysical
       lastPhysical = physical
+      if (this.ambientBusy || this.interactive || nearbyInteraction || this.follow) {
+        if (nearbyInteraction || this.lastAmbient !== 'rest') this.resetAmbient()
+      } else if (this.advanceAmbient(win, bounds)) return
+      if (this.ambientBusy) return
       this.strollNearby(win, bounds)
       if (this.follow && !this.interactive) {
         const area = screen.getDisplayNearestPoint(point).workArea
@@ -319,6 +364,7 @@ export class DesktopPet {
   }
 
   dispose(): void {
+    this.resetAmbient()
     this.walk = undefined
     this.stopTracking()
     this.trackingAllowed = false

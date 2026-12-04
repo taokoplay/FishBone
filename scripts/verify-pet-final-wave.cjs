@@ -27,6 +27,7 @@ async function verify() {
   const pet = await until('pet',() => page('pet'))
   const js = code => pet.webContents.executeJavaScript(code)
   await until('registered artwork',() => js(`document.body.dataset.petInput==='ready' && document.body.dataset.pose==='rest'`))
+  if (process.env.FISHBONE_ACTION_PROOF) fs.writeFileSync(path.join(output,'desktop-standing.png'),(await pet.webContents.capturePage()).toPNG())
   await js(`window.reviewFrames=[];new MutationObserver(()=>{ const f=document.body.dataset.waveFrame; if(f!==undefined && reviewFrames.at(-1)?.frame!==Number(f)) reviewFrames.push({frame:Number(f),at:performance.now()}) }).observe(document.body,{attributes:true,attributeFilter:['data-wave-frame']});true`)
   const input=(type,x,y,dragging=false)=>{const b=pet.getBounds();pet.webContents.sendInputEvent({type,x,y,globalX:b.x+x,globalY:b.y+y,button:'left',clickCount:1,modifiers:dragging?['leftButtonDown']:[]})}
   const tap=async()=>{input('mouseMove',90,77);await wait(25);input('mouseDown',90,77);await wait(25);input('mouseUp',90,77)}
