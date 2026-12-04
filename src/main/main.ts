@@ -297,6 +297,7 @@ function registerIpc(): void {
   ipcMain.handle('versions:add-build', (_event, input: VersionBuildInput) => database.addVersionBuild(input))
   ipcMain.handle('versions:update-build', (_event, id: string, input: Partial<VersionBuildInput & { buildNumber: string }>) => database.updateVersionBuild(id, input))
   ipcMain.handle('versions:remove-build', (_event, id: string) => database.removeVersionBuild(id))
+  ipcMain.handle('versions:reorder', (_event, projectId: string, orderedIds: string[]) => database.reorderVersionContainers(projectId, orderedIds))
   ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
   ipcMain.handle('versions:link-build-items', (_event, payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }) => database.linkBuildItems(payload))
   ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))

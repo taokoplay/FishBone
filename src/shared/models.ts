@@ -172,6 +172,8 @@ export interface ReleaseVersion {
   channelType?: string
   /** 适用的设备类型（多选，取值来自项目「支持设备」） */
   deviceTypes?: ProjectType[]
+  /** 手动排序序号：越小越靠前；列表默认按它排序，拖拽/上移下移会重写 */
+  sortOrder?: number
   createdAt: string
   updatedAt: string
 }

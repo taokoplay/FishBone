@@ -37,7 +37,8 @@ export function useTableSort<K extends string>(defaultKey: K, defaultDir: SortDi
   const [sort, setSort] = useState<SortState<K>>({ key: defaultKey, dir: defaultDir })
   const toggleSort = (key: K) =>
     setSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
-  return [sort, toggleSort] as const
+  /* 第三个返回值给需要「程序化切回某列」的场景（如版本列表拖拽后切回手动顺序） */
+  return [sort, toggleSort, setSort] as const
 }
 
 /** 表头箭头：↓ 降序，↑ 升序，↕ 未启用（仅表头内部使用） */

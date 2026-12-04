@@ -240,9 +240,11 @@ export interface DesktopApi {
     updateContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): Promise<ReleaseVersion | null>
     removeContainer(id: string): Promise<void>
     addBuild(input: VersionBuildInput): Promise<VersionBuild>
-    /** 内测/公测包可修正类型、Build 号与发布时间；正式包与锁定版本不可改 */
+    /** 内测/公测包可修正类型、Build 号、发布时间与所属正式版（versionId）；正式包不可改 */
     updateBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): Promise<VersionBuild | null>
     removeBuild(id: string): Promise<void>
+    /** 手动排序：按传入顺序重写这些版本容器的 sortOrder（未传入的版本保持相对位置） */
+    reorder(projectId: string, orderedIds: string[]): Promise<void>
     /** 把需求/BUG 关联到具体发布记录（测试包）；buildId 为空则取消关联（同时断开版本归属） */
     linkBuildItems(payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }): Promise<void>
     /** 结转：把选中需求/BUG 的版本关联改到目标容器（null = 退回未分配池） */

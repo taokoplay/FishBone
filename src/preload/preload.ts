@@ -118,6 +118,7 @@ const api: DesktopApi = {
     addBuild: (input) => ipcRenderer.invoke('versions:add-build', input),
     updateBuild: (id, input) => ipcRenderer.invoke('versions:update-build', id, input),
     removeBuild: (id) => ipcRenderer.invoke('versions:remove-build', id),
+    reorder: (projectId, orderedIds) => ipcRenderer.invoke('versions:reorder', projectId, orderedIds),
     transferItems: (payload) => ipcRenderer.invoke('versions:transfer-items', payload),
     linkBuildItems: (payload) => ipcRenderer.invoke('versions:link-build-items', payload),
     generateChangelog: (versionId) => ipcRenderer.invoke('versions:generate-changelog', versionId),

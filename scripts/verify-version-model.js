@@ -70,6 +70,22 @@ app.addVersionBuild({ versionId: v3.id, kind: 'internal', notes: 'b1' })
 let v3b = app.listVersions('p1').find(v => v.id === v3.id)
 assert.equal(v3b.status, 'testing', '首条内测 → testing')
 
+// ── 3.5 手动排序 + 测试包换归属正式版 ──
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.2.0', '0.1.0'], '版本按 sortOrder 排序，新建版本排最前')
+app.reorderVersionContainers('p1', [v1.id, v2.id, v3.id])
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.1.0', '0.2.0', '0.3.0'], '拖拽排序写回 sortOrder')
+app.reorderVersionContainers('p1', [v3.id, v1.id])
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.1.0', '0.2.0'], '只排一部分时其余版本保持相对位置')
+assert.throws(() => app.reorderVersionContainers('p1', ['missing-version']), /不属于该项目/, '排序列表不接受其他项目的版本')
+
+const movable = app.addVersionBuild({ versionId: v3.id, kind: 'internal', buildNumber: 'mv-1' })
+app.linkBuildItems({ buildId: movable.id, requirementIds: ['r3'], bugIds: [] })
+const movedBuild = app.updateVersionBuild(movable.id, { versionId: v1.id })
+assert.equal(movedBuild.versionId, v1.id, '测试包可换到另一个正式版')
+assert.equal(app.listVersions('p1').find(v => v.id === v3.id).builds.some(b => b.id === movable.id), false, '原版本不再包含该测试包')
+assert.equal(app.listVersions('p1').find(v => v.id === v1.id).builds.some(b => b.id === movable.id), true, '目标版本包含该测试包')
+assert.equal(app.listRequirements('p1').find(r => r.id === 'r3').versionId, v1.id, '挂在测试包上的需求跟着换正式版')
+
 // ── 4. 无锁定：类型/Build/发布时间自由修正，已发布版本也可改 ──
 const b1 = app.addVersionBuild({ versionId: v3.id, kind: 'internal' })
 const edited = app.updateVersionBuild(b1.id, { kind: 'beta', buildNumber: '5', releasedAt: '2026-12-01T00:00:00.000Z' })
@@ -88,6 +104,7 @@ v3b = app.listVersions('p1').find(v => v.id === v3.id)
 assert.equal(v3b.status, 'testing', '状态可自由回改（无锁定）')
 assert.equal(v3b.version, '0.3.1', '已发布容器版本号也可改')
 app.updateVersionBuild(b1.id, { kind: 'production' })
+assert.throws(() => app.updateVersionBuild(b1.id, { versionId: v1.id }), /正式包/, '正式包不能换版本')
 // 唯一性仍保留
 assert.throws(() => app.createVersionContainer('p1', { version: '0.3.1' }), /唯一/, '唯一性仍生效')
 

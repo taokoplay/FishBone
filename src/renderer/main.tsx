@@ -1674,7 +1674,10 @@ function App(): React.JSX.Element {
         style={
           taskEditor && module === 'tasks'
             ? { paddingRight: drawerTabWidth + 30 }
-            : module === 'inspirations' && insDrawerOpen
+            : module === 'versions' && selectedVersionId
+              /* 版本抽屉：列表同步收窄，避免右侧列被抽屉盖住（首帧宽度未知时用默认 620 兜底） */
+              ? { paddingRight: (drawerTabWidth || 620) + 30 }
+              : module === 'inspirations' && insDrawerOpen
               /* 抽屉宽度 + 抽屉左间隙 5 + 内容区右内边距 30：抽屉拖宽/收窄时列表同步重排。
                  抽屉挂载首帧上报宽度前用默认 480 兜底，避免先闪一帧 35px */
               ? { paddingRight: (drawerTabWidth || 480) + 35 }
