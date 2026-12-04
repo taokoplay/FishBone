@@ -85,6 +85,9 @@ import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
 import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './components/inspirations/InspirationPanel'
 import { InspirationEditable } from './components/inspirations/InspirationEditable'
 import { VersionPanel } from './components/versions/VersionPanel'
+import { CockpitPage } from './components/cockpit/CockpitPage'
+import { ProjectGlyphActive, ProjectGlyphIdle } from './components/common/ProjectGlyphs'
+import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
 import { orderInspirations } from './components/inspirations/order'
@@ -129,7 +132,7 @@ if (runtimePlatform) {
   }
 }
 
-type ModuleId = 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
+type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
 
 type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
@@ -289,7 +292,7 @@ function App(): React.JSX.Element {
   }
   const [expanded, setExpanded] = useState<string | null>(null)
   const [module, setModule] = useState<ModuleId>(
-    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
+    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'cockpit'),
   )
   const [startModule, setStartModule] = useState<'home' | 'knowledge'>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
@@ -297,6 +300,8 @@ function App(): React.JSX.Element {
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
+  /** 控制舱点条目：先切项目与模块，等该项目任务列表回来后再打开抽屉 */
+  const [pendingTaskOpen, setPendingTaskOpen] = useState<{ kind: TaskKind; id: string } | null>(null)
   /* 项目概况甘特图：点条只在原位开抽屉，不切到任务清单 / 版本迭代页 */
   const [ganttTaskDrawer, setGanttTaskDrawer] = useState<{ kind: TaskKind; row: TaskRow } | null>(null)
   const [ganttVersionDrawer, setGanttVersionDrawer] = useState<string | null>(null)
@@ -1341,6 +1346,15 @@ function App(): React.JSX.Element {
     setModule('home')
   }
 
+  useEffect(() => {
+    if (!pendingTaskOpen) return
+    const list = pendingTaskOpen.kind === 'requirements' ? reqs : bugs
+    const target = list.find((row) => row.id === pendingTaskOpen.id)
+    if (!target) return
+    setTaskEditor({ kind: pendingTaskOpen.kind, row: target as TaskRow })
+    setPendingTaskOpen(null)
+  }, [pendingTaskOpen, reqs, bugs])
+
   const dirBase = (form.directory || defaultDir).replace(/[\\/]+$/, '')
   const dirName = form.name.trim().replace(/[\\/:*?"<>|]/g, '-').trim()
   const dirPreview = !dirBase
@@ -1357,13 +1371,14 @@ function App(): React.JSX.Element {
     : ''
 
   /* 灵感是全局模块（不依赖当前项目），与设置一样不属于项目工作区 */
-  const isProjectWorkspace = module !== 'settings' && module !== 'inspirations'
+  const isProjectWorkspace = module !== 'settings' && module !== 'inspirations' && module !== 'cockpit'
   const needProject = active == null && isProjectWorkspace
   /* 项目栏宽度独立于模块切换，只有主动收展侧栏才会改变动画属性。 */
   const projectRailWidth = sidebarCollapsed ? 64 : railWidth
-  const railW = module === 'inspirations' ? '268px'
-    : module === 'settings' ? `${railWidth}px`
-      : 'var(--project-rail-width)'
+  const railW = module === 'cockpit' ? '0px'
+    : module === 'inspirations' ? '268px'
+      : module === 'settings' ? `${railWidth}px`
+        : 'var(--project-rail-width)'
 
   return <DrawerTabContext.Provider
     value={{ tab: drawerTab, setTab: setDrawerTab, width: drawerTabWidth, setWidth: setDrawerTabWidth }}
@@ -1394,11 +1409,11 @@ function App(): React.JSX.Element {
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
-          <span className="topbar-project">{module === 'inspirations' ? '灵感' : (active?.name ?? 'FishBone')}</span>
+          <span className="topbar-project">{module === 'cockpit' ? '首页' : module === 'inspirations' ? '灵感' : (active?.name ?? 'FishBone')}</span>
         </>
       )}
       <TopbarDrawerTab variant="chip" />
-      {sidebarCollapsed && active && module !== 'settings' && (
+      {sidebarCollapsed && active && isProjectWorkspace && (
         <nav className="topbar-tabs">
           {/* 灵感不再单独占顶栏：项目概况内已有「灵感」页签，全局收集池仍从左侧灯泡进入 */}
           {([
@@ -1422,18 +1437,26 @@ function App(): React.JSX.Element {
 
     {/* ── 功能栏：Logo + 功能图标 + 头像 ── */}
     <aside className="function-rail">
-      <button className="fn-logo" onClick={goHome} title="FishBone"><Logo /></button>
+      <button className="fn-logo" onClick={() => setModule('cockpit')} title="首页（控制舱）"><Logo /></button>
       <div className="fn-group">
+        <button
+          className={`fn-btn fn-cockpit${module === 'cockpit' ? ' active' : ''}`}
+          aria-label="首页"
+          aria-current={module === 'cockpit' ? 'page' : undefined}
+          title="首页（控制舱）"
+          onClick={() => setModule('cockpit')}
+        >
+          <ProjectHomeMark size={37.5} active={module === 'cockpit'} />
+        </button>
         <button
           className={`fn-btn fn-home${isProjectWorkspace ? ' active' : ''}`}
           aria-current={isProjectWorkspace ? 'page' : undefined}
-          title="项目首页"
-          onClick={() => setModule('home')}
+          title="项目"
+          onClick={() => { if (active) setModule('home'); else goHome() }}
         >
-            <svg width="40" height="40" viewBox="0 0 1000 1000" aria-hidden="true">
-              <path className="fn-home-surface" d="M400 0.5H600C866.667 0.5 1000 133.833 1000 400.5V600.5C1000 867.167 866.667 1000.5 600 1000.5H400C133.333 1000.5 0 867.167 0 600.5V400.5C0 133.833 133.333 0.5 400 0.5Z" />
-              <image x="90.25" y="90.25" width="819.5" height="819.5" href={`./branding/project-home-${isProjectWorkspace ? 'active' : 'idle'}.svg`} />
-            </svg>
+          {isProjectWorkspace
+            ? <ProjectGlyphActive size={18} />
+            : <ProjectGlyphIdle size={18} />}
         </button>
         <button
           className={`fn-btn fn-inspirations${module === 'inspirations' ? ' active' : ''}`}
@@ -1452,8 +1475,8 @@ function App(): React.JSX.Element {
     </aside>
 
     {/* ── 工作区：第二栏 + 内容区，一张四角圆角的白色面板 ── */}
-    <div className="work-area">
-      {!sidebarCollapsed && module !== 'settings' && module !== 'inspirations' && (
+    <div className={`work-area${module === 'cockpit' ? ' no-rail' : ''}`}>
+      {!sidebarCollapsed && isProjectWorkspace && (
         <Splitter
           width={railWidth}
           min={165}
@@ -1466,7 +1489,7 @@ function App(): React.JSX.Element {
           className="splitter-rail"
         />
       )}
-      {module === 'inspirations' ? (
+      {module === 'cockpit' ? null : module === 'inspirations' ? (
         <InspirationSidebar
           rows={insRows}
           extraTags={insExtraTags}
@@ -1522,15 +1545,23 @@ function App(): React.JSX.Element {
             onClick={() => setGlobalSearchOpen(true)}
           ><Icon name="search" size={16} /></button>
         </div>
+        {!sidebarCollapsed && categoryProjects.length === 0 && (
+          <div className="project-empty-card">
+            <img className="project-empty-art" src="./branding/project-empty-guide.webp" width={60} height={104} alt="" draggable={false} />
+            <div className="project-empty-copy">
+              <strong>暂无项目</strong>
+              <p>请点击上方新建按钮创建项目吧</p>
+            </div>
+          </div>
+        )}
         {searchOpen && (
           <div className="rail-filter">
             <Icon name="search" size={14} />
             <input autoFocus placeholder="搜索项目" value={projectQuery} onChange={(e) => setProjectQuery(e.target.value)} />
           </div>
         )}
-      <div className="rail-label">项目</div>
+      {categoryProjects.length > 0 && <div className="rail-label">项目</div>}
       <div className="project-list">
-        {categoryProjects.length === 0 && <div className="rail-hint">暂无项目<br />点击上方按钮创建</div>}
         {categoryProjects.filter((p) => !projectQuery || p.name.toLowerCase().includes(projectQuery.toLowerCase())).map((p) => (
           <div key={p.id} className="project-node">
             {sidebarCollapsed ? (
@@ -2108,6 +2139,27 @@ function App(): React.JSX.Element {
             </div>
         ) : needProject ? (
           <Empty title={categoryFilter === null ? "还没有项目" : "此分类还没有项目"} hint="点击左侧「＋ 新项目」开始" />
+        ) : module === 'cockpit' ? (
+          <CockpitPage
+            projects={projects}
+            onOpenTask={(projectId, kind, row) => {
+              setActiveProject(projectId)
+              setExpanded(projectId)
+              setTaskTab(kind)
+              setPendingTaskOpen({ kind, id: row.id })
+              setModule('tasks')
+            }}
+            onOpenProject={(projectId) => {
+              setActiveProject(projectId)
+              setExpanded(projectId)
+              setModule('home')
+            }}
+            onOpenTaskList={(projectId) => {
+              setActiveProject(projectId)
+              setExpanded(projectId)
+              setModule('tasks')
+            }}
+          />
         ) : module === 'home' ? (
           <>
           <div className="home dash">
