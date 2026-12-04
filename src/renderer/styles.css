@@ -6657,54 +6657,33 @@ body.reduce-effects .modal {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ── 灵感池（项目级）：沿用「项目概况 → 灵感」页签结构，卡流下方接全局池「未归属」 ── */
+/* ── 灵感池（项目级）：随手记 + 一条 tabs（状态 + 未归属）+ 卡片流 ── */
 .pool {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
+/* 整页至少撑满内容区，空态才能在 tabs 以下的剩余空间里上下居中（卡片多时按内容高度滚动） */
+.module-body > .pool { flex: 1 0 auto; }
+.pool > .empty { flex: 1; min-height: 0; }
+
 .pool-composer { width: 100%; }
 
-/* 每段流的小标题行：段名 + 计数 +（右侧）状态筛选或说明 */
-.pool-stream-head {
+/* tabs 行：左边一条 tabs，右边标签搜索；窄窗口时搜索折到下一行 */
+.pool-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin-top: 2px;
 }
 
-.pool-stream-head h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.pool-tabs { flex: 0 0 auto; }
 
-.pool-stream-head--inbox { margin-top: 10px; }
-
-.pool-count {
-  font-size: 11px;
-  line-height: 1;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: var(--chrome-active);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 状态筛选靠右：与项目概况灵感页签同一套胶囊按钮 */
-.pool-status-tabs { margin-left: auto; }
-
-.pool-note { margin-left: auto; font-size: 11.5px; color: var(--muted); }
-
-.pool-empty {
-  padding: 22px 18px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.02);
-  text-align: center;
-}
-
-:root[data-theme='dark'] .pool-empty { background: rgba(255, 255, 255, 0.03); }
-
-.pool-empty p { margin: 0 0 4px; font-size: 13px; color: var(--ink-2); }
-.pool-empty span { font-size: 12px; color: var(--muted); }
+/* 右侧标签筛选：点开是标签候选，输入即过滤，选中一个按标签筛卡片 */
+.pool-tag-filter { margin-left: auto; }
+.pool-tag-filter .combo-wrap { width: 180px; }
+.pool-tag-filter .combo-input { width: 100%; min-width: 0; }
 
 /* 未归属：卡片 + 底部「收进本项目」组成一条，卡片不再自带下边距 */
 .pool-slot { break-inside: avoid; margin-bottom: 12px; }

@@ -3,17 +3,21 @@ import { INSPIRATION_STATUS, type Inspiration, type InspirationStatus, type Proj
 import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './InspirationPanel'
 import { InspirationEditable } from './InspirationEditable'
 import { orderInspirations } from './order'
+import { ComboBox } from '../common/Select'
 import { Empty, Icon } from '../common/ui'
 
-/** 状态筛选档位：全部 + INSPIRATION_STATUS 三档（与项目概况灵感页签同一套） */
-const STATUS_TABS: ReadonlyArray<readonly ['all' | InspirationStatus, string]> = [
+/** 单条 tabs：状态三档 + 全部，最后一项是全局池里「未归属」的那批 */
+type PoolTab = 'all' | InspirationStatus | 'inbox'
+
+const POOL_TABS: ReadonlyArray<readonly [PoolTab, string]> = [
   ['all', '全部'],
   ...INSPIRATION_STATUS,
+  ['inbox', '未归属'],
 ]
 
 /**
- * 灵感池（项目级）：页面结构沿用「项目概况 → 灵感」页签那套——
- * 随手记输入卡 → 状态筛选 → 卡片流；下面再接一段全局池里的「未归属」，逐条收进本项目。
+ * 灵感池（项目级）：随手记输入卡 + 一条 tabs（全部 / 存储中 / 已采纳 / 已放弃 / 未归属）+ 卡片流。
+ * 切到「未归属」时展示全局池里还没归属的灵感，每张卡片下方可一键收进本项目。
  */
 export function InspirationPool({
   projectId, projectName, projects, requirementTitleOf, onOpenRequirement, onDrawerChange, onChanged,
@@ -33,10 +37,12 @@ export function InspirationPool({
   const api = window.desktopApi
   const [rows, setRows] = useState<Inspiration[]>([])
   const [ready, setReady] = useState(false)
-  const [filter, setFilter] = useState<'all' | InspirationStatus>('all')
+  const [tab, setTab] = useState<PoolTab>('all')
   const [editorRow, setEditorRow] = useState<Inspiration | null>(null)
   /** 正在收进本项目的灵感 id（按钮禁用 + 文案切换） */
   const [assigningId, setAssigningId] = useState<string | null>(null)
+  /** 标签搜索：只匹配标签，不做正文全文检索 */
+  const [tagQuery, setTagQuery] = useState('')
 
   /* 随手记输入状态（与项目概况页同一套组件与提交口径） */
   const [draft, setDraft] = useState('')
@@ -65,7 +71,17 @@ export function InspirationPool({
     () => orderInspirations(rows.filter((row) => !row.projectId)),
     [rows],
   )
-  const visibleMine = filter === 'all' ? mine : mine.filter((row) => row.status === filter)
+  const showingInbox = tab === 'inbox'
+  /* 标签搜索：允许带 # 输入，按标签名做不区分大小写的包含匹配 */
+  const tagTerm = tagQuery.trim().replace(/^#/, '').toLowerCase()
+  const matchTag = (row: Inspiration): boolean =>
+    !tagTerm || (row.tags ?? []).some((tag) => tag.toLowerCase().includes(tagTerm))
+  const mineScoped = tagTerm ? mine.filter(matchTag) : mine
+  const inboxScoped = tagTerm ? inbox.filter(matchTag) : inbox
+  /** 当前 tabs 对应的那批灵感（未归属只看全局池，不做项目内状态筛选） */
+  const visible = showingInbox
+    ? inboxScoped
+    : tab === 'all' ? mineScoped : mineScoped.filter((row) => row.status === tab)
 
   const tagCandidates = useMemo(
     () => [...new Set([...mine, ...inbox].flatMap((row) => row.tags ?? []))].sort(),
@@ -163,58 +179,62 @@ export function InspirationPool({
         </div>
       </div>
 
-      {/* ── 本项目：状态筛选 + 卡片流 ── */}
-      <div className="pool-stream-head">
-        <h4>本项目</h4>
-        <span className="pool-count">{visibleMine.length}</span>
-        {/* 一条都没有时不摆状态筛选：0 / 0 / 0 / 0 只是噪音 */}
-        {mine.length > 0 && (
-          <div className="home-ins-status-tabs pool-status-tabs" role="group" aria-label="按状态筛选本项目灵感">
-            {STATUS_TABS.map(([key, label]) => {
-              const count = key === 'all' ? mine.length : mine.filter((row) => row.status === key).length
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={filter === key ? 'active' : ''}
-                  aria-pressed={filter === key}
-                  onClick={() => setFilter(key)}
-                >{label}<em>{count}</em></button>
-              )
-            })}
-          </div>
-        )}
+      {/* ── 一条 tabs（状态三档 + 未归属）+ 右侧标签搜索 ── */}
+      <div className="pool-bar">
+        <div className="task-tabs pool-tabs" role="tablist" aria-label="灵感范围">
+          {POOL_TABS.map(([key, label]) => {
+            /* 计数跟着标签搜索走：搜到几个，tab 上就显示几个 */
+            const count = key === 'all'
+              ? mineScoped.length
+              : key === 'inbox'
+                ? inboxScoped.length
+                : mineScoped.filter((row) => row.status === key).length
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                className={tab === key ? 'active' : ''}
+                onClick={() => setTab(key)}
+              >{label}<span className="tab-count">{count}</span></button>
+            )
+          })}
+        </div>
+        <div className="pool-tag-filter">
+          <ComboBox
+            value={tagQuery}
+            options={tagCandidates}
+            onChange={setTagQuery}
+            placeholder="标签"
+            menuWidth={200}
+            clearable
+          />
+        </div>
       </div>
-      {visibleMine.length === 0 ? (
+
+      {/* ── 卡片流 ── */}
+      {visible.length === 0 ? (
         <Empty
-          title={!ready ? '读取中…' : mine.length === 0 ? '这个项目还没有灵感' : '该状态下暂无灵感'}
-          hint={!ready ? undefined
-            : mine.length === 0 ? '在上面随手记一条，或把下方的未归属灵感收进来'
-              : '换个状态查看其他灵感'}
+          title={!ready
+            ? '读取中…'
+            : tagTerm
+              ? `没有带「#${tagQuery.trim().replace(/^#/, '')}」标签的灵感`
+              : showingInbox
+                ? '没有未归属的灵感'
+                : mine.length === 0 ? '这个项目还没有灵感' : '该状态下暂无灵感'}
+          hint={!ready
+            ? undefined
+            : tagTerm
+              ? '换个标签关键词，或清空搜索'
+              : showingInbox
+                ? '全局池里的灵感都有归属了'
+                : mine.length === 0 ? '在上面随手记一条，想到什么就发什么' : '换个状态查看其他灵感'}
         />
       ) : (
         <div className="ins-timeline">
           <div className="ins-date-group">
-            {visibleMine.map((row) => card(row))}
-          </div>
-        </div>
-      )}
-
-      {/* ── 未归属：全局池里还没分给项目的灵感，一键收进本项目 ── */}
-      <div className="pool-stream-head pool-stream-head--inbox">
-        <h4>未归属</h4>
-        <span className="pool-count">{inbox.length}</span>
-        <span className="pool-note">来自全局池，收进来就归本项目</span>
-      </div>
-      {inbox.length === 0 ? (
-        <div className="pool-empty">
-          <p>{!ready ? '读取中…' : '没有待归属的灵感'}</p>
-          {ready && <span>全局池里的灵感都有归属了</span>}
-        </div>
-      ) : (
-        <div className="ins-timeline">
-          <div className="ins-date-group">
-            {inbox.map((row) => (
+            {visible.map((row) => (showingInbox ? (
               <div className="pool-slot" key={row.id}>
                 {card(row)}
                 <button
@@ -228,7 +248,7 @@ export function InspirationPool({
                   {assigningId === row.id ? '收进中…' : '收进本项目'}
                 </button>
               </div>
-            ))}
+            ) : card(row)))}
           </div>
         </div>
       )}
