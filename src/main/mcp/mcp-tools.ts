@@ -154,7 +154,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'create_document',
-    description: '用户说「把这份内容放进知识库 / 建个新文档」时使用。放置位置先看 get_organization_rules 与 list_documents，不要猜目录。',
+    description: '在用户要求保存为知识库文档时使用。先用 get_organization_rules 与 list_documents 确定目录。仅整理开发进度或列出需求模块时只读查询。',
     write: true, group: 'knowledge',
   },
   {
@@ -190,7 +190,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'create_task',
-    description: '用户口述反馈、贴需求、提 BUG、说「记一下 / 记到项目里」时使用。字段怎么拆先看 get_task_field_guide，疑似重复先用 list_tasks 查重。',
+    description: '在 FishBone「需求 / BUG」中登记任务。用户要求「写入需求 / 加到需求池 / 逐条登记功能 / 提 BUG」时使用；先读 get_task_field_guide 并用 list_tasks 查重，写完用 get_task 回读。',
     write: true, group: 'tasks',
   },
   {

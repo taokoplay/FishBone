@@ -19,7 +19,7 @@ import type {
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
 import type { ReleaseNoteEntry } from './release-notes'
-import type { ActivityItem, ActivitySnapshot } from './activity'
+import type { ActivitySnapshot, CallRecord } from './activity'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -179,7 +179,7 @@ export interface DesktopApi {
   activity: {
     get(): Promise<ActivitySnapshot>
     /** 调用记录：按凭证与起始时间筛选，附带出现过的凭证名 */
-    list(query?: { client?: string | null; since?: number }): Promise<{ items: ActivityItem[]; clients: string[] }>
+    list(query?: { client?: string | null; since?: number }): Promise<{ items: CallRecord[]; clients: string[] }>
     clear(): Promise<{ removed: number }>
     onChanged(callback: (snapshot: ActivitySnapshot) => void): () => void
     onOpenPanel(callback: () => void): () => void

@@ -46,9 +46,39 @@
   white-space: nowrap;
 }
 
-.calls-action { color: var(--ink); }
+.calls-action { color: var(--ink); min-width: 0; }
 
-.calls-project { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calls-document {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.calls-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.calls-project .p-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 11px;
+  overflow: hidden;
+}
+
+.calls-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .calls-phase {
   justify-self: start;

@@ -16,7 +16,10 @@ const kindProp = { type: 'string', enum: Object.keys(VERSION_BUILD_KIND_LABELS),
 const versionProp = { type: 'string', minLength: 1, description: '三段数字版本号，例如 0.2.0，可带 v 前缀' }
 const plannedAtProp = { type: 'string', description: '计划发布日期（ISO 8601）' }
 const releaseAtProp = { type: 'string', description: '实际发布日期（ISO 8601）' }
-const notesProp = { type: 'string', description: '更新内容，可传空字符串清空' }
+const notesProp = {
+  type: 'string',
+  description: '版本内容介绍（Markdown，写给人看）：一句话概述 + 新增/优化/修复要点；不要把 Obsidian 原文、Build 表、HTML、审核核对过程整段粘进来；可传空字符串清空',
+}
 const downloadUrlProp = { type: 'string', description: '下载地址或本地文件路径，可传空字符串清空' }
 const channelTypeProp = { type: 'string', description: '分发渠道，例如 App Store、TestFlight、官网直装；可传空字符串清空' }
 const deviceTypesProp = { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '设备类型（可多选），取当前项目「支持设备」的子集；传 [] 清空' }
@@ -105,7 +108,7 @@ export const versionTools: DomainTool[] = [
       query: { type: 'string', description: '按版本号或更新内容搜索' },
       requirementId: { type: 'string', minLength: 1, description: '仅查看关联此需求 ID 的版本' },
       bugId: { type: 'string', minLength: 1, description: '仅查看关联此 BUG ID 的版本' },
-      sort: { type: 'string', enum: ['created_desc', 'created_asc'], description: '按创建时间排序，默认最新在前' },
+      sort: { type: 'string', enum: ['manual', 'created_desc', 'created_asc'], description: '排序：manual（默认，沿用桌面端手动顺序）、created_desc（最新在前）、created_asc（最早在前）' },
     }),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -125,8 +128,11 @@ export const versionTools: DomainTool[] = [
         if (args.bugId !== undefined && version.id !== bugVersion) return false
         return true
       })
-      const direction = args.sort === 'created_asc' ? 1 : -1
-      filtered.sort((a, b) => direction * a.createdAt.localeCompare(b.createdAt))
+      /* manual：沿用 db.listVersions 的手动顺序（sortOrder）；created_*：按创建时间 */
+      if (args.sort === 'created_desc' || args.sort === 'created_asc') {
+        const direction = args.sort === 'created_asc' ? 1 : -1
+        filtered.sort((a, b) => direction * a.createdAt.localeCompare(b.createdAt))
+      }
       return { project: { id: project.id, name: project.name }, versions: filtered }
     },
   },
@@ -192,15 +198,29 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'update_version_build', description: '修改发布记录的类型、Build 号、状态、时间、更新内容或下载地址', group: 'versions', write: true,
-    inputSchema: schema({ buildId: buildIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['buildId']),
+    name: 'update_version_build', description: '修改发布记录的类型、Build 号、状态、时间、更新内容、下载地址或所属正式版（versionId，测试包可换版本）', group: 'versions', write: true,
+    inputSchema: schema({ buildId: buildIdProp, versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['buildId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const build = requireBuild(db, project.id, args.buildId as string)
-      const patch = buildFields(args)
+      const patch = { ...buildFields(args), versionId: args.versionId as string | undefined }
       if (Object.values(patch).every((value) => value === undefined)) throw new Error('请传入至少一个需要修改的发布字段')
       if (!db.updateVersionBuild(build.id, patch)) throw new Error('发布记录已被删除')
       return requireBuild(db, project.id, build.id)
+    },
+  },
+  {
+    name: 'reorder_versions', description: '按期望顺序重排项目版本（桌面端拖拽排序的 MCP 版本）；只传需要调整的版本 ID 也可，未传的保持相对位置', group: 'versions', write: true,
+    inputSchema: schema({ orderedIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '按从前往后排列的版本容器 ID 数组（list_versions 可查）' } }, ['orderedIds']),
+    run(db, args) {
+      const project = resolveDomainProject(db, args.project)
+      const orderedIds = [...new Set((args.orderedIds as string[] | undefined) ?? [])]
+      if (orderedIds.length === 0) throw new Error('请提供至少一个需要调整顺序的版本 ID')
+      db.reorderVersionContainers(project.id, orderedIds)
+      return {
+        project: { id: project.id, name: project.name },
+        versions: db.listVersions(project.id).map((version) => ({ id: version.id, version: version.version, sortOrder: version.sortOrder })),
+      }
     },
   },
   {

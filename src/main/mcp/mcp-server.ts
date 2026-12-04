@@ -143,6 +143,10 @@ export function createFishboneMcpServer(
     const tool = MCP_TOOLS.find((item) => item.name === name)
     if (!tool) return fail(`未知工具：${name}`)
     const descriptor = classifyTool(name, tool.group, tool.write)
+    const knowledgeOperation = name === 'read_document' || name === 'list_documents' || name === 'search_documents'
+      ? name
+      : undefined
+    let documentPath: string | undefined
     let resource: string | undefined
     let projectId: string | undefined
     let committedVersion: unknown
@@ -153,7 +157,7 @@ export function createFishboneMcpServer(
     }
     const rejected = (message: string) => {
       begin()
-      finish!('failed')
+      finish!('failed', undefined, undefined, undefined, knowledgeOperation && { knowledgeOperation })
       return fail(message)
     }
     const permissions = await readMcpConfig()
@@ -409,6 +413,7 @@ export function createFishboneMcpServer(
             throw error
           })
           if (!doc) return fail(HIDDEN_DOCUMENT)
+          documentPath = doc.path
           return text({ path: doc.path, updatedAt: doc.updatedAt, size: doc.size, content: doc.content, revision: doc.revision })
         }
         case 'search_documents': {
@@ -582,7 +587,8 @@ export function createFishboneMcpServer(
     const result = await execute()
     begin()
     const outcome: ActivityOutcome = 'isError' in result && result.isError ? (committed ? 'partial' : 'failed') : 'succeeded'
-    finish!(outcome, outcome === 'failed' ? undefined : resource, projectId, committedVersion)
+    finish!(outcome, outcome === 'failed' ? undefined : resource, projectId, committedVersion,
+      knowledgeOperation && { knowledgeOperation, documentPath })
     return result
   })
 

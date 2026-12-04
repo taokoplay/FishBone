@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ActivityAction, ActivityItem, ActivityPhase, ActivitySubject } from '../../shared/activity'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ActivityAction, ActivityPhase, ActivitySubject, CallRecord, KnowledgeOperation } from '../../shared/activity'
 import type { Project } from '../../shared/models'
 import { Modal } from './Modal'
 import { Select } from './common/Select'
@@ -27,6 +27,12 @@ const PHASE_LABELS: Record<ActivityPhase, string> = {
   started: '进行中', succeeded: '成功', failed: '失败', partial: '部分成功', unknown: '已中断',
 }
 
+const KNOWLEDGE_LABELS: Record<KnowledgeOperation, string> = {
+  read_document: '读取文档',
+  list_documents: '列出文档',
+  search_documents: '搜索文档',
+}
+
 function formatTime(timestamp: number): string {
   const date = new Date(timestamp)
   const pad = (value: number) => String(value).padStart(2, '0')
@@ -40,7 +46,7 @@ function formatTime(timestamp: number): string {
 export function CallRecordsSettings({ projects }: { projects: Project[] }): React.JSX.Element {
   const [range, setRange] = useState<Range>('7d')
   const [client, setClient] = useState('all')
-  const [items, setItems] = useState<ActivityItem[]>([])
+  const [items, setItems] = useState<CallRecord[]>([])
   const [clients, setClients] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [clearOpen, setClearOpen] = useState(false)
@@ -51,7 +57,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
     return 0
   }, [range])
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true)
     window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since })
       .then((data) => {
@@ -62,13 +68,12 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
       })
       .catch(() => undefined)
       .finally(() => setLoading(false))
-  }
+  }, [client, since])
 
-  useEffect(() => { load() }, [client, since])
-  useEffect(() => window.desktopApi?.activity.onChanged(() => load()), [])
+  useEffect(() => { load() }, [load])
+  useEffect(() => window.desktopApi?.activity.onChanged(load), [load])
 
-  const projectName = (projectId: string | null) =>
-    (projectId && projects.find((project) => project.id === projectId)?.name) || '—'
+  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
 
   const clearAll = () => {
     window.desktopApi?.activity.clear().then(({ removed }) => {
@@ -83,7 +88,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
       <h4>调用记录</h4>
       <p className="set-hint">
         Agent（MCP）与桌面端对项目的操作流水，按凭证区分来源。记录只存在本机，最近的记录会自动清理；
-        这里可以按凭证和时间筛选，也可以手动清空。
+        成功读取单篇文档时会记录知识库内的相对路径。这里可以按凭证和时间筛选，也可以手动清空。
       </p>
 
       <div className="calls-toolbar">
@@ -114,15 +119,30 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
           <p className="calls-empty" role="status">正在读取调用记录…</p>
         ) : items.length === 0 ? (
           <p className="calls-empty">这段时间没有调用记录。</p>
-        ) : items.map((item) => (
-          <div className="calls-row" role="listitem" key={item.id}>
-            <span className="calls-time">{formatTime(item.updatedAt)}</span>
-            <span className={`calls-phase ${item.phase}`}>{PHASE_LABELS[item.phase]}</span>
-            <span className="calls-client" title={item.client ?? '未知来源'}>{item.client ?? (item.source === 'gui' ? '桌面端' : '未知来源')}</span>
-            <span className="calls-action">{ACTION_LABELS[item.action]}{SUBJECT_LABELS[item.subject]}</span>
-            <span className="calls-project" title={projectName(item.projectId)}>{projectName(item.projectId)}</span>
-          </div>
-        ))}
+        ) : items.map((item) => {
+          const project = item.projectId ? projectsById.get(item.projectId) : undefined
+          return (
+            <div className="calls-row" role="listitem" key={item.id}>
+              <span className="calls-time">{formatTime(item.updatedAt)}</span>
+              <span className={`calls-phase ${item.phase}`}>{PHASE_LABELS[item.phase]}</span>
+              <span className="calls-client" title={item.client ?? '未知来源'}>{item.client ?? (item.source === 'gui' ? '桌面端' : '未知来源')}</span>
+              <span className="calls-action">
+                {item.knowledgeOperation ? KNOWLEDGE_LABELS[item.knowledgeOperation] : `${ACTION_LABELS[item.action]}${SUBJECT_LABELS[item.subject]}`}
+                {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
+              </span>
+              <span className="calls-project" title={project?.name}>
+                {project && (
+                  <span className="p-icon" aria-hidden="true">
+                    {project.icon?.startsWith('data:')
+                      ? <img src={project.icon} alt="" />
+                      : project.icon?.trim() || project.name.slice(0, 1) || '项'}
+                  </span>
+                )}
+                <span className="calls-project-name">{project?.name || '—'}</span>
+              </span>
+            </div>
+          )
+        })}
       </div>
 
       <Modal

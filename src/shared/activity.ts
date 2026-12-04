@@ -26,6 +26,17 @@ export interface ActivityItem {
   /** 发起方：MCP 凭证名或「桌面端」 */
   client: string | null
 }
+/** Details available only to the desktop call-records list. */
+export type KnowledgeOperation = 'read_document' | 'list_documents' | 'search_documents'
+export interface CallRecordDetails {
+  knowledgeOperation: KnowledgeOperation
+  documentPath?: string
+}
+export interface CallRecord extends ActivityItem {
+  knowledgeOperation: KnowledgeOperation | null
+  documentPath: string | null
+}
+
 export interface ActivitySnapshot {
   cursor: number
   active: ActivityItem[]

@@ -10,6 +10,8 @@ import type {
   ActivityPhase,
   ActivitySnapshot,
   ActivitySubject,
+  CallRecord,
+  CallRecordDetails,
 } from '../shared/activity'
 
 export interface ActivityDescriptor {
@@ -17,7 +19,7 @@ export interface ActivityDescriptor {
   subject: ActivitySubject
   action: ActivityAction
   projectId?: string | null
-  /** Trusted resource identity (never stored or exported literally). */
+  /** Trusted resource identity used to compute the opaque activity key. */
   resource?: string
   /** 发起这次操作的客户端名（MCP 凭证名或「桌面端」），用于调用记录筛选 */
   client?: string | null
@@ -59,6 +61,10 @@ export class ActivityFeed {
       CREATE TABLE IF NOT EXISTS activity_changes AS SELECT seq,${itemColumns} FROM operations WHERE 0;
       CREATE UNIQUE INDEX IF NOT EXISTS changes_cursor ON activity_changes(seq);
       CREATE TABLE IF NOT EXISTS version_notices(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, version TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS call_record_details(id TEXT PRIMARY KEY NOT NULL, knowledgeOperation TEXT NOT NULL, documentPath TEXT);
+      CREATE TRIGGER IF NOT EXISTS purge_call_record_details AFTER DELETE ON operations BEGIN
+        DELETE FROM call_record_details WHERE id=OLD.id;
+      END;
       CREATE TRIGGER IF NOT EXISTS purge_version_notice AFTER DELETE ON operations BEGIN
         DELETE FROM version_notices WHERE id=OLD.id;
       END;`)
@@ -151,6 +157,7 @@ export class ActivityFeed {
     now = Date.now(),
     project?: string,
     committedVersion?: unknown,
+    details?: CallRecordDetails,
   ): void {
     this.db
       .transaction(() => {
@@ -167,6 +174,13 @@ export class ActivityFeed {
             `UPDATE operations SET seq=?,phase=?,updatedAt=?,leaseUntil=0,projectId=?,resourceKey=COALESCE(?,resourceKey) WHERE id=?`,
           )
           .run(seq, phase, now, projectId, this.resource(resource, projectId, row.subject), id)
+        if (details) {
+          const documentPath = phase === 'succeeded' && details.knowledgeOperation === 'read_document'
+            ? details.documentPath ?? null
+            : null
+          this.db.prepare('INSERT INTO call_record_details (id, knowledgeOperation, documentPath) VALUES (?, ?, ?)')
+            .run(id, details.knowledgeOperation, documentPath)
+        }
         if (phase === 'succeeded' && row.domain === 'version' && row.subject === 'version' && row.action === 'create') {
           const version = petVersionLabel(committedVersion)
           if (version) this.db.prepare('INSERT INTO version_notices(seq,id,version) VALUES(?,?,?)').run(seq, id, version)
@@ -224,15 +238,17 @@ export class ActivityFeed {
       .all(after, through) as PetVersionCreated[]
   }
   /** 调用记录列表：只取已结束的操作，支持凭证与起始时间筛选 */
-  list(options: { client?: string | null; since?: number; limit?: number } = {}): ActivityItem[] {
+  list(options: { client?: string | null; since?: number; limit?: number } = {}): CallRecord[] {
     const where = ["phase <> 'started'"]
     const params: Array<string | number> = []
     if (options.client) { where.push('client = ?'); params.push(options.client) }
     if (options.since) { where.push('updatedAt >= ?'); params.push(options.since) }
     const limit = Math.min(500, Math.max(1, options.limit ?? 200))
     return this.db
-      .prepare(`SELECT ${itemColumns} FROM operations WHERE ${where.join(' AND ')} ORDER BY updatedAt DESC LIMIT ?`)
-      .all(...params, limit) as ActivityItem[]
+      .prepare(`SELECT ${itemColumns}, knowledgeOperation, documentPath
+        FROM operations LEFT JOIN call_record_details USING (id)
+        WHERE ${where.join(' AND ')} ORDER BY updatedAt DESC, seq DESC LIMIT ?`)
+      .all(...params, limit) as CallRecord[]
   }
 
   /** 出现过的凭证名（含桌面端），按最近使用排序 */
@@ -292,11 +308,17 @@ export class ActivityRecorder {
           }, LEASE_MS / 3)
         : undefined
     timer?.unref()
-    return (phase: ActivityOutcome, resource?: string, projectId?: string, committedVersion?: unknown) => {
+    return (
+      phase: ActivityOutcome,
+      resource?: string,
+      projectId?: string,
+      committedVersion?: unknown,
+      details?: CallRecordDetails,
+    ) => {
       clearInterval(timer)
       if (feed && id)
         try {
-          feed.finish(id, phase, resource, Date.now(), projectId, committedVersion)
+          feed.finish(id, phase, resource, Date.now(), projectId, committedVersion, details)
         } catch {
           /* abandoned start becomes unknown */
         }
@@ -309,7 +331,7 @@ export class ActivityRecorder {
       return null
     }
   }
-  list(options: Parameters<ActivityFeed['list']>[0] = {}): ActivityItem[] {
+  list(options: Parameters<ActivityFeed['list']>[0] = {}): CallRecord[] {
     try {
       return this.store()?.list(options) ?? []
     } catch {

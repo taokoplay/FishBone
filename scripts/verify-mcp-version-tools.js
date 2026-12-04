@@ -65,6 +65,22 @@ function verify(db) {
   assert.throws(() => call('delete_version_build', { buildId: foreignBuild.id }), /找不到发布记录/)
   assert.throws(() => call('list_version_scope', { versionId: version.id, buildId: nextBuild.id }), /不属于指定版本/)
 
+  /* 手动排序：reorder_versions 写回 sortOrder，list_versions 默认按手动顺序返回 */
+  const reordered = call('reorder_versions', { orderedIds: [next.id, version.id] }).versions.map(({ id }) => id)
+  assert.deepEqual(reordered.slice(0, 2), [next.id, version.id], 'reorder_versions 返回手动顺序')
+  assert.deepEqual(call('list_versions').versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'list_versions 默认沿用手动顺序')
+  assert.throws(() => call('reorder_versions', { orderedIds: [] }), /至少/)
+  assert.throws(() => call('reorder_versions', { orderedIds: [foreignVersion.id] }), /不属于该项目/)
+
+  /* 测试包换归属正式版：update_version_build 支持 versionId（Build 号按目标版本判重） */
+  const movedBuild = call('update_version_build', { buildId: nextBuild.id, versionId: version.id })
+  assert.equal(movedBuild.versionId, version.id, '测试包可换到另一个正式版')
+  assert.equal(call('get_version', { versionId: version.id }).builds.some(({ id }) => id === nextBuild.id), true)
+  assert.throws(() => call('update_version_build', { buildId: build.id, versionId: next.id }), /已有 Build/, '目标版本 Build 号冲突时应拒绝')
+  assert.throws(() => call('update_version_build', { buildId: foreignBuild.id, versionId: version.id }), /找不到发布记录/)
+  call('update_version_build', { buildId: nextBuild.id, versionId: next.id })
+  assert.equal(call('get_version', { versionId: next.id }).builds.some(({ id }) => id === nextBuild.id), true, '可再移回原版本')
+
   const requirement = db.createRequirement(project.id, { title: '新增选项' })
   const improvement = db.createRequirement(project.id, { title: '性能优化', category: '性能' })
   const bug = db.createBug(project.id, { title: '修复闪退' })

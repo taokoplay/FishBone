@@ -25,6 +25,9 @@ async function main() {
     '正文内容 marker-42',
     '',
   ].join('\n'))
+  const bundledSkill = path.join(__dirname, '../skills/fishbone-skills/SKILL.md')
+  await fs.mkdir(path.join(skillsDir, 'fishbone-skills'))
+  await fs.copyFile(bundledSkill, path.join(skillsDir, 'fishbone-skills', 'SKILL.md'))
   // 只有目录没有 SKILL.md 的应被忽略
   await fs.mkdir(path.join(skillsDir, 'empty-dir'), { recursive: true })
   await fs.writeFile(path.join(root, 'mcp.json'), JSON.stringify({ enabled: true, allowWrite: false }), { mode: 0o600 })
@@ -36,10 +39,23 @@ async function main() {
   const client = new Client({ name: 'skills-resources-verification', version: '1.0.0' })
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)])
 
+  const instructions = client.getInstructions()
+  assert.match(instructions, /登记需求或 BUG 用 create_task/)
+  assert.match(instructions, /整理开发进度、列出需求模块或汇总时，应只读查询/)
+  const { tools } = await client.listTools()
+  assert.match(tools.find(({ name }) => name === 'create_task').description, /写入需求/)
+  assert.match(tools.find(({ name }) => name === 'create_document').description, /用户要求保存为知识库文档/)
+
   const listed = await client.listResources({}, { timeout: 10_000 })
-  assert.equal(listed.resources.length, 1, '只有带 SKILL.md 的目录才是技能')
-  assert.equal(listed.resources[0].uri, 'fishbone://skills/demo-skill')
-  assert.match(listed.resources[0].description, /演示技能/, '描述取自 frontmatter')
+  assert.deepEqual(listed.resources.map(({ uri }) => uri).sort(), [
+    'fishbone://skills/demo-skill', 'fishbone://skills/fishbone-skills',
+  ], '只有带 SKILL.md 的目录才是技能')
+  assert.match(listed.resources.find(({ uri }) => uri.endsWith('/demo-skill')).description, /演示技能/, '描述取自 frontmatter')
+
+  const bundled = await client.readResource({ uri: 'fishbone://skills/fishbone-skills' })
+  assert.equal(bundled.contents[0].text, await fs.readFile(bundledSkill, 'utf8'))
+  assert.match(bundled.contents[0].text, /需求模块全部列出来[^\n]*只读查询/)
+  assert.match(bundled.contents[0].text, /写入需求[^\n]*create_task（kind=requirement）/)
 
   const read = await client.readResource({ uri: 'fishbone://skills/demo-skill' }, { timeout: 10_000 })
   assert.match(read.contents[0].text, /marker-42/, '应返回 SKILL.md 全文')

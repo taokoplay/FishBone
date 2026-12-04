@@ -33,16 +33,32 @@ async function main() {
       shim,
       `const C=require(${JSON.stringify(path.join(root, 'dist/main/vault/vault-service.js'))}).VaultService;const save=C.prototype.writeDocument;C.prototype.writeDocument=async function(...args){await new Promise(r=>setTimeout(r,400));if(args[2]==='private-partial-marker')throw Error('fixture failure');return save.apply(this,args)}`,
     )
+    // Start the current MCP handler in isolated child processes. Stdio is only the test transport.
+    const entry = path.join(profile, 'server.cjs')
+    await fs.writeFile(entry, `
+      const path = require('node:path')
+      const { createFishboneMcpServer, setMcpRuntime } = require(${JSON.stringify(require.resolve('../dist/main/mcp/mcp-server'))})
+      const { ProjectDatabase } = require(${JSON.stringify(require.resolve('../dist/main/db/project-database'))})
+      const { VaultService } = require(${JSON.stringify(require.resolve('../dist/main/vault/vault-service'))})
+      const { VaultPermissionService } = require(${JSON.stringify(require.resolve('../dist/main/vault/vault-permissions'))})
+      const { StdioServerTransport } = require(${JSON.stringify(require.resolve('@modelcontextprotocol/sdk/server/stdio.js'))})
+      const userDataDir = process.env.FISHBONE_USER_DATA
+      setMcpRuntime({ version: 'test', userDataDir, exit: process.exit })
+      const db = new ProjectDatabase(path.join(userDataDir, 'fishbone.sqlite'))
+      const server = createFishboneMcpServer(db, new VaultService(db), new VaultPermissionService(db), { clientName: process.argv[2] })
+      server.connect(new StdioServerTransport()).catch(error => { console.error(error); process.exitCode = 1 })
+    `)
     const clients = await Promise.all(
       [0, 1, 2].map(async (n) => {
         const transport = new StdioClientTransport({
           command: process.execPath,
-          args: ['-r', shim, path.join(root, 'dist/main/mcp/mcp-entry.js')],
+          args: ['-r', shim, entry, `fixture-${n}`],
           cwd: root,
           env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', FISHBONE_USER_DATA: profile },
           stderr: 'pipe',
         })
         transports.push(transport)
+        transport.stderr?.on('data', (chunk) => process.stderr.write(chunk))
         const client = new Client({ name: `fixture-${n}`, version: '1' })
         await client.connect(transport)
         return client
@@ -126,8 +142,42 @@ async function main() {
       const bytes = await fs.readFile(path.join(profile, `activity.sqlite${suffix}`))
       assert.ok(!bytes.includes(Buffer.from('private-')))
     }
+    await new VaultPermissionService(db).set(project.id, 'private-hidden-marker.md', 'file', {
+      denyRead: true,
+      denyWrite: true,
+    })
+    const beforeReads = reader.snapshot().cursor
+    const documentPath = 'fixture-section/detail.md'
+    const query = 'fixture-private-search-term'
+    await fs.mkdir(path.join(vaultPath, 'fixture-section'))
+    await fs.writeFile(path.join(vaultPath, documentPath), `${query} fixture-private-body`)
+    assert.equal((await call(0, 'read_document', { path: documentPath })).isError, undefined)
+    assert.ok(!(await call(1, 'search_documents', { query })).isError)
+    const denied = await call(0, 'read_document', { path: 'private-hidden-marker.md' })
+    const missing = await call(0, 'read_document', { path: 'fixture-missing.md' })
+    assert.ok(denied.isError)
+    assert.deepEqual(denied, missing)
+    const records = reader.list({ since: 1 })
+    const reads = records.filter((record) => record.knowledgeOperation === 'read_document')
+    assert.equal(reads.length, 3)
+    assert.equal(reads.find((record) => record.phase === 'succeeded').documentPath, documentPath)
+    assert.ok(reads.filter((record) => record.phase === 'failed').every((record) => record.documentPath === null))
+    assert.equal(records.find((record) => record.knowledgeOperation === 'search_documents').documentPath, null)
+    assert.equal(records.find((record) => record.knowledgeOperation === 'list_documents').documentPath, null)
+    assert.equal(records.find((record) => record.id === op).knowledgeOperation, null)
+    assert.ok(!JSON.stringify(reader.snapshot()).includes(documentPath))
+    assert.ok(!JSON.stringify(reader.since(beforeReads)).includes(documentPath))
+    for (const suffix of ['', '-wal']) {
+      const bytes = await fs.readFile(path.join(profile, `activity.sqlite${suffix}`))
+      for (const marker of [query, 'fixture-private-body', vaultPath, 'fixture-missing.md', 'private-hidden-marker.md']) {
+        assert.ok(!bytes.includes(Buffer.from(marker)), `activity DB excludes ${marker}`)
+      }
+    }
+    assert.equal(reader.clear(), records.length)
+    assert.deepEqual(reader.list(), [])
+    assert.equal(reader.db.prepare('SELECT COUNT(*) AS count FROM call_record_details').get().count, 0)
     console.log(
-      'PASS live MCP 3-process concurrency, real creates/append/read/version, fail/partial, resource grouping, cursor/restart, expiry/idempotence and persisted privacy',
+      'PASS live MCP concurrency, call details, privacy, clear, resource grouping, cursor/restart, expiry/idempotence',
     )
   } finally {
     await Promise.all(transports.map((t) => t.close()))
