@@ -472,13 +472,15 @@ export function WorkList({
 /* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
 /** 通用开关：受控组件，禁用态不可点 */
 export function Switch({
-  checked, onChange, disabled,
-}: { checked: boolean; onChange: (next: boolean) => void; disabled?: boolean }) {
+  checked, onChange, disabled, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy,
+}: { checked: boolean; onChange: (next: boolean) => void; disabled?: boolean; 'aria-labelledby'?: string; 'aria-describedby'?: string }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       disabled={disabled}
       className={`switch${checked ? ' on' : ''}`}
       onClick={() => { if (!disabled) onChange(!checked) }}

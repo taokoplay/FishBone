@@ -2144,6 +2144,7 @@ function App(): React.JSX.Element {
                       >打开仓库</button>
                     </div>
                   </div>
+                  <p className="set-hint set-about-footer">FishBone 会发送基本运行统计和软件错误信息，帮助我们排查问题、改进软件。</p>
                 </>
               )}
             </div>

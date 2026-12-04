@@ -147,6 +147,11 @@
   color: var(--muted);
 }
 
+.set-about-footer {
+  margin: 20px auto 0;
+  text-align: center;
+}
+
 /* 颜色值显示 */
 .set-value { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
 
