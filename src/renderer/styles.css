@@ -417,11 +417,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .fn-btn.active { background: var(--rail-active); color: var(--rail-icon-active); }
 
 /* 首页的底色由主题提供，底板轮廓使用画板的连续圆弧。 */
-/* 项目按钮：glyph 由内联 SVG 提供（currentColor），尺寸与其他主菜单图标一致（18px）。
-   未选中固定灰 #808080；选中跟随 .fn-btn.active 的 --rail-icon-active（深色自动变白）。 */
-.fn-btn.fn-home { width: 40px; height: 40px; padding: 0; }
+/* 项目按钮：内联 SVG 按原比例缩放，未选中固定灰，选中跟随主题色。 */
+.fn-btn.fn-home { width: 37.5px; height: 37.5px; padding: 0; }
 .fn-home:not(.active) { color: #808080; }
-.fn-home > svg { pointer-events: none; }
+.fn-home > svg { width: 17.5px; height: auto; aspect-ratio: 124.6 / 120.546; pointer-events: none; }
 
 .fn-btn.fn-settings {
   margin-top: auto;
@@ -458,6 +457,28 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   backdrop-filter: blur(24px) saturate(160%);
   -webkit-backdrop-filter: blur(24px) saturate(160%);
 }
+
+/* 第二栏的列表导航：设置导航与首页（控制舱）视图共用同一套尺寸与状态 */
+.rail-nav { display: flex; flex-direction: column; gap: 2px; }
+
+.rail-nav-label { font-size: 12px; color: var(--muted); margin: 8px 8px 6px; }
+
+.rail-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: left;
+}
+
+.rail-nav-item > svg { color: var(--muted); flex: none; }
+.rail-nav-item:hover { background: var(--chrome-hover); color: var(--ink); }
+.rail-nav-item.active { background: var(--chrome-active); color: var(--ink); font-weight: 600; }
+.rail-nav-item.active > svg { color: var(--ink-2); }
 
 /* 新建项目 + 搜索：参照图2，浅灰填充 */
 .rail-actions { display: flex; gap: 8px; flex: none; }
@@ -550,6 +571,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .project-list {
   flex: 1;
   overflow-y: auto;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -642,8 +664,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   text-align: left;
 }
 
+.dropdown-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dropdown-item-count { flex: none; margin-inline-start: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
 .menu-item > svg { color: var(--muted); flex: none; }
 .menu-item:hover { background: var(--fill); color: var(--ink); }
+.menu-item:disabled { opacity: 0.38; cursor: default; }
+.menu-item:disabled:hover { background: transparent; color: var(--ink-2); }
 .menu-item.danger { color: var(--danger); }
 .menu-item.danger > svg { color: var(--danger); }
 .menu-item.danger:hover { background: rgba(201, 58, 58, 0.1); }
@@ -6778,9 +6805,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   .cockpit-hrow .hname { gap: 4px; }
   .cockpit-hrow .h-icon { width: 20px; height: 20px; }
 }
-
-/* 控制舱没有第二栏：工作区只保留内容列，否则唯一子元素会被放进 0px 的第一列 */
-.work-area.no-rail { grid-template-columns: minmax(0, 1fr); }
 
 /* 控制舱内容按自然高度排列，超出时整页滚动（否则 flex 会把卡片压扁、项目健康被裁掉） */
 .cockpit > * { flex: none; }

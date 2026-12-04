@@ -86,6 +86,7 @@ import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineT
 import { InspirationEditable } from './components/inspirations/InspirationEditable'
 import { VersionPanel } from './components/versions/VersionPanel'
 import { CockpitPage } from './components/cockpit/CockpitPage'
+import { COCKPIT_RAIL_WIDTH, CockpitRail, type CockpitViewId } from './components/cockpit/CockpitRail'
 import { ProjectGlyphActive, ProjectGlyphIdle } from './components/common/ProjectGlyphs'
 import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
@@ -294,6 +295,8 @@ function App(): React.JSX.Element {
   const [module, setModule] = useState<ModuleId>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'cockpit'),
   )
+  /** 首页（控制舱）当前视图；目前只有「待办」= 控制舱这页，后续视图往 CockpitRail 的清单里加 */
+  const [cockpitView, setCockpitView] = useState<CockpitViewId>('todos')
   const [startModule, setStartModule] = useState<'home' | 'knowledge'>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
   )
@@ -1375,7 +1378,8 @@ function App(): React.JSX.Element {
   const needProject = active == null && isProjectWorkspace
   /* 项目栏宽度独立于模块切换，只有主动收展侧栏才会改变动画属性。 */
   const projectRailWidth = sidebarCollapsed ? 64 : railWidth
-  const railW = module === 'cockpit' ? '0px'
+  /* 首页也有第二栏（视图列表），宽度是固定窄栏；其余模块的 --rail-w 仍由上面几条决定 */
+  const railW = module === 'cockpit' ? `${COCKPIT_RAIL_WIDTH}px`
     : module === 'inspirations' ? '268px'
       : module === 'settings' ? `${railWidth}px`
         : 'var(--project-rail-width)'
@@ -1475,7 +1479,7 @@ function App(): React.JSX.Element {
     </aside>
 
     {/* ── 工作区：第二栏 + 内容区，一张四角圆角的白色面板 ── */}
-    <div className={`work-area${module === 'cockpit' ? ' no-rail' : ''}`}>
+    <div className="work-area">
       {!sidebarCollapsed && isProjectWorkspace && (
         <Splitter
           width={railWidth}
@@ -1489,7 +1493,9 @@ function App(): React.JSX.Element {
           className="splitter-rail"
         />
       )}
-      {module === 'cockpit' ? null : module === 'inspirations' ? (
+      {module === 'cockpit' ? (
+        <CockpitRail view={cockpitView} onSelectView={setCockpitView} />
+      ) : module === 'inspirations' ? (
         <InspirationSidebar
           rows={insRows}
           extraTags={insExtraTags}
@@ -1512,11 +1518,11 @@ function App(): React.JSX.Element {
             if (items.length === 0) return null
             return (
               <React.Fragment key={group.label}>
-                <div className="set-nav-label">{group.label}</div>
+                <div className="rail-nav-label">{group.label}</div>
                 {items.map(([id, label, icon]) => (
                   <button
                     key={id}
-                    className={`set-nav-btn${setSection === id ? ' active' : ''}`}
+                    className={`rail-nav-item${setSection === id ? ' active' : ''}`}
                     onClick={() => setSetSection(id)}
                   >
                     <Icon name={icon} size={16} />
@@ -1660,6 +1666,7 @@ function App(): React.JSX.Element {
           items={[null, '', ...categories].map(category => ({
             key: category === null ? 'all' : `category:${category}`,
             label: category === null ? '全部项目' : category || '未分类',
+            count: category === null ? projects.length : projects.filter(p => (p.category || '') === category).length,
             checked: category === categoryFilter,
             onSelect: () => changeCategory(category),
           }))}

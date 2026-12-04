@@ -4,6 +4,7 @@ import { Popover } from './Popover'
 export interface DropdownItem {
   key: string
   label: string
+  count?: number
   icon?: ReactNode
   /** 危险操作（红色） */
   danger?: boolean
@@ -89,7 +90,12 @@ export function Dropdown({
               }}
             >
               {item.icon}
-              {item.label}
+              {item.count === undefined ? item.label : (
+                <>
+                  <span className="dropdown-item-label">{item.label}</span>
+                  <span className="dropdown-item-count">{item.count}</span>
+                </>
+              )}
             </button>
             </Fragment>
           ))}

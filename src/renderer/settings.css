@@ -38,24 +38,6 @@
   border-color: transparent;
 }
 
-.set-nav-label { font-size: 12px; color: var(--muted); margin: 8px 8px 6px; }
-
-.set-nav-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  border-radius: 8px;
-  padding: 0 10px;
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
-.set-nav-btn > svg { color: var(--muted); flex: none; }
-.set-nav-btn:hover { background: var(--chrome-hover); }
-.set-nav-btn.active { background: var(--chrome-active); color: var(--ink); font-weight: 600; }
-.set-nav-btn.active > svg { color: var(--ink-2); }
-
 /* 所有设置子页共用宽度，避免内容区随文案长短收窄。 */
 .settings-content {
   width: 100%;
