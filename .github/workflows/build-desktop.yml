@@ -92,22 +92,25 @@ jobs:
         env:
           # 令牌名兼容两种：GITEE_TOKEN（推荐）或 TAOKOPLAY（已在仓库里创建的那个）
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.TAOKOPLAY }}
+          # Gitee 的登录名（不是 kuangtao 空间路径名）；放在 secret 里，避免公开仓库泄露
+          GITEE_USER: ${{ secrets.GITEE_USER }}
         run: |
           set -euo pipefail
           # SDK 是 Gitee 私有仓库，package.json 用 file:../TaokoPlay-SDK/... 引用；
           # 这里拉到 runner 的同级路径并本地构建，避免把编译产物提交进仓库。
           # 令牌先去掉空白：复制时带了换行/空格会让 URL 解析直接失败
           token="$(printf '%s' "${GITEE_TOKEN:-}" | tr -d '[:space:]')"
-          if [ -z "$token" ]; then
-            echo "::error::缺少 Gitee 令牌：请配置 secret GITEE_TOKEN（或 TAOKOPLAY），需可读 kuangtao/taoko-play-node-sdk"
+          user="$(printf '%s' "${GITEE_USER:-}" | tr -d '[:space:]')"
+          if [ -z "$token" ] || [ -z "$user" ]; then
+            echo "::error::缺少 Gitee 凭据：需要 secret GITEE_TOKEN（私人令牌）与 GITEE_USER（登录名，可读 kuangtao/taoko-play-node-sdk）"
             exit 1
           fi
-          # 凭据拼进 URL（令牌已去掉空白）；关掉交互提问，认证失败立即报错而不是卡住
+          # 凭据拼进 URL；关掉交互提问，认证失败立即报错而不是卡住
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$(dirname "$target")"
           GIT_TERMINAL_PROMPT=0 git clone --depth 1 \
-            "https://kuangtao:${token}@gitee.com/kuangtao/taoko-play-node-sdk.git" "$target"
+            "https://${user}:${token}@gitee.com/kuangtao/taoko-play-node-sdk.git" "$target"
           cd "$target"
           npm ci --no-audit --no-fund
           npm run build
