@@ -18,3 +18,6 @@ build/icon.iconset/
 
 # 预编译的私有 SDK 产物不入库：CI 从 Gitee 拉源码自行构建
 vendor/
+
+# Python 缓存（桌宠素材脚本产物）
+__pycache__/
