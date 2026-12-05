@@ -12,6 +12,7 @@ on:
       tag:
         description: '要构建并发布的 tag（例如 v0.1.0）；留空则构建当前 ref'
         required: false
+        type: string
         default: ''
 
 permissions:
