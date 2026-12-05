@@ -24,8 +24,8 @@ concurrency:
 env:
   NODE_VERSION: '22'
   PNPM_VERSION: '12.8.1'
-  # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK）在 runner 上不存在，
-  # 用仓库内置的预编译副本补齐，见 vendor/README.md。
+  # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK）在 runner 上不存在：
+  # 从私有 Gitee 仓库拉源码到同级路径再本地构建，构建产物不入库（见下方「准备私有 SDK 依赖」）。
 
 jobs:
   build:
@@ -87,19 +87,26 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: 准备本地 SDK 依赖
+      - name: 准备私有 SDK 依赖
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
           set -euo pipefail
-          # vendor/ 是后加的：构建旧 tag 时从默认分支取一份，源码仍用 tag 里的
-          if [ ! -d vendor/taokoplay-sdk-node ]; then
-            git fetch --depth 1 origin main
-            git checkout FETCH_HEAD -- vendor
+          # SDK 是 Gitee 私有仓库，package.json 用 file:../TaokoPlay-SDK/... 引用；
+          # 这里拉到 runner 的同级路径并本地构建，避免把编译产物提交进仓库。
+          if [ -z "${GITEE_TOKEN:-}" ]; then
+            echo "::error::缺少 GITEE_TOKEN：需要 Gitee 只读令牌，可访问 kuangtao/taoko-play-node-sdk"
+            exit 1
           fi
+          git config --global url."https://${GITEE_TOKEN}@gitee.com/".insteadOf "https://gitee.com/"
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$(dirname "$target")"
-          cp -R vendor/taokoplay-sdk-node "$target"
-          node "$target/scripts/write-integrity-manifest.mjs" "$target/dist"
+          git clone --depth 1 https://gitee.com/kuangtao/taoko-play-node-sdk.git "$target"
+          cd "$target"
+          npm ci --no-audit --no-fund
+          npm run build
+          node scripts/write-integrity-manifest.mjs "$target/dist"
           ls "$target/dist" | head -5
 
       - name: 安装依赖

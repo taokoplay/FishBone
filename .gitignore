@@ -16,6 +16,5 @@ build/icon.iconset/
 *.p12
 *.cer
 
-# vendor/ 下的预编译 SDK：dist 是需要入库的构建产物
-!vendor/taokoplay-sdk-node/dist/
-!vendor/taokoplay-sdk-node/dist/**
+# 预编译的私有 SDK 产物不入库：CI 从 Gitee 拉源码自行构建
+vendor/
