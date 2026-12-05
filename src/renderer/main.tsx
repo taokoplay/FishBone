@@ -84,8 +84,6 @@ import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow
 import { Dropdown } from './components/common/Dropdown'
 import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
 import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
-import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './components/inspirations/InspirationPanel'
-import { InspirationEditable } from './components/inspirations/InspirationEditable'
 import { VersionPanel } from './components/versions/VersionPanel'
 import { CockpitPage } from './components/cockpit/CockpitPage'
 import { COCKPIT_RAIL_WIDTH, CockpitRail, type CockpitViewId } from './components/cockpit/CockpitRail'
@@ -94,7 +92,6 @@ import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { InspirationPool } from './components/inspirations/InspirationPool'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
-import { orderInspirations } from './components/inspirations/order'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Empty, WorkList, day, Switch,
@@ -136,8 +133,8 @@ if (runtimePlatform) {
   }
 }
 
-/* pool = 项目级灵感池（『本项目灵感 + 未归属』），inspirations = 跨项目的全局灵感池 */
-type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'pool' | 'inspirations' | 'versions' | 'activity' | 'settings'
+/* inspirations = 跨项目的全局灵感池；项目级灵感池已并入项目概况「灵感」页签，不再是独立模块 */
+type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
 
 type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
@@ -332,22 +329,11 @@ function App(): React.JSX.Element {
   const [insRows, setInsRows] = useState<Inspiration[]>([])
   /** 需求 id → 标题（灵感卡片菜单显示 @需求名） */
   const [requirementNames, setRequirementNames] = useState<Record<string, string>>({})
-  /* 项目概况页：当前项目灵感 */
+  /* 项目概况页：当前项目灵感（KPI 计数 + 「灵感」页签自带的数据走 InspirationPool） */
   const [projectIns, setProjectIns] = useState<Inspiration[]>([])
-  const [insDraft, setInsDraft] = useState('')
-  const [insSaving, setInsSaving] = useState(false)
-  const [insEditorRow, setInsEditorRow] = useState<Inspiration | null>(null)
   /* 抽屉标签与宽度（任务/版本/灵感统一由 DrawerTabContext 提供） */
   const [drawerTab, setDrawerTab] = useState<DrawerTabInfo | null>(null)
   const [drawerTabWidth, setDrawerTabWidth] = useState(0)
-  /* 项目概况灵感输入（公共富文本组件） */
-  const homeInsComposingRef = useRef(false)
-  const homeInsAnchorRef = useRef<HTMLSpanElement>(null)
-  const [homeInsIcon, setHomeInsIcon] = useState('bulb')
-  /* 项目概况·灵感 tab：状态筛选 */
-  const [homeInsFilter, setHomeInsFilter] = useState<'all' | 'adopted' | 'storage' | 'dropped'>('all')
-  const homeInsIconBtnRef = useRef<HTMLButtonElement | null>(null)
-  const [homeInsIconOpen, setHomeInsIconOpen] = useState(false)
   /* 项目概况：新增趋势时间窗（7/14/30 天按日聚合，90 天按周聚合） */
   const [trendRange, setTrendRange] = useState<'7' | '14' | '30' | '90'>('14')
   /* 项目概况：甘特时间范围（月 / 季） */
@@ -1004,35 +990,6 @@ function App(): React.JSX.Element {
     setGanttTaskDrawer({ kind, row: target as TaskRow })
   }
 
-  /** 项目概况页：快速添加本项目灵感 */
-  function addProjectInspiration() {
-    const api = window.desktopApi
-    const pid = activeProject
-    const text = insDraft.trim()
-    if (!api || !pid || !text || insSaving) return
-    setInsSaving(true)
-    api.inspirations.create({ content: text, projectId: pid, status: 'storage', tags: parseInlineTags(text), icon: homeInsIcon })
-      .then((ins) => {
-        setProjectIns((prev) => [ins, ...prev])
-        setInsDraft('')
-        reloadInspirations()
-      })
-      .catch((err: Error) => window.alert(err.message || '保存失败'))
-      .finally(() => setInsSaving(false))
-  }
-
-  /** 项目概况页：删除本项目灵感 */
-  function removeProjectInspiration(ins: Inspiration) {
-    const api = window.desktopApi
-    if (!api) return
-    api.inspirations.remove(ins.id)
-      .then(() => {
-        setProjectIns((prev) => prev.filter((item) => item.id !== ins.id))
-        reloadInspirations()
-      })
-      .catch((err: Error) => window.alert(err.message || '删除失败'))
-  }
-
   function saveTask(
     kind: TaskKind,
     row: TaskRow | null,
@@ -1400,6 +1357,9 @@ function App(): React.JSX.Element {
     : module === 'inspirations' ? '268px'
       : module === 'settings' ? `${railWidth}px`
         : 'var(--project-rail-width)'
+  /* 灵感编辑抽屉会挤压内容区：全局灵感页整页是池子，项目级灵感池已并入项目概况「灵感」页签 */
+  const insDrawerActive = insDrawerOpen
+    && (module === 'inspirations' || (module === 'home' && homeTab === 'inspiration'))
 
   return <DrawerTabContext.Provider
     value={{ tab: drawerTab, setTab: setDrawerTab, width: drawerTabWidth, setWidth: setDrawerTabWidth }}
@@ -1436,10 +1396,9 @@ function App(): React.JSX.Element {
       <TopbarDrawerTab variant="chip" />
       {sidebarCollapsed && active && isProjectWorkspace && (
         <nav className="topbar-tabs">
-          {/* 侧栏收起后模块入口移到顶栏：含项目级「灵感池」；跨项目全局收集池仍从左侧灯泡进入 */}
+          {/* 侧栏收起后模块入口移到顶栏：灵感并入项目概况，跨项目全局收集池仍从左侧灯泡进入 */}
           {([
             ['home', '首页', 'house'],
-            ['pool', '灵感池', 'bulb'],
             ['knowledge', '知识库', 'compass'],
             ['tasks', '任务清单', 'check'],
             ['versions', '版本迭代', 'tag'],
@@ -1666,7 +1625,6 @@ function App(): React.JSX.Element {
             {!sidebarCollapsed && expanded === p.id && (
               <div className="module-tree">
                 <button className={`tree-row${module === 'home' ? ' active' : ''}`} onClick={() => setModule('home')}>项目概况</button>
-                <button className={`tree-row${module === 'pool' ? ' active' : ''}`} onClick={() => setModule('pool')}>灵感池</button>
                 <button className={`tree-row${module === 'knowledge' ? ' active' : ''}`} onClick={() => setModule('knowledge')}>知识库</button>
                 <button className={`tree-row${module === 'tasks' ? ' active' : ''}`} onClick={() => setModule('tasks')}>任务清单</button>
                 <button className={`tree-row${module === 'versions' ? ' active' : ''}`} onClick={() => setModule('versions')}>版本迭代</button>
@@ -1696,16 +1654,16 @@ function App(): React.JSX.Element {
     {/* ── 模块内容 ── */}
     <main className="content-area">
       <div
-        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || ((module === 'inspirations' || module === 'pool') && insDrawerOpen) ? ' body-pushed' : ''}`}
+        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || insDrawerActive ? ' body-pushed' : ''}`}
         style={
           taskEditor && module === 'tasks'
             ? { paddingRight: drawerTabWidth + 30 }
             : module === 'versions' && selectedVersionId
               /* 版本抽屉：列表同步收窄，避免右侧列被抽屉盖住（首帧宽度未知时用默认 620 兜底） */
               ? { paddingRight: (drawerTabWidth || 620) + 30 }
-              : (module === 'inspirations' || module === 'pool') && insDrawerOpen
+              : insDrawerActive
               /* 抽屉宽度 + 抽屉左间隙 5 + 内容区右内边距 30：抽屉拖宽/收窄时列表同步重排。
-                 抽屉挂载首帧上报宽度前用默认 480 兜底，避免先闪一帧 35px（全局灵感池 / 项目灵感池共用） */
+                 抽屉挂载首帧上报宽度前用默认 480 兜底，避免先闪一帧 35px（全局灵感池 / 项目概况灵感共用） */
               ? { paddingRight: (drawerTabWidth || 480) + 35 }
               : undefined
         }
@@ -2195,7 +2153,7 @@ function App(): React.JSX.Element {
           />
         ) : module === 'home' ? (
           <>
-          <div className="home dash">
+          <div className={`home dash${homeTab === 'inspiration' ? ' dash--pool' : ''}`}>
             {/* HERO：项目身份 + 关键元信息 */}
             <header className="dash-hero">
               <div className="dash-identity">
@@ -2229,7 +2187,7 @@ function App(): React.JSX.Element {
                 { key: 'req', label: '需求', total: homeStats.reqTotal, sub: `${homeStats.reqTotal - homeStats.reqDone} 条待处理`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
                 { key: 'bug', label: 'BUG', total: homeStats.bugTotal, sub: `${homeStats.bugTotal - homeStats.bugFixed} 条未解决`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
                 { key: 'ver', label: '版本', total: vers.length, sub: latestVersion ? `最新 v${latestVersion.version}` : '尚未创建', spark: null, go: () => setModule('versions') },
-                { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setModule('pool') },
+                { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setHomeTab('inspiration') },
                 { key: 'kb', label: '知识库', total: activeVaultStats?.docs ?? 0, sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', spark: null, go: () => setModule('knowledge') },
               ].map((kpi) => (
                 <button className={`dash-kpi dash-kpi--${kpi.key}`} key={kpi.key} onClick={kpi.go}>
@@ -2457,127 +2415,33 @@ function App(): React.JSX.Element {
             </section>
             )}
 
-            {homeTab === 'inspiration' && (
-              <div className="home-ins">
-                <div className="ins-composer home-ins-composer">
-                  <InspirationEditable
-                    text={insDraft}
-                    onTextChange={(v) => setInsDraft(v)}
-                    placeholder="记个点子，#标签 自动识别（⌘Enter 记下）"
-                    minHeight={66}
-                    composingRef={homeInsComposingRef}
-                    onHashTrigger={() => undefined}
-                    onSubmit={() => addProjectInspiration()}
-                    menuAnchorRef={homeInsAnchorRef}
-                  />
-                  <div className="ins-composer-foot">
-                    <InspirationIconPicker
-                      value={homeInsIcon}
-                      onChange={setHomeInsIcon}
-                      btnRef={homeInsIconBtnRef}
-                      open={homeInsIconOpen}
-                      setOpen={setHomeInsIconOpen}
-                    />
-                    {active?.name && <span className="ins-card-project" title="保存到当前项目">@{active.name}</span>}
-                    <span className="ins-card-spacer" style={{ flex: 1 }} />
-                    <button
-                      type="button"
-                      className="ins-composer-send"
-                      disabled={!insDraft.trim() || insSaving}
-                      onClick={addProjectInspiration}
-                    >{insSaving ? '保存中…' : '记下'}</button>
-                  </div>
-                </div>
-                {(() => {
-                  const counts = {
-                    all: projectIns.length,
-                    adopted: projectIns.filter((ins) => ins.status === 'adopted').length,
-                    storage: projectIns.filter((ins) => ins.status === 'storage').length,
-                    dropped: projectIns.filter((ins) => ins.status === 'dropped').length,
-                  }
-                  const filteredIns = homeInsFilter === 'all'
-                    ? projectIns
-                    : projectIns.filter((ins) => ins.status === homeInsFilter)
-                  return (
-                    <>
-                      <div className="home-ins-status-tabs">
-                        {([
-                          ['all', '全部', counts.all],
-                          ['adopted', '已采纳', counts.adopted],
-                          ['storage', '存储中', counts.storage],
-                          ['dropped', '已放弃', counts.dropped],
-                        ] as const).map(([key, label, count]) => (
-                          <button
-                            key={key}
-                            type="button"
-                            className={homeInsFilter === key ? 'active' : ''}
-                            onClick={() => setHomeInsFilter(key)}
-                          >
-                            {label}<em>{count}</em>
-                          </button>
-                        ))}
-                      </div>
-                      {filteredIns.length === 0 ? (
-                        <Empty
-                          title={projectIns.length === 0 ? '这个项目还没有灵感' : '该状态下暂无灵感'}
-                          hint={projectIns.length === 0 ? '在上方随手记一条，想到什么就发什么' : '切换上方状态查看其他灵感'}
-                        />
-                      ) : (
-                        <div className="ins-date-group home-ins-cards">
-                          {orderInspirations(filteredIns).slice(0, 12).map((ins) => (
-                            <InspirationCard
-                              key={ins.id}
-                              row={ins}
-                              projectName={active?.name ?? ''}
-                              busy={false}
-                              onEdit={() => setInsEditorRow(ins)}
-                              onDelete={() => removeProjectInspiration(ins)}
-                              requirementTitleOf={(id) => requirementNames[id] ?? ''}
-                              onOpenRequirement={(pid, rid) => {
-                                revealProject(pid)
-                                setModule('tasks')
-                                setTaskTab('requirements')
-                                setTaskEditor(null)
-                                setReqJump({ projectId: pid, requirementId: rid })
-                              }}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      {projectIns.length > 0 && (
-                        <button type="button" className="home-ins-more" onClick={() => setModule('pool')}>
-                          在灵感池查看全部 {projectIns.length} 条
-                        </button>
-                      )}
-                    </>
-                  )
-                })()}
-              </div>
-            )}
-
-            {insEditorRow && (
-              <InspirationEditor
-                key={insEditorRow.id}
-                projects={projects}
-                tagCandidates={[...new Set([...projectIns.flatMap((item) => item.tags ?? []), ...parseInlineTags(insDraft)])].sort()}
-                row={insEditorRow}
-                busy={false}
-                onTagCreated={() => undefined}
-                onDrawerChange={() => undefined}
-                onClose={() => setInsEditorRow(null)}
-                onSaved={(changed) => {
-                  setInsEditorRow(null)
-                  if (changed) {
-                    const api = window.desktopApi
-                    if (api && activeProject) {
-                      api.inspirations.list(activeProject, { limit: 200, offset: 0 })
-                        .then((list) => setProjectIns(list))
+            {/* 灵感：原独立「灵感池」并入概况页签——左栏日历/标签 + 随手记 + 状态 tabs + 全量卡片流 */}
+            {homeTab === 'inspiration' && activeProject && active && (
+              <div className="home-pool">
+                <InspirationPool
+                  projectId={activeProject}
+                  projectName={active.name}
+                  projects={projects}
+                  requirementTitleOf={(id) => requirementNames[id] ?? ''}
+                  onOpenRequirement={(pid, rid) => {
+                    revealProject(pid)
+                    setModule('tasks')
+                    setTaskTab('requirements')
+                    setTaskEditor(null)
+                    setReqJump({ projectId: pid, requirementId: rid })
+                  }}
+                  onDrawerChange={setInsDrawerOpen}
+                  onChanged={() => {
+                    const pid = activeProject
+                    if (pid) {
+                      window.desktopApi?.inspirations.list(pid, { limit: 200, offset: 0 })
+                        .then(setProjectIns)
                         .catch(() => undefined)
                     }
                     reloadInspirations()
-                  }
-                }}
-              />
+                  }}
+                />
+              </div>
             )}
           </div>
           {ganttTaskDrawer && activeProject && (
@@ -2615,32 +2479,6 @@ function App(): React.JSX.Element {
             />
           )}
           </>
-        ) : module === 'pool' ? (
-          activeProject && active ? (
-            <InspirationPool
-              projectId={activeProject}
-              projectName={active.name}
-              projects={projects}
-              requirementTitleOf={(id) => requirementNames[id] ?? ''}
-              onOpenRequirement={(pid, rid) => {
-                revealProject(pid)
-                setModule('tasks')
-                setTaskTab('requirements')
-                setTaskEditor(null)
-                setReqJump({ projectId: pid, requirementId: rid })
-              }}
-              onDrawerChange={setInsDrawerOpen}
-              onChanged={() => {
-                const pid = activeProject
-                if (pid) {
-                  window.desktopApi?.inspirations.list(pid, { limit: 200, offset: 0 })
-                    .then(setProjectIns)
-                    .catch(() => undefined)
-                }
-                reloadInspirations()
-              }}
-            />
-          ) : <Empty title="请先选择项目" hint="灵感池按项目归属" />
         ) : module === 'knowledge' ? (
           active ? (
             <KnowledgePanel

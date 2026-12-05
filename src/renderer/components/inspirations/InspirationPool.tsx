@@ -24,7 +24,8 @@ const dateKeyOf = (iso?: string | null): string => {
 }
 
 /**
- * 灵感池（项目级）：左栏日历 + 灵感标签（与全局灵感页同一套侧栏），右栏
+ * 灵感池（项目级）：挂在项目概况「灵感」页签里（原为二级菜单的独立模块，已并入概况）。
+ * 左栏日历 + 灵感标签（与全局灵感页同一套侧栏），右栏
  * 随手记输入卡 + 一条 tabs（全部 / 存储中 / 已采纳 / 已放弃 / 未归属）+ 卡片流。
  * 切到「未归属」时展示全局池里还没归属的灵感，每张卡片下方可一键收进本项目。
  */
@@ -185,7 +186,7 @@ export function InspirationPool({
 
       <div className="pool-main">
         {/* ── 随手记：与项目概况灵感页签同一套输入卡 ── */}
-        <div className="ins-composer home-ins-composer pool-composer">
+        <div className="ins-composer pool-composer">
           <InspirationEditable
             text={draft}
             onTextChange={setDraft}

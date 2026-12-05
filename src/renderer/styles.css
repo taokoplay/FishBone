@@ -4717,95 +4717,6 @@ font-size: 11px;
   margin-top: 8px;
 }
 
-/* 项目概况页：灵感模块 */
-.home-ins {
-  /* 上间距缩小（贴近视图 tabs）；与状态 tabs 的下间距加大 */
-  margin-top: -6px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  flex: 1;
-  min-height: 0;
-}
-
-/* 灵感 tab 空态：在输入卡与状态 tabs 下方的剩余空间里居中 */
-.home-ins > .empty { flex: 1; }
-
-.home-ins-cards { margin-top: 4px; }
-
-.home-ins-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.home-ins-add {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.home-ins-add textarea {
-  flex: 1;
-  min-height: 54px;
-  resize: vertical;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 12.5px;
-}
-
-.home-ins-add textarea::placeholder { color: var(--muted); }
-.home-ins-add .btn-primary { flex: none; height: 30px; }
-
-.home-ins-list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-.home-ins-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.home-ins-row + .home-ins-row { border-top: 1px solid var(--line); }
-.home-ins-row:hover { background: var(--fill); }
-
-.home-ins-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.home-ins-time { flex: none; color: var(--muted); font-size: 11.5px; }
-
-.home-ins-empty {
-  padding: 16px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-
 /* 项目概况：分析区块 */
 .home-rates {
   display: grid;
@@ -5470,86 +5381,31 @@ font-size: 11px;
   font-weight: 400;
 }
 
-/* 项目概况灵感输入（公共富文本组件容器） */
-.home-ins-add--rich { align-items: flex-end; }
+/* 灵感池：随手发卡片（沿用灵感页样式，宽度铺满） */
+.pool-composer .task-chip.project { font-size: 11px; }
 
-.home-ins-editor {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  padding: 8px 10px;
-}
-
-.home-ins-editor .ins-editable { font-size: 12.5px; }
-
-/* 项目概况：随手发卡片（沿用灵感页样式，宽度铺满） */
-.home-ins-composer { width: 100%; }
-.home-ins-composer .task-chip.project { font-size: 11px; }
-
-/* 项目概况·灵感 tab：状态筛选 tabs（输入卡与卡片列表之间） */
-.home-ins-status-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.home-ins-status-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.home-ins-status-tabs button:hover { color: var(--ink); background: var(--fill); }
-
-.home-ins-status-tabs button.active {
-  background: var(--fill);
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.home-ins-status-tabs em {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.home-ins-status-tabs button.active em { color: var(--ink-2); }
-
-/* 项目概况输入卡底栏：图标按钮 + @项目 统一且稍深的底色 */
-.home-ins-composer .ins-composer-more,
-.home-ins-composer .ins-card-project {
+/* 灵感池输入卡底栏：图标按钮 + @项目 统一且稍深的底色 */
+.pool-composer .ins-composer-more,
+.pool-composer .ins-card-project {
   background: rgba(0, 0, 0, 0.085);
 }
 
-:root[data-theme='dark'] .home-ins-composer .ins-composer-more,
-:root[data-theme='dark'] .home-ins-composer .ins-card-project {
+:root[data-theme='dark'] .pool-composer .ins-composer-more,
+:root[data-theme='dark'] .pool-composer .ins-card-project {
   background: rgba(255, 255, 255, 0.1);
 }
 
-.home-ins-composer .ins-composer-more:hover,
-.home-ins-composer .ins-card-project:hover {
+.pool-composer .ins-composer-more:hover,
+.pool-composer .ins-card-project:hover {
   background: rgba(0, 0, 0, 0.13);
 }
 
-:root[data-theme='dark'] .home-ins-composer .ins-composer-more:hover,
-:root[data-theme='dark'] .home-ins-composer .ins-card-project:hover {
+:root[data-theme='dark'] .pool-composer .ins-composer-more:hover,
+:root[data-theme='dark'] .pool-composer .ins-card-project:hover {
   background: rgba(255, 255, 255, 0.15);
 }
 
-.home-ins-composer .ins-card-project {
+.pool-composer .ins-card-project {
   display: inline-flex;
   align-items: center;
   height: 26px;
@@ -6754,20 +6610,74 @@ body.reduce-effects .modal {
 .pool-adopt:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
 .pool-adopt:disabled { opacity: 0.55; cursor: default; }
 
-/* 项目概况「灵感」页签底部：去灵感池看全部 */
-.home-ins-more {
-  align-self: center;
-  margin-top: 2px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+/* ── 项目概况「灵感」页签：内嵌原独立灵感池（不再是二级菜单里的独立模块） ── */
+/* 灵感页签里挂页面级编辑抽屉：解除 dashboard 的布局 containment，
+   否则 position: fixed 的抽屉会以概况页为包含块（抽屉错位、挤压失效） */
+.home.dash.dash--pool { container-type: normal; }
+
+/* 池子右侧的编辑抽屉是 position: fixed：概况页的入场动画会给它一个 transform 包含块，
+   抽屉会相对概况页定位（实测落在页面中部）。池子这一块不进动画即可。 */
+.dash--pool > .home-pool { animation: none; }
+
+/* 概况页自身滚动，池子不再单独滚动；左栏日历/标签吸附在内容区顶部，卡片多时左栏仍可单独滚动 */
+.home-pool {
+  /* 左栏（日历 + 灵感标签）宽度：比分栏独立页窄一档，给右侧卡片流让位。
+     月历 7 列是固定 28px，240 时列间距还有 ~5px，再窄就会挤掉头部控件 */
+  --home-pool-rail-w: 240px;
+  /* 内容少时撑满概况页剩余高度（空态居中），内容多时按内容长高（左栏才能整段吸附） */
+  flex: 1 0 auto;
+  display: flex;
+  /* 与数据 / 甘特图页签同口径：内容顶边直接吃 .dash 的 20px gap，不再额外加减间距 */
 }
 
-.home-ins-more:hover { background: var(--fill); color: var(--ink); }
+.home-pool > .pool { position: relative; flex: 1; min-width: 0; }
+
+/* 左栏吸附后自身高度只有内容高，分割线改用池子整列兜住，不会在标签列表底部断掉 */
+.home-pool > .pool::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--home-pool-rail-w);
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+
+.home-pool .pool-main {
+  flex: 1;
+  min-width: 0;
+  overflow: visible;
+  /* 页面左右留白由 .module-body:has(> .home.dash) 提供，这里只留左栏分割线到卡片流的间距 */
+  padding: 0 0 4px 24px;
+}
+
+.home-pool .pool > .inspiration-rail {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  flex: 0 0 var(--home-pool-rail-w);
+  max-height: calc(100vh - var(--topbar-h, 40px) - 24px);
+  /* 右侧留白收窄：列宽 240 时把余量让给月历头部控件 */
+  padding: 0 10px 24px 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  /* 分割线由 .pool::before 整列兜住，避开只到内容高度的短边 */
+  border-right: 0;
+}
+
+/* 窄栏下的月历头部收紧：年月下拉 + 翻页/今天按钮仍要保持一行 */
+.home-pool .ical-dd-group { gap: 2px; }
+.home-pool .ical-dd { padding: 0 7px; }
+.home-pool .ical-nav { gap: 2px; }
+
+/* 空态：在 tabs 以下的剩余空间里上下居中 */
+.home-pool .pool-main > .empty { flex: 1; min-height: 0; }
+
+/* 编辑抽屉打开时收起左栏（与独立灵感池同口径，避免卡片被挤成不到 200 的两列） */
+.module-body.body-pushed .home-pool .inspiration-rail,
+.module-body.body-pushed .home-pool .pool::before { display: none; }
 
 /* ── 控制舱 ── */
 .cockpit {
