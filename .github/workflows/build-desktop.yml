@@ -89,13 +89,14 @@ jobs:
 
       - name: 准备私有 SDK 依赖
         env:
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          # 令牌名兼容两种：GITEE_TOKEN（推荐）或 TAOKOPLAY（已在仓库里创建的那个）
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.TAOKOPLAY }}
         run: |
           set -euo pipefail
           # SDK 是 Gitee 私有仓库，package.json 用 file:../TaokoPlay-SDK/... 引用；
           # 这里拉到 runner 的同级路径并本地构建，避免把编译产物提交进仓库。
           if [ -z "${GITEE_TOKEN:-}" ]; then
-            echo "::error::缺少 GITEE_TOKEN：需要 Gitee 只读令牌，可访问 kuangtao/taoko-play-node-sdk"
+            echo "::error::缺少 Gitee 令牌：请配置 secret GITEE_TOKEN（或 TAOKOPLAY），需可读 kuangtao/taoko-play-node-sdk"
             exit 1
           fi
           git config --global url."https://${GITEE_TOKEN}@gitee.com/".insteadOf "https://gitee.com/"
