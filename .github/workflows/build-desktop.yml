@@ -99,8 +99,14 @@ jobs:
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$target"
-          curl -fsSL "$url" -o "$RUNNER_TEMP/sdk.tgz"
-          tar xzf "$RUNNER_TEMP/sdk.tgz" -C "$target" --strip-components=1
+          # 必须在临时目录里用相对文件名解包：Windows 的 D:\ 路径会被 GNU tar 当成远程主机
+          work="$RUNNER_TEMP/sdk-unpack"
+          rm -rf "$work"
+          mkdir -p "$work"
+          cd "$work"
+          curl -fsSL "$url" -o sdk.tgz
+          tar xzf sdk.tgz
+          cp -R package/. "$target"/
           # 运行时自检依赖这份清单，缺了会在启动时报完整性异常
           test -f "$target/dist/integrity-manifest.json"
           ls "$target/dist" | head -5
