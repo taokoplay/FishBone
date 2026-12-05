@@ -102,13 +102,12 @@ jobs:
             echo "::error::缺少 Gitee 令牌：请配置 secret GITEE_TOKEN（或 TAOKOPLAY），需可读 kuangtao/taoko-play-node-sdk"
             exit 1
           fi
-          # 凭据走 Basic 头而不是拼进 URL：令牌里可能有 URL 不接受的字符
-          auth="$(printf 'kuangtao:%s' "$token" | base64 | tr -d '\r\n')"
+          # 凭据拼进 URL（令牌已去掉空白）；关掉交互提问，认证失败立即报错而不是卡住
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
           mkdir -p "$(dirname "$target")"
-          git -c "http.https://gitee.com/.extraheader=Authorization: Basic ${auth}" \
-            clone --depth 1 https://gitee.com/kuangtao/taoko-play-node-sdk.git "$target"
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 \
+            "https://kuangtao:${token}@gitee.com/kuangtao/taoko-play-node-sdk.git" "$target"
           cd "$target"
           npm ci --no-audit --no-fund
           npm run build
