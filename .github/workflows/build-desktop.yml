@@ -26,7 +26,8 @@ env:
   NODE_VERSION: '22'
   PNPM_VERSION: '12.8.1'
   # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK）在 runner 上不存在：
-  # 从私有 Gitee 仓库拉源码到同级路径再本地构建，构建产物不入库（见下方「准备私有 SDK 依赖」）。
+  # 从本仓库的 Release 附件取预编译产物解压到该路径（见下方「准备 SDK 依赖」）。
+  # SDK 源码在私有 Gitee 仓库，附件只含 dist；CI 因此不需要任何跨仓凭据。
 
 jobs:
   build:
@@ -88,33 +89,20 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: 准备私有 SDK 依赖
+      - name: 准备 SDK 依赖（Release 附件）
         env:
-          # 令牌名兼容两种：GITEE_TOKEN（推荐）或 TAOKOPLAY（已在仓库里创建的那个）
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN || secrets.TAOKOPLAY }}
-          # Gitee 的登录名（不是 kuangtao 空间路径名）；放在 secret 里，避免公开仓库泄露
-          GITEE_USER: ${{ secrets.GITEE_USER }}
+          # SDK 发版后同步更新这里，并把同名 tgz 上传到 sdk-v<版本> Release
+          SDK_VERSION: '0.2.0'
         run: |
           set -euo pipefail
-          # SDK 是 Gitee 私有仓库，package.json 用 file:../TaokoPlay-SDK/... 引用；
-          # 这里拉到 runner 的同级路径并本地构建，避免把编译产物提交进仓库。
-          # 令牌先去掉空白：复制时带了换行/空格会让 URL 解析直接失败
-          token="$(printf '%s' "${GITEE_TOKEN:-}" | tr -d '[:space:]')"
-          user="$(printf '%s' "${GITEE_USER:-}" | tr -d '[:space:]')"
-          if [ -z "$token" ] || [ -z "$user" ]; then
-            echo "::error::缺少 Gitee 凭据：需要 secret GITEE_TOKEN（私人令牌）与 GITEE_USER（登录名，可读 kuangtao/taoko-play-node-sdk）"
-            exit 1
-          fi
-          # 凭据拼进 URL；关掉交互提问，认证失败立即报错而不是卡住
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/sdk-v${SDK_VERSION}/taokoplay-sdk-node-${SDK_VERSION}.tgz"
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
-          mkdir -p "$(dirname "$target")"
-          GIT_TERMINAL_PROMPT=0 git clone --depth 1 \
-            "https://${user}:${token}@gitee.com/kuangtao/taoko-play-node-sdk.git" "$target"
-          cd "$target"
-          npm ci --no-audit --no-fund
-          npm run build
-          node scripts/write-integrity-manifest.mjs "$target/dist"
+          mkdir -p "$target"
+          curl -fsSL "$url" -o "$RUNNER_TEMP/sdk.tgz"
+          tar xzf "$RUNNER_TEMP/sdk.tgz" -C "$target" --strip-components=1
+          # 运行时自检依赖这份清单，缺了会在启动时报完整性异常
+          test -f "$target/dist/integrity-manifest.json"
           ls "$target/dist" | head -5
 
       - name: 安装依赖
