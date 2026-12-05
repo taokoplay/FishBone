@@ -69,7 +69,7 @@ FishBone 是给**个人开发者**用的多项目管理工作台。它把项目�
 |---|---|
 | [![控制舱](docs/screenshots/cockpit.png)](docs/screenshots/cockpit.png) | [![深色主题](docs/screenshots/dark.png)](docs/screenshots/dark.png) |
 
-> 截图为 macOS 2x Retina（2880 × 1800）实际运行画面，只含应用内容区；画面内项目为演示数据。
+> 截图为 macOS 2x Retina 实际运行画面（应用窗口 2880 × 1800），统一合成在演示背景上以呈现窗口的玻璃材质；画面内项目为演示数据。
 
 ## 下载安装
 
