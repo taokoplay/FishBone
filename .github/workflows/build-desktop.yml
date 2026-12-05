@@ -26,8 +26,8 @@ env:
   NODE_VERSION: '22'
   PNPM_VERSION: '12.8.1'
   # 本地 SDK 依赖（package.json 里是 file:../TaokoPlay-SDK/TaokoPlay-Node-SDK）在 runner 上不存在：
-  # 从本仓库的 Release 附件取预编译产物解压到该路径（见下方「准备 SDK 依赖」）。
-  # SDK 源码在私有 Gitee 仓库，附件只含 dist；CI 因此不需要任何跨仓凭据。
+  # 从公开的 Gitee 分发仓按 tag 克隆预编译产物到该路径（见下方「准备 SDK 依赖」）。
+  # 分发仓只有 dist + package.json；源码在私有仓库，CI 因此不需要任何凭据。
 
 jobs:
   build:
@@ -89,24 +89,25 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
 
-      - name: 准备 SDK 依赖（Release 附件）
+      - name: 准备 SDK 依赖（Gitee 分发仓）
         env:
-          # SDK 发版后同步更新这里，并把同名 tgz 上传到 sdk-v<版本> Release
+          # SDK 发版后同步更新这里（scripts/release-sdk.sh 会自动改）
           SDK_VERSION: '0.2.0'
+          SDK_REPO: 'https://gitee.com/kuangtao/taokoplay-sdk-node-dist.git'
         run: |
           set -euo pipefail
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/sdk-v${SDK_VERSION}/taokoplay-sdk-node-${SDK_VERSION}.tgz"
           target="$RUNNER_WORKSPACE/TaokoPlay-SDK/TaokoPlay-Node-SDK"
           rm -rf "$target"
-          mkdir -p "$target"
-          # 必须在临时目录里用相对文件名解包：Windows 的 D:\ 路径会被 GNU tar 当成远程主机
-          work="$RUNNER_TEMP/sdk-unpack"
-          rm -rf "$work"
-          mkdir -p "$work"
-          cd "$work"
-          curl -fsSL "$url" -o sdk.tgz
-          tar xzf sdk.tgz
-          cp -R package/. "$target"/
+          mkdir -p "$(dirname "$target")"
+          # 公开仓库，匿名克隆；按 tag 取对应版本。跨境链路偶发抖动，失败重试两次
+          for attempt in 1 2 3; do
+            if git clone --depth 1 --branch "sdk-v${SDK_VERSION}" "$SDK_REPO" "$target"; then
+              break
+            fi
+            echo "::warning::克隆 SDK 失败，第 $attempt 次，重试中"
+            rm -rf "$target"
+            sleep 5
+          done
           # 运行时自检依赖这份清单，缺了会在启动时报完整性异常
           test -f "$target/dist/integrity-manifest.json"
           ls "$target/dist" | head -5
