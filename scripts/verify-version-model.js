@@ -70,13 +70,14 @@ app.addVersionBuild({ versionId: v3.id, kind: 'internal', notes: 'b1' })
 let v3b = app.listVersions('p1').find(v => v.id === v3.id)
 assert.equal(v3b.status, 'testing', '首条内测 → testing')
 
-// ── 3.5 手动排序 + 测试包换归属正式版 ──
-assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.2.0', '0.1.0'], '版本按 sortOrder 排序，新建版本排最前')
-app.reorderVersionContainers('p1', [v1.id, v2.id, v3.id])
-assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.1.0', '0.2.0', '0.3.0'], '拖拽排序写回 sortOrder')
-app.reorderVersionContainers('p1', [v3.id, v1.id])
-assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.1.0', '0.2.0'], '只排一部分时其余版本保持相对位置')
-assert.throws(() => app.reorderVersionContainers('p1', ['missing-version']), /不属于该项目/, '排序列表不接受其他项目的版本')
+// ── 3.5 列表固定按版本号排序（没有可编辑的排序位次）+ 测试包换归属正式版 ──
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.2.0', '0.1.0'], '列表按版本号从大到小')
+const v4 = app.createVersionContainer('p1', { version: '0.1.5' })
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.3.0', '0.2.0', '0.1.5', '0.1.0'], '新建版本按版本号自动落位，不依赖排序字段')
+app.updateVersionContainer(v4.id, { version: '0.4.0' })
+assert.deepEqual(app.listVersions('p1').map(v => v.version), ['0.4.0', '0.3.0', '0.2.0', '0.1.0'], '改版本号后按新版本号重排')
+app.removeVersionContainer(v4.id)
+app.updateVersionContainer(v3.id, { version: '0.3.0' })
 
 const movable = app.addVersionBuild({ versionId: v3.id, kind: 'internal', buildNumber: 'mv-1' })
 app.linkBuildItems({ buildId: movable.id, requirementIds: ['r3'], bugIds: [] })
@@ -118,5 +119,12 @@ assert.equal(changelog.added.length, 1, 'changelog added')
 app.removeVersionContainer(v2.id)
 assert.equal(app.listVersions('p1').some(v => v.id === v2.id), false, '容器已删除')
 assert.equal(app.listRequirements('p1')[0].versionId ?? null, null, 'r1 退回未分配池')
+
+// ── 6. sortOrder 字段已退休：老库升级时删列，列表顺序不受影响 ──
+const beforeDeleteOrder = app.listVersions('p1').map(v => v.version)
+const tableColumns = new Database(dbPath).prepare('PRAGMA table_info(db_versions)').all().map((col) => col.name)
+assert.equal(tableColumns.includes('sortOrder'), false, '老库升级后 db_versions 不再有 sortOrder 列')
+const reopened = new ProjectDatabase(dbPath)
+assert.deepEqual(reopened.listVersions('p1').map(v => v.version), beforeDeleteOrder, '删列后顺序仍按版本号，不变')
 
 console.log('[smoke] ALL PASS ✓')

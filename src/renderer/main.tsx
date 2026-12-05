@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
 import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration } from '../shared/models'
+import { compareVersionNumbers } from '../shared/version-order'
 import { Modal } from './components/Modal'
 import { ProjectStorageList } from './components/ProjectStorageList'
 import { ProjectCategorySettings } from './components/ProjectCategorySettings'
@@ -73,6 +74,7 @@ import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
 import { PetSetting } from './pet/PetSetting'
+import { CaptureSetting } from './components/CaptureSetting'
 import { CallRecordsSettings } from './components/CallRecordsSettings'
 import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
@@ -96,7 +98,7 @@ import { orderInspirations } from './components/inspirations/order'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Empty, WorkList, day, Switch,
-  ConfirmDeleteButton, ConfirmMenuDeleteItem,
+  ConfirmMenuDeleteItem,
   type WorkRow,
 } from './components/common/ui'
 
@@ -440,7 +442,7 @@ function App(): React.JSX.Element {
     const saved = Number(localStorage.getItem('fb.railWidth'))
     return Number.isFinite(saved) && saved >= 165 && saved <= 460 ? saved : 220
   })
-  const [folderIssue, setFolderIssue] = useState<{ project: Project; status: 'missing' | 'incomplete' | 'unset' } | null>(null)
+  const [folderIssue, setFolderIssue] = useState<{ project: Project; status: 'missing' | 'incomplete' | 'unset' | 'unreadable' } | null>(null)
   const dismissedFolders = useRef<Set<string>>(new Set())
   const [formError, setFormError] = useState('')
   const [projectSubmitting, setProjectSubmitting] = useState(false)
@@ -660,20 +662,23 @@ function App(): React.JSX.Element {
 
   /* 选中项目时检查项目文件夹是否还在：
      只在「切换项目」时检查一次（O(1) 次 stat），项目数量多少都不影响开销；
-     快速连点切换时用 cancelled 标记丢弃过期结果，避免弹窗错配。 */
+     快速连点切换时用 cancelled 标记丢弃过期结果，避免弹窗错配。
+     右上角关闭即「稍后处理」：本次会话内不再提示该项目。 */
   useEffect(() => {
     if (!activeProject) { setFolderIssue(null); return }
     const target = projectsRef.current.find((p) => p.id === activeProject)
     if (!target) { setFolderIssue(null); return }
+    const dismissed = dismissedFolders.current.has(target.id)
     if (!target.directory) {
-      setFolderIssue(dismissedFolders.current.has(target.id) ? null : { project: target, status: 'unset' })
+      setFolderIssue(dismissed ? null : { project: target, status: 'unset' })
       return
     }
     let cancelled = false
     window.desktopApi?.fs.inspectProjectFolder(target.directory).then((res) => {
       if (cancelled || activeRef.current !== target.id) return
-      if (res.status === 'missing') setFolderIssue({ project: target, status: 'missing' })
-      else if (res.status === 'incomplete') setFolderIssue({ project: target, status: 'incomplete' })
+      if (res.status === 'missing') setFolderIssue(dismissed ? null : { project: target, status: 'missing' })
+      else if (res.status === 'incomplete') setFolderIssue(dismissed ? null : { project: target, status: 'incomplete' })
+      else if (res.status === 'unreadable') setFolderIssue(dismissed ? null : { project: target, status: 'unreadable' })
       else setFolderIssue(null)
     }).catch(() => undefined)
     return () => { cancelled = true }
@@ -801,6 +806,15 @@ function App(): React.JSX.Element {
     const api = window.desktopApi
     api?.versions.list(projectId).then((list) => setVers(list)).catch(() => undefined)
   }
+
+  /* 项目概况的「最新版本」按版本号取最大：版本列表按手动位次排，首行不一定是版本号最大的 */
+  const latestVersion = useMemo(
+    () => vers.reduce<ReleaseVersionWithBuilds | null>(
+      (latest, item) => (!latest || compareVersionNumbers(item.version, latest.version) > 0 ? item : latest),
+      null,
+    ),
+    [vers],
+  )
 
   /* ── 项目概况：分析数据 ── */
   const homeStats = useMemo(() => {
@@ -1245,29 +1259,22 @@ function App(): React.JSX.Element {
 
   /** 重新选择文件夹：选目录后按项目名创建/复用，并写回数据库 */
   function relocateProjectFolder(p: Project) {
-    window.desktopApi?.dialog.pickDirectory().then((base) => {
+    const api = window.desktopApi
+    if (!api) return
+    api.dialog.pickDirectory().then((base) => {
       if (!base) return
-      window.desktopApi?.fs.ensureProjectFolder(base, p.name).then((res) => {
-        if (res && 'error' in res && res.error) return
-        const directory = res && 'path' in res ? res.path : base
-        window.desktopApi?.projects.checkDirectory(directory, p.id).then((check) => {
+      api.fs.ensureProjectFolder(base, p.name).then((res) => {
+        if ('canceled' in res) return
+        if ('error' in res) { toast(res.error || '创建项目文件夹失败'); return }
+        const directory = res.path
+        api.projects.checkDirectory(directory, p.id).then((check) => {
           if (check && 'ok' in check && check.ok === false) {
-            window.alert(`该文件夹已被项目「${check.name}」使用，请选择其他位置`)
+            toast(`该文件夹已被项目「${check.name}」使用，请选择其他位置`)
             return
           }
-          applyDirectory(directory)
-        }).catch(() => applyDirectory(directory))
-
-        function applyDirectory(directory: string) {
-        window.desktopApi?.projects.update(p.id, { directory }).then((updated) => {
-          if (updated) {
-            setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
-            writeManifest(updated)
-          }
-          setFolderIssue(null)
-        }).catch((err: Error) => window.alert(err.message))
-        }
-      }).catch(() => undefined)
+          bindProjectFolder(p, directory)
+        }).catch(() => bindProjectFolder(p, directory))
+      }).catch((error: Error) => toast(error.message || '创建项目文件夹失败'))
     }).catch(() => undefined)
   }
 
@@ -1304,24 +1311,31 @@ function App(): React.JSX.Element {
     setFolderIssue(null)
   }
 
-  /** 原地重建：在丢失路径上重新创建文件夹 */
+  /** 绑定文件夹：写回数据库、写配置文件并关闭提示 */
+  function bindProjectFolder(p: Project, directory: string) {
+    const api = window.desktopApi
+    if (!api) return
+    api.projects.update(p.id, { directory }).then((updated) => {
+      if (!updated) { toast('保存项目文件夹失败，请重试'); return }
+      setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
+      writeManifest(updated)
+      setFolderIssue(null)
+    }).catch((error: Error) => toast(error.message || '保存项目文件夹失败'))
+  }
+
+  /** 原地重建：在丢失路径上重新创建文件夹（失败时保留弹窗并提示，不再静默吞掉） */
   function recreateProjectFolder(p: Project) {
+    const api = window.desktopApi
+    if (!api) return
     const dir = p.directory ?? ''
     const idx = Math.max(dir.lastIndexOf('/'), dir.lastIndexOf('\\'))
     const parent = idx > 0 ? dir.slice(0, idx) : dir
-    window.desktopApi?.fs.ensureProjectFolder(parent, p.name).then((res) => {
-      if (res && 'error' in res && res.error) return
-      writeManifest(p)
-      setFolderIssue(null)
-    }).catch(() => undefined)
-  }
-
-  /** 移除无效目录记录（保留项目，仅清空路径） */
-  function clearProjectFolder(p: Project) {
-    window.desktopApi?.projects.update(p.id, { directory: '' }).then((updated) => {
-      if (updated) setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
-      setFolderIssue(null)
-    }).catch(() => undefined)
+    api.fs.ensureProjectFolder(parent, p.name).then((res) => {
+      if ('canceled' in res) return
+      if ('error' in res) { toast(res.error || '重建文件夹失败'); return }
+      // 项目名里的非法字符会被过滤，实际路径可能和原路径不同，一律以结果为准
+      bindProjectFolder(p, res.path)
+    }).catch((error: Error) => toast(error.message || '重建文件夹失败'))
   }
 
   function removeProject(id: string, skipConfirm = false) {
@@ -1359,6 +1373,7 @@ function App(): React.JSX.Element {
     setTaskEditor({ kind: pendingTaskOpen.kind, row: target as TaskRow })
     setPendingTaskOpen(null)
   }, [pendingTaskOpen, reqs, bugs])
+
 
   const dirBase = (form.directory || defaultDir).replace(/[\\/]+$/, '')
   const dirName = form.name.trim().replace(/[\\/:*?"<>|]/g, '-').trim()
@@ -1729,6 +1744,8 @@ function App(): React.JSX.Element {
                       <Select value="zh-CN" options={[{ value: 'zh-CN', label: '简体中文' }]} disabled title="更多语言后续支持" />
                     </div>
                   </div>
+
+                  <CaptureSetting />
 
                   <div className="set-caption">项目</div>
                   <div className="set-group">
@@ -2211,7 +2228,7 @@ function App(): React.JSX.Element {
               {[
                 { key: 'req', label: '需求', total: homeStats.reqTotal, sub: `${homeStats.reqTotal - homeStats.reqDone} 条待处理`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
                 { key: 'bug', label: 'BUG', total: homeStats.bugTotal, sub: `${homeStats.bugTotal - homeStats.bugFixed} 条未解决`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
-                { key: 'ver', label: '版本', total: vers.length, sub: vers[0] ? `最新 v${vers[0].version}` : '尚未创建', spark: null, go: () => setModule('versions') },
+                { key: 'ver', label: '版本', total: vers.length, sub: latestVersion ? `最新 v${latestVersion.version}` : '尚未创建', spark: null, go: () => setModule('versions') },
                 { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setModule('pool') },
                 { key: 'kb', label: '知识库', total: activeVaultStats?.docs ?? 0, sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', spark: null, go: () => setModule('knowledge') },
               ].map((kpi) => (
@@ -2587,7 +2604,6 @@ function App(): React.JSX.Element {
               drawerOnly
               projectId={activeProject}
               projectTypes={active?.types ?? []}
-              containers={vers}
               reqs={reqs}
               bugs={bugs}
               selectedId={ganttVersionDrawer}
@@ -2659,9 +2675,9 @@ function App(): React.JSX.Element {
               </button>
             </div>
             <WorkList
+              projectId={activeProject ?? ''}
               rows={taskTab === 'requirements' ? reqs : bugs}
               kind={taskTab}
-              tagLibrary={taskMeta.tags}
             inspirationCountOf={(rid) => insRows.filter((item) => item.requirementId === rid).length}
             inspirationsOf={(rid) => insRows.filter((item) => item.requirementId === rid)}
               owner={localUser?.name}
@@ -2694,7 +2710,6 @@ function App(): React.JSX.Element {
             <VersionPanel
               projectId={activeProject}
               projectTypes={active?.types ?? []}
-              containers={vers}
               reqs={reqs}
               bugs={bugs}
               selectedId={selectedVersionId}
@@ -2747,26 +2762,21 @@ function App(): React.JSX.Element {
     </main>
     </div>
 
-    {/* ── 项目文件夹状态提示（未设置 / 丢失 / 缺少配置文件） ── */}
+    {/* ── 项目文件夹状态提示（未设置 / 丢失 / 无法访问 / 缺少配置文件） ── */}
     <Modal
       open={folderIssue !== null}
+      className="folder-issue-modal"
       title={
         folderIssue?.status === 'unset'
           ? '未设置项目文件夹'
           : folderIssue?.status === 'missing'
             ? '项目文件夹不存在'
-            : '项目文件夹缺少配置文件'
+            : folderIssue?.status === 'unreadable'
+              ? '项目文件夹无法访问'
+              : '项目文件夹缺少配置文件'
       }
       onClose={() => folderIssue && dismissFolderIssue(folderIssue.project)}
       footer={<>
-        <ConfirmDeleteButton
-          resetKey={folderIssue?.project.id ?? ''}
-          onConfirm={() => {
-            const target = folderIssue?.project
-            setFolderIssue(null)
-            if (target) removeProject(target.id, true)
-          }}
-        />
         {folderIssue?.status === 'missing' && (
           <button className="btn-soft" onClick={() => folderIssue && recreateProjectFolder(folderIssue.project)}>原地重建</button>
         )}
@@ -2775,9 +2785,6 @@ function App(): React.JSX.Element {
         )}
         {folderIssue?.status === 'unset' && (
           <button className="btn-soft" onClick={() => folderIssue && createDefaultFolder(folderIssue.project)}>创建默认文件夹</button>
-        )}
-        {folderIssue?.status !== 'unset' && (
-          <button className="btn-ghost" onClick={() => folderIssue && clearProjectFolder(folderIssue.project)}>移除无效目录</button>
         )}
         <button className="btn-primary" onClick={() => folderIssue && relocateProjectFolder(folderIssue.project)}>选择文件夹</button>
       </>}
@@ -2791,8 +2798,10 @@ function App(): React.JSX.Element {
         {folderIssue?.status === 'unset'
           ? '项目文件夹用于存放该项目的文档、图标与配置文件（.fishbone）。可以在系统「文档」下创建默认文件夹，或自行选择位置。'
           : folderIssue?.status === 'missing'
-            ? '该文件夹已不存在。可以重新选择位置、在原地重新创建空文件夹，或仅移除这条无效路径记录（项目与数据都会保留）。'
-            : '文件夹存在，但没有找到 FishBone 的项目配置文件（.fishbone/project.json），可能不是本项目的文件夹或配置被删除。可以写入配置文件把它纳入管理，或改选其他文件夹。'}
+            ? '该文件夹已不存在。可以在原地重新创建一个空文件夹，或改选其他位置；需求、BUG 与版本都存在本地数据库里，不受影响。'
+            : folderIssue?.status === 'unreadable'
+              ? '该文件夹现在打不开（磁盘未挂载、没有访问权限或网络位置断开），并不是已删除。请检查磁盘与权限后再打开项目，或改选其他位置。'
+              : '文件夹存在，但没有找到 FishBone 的项目配置文件（.fishbone/project.json），可能不是本项目的文件夹或配置被删除。可以写入配置文件把它纳入管理，或改选其他位置。'}
       </p>
     </Modal>
 

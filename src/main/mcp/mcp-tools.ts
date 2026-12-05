@@ -15,6 +15,7 @@ export const MCP_TOOL_GROUPS = [
   { id: 'tasks', label: '需求 / BUG' },
   { id: 'inspirations', label: '灵感' },
   { id: 'versions', label: '版本迭代' },
+  { id: 'capture', label: '收录确认' },
 ] as const
 
 type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
@@ -203,6 +204,16 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
     description: '用户明确要删除需求或 BUG 时使用；删除需求会解除灵感关联。',
     write: true, group: 'tasks',
   },
+  {
+    name: 'propose_capture',
+    description: '把一轮讨论形成的功能、BUG、灵感或知识库结论提交到 FishBone 右上角的确认浮窗。按设置自动确认（默认 5 秒），用户可在浮窗里编辑内容或点忽略；提交后不要当成已经落库，也不要重复提交同一条。',
+    write: true, group: 'capture',
+  },
+  {
+    name: 'propose_close',
+    description: '用户确认某个已收录的需求 / BUG 已完成或放弃时，提交关闭提议到 FishBone 确认浮窗。优先带 taskId，没记住 ID 时用 taskQuery；用户确认后才改状态。',
+    write: true, group: 'capture',
+  },
 ]
 
 /** 对外暴露的工具清单（设置页展示；params 与 inputSchema 同源） */
@@ -357,6 +368,41 @@ function inputSchemaFor(name: string) {
           expectedStatus: { type: 'string', description: '可选：get_task 拿到的当前状态；不一致时拒绝更新，避免覆盖别人的状态迁移' },
         },
         required: ['id'], minProperties: 2, additionalProperties: false,
+      }
+    case 'propose_capture':
+      return {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['requirement', 'bug', 'inspiration', 'document'], description: '收录类型：需求 / BUG / 灵感 / 知识库文档' },
+          title: { type: 'string', minLength: 1, description: '标题；需求写动词+能力，BUG 写条件+现象，建议不超过 30 字' },
+          summary: { type: 'string', minLength: 1, description: '2-5 句摘要：背景、结论、验收标准；BUG 写现象、复现、期望' },
+          project: { type: 'string', description: 'FishBone 项目名或 ID；留空用默认项目' },
+          docGroup: { type: 'string', description: '仅 document：知识库分组名，留空用「需求说明」' },
+          priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: '仅 requirement：优先级' },
+          severity: { type: 'string', enum: ['blocker', 'critical', 'major', 'minor'], description: '仅 bug：严重程度' },
+          repro: { type: 'string', description: '仅 bug：复现步骤，编号一行一步' },
+          environment: { type: 'string', description: '仅 bug：运行环境，建议分行记录设备、系统、版本与网络' },
+          acceptance: { type: 'string', description: '仅 requirement：可独立验证的验收条件' },
+          source: { type: 'string', description: '提交方名称；有 MCP 凭证名时以凭证名为准，这里只作无凭证时的兜底' },
+          sessionKey: { type: 'string', description: '提交方会话标识，用于去重和展示' },
+        },
+        required: ['kind', 'title', 'summary'],
+        additionalProperties: false,
+      }
+    case 'propose_close':
+      return {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string', description: '已收录任务的 ID，优先使用' },
+          taskQuery: { type: 'string', description: '没记住 taskId 时用任务标题关键词查找' },
+          project: { type: 'string', description: 'FishBone 项目名或 ID，用于缩小查找范围' },
+          status: { type: 'string', enum: ['auto', 'done', 'verified', 'dropped'], description: 'auto：需求→已完成、BUG→已验证；也可显式指定' },
+          title: { type: 'string', description: '任务标题，用于确认卡片展示' },
+          summary: { type: 'string', description: '关闭原因或完成说明，可选' },
+          source: { type: 'string', description: '提交方名称（如 DSH、Claude Code）' },
+          sessionKey: { type: 'string', description: '提交方会话标识' },
+        },
+        additionalProperties: false,
       }
     default:
       return { type: 'object', properties: {}, additionalProperties: false }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { SortGlyph } from './SortGlyphs'
 
 /**
  * 应用内表格的公共表头：
@@ -41,13 +42,9 @@ export function useTableSort<K extends string>(defaultKey: K, defaultDir: SortDi
   return [sort, toggleSort, setSort] as const
 }
 
-/** 表头箭头：↓ 降序，↑ 升序，↕ 未启用（仅表头内部使用） */
+/** 表头排序图标：未选择 / 升序 / 降序 三态（矢量稿与配色见 SortGlyphs，仅表头内部使用） */
 function SortArrow({ dir }: { dir: SortDir | null }) {
-  return (
-    <span className="table-sort-icon" aria-hidden="true">
-      {dir === 'desc' ? '↓' : dir === 'asc' ? '↑' : '↕'}
-    </span>
-  )
+  return <SortGlyph state={dir} />
 }
 
 /** 表头：列配置 + 排序状态；排序状态只由箭头表达，不改变字色 / 字号 / 字重 */

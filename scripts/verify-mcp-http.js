@@ -92,11 +92,11 @@ async function main() {
     const secondClient = new Client({ name: 'fishbone-http-verification-2', version: '1.0.0' })
     await secondClient.connect(second, { timeout })
     const secondTools = await secondClient.listTools({}, { timeout })
-    assert.equal(secondTools.tools.length, 44, '第二条凭证应看到同一套工具')
+    assert.equal(secondTools.tools.length, 45, '第二条凭证应看到同一套工具')
     await secondClient.close()
 
     const { tools } = await client.listTools({}, { timeout })
-    assert.equal(tools.length, 44, '应暴露全部 44 个工具')
+    assert.equal(tools.length, 45, '应暴露全部 45 个工具')
     assert.ok(tools.every((tool) => tool.description?.trim()), '每个工具都要有描述')
 
     // Sequential requests should release their slots and never exhaust the 32-request limit.

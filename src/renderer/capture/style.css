@@ -1,0 +1,218 @@
+:root {
+  color-scheme: light;
+  --font: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --panel: #fcfcfc;
+  --surface: #ffffff;
+  --fill: #efefef;
+  --fill-hover: #e7e7e7;
+  --ink: #1a1c1f;
+  --ink-2: #454545;
+  --muted: #8c8c8c;
+  --line: #ebebeb;
+  --danger: #c93a3a;
+  --ok: #34c759;
+  --type-req: #3b9cec;
+  --type-bug: #e57373;
+  --type-ins: #57c7d4;
+  --type-ver: #f97316;
+  --shadow: 0 10px 28px rgb(0 0 0 / 14%);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --panel: #1c1c1e;
+  --surface: #232325;
+  --fill: #2c2c2f;
+  --fill-hover: #343437;
+  --ink: #f2f2f2;
+  --ink-2: #c8c8ca;
+  --muted: #8a8a8d;
+  --line: #333336;
+  --danger: #ff6b6b;
+  --ok: #30d158;
+  --type-req: #6fb3f5;
+  --type-bug: #f29a9a;
+  --type-ins: #7fd9e6;
+  --type-ver: #f97316;
+  --shadow: 0 10px 28px rgb(0 0 0 / 42%);
+}
+
+* { box-sizing: border-box; }
+
+button {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#app { height: 100%; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  margin: 2px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  -webkit-app-region: drag;
+}
+
+.logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  flex: none;
+}
+
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.kind .dot { width: 6px; height: 6px; border-radius: 2px; background: var(--muted); flex: none; }
+.dot[data-kind='requirement'] { background: var(--type-req); }
+.dot[data-kind='bug'] { background: var(--type-bug); }
+.dot[data-kind='inspiration'] { background: var(--type-ins); }
+.dot[data-kind='document'] { background: var(--type-ver); }
+.dot[data-kind='close'] { background: var(--muted); }
+
+.meta {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.credential {
+  max-width: 140px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project {
+  max-width: 160px;
+  color: var(--muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.input {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink);
+  font: 13px/1.55 var(--font);
+  outline: none;
+  user-select: text;
+}
+.input::placeholder { color: var(--muted); }
+.input:focus { box-shadow: 0 0 0 1px var(--ink-2); }
+
+textarea.input {
+  height: auto;
+  min-height: 72px;
+  max-height: 220px;
+  padding: 8px;
+  resize: none;
+  overflow-y: auto;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.auto:empty { display: none; }
+.auto {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+}
+.spacer { flex: 1; }
+
+.nav { display: flex; align-items: center; gap: 1px; }
+.nav .count { min-width: 24px; color: var(--muted); font-size: 11px; text-align: center; }
+
+.nav-button {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  color: var(--muted);
+  font: 14px/1 var(--font);
+  text-align: center;
+}
+.nav-button:hover { background: var(--fill); color: var(--ink); }
+
+.button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: 12px/1 var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.button.ghost { background: var(--fill); color: var(--ink-2); }
+.button.ghost:hover { background: var(--fill-hover); color: var(--ink); }
+.button.primary { background: var(--ink); color: var(--surface); font-weight: 600; }
+.button.primary:hover { opacity: 0.88; }
+.button:disabled { opacity: 0.45; cursor: default; }
+
+.subject {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+.subject.muted { color: var(--muted); }
+
+.error { margin: 0; color: var(--danger); font-size: 11px; }
+.success { margin: 0; color: var(--ok); font-size: 12px; }

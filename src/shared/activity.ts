@@ -35,6 +35,8 @@ export interface CallRecordDetails {
 export interface CallRecord extends ActivityItem {
   knowledgeOperation: KnowledgeOperation | null
   documentPath: string | null
+  /** Raw resource id/path used by the call-records page to open the target; null for old records. */
+  resourceId: string | null
 }
 
 export interface ActivitySnapshot {

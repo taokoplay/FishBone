@@ -44,7 +44,10 @@ async function verify() {
     const shot=await pet.webContents.capturePage()
     fs.writeFileSync(path.join(output,name+'.png'),shot.toPNG())
   }
-  await capture('ambient-gentle')
+  await capture('ambient-gentle').catch(async error => {
+    console.error('Ambient startup', await js(`({pose:document.body.dataset.pose,visibility:document.visibilityState,reduced:matchMedia('(prefers-reduced-motion:reduce)').matches,canvas:!!document.querySelector('[data-layer=ambient]')})`))
+    throw error
+  })
   const first=await js(`document.querySelector('[data-layer=ambient]').dataset.frame`)
   await until('gentle advances',()=>js(`document.querySelector('[data-layer=ambient]').dataset.frame!==${JSON.stringify(first)}`))
   advance+=91_000
@@ -66,7 +69,10 @@ async function verify() {
   const observed=recording.filter(f=>f.name==='ambient-settle').map(f=>f.frame)
   assert.ok(new Set(observed).size>=6 && observed.every((v,i)=>i===0 || v>=observed[i-1]),'settling pose advances once')
   await capture('ambient-twig')
-  for(let i=0;i<12;i++){await record();await wait(40)}
+  for(let i=0;i<42;i++){await record();await wait(40)}
+  const rubFrames = recording.filter(f=>f.name==='ambient-twig').map(f=>f.frame)
+  assert.equal(new Set(rubFrames).size,6)
+  assert.ok(rubFrames.some((v,i)=>i>0 && v===0 && rubFrames[i-1]===5),'rub loops without standing')
   fs.writeFileSync(path.join(output,'transition.json'),JSON.stringify(recording))
   const corner=pet.getBounds()
   assert.ok(corner.y>anchor.y && corner.y+corner.height<=area.y+area.height)

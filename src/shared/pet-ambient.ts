@@ -1,5 +1,7 @@
-export const settleFrameMs = 50
-export const settleDurationMs = 24 * settleFrameMs
+export const pickupFrameTimes = [210, 160, 160, 120, 130, 140, 150]
+export const rubFrameMs = 150
+// The last pickup drawing is also the first rub drawing. Let the loop time it once.
+export const settleDurationMs = pickupFrameTimes.slice(0, -1).reduce((sum, ms) => sum + ms, 0)
 export type AmbientPose = 'rest' | 'affection' | 'corner-walk' | 'corner-settle' | 'corner-poke'
 export interface AmbientEvent { pose: AmbientPose; direction: -1 | 1; phase: number }
 type Point = { x: number; y: number }

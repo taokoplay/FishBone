@@ -48,6 +48,24 @@
 
 .calls-action { color: var(--ink); min-width: 0; }
 
+.calls-action-link {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.calls-action-link:hover .calls-action-label {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.calls-open { margin-left: 5px; color: var(--muted); font-size: 11px; }
+
 .calls-document {
   display: block;
   margin-top: 2px;
@@ -101,3 +119,59 @@
   color: var(--muted);
   font-size: 13px;
 }
+
+/* 调用记录详情抽屉（只展示，不跳页） */
+.calls-detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.calls-detail-heading { flex: 1; min-width: 0; }
+.calls-detail-kind { color: var(--muted); font-size: 11px; }
+.calls-detail-title {
+  margin: 3px 0 3px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.calls-detail-sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calls-detail-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  text-align: center;
+  flex: none;
+}
+.calls-detail-close:hover { background: var(--fill); color: var(--ink); }
+
+.calls-detail-body { display: flex; flex-direction: column; gap: 14px; }
+.calls-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+.calls-detail-field { min-width: 0; }
+.calls-detail-label { color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+.calls-detail-value {
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.calls-detail-doc {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font: 12px/1.65 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.calls-detail-error { margin: 0; color: var(--danger); font-size: 13px; }

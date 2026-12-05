@@ -32,6 +32,7 @@ import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES } from './mcp-rules'
 import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE, TASK_FIELD_NOTES } from './mcp-task-guide'
 import { DOCUMENT_GUIDE_SUMMARY, DOCUMENT_GUIDE_TYPES, documentGuide } from './mcp-document-guide'
 import { auditDocuments, type AuditDocumentInput } from './mcp-document-audit'
+import type { CaptureInbox } from '../capture/capture-inbox'
 
 export {
   DEFAULT_MCP_HTTP_PORT, createMcpAccessKey, createMcpAccessToken, currentRuntime, mcpConfigPath,
@@ -119,6 +120,7 @@ export function createFishboneMcpServer(
   vault: VaultService,
   vaultPermissions: VaultPermissionService,
   options: FishboneMcpOptions = {},
+  capture?: CaptureInbox,
 ): Server {
   const server = new Server(
     { name: 'fishbone', version: currentRuntime().version },
@@ -185,6 +187,34 @@ export function createFishboneMcpServer(
         return text(result)
       }
       switch (name) {
+        case 'propose_capture': {
+          if (!capture) return fail('需要 FishBone 桌面端运行，才能弹出收录确认')
+          begin()
+          const submitted = capture.submitCapture(args, { source: options.clientName })
+          resource = submitted.item.id
+          return text({
+            proposalId: submitted.item.id,
+            status: 'pending',
+            duplicate: submitted.duplicate,
+            message: submitted.duplicate
+              ? '这条提议已经在 FishBone 等待确认'
+              : '已在 FishBone 右上角弹出确认卡片，按设置自动确认（默认 5 秒）；用户可编辑内容或点忽略',
+          })
+        }
+        case 'propose_close': {
+          if (!capture) return fail('需要 FishBone 桌面端运行，才能弹出关闭确认')
+          begin()
+          const submitted = capture.submitClose(args, { source: options.clientName })
+          resource = submitted.item.id
+          return text({
+            proposalId: submitted.item.id,
+            status: 'pending',
+            duplicate: submitted.duplicate,
+            message: submitted.duplicate
+              ? '这条关闭提议已经在 FishBone 等待确认'
+              : '已在 FishBone 右上角弹出关闭确认卡片，用户确认后才会改状态',
+          })
+        }
         case 'list_projects': {
           begin()
           const projects = database.listProjects()
@@ -562,7 +592,7 @@ export function createFishboneMcpServer(
           projectId = found.project.id
           resource = found.row.id
           begin()
-          return writeTask(database, taskService, found.project, found.kind, args, found.row)
+          return writeTask(database, taskService, found.project, found.kind, args, found.row, (id) => { resource = id })
         }
         case 'create_task': {
           const kind = normalizeTaskKind(args.kind)
@@ -575,7 +605,7 @@ export function createFishboneMcpServer(
           if (!project) return fail('找不到该项目，请先用 list_projects 查看项目名称')
           projectId = project.id
           begin()
-          return writeTask(database, taskService, project, kind, fields)
+          return writeTask(database, taskService, project, kind, fields, undefined, (id) => { resource = id })
         }
         default:
           return fail(`工具未实现：${name}`)
@@ -674,9 +704,11 @@ function writeTask(
   kind: TaskKind,
   args: Record<string, unknown>,
   current?: Requirement | Bug,
+  onSaved?: (id: string) => void,
 ) {
   try {
     const { row: saved } = taskService.saveFromArgs(project, kind, args, current)
+    onSaved?.(saved.id)
     return text({
       ...(current ? { updated: true } : { created: true, project: project.name }),
       id: saved.id, kind: taskKindName(kind), title: saved.title, status: saved.status,

@@ -65,12 +65,10 @@ function verify(db) {
   assert.throws(() => call('delete_version_build', { buildId: foreignBuild.id }), /找不到发布记录/)
   assert.throws(() => call('list_version_scope', { versionId: version.id, buildId: nextBuild.id }), /不属于指定版本/)
 
-  /* 手动排序：reorder_versions 写回 sortOrder，list_versions 默认按手动顺序返回 */
-  const reordered = call('reorder_versions', { orderedIds: [next.id, version.id] }).versions.map(({ id }) => id)
-  assert.deepEqual(reordered.slice(0, 2), [next.id, version.id], 'reorder_versions 返回手动顺序')
-  assert.deepEqual(call('list_versions').versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'list_versions 默认沿用手动顺序')
-  assert.throws(() => call('reorder_versions', { orderedIds: [] }), /至少/)
-  assert.throws(() => call('reorder_versions', { orderedIds: [foreignVersion.id] }), /不属于该项目/)
+  /* 列表固定按版本号排序（不再有可编辑的排序位次与 reorder 工具） */
+  assert.equal(tools.has('reorder_versions'), false, 'reorder_versions 已随排序位次一起移除')
+  assert.deepEqual(call('list_versions').versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'list_versions 默认按版本号从大到小')
+  assert.deepEqual(call('list_versions', { sort: 'version' }).versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'sort=version 与默认一致')
 
   /* 测试包换归属正式版：update_version_build 支持 versionId（Build 号按目标版本判重） */
   const movedBuild = call('update_version_build', { buildId: nextBuild.id, versionId: version.id })

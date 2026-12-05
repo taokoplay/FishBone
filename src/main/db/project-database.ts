@@ -6,6 +6,25 @@ import type {
   VersionBuild, VersionBuildKind, TaskAttachment, VaultPermission,
 } from '../../shared/models'
 import type { VersionBuildInput, VersionContainerInput, InspirationInput, ProjectDraft } from '../../shared/desktop-api'
+import { compareVersionNumbers, versionSortKey } from '../../shared/version-order'
+import {
+  pageTaskRows,
+  taskFilterOptionsOf,
+  taskRankOfValue,
+  type TaskFilterOptions,
+  type TaskKind,
+  type TaskPageQuery,
+  type TaskPageResult,
+  type TaskPageRow,
+} from '../../shared/task-page'
+import {
+  containerChannelValues,
+  containerDeviceValues,
+  pageVersionRows,
+  type VersionFilterOptions,
+  type VersionPageQuery,
+  type VersionPageResult,
+} from '../../shared/version-page'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -86,6 +105,10 @@ interface Storage {
   listProjects(): Project[]
   createProject(input: ProjectInput, options?: CreateProjectOptions): Project
   listRequirements(projectId: string): Requirement[]
+  /** 任务清单（需求 / BUG）分页：排序、筛选、分页由数据层完成 */
+  pageTasks(projectId: string, query: TaskPageQuery): TaskPageResult
+  /** 任务筛选项（标签 / 版本 / 分类）：只在数据变化时取一次，不必每翻一页重算 */
+  taskFilterOptions(kind: TaskKind, projectId: string): TaskFilterOptions
   withTaskWrite<T>(callback: () => T): T
   createRequirement(projectId: string, input: RequirementInput): Requirement
   updateRequirement(id: string, input: RequirementInput): Requirement | null
@@ -101,10 +124,14 @@ interface Storage {
   deleteInspiration(id: string): void
   /** 版本容器列表（内嵌发布记录与范围统计） */
   listVersions(projectId: string): ReleaseVersionWithBuilds[]
+  /** 版本列表分页：排序、筛选、分页与状态页计数全部在数据层完成 */
+  pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult
+  /** 筛选候选项与设备列宽的聚合值（避免为了候选值读全量容器） */
+  versionFilterOptions(projectId: string): VersionFilterOptions
+  /** 按 id 取单个版本容器（含发布记录），抽屉与聚焦用 */
+  getVersionContainer(id: string): ReleaseVersionWithBuilds | null
   getReleaseVersion(id: string): ReleaseVersion | null
   createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion
-  /** 手动排序：按传入顺序重写这些容器的 sortOrder（可只排一部分） */
-  reorderVersionContainers(projectId: string, orderedIds: string[]): void
   updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): ReleaseVersion | null
   removeVersionContainer(id: string): void
   addVersionBuild(input: VersionBuildInput): VersionBuild
@@ -206,6 +233,8 @@ type SqliteModule = {
     exec(sql: string): void
     pragma(source: string): unknown
     transaction<T>(callback: () => T): { (): T; immediate(): T }
+    /** 注册自定义 SQL 函数（版本号排序键用，见 version_sort） */
+    function(name: string, options: { deterministic?: boolean }, callback: (...args: unknown[]) => unknown): void
     prepare(sql: string): {
       all(...args: unknown[]): unknown[]
       get(...args: unknown[]): unknown
@@ -245,6 +274,8 @@ const SCHEMA = `
     contact TEXT,
     description TEXT,
     priority TEXT NOT NULL,
+    /* 重要程度排序键：写入时算好，0=P0 … 3=P3，识别不了兜底 9 */
+    priorityRank INTEGER NOT NULL DEFAULT 9,
     status TEXT NOT NULL,
     versionId TEXT,
     category TEXT,
@@ -264,6 +295,7 @@ const SCHEMA = `
     contact TEXT,
     description TEXT,
     severity TEXT NOT NULL,
+    priorityRank INTEGER NOT NULL DEFAULT 9,
     status TEXT NOT NULL,
     versionId TEXT,
     category TEXT,
@@ -302,7 +334,6 @@ const SCHEMA = `
     releaseAt TEXT,
     notes TEXT,
     downloadUrl TEXT,
-    sortOrder INTEGER,
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
   );
@@ -320,6 +351,10 @@ const SCHEMA = `
     updateTime TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_builds_version ON db_version_builds(versionId, buildNumber);
+  /* 版本行的「需求 / BUG 计数」是相关子查询，按 versionId 走索引比全表扫便宜得多；
+     projectId 索引不建：它会把这几个子查询的计划带偏成「索引扫 + 回表」 */
+  CREATE INDEX IF NOT EXISTS idx_requirements_version ON db_requirements(versionId);
+  CREATE INDEX IF NOT EXISTS idx_bugs_version ON db_bugs(versionId);
   CREATE TABLE IF NOT EXISTS db_meta (
     key TEXT NOT NULL PRIMARY KEY,
     value TEXT NOT NULL
@@ -342,18 +377,22 @@ class SqliteStorage implements Storage {
 
   constructor(DatabaseCtor: SqliteModule['default'], databasePath: string) {
     this.db = new DatabaseCtor(databasePath)
+    /* 版本号排序键交给 SQL：SQL 没有逐段数值比较，这里复用 shared/version-order 的同一套解析 */
+    this.db.function('version_sort', { deterministic: true }, (value: unknown) => versionSortKey(String(value ?? '')))
+    /* 重要程度归一化：历史中文值 / BUG 严重程度 → 0–3，供排序与「未填沉底」 */
+    this.db.function('task_rank', { deterministic: true }, (value: unknown) => taskRankOfValue(value === null || value === undefined ? null : String(value)))
     this.db.exec(SCHEMA)
     this.ensureColumns()
+    this.migratePriorityRank()
     this.migrateProjectCategories()
     this.migrateVersionsV2(databasePath)
     this.db.transaction(() => {
       this.addColumnIfMissing('db_versions', 'channelType', 'TEXT')
       this.addColumnIfMissing('db_versions', 'deviceType', 'TEXT')
-      this.addColumnIfMissing('db_versions', 'sortOrder', 'INTEGER')
       this.addColumnIfMissing('db_version_builds', 'channelType', 'TEXT')
       this.addColumnIfMissing('db_version_builds', 'deviceType', 'TEXT')
     }).immediate()
-    this.backfillVersionSortOrder()
+    this.dropVersionSortOrderColumn()
     this.trimBuildColumns()
     this.migrateTaskStatuses()
     this.createVersionIndexes()
@@ -403,6 +442,24 @@ class SqliteStorage implements Storage {
   }
 
   /** 老库补齐新增列 */
+  /** 重要程度排序键：一次性补列并回填；之后由写入路径自己维护 */
+  private migratePriorityRank(): void {
+    const addRank = (table: 'db_requirements' | 'db_bugs', column: 'priority' | 'severity') => {
+      const cols = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((col) => col.name))
+      if (cols.has('priorityRank')) return
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN priorityRank INTEGER NOT NULL DEFAULT 9`)
+      this.db.exec(`UPDATE ${table} SET priorityRank = COALESCE(task_rank(${column}), 9)`)
+    }
+    addRank('db_requirements', 'priority')
+    addRank('db_bugs', 'severity')
+  }
+
+  /** 写入后刷新排序键：按主键命中一行，成本可忽略 */
+  private refreshPriorityRank(table: 'db_requirements' | 'db_bugs', id: string): void {
+    const column = table === 'db_requirements' ? 'priority' : 'severity'
+    this.db.prepare(`UPDATE ${table} SET priorityRank = COALESCE(task_rank(${column}), 9) WHERE id = ?`).run(id)
+  }
+
   private ensureColumns(): void {
     const cols = this.db.prepare('PRAGMA table_info(db_projects)').all() as Array<{ name: string }>
     const names = new Set(cols.map((c) => c.name))
@@ -512,23 +569,11 @@ class SqliteStorage implements Storage {
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_project_version ON db_versions(projectId, version)')
   }
 
-  /**
-   * 手动排序序号回填（幂等）：只处理 sortOrder 为空的版本。
-   * 按创建时间倒序编号（最新在最前），与旧版默认列表顺序一致；之后用户拖拽只改序号。
-   */
-  private backfillVersionSortOrder(): void {
-    const pending = this.db.prepare('SELECT COUNT(*) AS cnt FROM db_versions WHERE sortOrder IS NULL').get() as { cnt: number }
-    if (!pending.cnt) return
-    this.db.transaction(() => {
-      this.db.exec(`
-        UPDATE db_versions SET sortOrder = (
-          SELECT COUNT(*) FROM db_versions v2
-          WHERE v2.projectId = db_versions.projectId
-            AND (v2.createTime > db_versions.createTime
-              OR (v2.createTime = db_versions.createTime AND v2.rowid > db_versions.rowid))
-        ) WHERE sortOrder IS NULL
-      `)
-    }).immediate()
+  /** `sortOrder` 字段已退休（列表固定按版本号排序）：老库一次性删列，新库建表时就没有该列 */
+  private dropVersionSortOrderColumn(): void {
+    const cols = this.db.prepare('PRAGMA table_info(db_versions)').all() as Array<{ name: string }>
+    if (!cols.some((col) => col.name === 'sortOrder')) return
+    this.db.exec('ALTER TABLE db_versions DROP COLUMN sortOrder')
   }
 
   /**
@@ -966,6 +1011,88 @@ class SqliteStorage implements Storage {
     }).immediate()
   }
 
+  /** 任务清单分页：排序 / 筛选 / 分页 / 筛选项都在数据层，语义与 shared/task-page.ts 对齐 */
+  pageTasks(projectId: string, query: TaskPageQuery): TaskPageResult {
+    const table = query.kind === 'requirements' ? 'db_requirements' : 'db_bugs'
+    const versionClause = query.kind === 'bugs'
+      ? '(t.version = @version OR t.fixVersion = @version)'
+      : 't.version = @version'
+    const timeColumn = query.sortKey === 'created'
+      ? 't.createTime'
+      : "COALESCE(NULLIF(t.updateTime, ''), t.createTime)"
+    const conditions = [
+      't.projectId = @projectId',
+      "(@keyword = '' OR instr(lower(t.title), @keyword) > 0)",
+      "(@status = '' OR t.status = @status)",
+      "(@version = '' OR " + versionClause + ')',
+      "(@category = '' OR t.category = @category)",
+      "(@tag = '' OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(t.tags) THEN t.tags ELSE '[]' END) j WHERE j.value = @tag))",
+      "(@inspiration = '' OR (@inspiration = 'linked' AND EXISTS (SELECT 1 FROM db_inspirations i WHERE i.requirementId = t.id))" +
+        " OR (@inspiration = 'unlinked' AND NOT EXISTS (SELECT 1 FROM db_inspirations i WHERE i.requirementId = t.id)))",
+    ].join(' AND ')
+    /* 方向直接拼进 SQL：CASE 表达式会让 ORDER BY 变成不透明表达式，索引和计划优化都用不上 */
+    const descending = query.sortDir === 'desc'
+    const orderBy = query.sortKey === 'priority'
+      /* 档位 0=P0：降序（P0 优先）就是档位升序 */
+      ? `t.priorityRank ${descending ? 'ASC' : 'DESC'}`
+      : `${timeColumn} ${descending ? 'DESC' : 'ASC'}`
+    const params = {
+      projectId,
+      keyword: (query.search ?? '').trim().toLowerCase(),
+      status: query.status || '',
+      version: query.version || '',
+      category: query.category || '',
+      tag: query.tag || '',
+      inspiration: query.inspiration || '',
+      limit: Math.max(0, Math.floor(query.limit) || 0),
+      offset: Math.max(0, Math.floor(query.offset) || 0),
+    }
+    /* 窗口函数顺手把总数带回来：省掉一次全表 COUNT（分页越界时行数为 0，再补一次计数） */
+    const pageRows = this.db.prepare(`SELECT t.id, COUNT(*) OVER () AS total FROM ${table} t WHERE ${conditions}
+      ORDER BY ${orderBy}, t.updateTime DESC, t.id ASC LIMIT @limit OFFSET @offset`).all(params) as Array<{ id: string; total: number }>
+    const total = pageRows.length > 0
+      ? pageRows[0].total
+      : (this.db.prepare(`SELECT COUNT(*) AS total FROM ${table} t WHERE ${conditions}`).get(params) as { total: number }).total
+    const rows = this.taskRowsByIds(query.kind, pageRows.map((row) => row.id))
+    return { rows, total }
+  }
+
+  /** 按 id 批量取任务（保持传入顺序），复用与列表一致的字段映射 */
+  private taskRowsByIds(kind: TaskKind, ids: string[]): TaskPageRow[] {
+    if (ids.length === 0) return []
+    const table = kind === 'requirements' ? 'db_requirements' : 'db_bugs'
+    const rows = this.db.prepare(`SELECT * FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .all(...ids) as Array<Record<string, unknown>>
+    const mapped: TaskPageRow[] = rows.map((row) => ({
+      ...(row as unknown as TaskPageRow),
+      tags: parseArray(row.tags),
+      projectTypes: parseArray(row.projectTypes),
+      attachments: parseAttachments(row.attachments),
+    }))
+    const byId = new Map(mapped.map((row) => [row.id, row]))
+    return ids.flatMap((id) => {
+      const row = byId.get(id)
+      return row ? [row] : []
+    })
+  }
+
+  /** 筛选项：标签 / 版本 / 分类（去重排序） */
+  taskFilterOptions(kind: TaskKind, projectId: string): TaskFilterOptions {
+    const table = kind === 'requirements' ? 'db_requirements' : 'db_bugs'
+    const rows = this.db.prepare(`SELECT tags, version, category${kind === 'bugs' ? ', fixVersion' : ''} FROM ${table} WHERE projectId = ?`)
+      .all(projectId) as Array<Record<string, unknown>>
+    const tags = new Set<string>()
+    const versions = new Set<string>()
+    const categories = new Set<string>()
+    for (const row of rows) {
+      for (const tag of parseArray(row.tags) ?? []) if (tag) tags.add(tag)
+      if (row.version) versions.add(String(row.version))
+      if (row.fixVersion) versions.add(String(row.fixVersion))
+      if (row.category) categories.add(String(row.category))
+    }
+    return { tags: [...tags].sort(), versions: [...versions].sort(), categories: [...categories].sort() }
+  }
+
   listRequirements(projectId: string): Requirement[] {
     const rows = this.db.prepare('SELECT * FROM db_requirements WHERE projectId = ? ORDER BY updateTime DESC').all(projectId) as Array<Record<string, unknown>>
     return rows.map((row) => ({
@@ -1000,6 +1127,7 @@ class SqliteStorage implements Storage {
       jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, now,
     )
+    this.refreshPriorityRank('db_requirements', id)
     return this.listRequirements(projectId).find((item) => item.id === id) as Requirement
   }
 
@@ -1018,6 +1146,7 @@ class SqliteStorage implements Storage {
       jsonOrNull(input.tags), jsonOrNull(input.projectTypes),
       input.acceptance ?? null, jsonOrNull(input.attachments), now, id,
     )
+    this.refreshPriorityRank('db_requirements', id)
     const row = this.db.prepare('SELECT projectId FROM db_requirements WHERE id = ?').get(id) as { projectId: string } | undefined
     return row ? this.listRequirements(row.projectId).find((item) => item.id === id) ?? null : null
   }
@@ -1104,6 +1233,7 @@ class SqliteStorage implements Storage {
       input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, now,
     )
+    this.refreshPriorityRank('db_bugs', id)
     return this.listBugs(projectId).find((item) => item.id === id) as Bug
   }
 
@@ -1124,6 +1254,7 @@ class SqliteStorage implements Storage {
       input.expected ?? null, input.actual ?? null, input.closeReason ?? null, input.acceptance ?? null,
       jsonOrNull(input.projectTypes), jsonOrNull(input.attachments), now, id,
     )
+    this.refreshPriorityRank('db_bugs', id)
     const row = this.db.prepare('SELECT projectId FROM db_bugs WHERE id = ?').get(id) as { projectId: string } | undefined
     return row ? this.listBugs(row.projectId).find((item) => item.id === id) ?? null : null
   }
@@ -1146,23 +1277,34 @@ class SqliteStorage implements Storage {
     }
   }
 
-  listVersions(projectId: string): ReleaseVersionWithBuilds[] {
+  /**
+   * 版本列表固定按版本号排序（主/次/修订逐段比较，越大越靠前），
+   * 同版本号再按创建时间倒序；不再有可编辑的排序位次。
+   */
+  /** 版本容器（内嵌发布记录与统计）；传 ids 时只取这些容器，供分页只加载当前页的对象 */
+  private versionContainers(projectId: string, ids?: string[]): ReleaseVersionWithBuilds[] {
+    const idList = ids && ids.length > 0 ? ids : undefined
+    const idFilter = idList ? ` AND v.id IN (${idList.map(() => '?').join(',')})` : ''
     const rows = this.db
       .prepare(`SELECT v.*,
           (SELECT COUNT(*) FROM db_requirements r WHERE r.versionId = v.id AND r.projectId = v.projectId) AS requirementCount,
           (SELECT COUNT(*) FROM db_bugs b WHERE b.versionId = v.id AND b.projectId = v.projectId) AS bugCount
-        FROM db_versions v WHERE v.projectId = ? ORDER BY COALESCE(v.sortOrder, 0) ASC, v.createTime DESC`)
-      .all(projectId) as Array<Record<string, unknown>>
+        FROM db_versions v WHERE v.projectId = ?${idFilter}`)
+      .all(projectId, ...(idList ?? [])) as Array<Record<string, unknown>>
+    const ordered = [...rows].sort((a, b) => (
+      compareVersionNumbers(String(b.version ?? ''), String(a.version ?? ''))
+      || String(b.createTime ?? '').localeCompare(String(a.createTime ?? ''))
+    ))
+    const buildFilter = idList ? ` AND versionId IN (${idList.map(() => '?').join(',')})` : ''
     const buildRows = this.db
-      .prepare('SELECT * FROM db_version_builds WHERE projectId = ? ORDER BY createTime DESC, rowid DESC')
-      .all(projectId) as Array<Record<string, unknown>>
+      .prepare(`SELECT * FROM db_version_builds WHERE projectId = ?${buildFilter} ORDER BY createTime DESC, rowid DESC`)
+      .all(projectId, ...(idList ?? [])) as Array<Record<string, unknown>>
     // 列名 createTime/updateTime → 模型字段 createdAt/updatedAt（显式映射，不做盲转型）
     const builds: VersionBuild[] = buildRows.map((row) => this.mapVersionBuild(row))
-    return rows.map((row) => ({
+    return ordered.map((row) => ({
       ...(row as unknown as ReleaseVersionWithBuilds),
       channelType: (row.channelType as string | null) ?? undefined,
       deviceTypes: parseDeviceTypes(row.deviceType),
-      sortOrder: typeof row.sortOrder === 'number' ? row.sortOrder : undefined,
       createdAt: (row.createTime as string) ?? (row.createdAt as string) ?? '',
       updatedAt: (row.updateTime as string) ?? (row.updatedAt as string) ?? '',
       builds: builds.filter((build) => build.versionId === row.id).map((build) => inheritBuildMetadata(build, {
@@ -1172,6 +1314,186 @@ class SqliteStorage implements Storage {
     }))
   }
 
+  listVersions(projectId: string): ReleaseVersionWithBuilds[] {
+    return this.versionContainers(projectId)
+  }
+
+  /**
+   * 版本列表分页（B 方案：版本行 + 测试包子行拍平后统一排序、统一分页）。
+   *
+   * 排序和筛选全部在 SQL 里完成，语义与 shared/version-page.ts 的纯函数逐条对齐：
+   * 版本号用 version_sort()（零填充键），空值永远沉底，同值按创建时间倒序，
+   * 再用 rowOrder（版本行 0 / 子行 1）保证父子相邻、可跨页。
+   */
+  pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult {
+    const keyword = (query.search ?? '').trim().toLowerCase()
+    const params = {
+      projectId,
+      tab: query.tab,
+      sortKey: query.sortKey,
+      sortDir: query.sortDir,
+      type: query.type ?? '',
+      keyword: keyword || null,
+      requirementId: query.requirementId || null,
+      bugId: query.bugId || null,
+      device: query.device || null,
+      channel: query.channel || null,
+      limit: Math.max(0, Math.floor(query.limit) || 0),
+      offset: Math.max(0, Math.floor(query.offset) || 0),
+    }
+    const tabMatch = `(@tab = 'all'
+      OR (@tab = 'open' AND rowStatus IN ('planning', 'developing', 'testing'))
+      OR (@tab = 'released' AND rowStatus = 'released')
+      OR (@tab = 'deprecated' AND rowStatus = 'deprecated'))`
+    /* 子行搜索文本，与 shared/version-page.ts 的 buildSearchText 同构 */
+    const buildSearch = (alias: string) => `lower('v' || ${alias}.version || '-' || b.buildNumber || ' ' || COALESCE(b.notes, '') || ' ' ||
+      CASE b.kind WHEN 'internal' THEN '内测' WHEN 'beta' THEN '公测' ELSE '正式' END || ' ' || COALESCE(b.downloadUrl, ''))`
+    const base = `
+      WITH scoped AS (
+        SELECT v.id, v.version, v.status, v.notes, v.channelType, v.deviceType, v.createTime,
+          (SELECT COUNT(*) FROM db_requirements r WHERE r.versionId = v.id AND r.projectId = v.projectId) AS requirementCount,
+          (SELECT COUNT(*) FROM db_bugs b WHERE b.versionId = v.id AND b.projectId = v.projectId) AS bugCount,
+          COALESCE((
+            SELECT b.releasedAt FROM db_version_builds b
+            WHERE b.versionId = v.id AND b.kind = 'production' AND COALESCE(b.releasedAt, '') <> ''
+            ORDER BY b.createTime DESC, b.rowid DESC LIMIT 1
+          ), v.releaseAt, '') AS releaseIso,
+          lower('v' || v.version || ' ' || COALESCE(v.notes, '')) AS searchText
+        FROM db_versions v
+        WHERE v.projectId = @projectId
+          AND (@requirementId IS NULL OR v.id = (
+            SELECT COALESCE(r.versionId, (SELECT vb.versionId FROM db_version_builds vb WHERE vb.id = r.buildId))
+            FROM db_requirements r WHERE r.id = @requirementId))
+          AND (@bugId IS NULL OR v.id = (
+            SELECT COALESCE(bg.versionId, (SELECT vb.versionId FROM db_version_builds vb WHERE vb.id = bg.buildId))
+            FROM db_bugs bg WHERE bg.id = @bugId))
+          AND (@type = '' OR @type = 'formal'
+            OR (@type = 'internal' AND EXISTS (SELECT 1 FROM db_version_builds b WHERE b.versionId = v.id AND b.kind = 'internal'))
+            OR (@type = 'beta' AND EXISTS (SELECT 1 FROM db_version_builds b WHERE b.versionId = v.id AND b.kind = 'beta')))
+          AND (@channel IS NULL
+            OR v.channelType = @channel
+            OR EXISTS (SELECT 1 FROM db_version_builds b WHERE b.versionId = v.id AND b.kind <> 'internal' AND b.channelType = @channel))
+          AND (@device IS NULL
+            OR (@device = '__empty__'
+              AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(v.deviceType) THEN v.deviceType ELSE '[]' END))
+              AND NOT EXISTS (
+                SELECT 1 FROM db_version_builds b,
+                  json_each(CASE WHEN json_valid(b.deviceType) THEN b.deviceType ELSE '[]' END) j
+                WHERE b.versionId = v.id AND b.kind <> 'internal'))
+            OR (@device <> '__empty__'
+              AND (EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(v.deviceType) THEN v.deviceType ELSE '[]' END) jv WHERE jv.value = @device)
+                OR EXISTS (
+                  SELECT 1 FROM db_version_builds b,
+                    json_each(CASE WHEN json_valid(b.deviceType) THEN b.deviceType ELSE '[]' END) j
+                  WHERE b.versionId = v.id AND b.kind <> 'internal' AND j.value = @device))))
+          AND (@keyword IS NULL
+            OR instr(searchText, @keyword) > 0
+            OR EXISTS (
+              SELECT 1 FROM db_version_builds b
+              WHERE b.versionId = v.id AND b.kind <> 'production'
+                AND (@type = '' OR (@type = 'internal' AND b.kind = 'internal') OR (@type = 'beta' AND b.kind = 'beta'))
+                AND (instr(searchText, @keyword) > 0 OR instr(${buildSearch('v')}, @keyword) > 0)))
+      ),
+      rowset AS (
+        SELECT s.id AS versionId, NULL AS buildId, 0 AS rowOrder, s.status AS rowStatus,
+          s.createTime AS containerCreateTime, s.createTime AS rowCreateTime, s.id AS rowId,
+          version_sort(s.version) AS containerVersion,
+          CASE @sortKey WHEN 'version' THEN version_sort(s.version) WHEN 'created' THEN s.createTime ELSE s.releaseIso END AS sortValue
+        FROM scoped s
+        UNION ALL
+        SELECT s.id, b.id, 1, b.status, s.createTime, b.createTime, b.rowid,
+          version_sort(s.version),
+          CASE @sortKey WHEN 'version' THEN version_sort(s.version) WHEN 'created' THEN s.createTime ELSE s.releaseIso END
+        FROM scoped s
+        JOIN db_version_builds b ON b.versionId = s.id
+        WHERE b.kind <> 'production'
+          AND (@type = '' OR (@type = 'internal' AND b.kind = 'internal') OR (@type = 'beta' AND b.kind = 'beta'))
+          AND (@keyword IS NULL
+            OR instr(s.searchText, @keyword) > 0
+            OR instr(${buildSearch('s')}, @keyword) > 0)
+      )
+    `
+    const pageRows = this.db.prepare(`${base}
+      SELECT versionId, buildId FROM rowset
+      WHERE ${tabMatch}
+      ORDER BY (sortValue = '') ASC,
+        CASE WHEN @sortDir = 'desc' THEN sortValue END DESC,
+        CASE WHEN @sortDir = 'asc' THEN sortValue END ASC,
+        containerCreateTime DESC, containerVersion DESC, versionId ASC,
+        rowOrder ASC, rowCreateTime DESC, rowId DESC
+      LIMIT @limit OFFSET @offset`).all(params) as Array<{ versionId: string; buildId: string | null }>
+
+    /* total 就是当前状态页的计数，不再单独跑一次 COUNT（省掉一遍 CTE） */
+    const countsRow = this.db.prepare(`${base}
+      SELECT COUNT(*) AS allCount,
+        COALESCE(SUM(CASE WHEN rowStatus IN ('planning', 'developing', 'testing') THEN 1 ELSE 0 END), 0) AS openCount,
+        COALESCE(SUM(CASE WHEN rowStatus = 'released' THEN 1 ELSE 0 END), 0) AS releasedCount,
+        COALESCE(SUM(CASE WHEN rowStatus = 'deprecated' THEN 1 ELSE 0 END), 0) AS deprecatedCount
+      FROM rowset`).get(params) as { allCount: number; openCount: number; releasedCount: number; deprecatedCount: number }
+
+    const ids = [...new Set(pageRows.map((row) => row.versionId))]
+    const byId = new Map((ids.length > 0 ? this.versionContainers(projectId, ids) : []).map((container) => [container.id, container]))
+    const rows: VersionPageResult['rows'] = []
+    for (const row of pageRows) {
+      const container = byId.get(row.versionId)
+      if (!container) continue
+      if (!row.buildId) {
+        rows.push({ key: `${container.id}::version`, kind: 'version', container })
+        continue
+      }
+      const build = container.builds.find((item) => item.id === row.buildId)
+      if (build) rows.push({ key: build.id, kind: 'build', container, build })
+    }
+    const counts = {
+      all: countsRow.allCount,
+      open: countsRow.openCount,
+      released: countsRow.releasedCount,
+      deprecated: countsRow.deprecatedCount,
+    }
+    return { rows, total: counts[(query.tab ?? 'all') as keyof typeof counts] ?? 0, counts }
+  }
+
+  /** 筛选候选项与设备列宽聚合：一次查询拿到，界面初始化不再读全量容器 */
+  versionFilterOptions(projectId: string): VersionFilterOptions {
+    const params = { projectId }
+    const devices = this.db.prepare(`
+      SELECT DISTINCT value FROM (
+        SELECT j.value AS value FROM db_versions v,
+          json_each(CASE WHEN json_valid(v.deviceType) THEN v.deviceType ELSE '[]' END) j
+        WHERE v.projectId = @projectId
+        UNION ALL
+        SELECT j.value AS value FROM db_version_builds b,
+          json_each(CASE WHEN json_valid(b.deviceType) THEN b.deviceType ELSE '[]' END) j
+        WHERE b.projectId = @projectId AND b.kind <> 'internal'
+      ) WHERE value <> '' ORDER BY value
+    `).all(params) as Array<{ value: string }>
+    const channels = this.db.prepare(`
+      SELECT DISTINCT value FROM (
+        SELECT v.channelType AS value FROM db_versions v WHERE v.projectId = @projectId
+        UNION ALL
+        SELECT b.channelType AS value FROM db_version_builds b
+        WHERE b.projectId = @projectId AND b.kind <> 'internal'
+      ) WHERE value IS NOT NULL AND value <> '' ORDER BY value
+    `).all(params) as Array<{ value: string }>
+    const versionRows = this.db.prepare(`
+      SELECT id, version, json_array_length(CASE WHEN json_valid(deviceType) THEN deviceType ELSE '[]' END) AS deviceCount
+      FROM db_versions WHERE projectId = @projectId
+    `).all(params) as Array<{ id: string; version: string; deviceCount: number | null }>
+    return {
+      devices: devices.map((row) => row.value),
+      channels: channels.map((row) => row.value),
+      maxDeviceCount: versionRows.reduce((max, row) => Math.max(max, row.deviceCount ?? 0), 0),
+      hasEmptyDevice: versionRows.some((row) => (row.deviceCount ?? 0) === 0),
+      versions: versionRows.map((row) => ({ id: row.id, version: row.version })),
+    }
+  }
+
+  getVersionContainer(id: string): ReleaseVersionWithBuilds | null {
+    const row = this.db.prepare('SELECT projectId FROM db_versions WHERE id = ?').get(id) as { projectId: string } | undefined
+    if (!row) return null
+    return this.versionContainers(row.projectId, [id])[0] ?? null
+  }
+
   getReleaseVersion(id: string): ReleaseVersion | null {
     const row = this.db.prepare('SELECT * FROM db_versions WHERE id = ?').get(id) as Record<string, unknown> | undefined
     if (!row) return null
@@ -1179,7 +1501,6 @@ class SqliteStorage implements Storage {
       ...(row as unknown as ReleaseVersion),
       channelType: (row.channelType as string | null) ?? undefined,
       deviceTypes: parseDeviceTypes(row.deviceType),
-      sortOrder: typeof row.sortOrder === 'number' ? row.sortOrder : undefined,
       createdAt: (row.createTime as string) ?? '',
       updatedAt: (row.updateTime as string) ?? '',
     }
@@ -1197,38 +1518,10 @@ class SqliteStorage implements Storage {
     this.assertVersionUniqueness(projectId, version)
     const now = new Date().toISOString()
     const id = randomUUID()
-    /* 新版本默认排在最前：取当前最小序号 - 1，避免整表重排 */
-    const minRow = this.db
-      .prepare('SELECT MIN(sortOrder) AS min FROM db_versions WHERE projectId = ?')
-      .get(projectId) as { min: number | null }
-    const sortOrder = (minRow.min ?? 0) - 1
     this.db
-      .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, channelType, deviceType, sortOrder, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId))), sortOrder, now, now)
+      .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, channelType, deviceType, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId))), now, now)
     return this.getReleaseVersion(id) as ReleaseVersion
-  }
-
-  /** 手动排序：按传入顺序重写这些容器的 sortOrder；未传入的容器保持相对顺序（可只排一部分） */
-  reorderVersionContainers(projectId: string, orderedIds: string[]): void {
-    const moving = [...new Set(orderedIds.filter((id) => typeof id === 'string' && id))]
-    if (moving.length === 0) return
-    const current = (this.db
-      .prepare('SELECT id FROM db_versions WHERE projectId = ? ORDER BY COALESCE(sortOrder, 0) ASC, createTime DESC')
-      .all(projectId) as Array<{ id: string }>).map((row) => row.id)
-    const known = new Set(current)
-    const unknown = moving.find((id) => !known.has(id))
-    if (unknown) throw new Error('排序列表包含不属于该项目的版本')
-    const movingSet = new Set(moving)
-    const anchorIndex = current.findIndex((id) => movingSet.has(id))
-    const rest = current.filter((id) => !movingSet.has(id))
-    /* 插入点：原来排在第一个被移动版本之前的其余版本数量，保证只移动选中块 */
-    const insertAt = current.slice(0, anchorIndex).filter((id) => !movingSet.has(id)).length
-    const next = [...rest.slice(0, insertAt), ...moving, ...rest.slice(insertAt)]
-    this.db.transaction(() => {
-      /* 只写排序序号：不动 updateTime，避免「最近改动」被一次拖拽全部刷新 */
-      const update = this.db.prepare('UPDATE db_versions SET sortOrder = ? WHERE id = ? AND projectId = ?')
-      next.forEach((id, index) => update.run(index, id, projectId))
-    }).immediate()
   }
 
   updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): ReleaseVersion | null {
@@ -1254,7 +1547,7 @@ class SqliteStorage implements Storage {
     // 版本号变化时同步需求/BUG 的文本快照
     if (version !== current.version) {
       this.db.prepare('UPDATE db_requirements SET version = ? WHERE versionId = ?').run(version, id)
-    this.db.prepare('UPDATE db_bugs SET version = ? WHERE versionId = ?').run(version, id)
+      this.db.prepare('UPDATE db_bugs SET version = ? WHERE versionId = ?').run(version, id)
     }
     return this.getReleaseVersion(id)
   }
@@ -1615,6 +1908,16 @@ class MemoryStorage implements Storage {
     return next
   }
 
+  pageTasks(projectId: string, query: TaskPageQuery): TaskPageResult {
+    const source = query.kind === 'requirements' ? this.listRequirements(projectId) : this.listBugs(projectId)
+    return pageTaskRows(source as unknown as TaskPageRow[], query)
+  }
+
+  taskFilterOptions(kind: TaskKind, projectId: string): TaskFilterOptions {
+    const rows = kind === 'requirements' ? this.listRequirements(projectId) : this.listBugs(projectId)
+    return taskFilterOptionsOf(rows as unknown as TaskPageRow[])
+  }
+
   listRequirements(projectId: string): Requirement[] {
     return this.reqs.filter((r) => r.projectId === projectId)
   }
@@ -1810,12 +2113,8 @@ class MemoryStorage implements Storage {
   listVersions(projectId: string): ReleaseVersionWithBuilds[] {
     return this.vers
       .filter((v) => v.projectId === projectId)
-      .sort((a, b) => {
-        const left = a.sortOrder ?? Number.MAX_SAFE_INTEGER
-        const right = b.sortOrder ?? Number.MAX_SAFE_INTEGER
-        if (left !== right) return left - right
-        return b.createdAt.localeCompare(a.createdAt)
-      })
+      /* 固定按版本号排序（逐段比较，越大越靠前），同版本号按创建时间倒序 */
+      .sort((a, b) => compareVersionNumbers(b.version, a.version) || b.createdAt.localeCompare(a.createdAt))
       .map((container) => ({
         ...container,
         builds: this.builds
@@ -1825,6 +2124,46 @@ class MemoryStorage implements Storage {
         requirementCount: this.reqs.filter((r) => r.versionId === container.id && r.projectId === projectId).length,
         bugCount: this.bugs.filter((b) => b.versionId === container.id && b.projectId === projectId).length,
       }))
+  }
+
+  /** 内存兜底：直接复用 shared 的纯函数实现，与 SQLite 侧语义一一对应 */
+  pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult {
+    return pageVersionRows(this.listVersions(projectId), query, {
+      containerIdOfRequirement: (id) => this.containerIdOfTask(this.reqs, id),
+      containerIdOfBug: (id) => this.containerIdOfTask(this.bugs, id),
+    })
+  }
+
+  /** 需求 / BUG → 所属版本容器：优先 versionId，其次经 buildId 反查 */
+  private containerIdOfTask(rows: Array<{ id: string; versionId?: string; buildId?: string }>, id: string): string | undefined {
+    const row = rows.find((item) => item.id === id)
+    if (!row) return undefined
+    if (row.versionId) return row.versionId
+    if (!row.buildId) return undefined
+    return this.builds.find((build) => build.id === row.buildId)?.versionId
+  }
+
+  versionFilterOptions(projectId: string): VersionFilterOptions {
+    const devices = new Set<string>()
+    const channels = new Set<string>()
+    let maxDeviceCount = 0
+    let hasEmptyDevice = false
+    const versions: Array<{ id: string; version: string }> = []
+    for (const container of this.listVersions(projectId)) {
+      const deviceCount = container.deviceTypes?.length ?? 0
+      maxDeviceCount = Math.max(maxDeviceCount, deviceCount)
+      if (deviceCount === 0) hasEmptyDevice = true
+      versions.push({ id: container.id, version: container.version })
+      for (const value of containerDeviceValues(container)) devices.add(value)
+      for (const value of containerChannelValues(container)) channels.add(value)
+    }
+    return { devices: [...devices].sort(), channels: [...channels].sort(), maxDeviceCount, hasEmptyDevice, versions }
+  }
+
+  getVersionContainer(id: string): ReleaseVersionWithBuilds | null {
+    const row = this.vers.find((item) => item.id === id)
+    if (!row) return null
+    return this.listVersions(row.projectId).find((item) => item.id === id) ?? null
   }
 
   getReleaseVersion(id: string): ReleaseVersion | null {
@@ -1837,30 +2176,10 @@ class MemoryStorage implements Storage {
       throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
     }
     const now = new Date().toISOString()
-    const siblings = this.vers.filter((v) => v.projectId === projectId)
-    const minOrder = siblings.length ? siblings.reduce((min, v) => Math.min(min, v.sortOrder ?? 0), Number.MAX_SAFE_INTEGER) : 0
     const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, downloadUrl: input.downloadUrl, channelType: input.channelType?.trim() || undefined,
-      deviceTypes: resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId)), sortOrder: minOrder - 1, createdAt: now, updatedAt: now }
+      deviceTypes: resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId)), createdAt: now, updatedAt: now }
     this.vers.push(container)
     return container
-  }
-
-  reorderVersionContainers(projectId: string, orderedIds: string[]): void {
-    const moving = [...new Set(orderedIds.filter((id) => typeof id === 'string' && id))]
-    if (moving.length === 0) return
-    const current = this.listVersions(projectId).map((row) => row.id)
-    const known = new Set(current)
-    const unknown = moving.find((id) => !known.has(id))
-    if (unknown) throw new Error('排序列表包含不属于该项目的版本')
-    const movingSet = new Set(moving)
-    const anchorIndex = current.findIndex((id) => movingSet.has(id))
-    const rest = current.filter((id) => !movingSet.has(id))
-    const insertAt = current.slice(0, anchorIndex).filter((id) => !movingSet.has(id)).length
-    const next = [...rest.slice(0, insertAt), ...moving, ...rest.slice(insertAt)]
-    next.forEach((id, index) => {
-      const row = this.vers.find((v) => v.id === id)
-      if (row) row.sortOrder = index
-    })
   }
 
   updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): ReleaseVersion | null {
@@ -2119,6 +2438,8 @@ export class ProjectDatabase {
     return this.storage.mutateAttachments(kind, projectId, id, mutate)
   }
   listRequirements(projectId: string): Requirement[] { return this.storage.listRequirements(projectId) }
+  pageTasks(projectId: string, query: TaskPageQuery): TaskPageResult { return this.storage.pageTasks(projectId, query) }
+  taskFilterOptions(kind: TaskKind, projectId: string): TaskFilterOptions { return this.storage.taskFilterOptions(kind, projectId) }
   withTaskWrite<T>(callback: () => T): T { return this.storage.withTaskWrite(callback) }
   createRequirement(projectId: string, input: RequirementInput): Requirement { return this.storage.createRequirement(projectId, input) }
   updateRequirement(id: string, input: RequirementInput): Requirement | null { return this.storage.updateRequirement(id, input) }
@@ -2132,11 +2453,11 @@ export class ProjectDatabase {
   updateInspiration(id: string, input: InspirationInput): Inspiration | null { return this.storage.updateInspiration(id, input) }
   deleteInspiration(id: string): void { this.storage.deleteInspiration(id) }
   listVersions(projectId: string): ReleaseVersionWithBuilds[] { return this.storage.listVersions(projectId) }
+  pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult { return this.storage.pageVersions(projectId, query) }
+  versionFilterOptions(projectId: string): VersionFilterOptions { return this.storage.versionFilterOptions(projectId) }
+  getVersionContainer(id: string): ReleaseVersionWithBuilds | null { return this.storage.getVersionContainer(id) }
   getReleaseVersion(id: string): ReleaseVersion | null { return this.storage.getReleaseVersion(id) }
   createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion { return this.storage.createVersionContainer(projectId, input) }
-  reorderVersionContainers(projectId: string, orderedIds: string[]): void {
-    return this.storage.reorderVersionContainers(projectId, orderedIds)
-  }
   updateVersionContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): ReleaseVersion | null {
     return this.storage.updateVersionContainer(id, input)
   }

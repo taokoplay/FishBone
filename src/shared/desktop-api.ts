@@ -20,6 +20,9 @@ import type {
 import type { VaultPermissionPatch } from './vault-permissions'
 import type { ReleaseNoteEntry } from './release-notes'
 import type { ActivitySnapshot, CallRecord } from './activity'
+import type { CaptureAutoConfirm } from './capture'
+import type { VersionFilterOptions, VersionPageQuery, VersionPageResult } from './version-page'
+import type { TaskFilterOptions, TaskKind, TaskPageQuery, TaskPageResult } from './task-page'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -230,12 +233,22 @@ export interface DesktopApi {
     pickFiles(): Promise<{ ok: true; files: Array<{ name: string; dataBase64: string; mime: string }>; skipped: string[] }>
   }
   tasks: {
+    /** 任务清单（需求 / BUG）分页：排序、筛选、分页由数据层完成 */
+    page(projectId: string, query: TaskPageQuery): Promise<TaskPageResult>
+    /** 任务筛选项（标签 / 版本 / 分类）：只在数据变化时取一次 */
+    filters(projectId: string, kind: TaskKind): Promise<TaskFilterOptions>
     addAttachment(payload: { projectId: string; taskId: string; fileName: string; dataBase64: string }):
       Promise<{ ok: true; attachment: TaskAttachment } | { ok: false; error: string }>
   }
   versions: {
     /** 版本容器列表（内嵌发布记录与范围统计） */
     list(projectId: string): Promise<ReleaseVersionWithBuilds[]>
+    /** 版本列表分页：排序 / 筛选 / 分页 / 状态页计数由数据层完成（版本行 + 测试包子行扁平分页） */
+    page(projectId: string, query: VersionPageQuery): Promise<VersionPageResult>
+    /** 筛选候选项与设备列宽聚合：界面初始化不必读全量容器 */
+    options(projectId: string): Promise<VersionFilterOptions>
+    /** 按 id 取单个版本容器（含发布记录），抽屉与聚焦用 */
+    get(id: string): Promise<ReleaseVersionWithBuilds | null>
     createContainer(projectId: string, input: VersionContainerInput): Promise<ReleaseVersion>
     updateContainer(id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }): Promise<ReleaseVersion | null>
     removeContainer(id: string): Promise<void>
@@ -243,8 +256,6 @@ export interface DesktopApi {
     /** 内测/公测包可修正类型、Build 号、发布时间与所属正式版（versionId）；正式包不可改 */
     updateBuild(id: string, input: Partial<VersionBuildInput & { buildNumber: string }>): Promise<VersionBuild | null>
     removeBuild(id: string): Promise<void>
-    /** 手动排序：按传入顺序重写这些版本容器的 sortOrder（未传入的版本保持相对位置） */
-    reorder(projectId: string, orderedIds: string[]): Promise<void>
     /** 把需求/BUG 关联到具体发布记录（测试包）；buildId 为空则取消关联（同时断开版本归属） */
     linkBuildItems(payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }): Promise<void>
     /** 结转：把选中需求/BUG 的版本关联改到目标容器（null = 退回未分配池） */
@@ -327,12 +338,21 @@ export interface DesktopApi {
     openPath(target: string): Promise<{ ok: true } | { error: string }>
     writeProjectManifest(directory: string, manifest: ProjectManifest): Promise<{ path: string } | { error: string }>
     inspectProjectFolder(directory: string): Promise<
-      { status: 'none' } | { status: 'missing' } | { status: 'incomplete' } | { status: 'ok'; manifest: unknown }
+      | { status: 'none' }
+      | { status: 'missing' }
+      | { status: 'incomplete' }
+      /** 存在但读不到（磁盘未挂载 / 无权限 / 网络断开），不能当成「已删除」 */
+      | { status: 'unreadable'; message: string }
+      | { status: 'ok'; manifest: unknown }
     >
   }
   dialog: {
     pickDirectory(defaultPath?: string): Promise<string | null>
     pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
+  }
+  capture: {
+    getSettings(): Promise<CaptureAutoConfirm>
+    setSettings(patch: Partial<CaptureAutoConfirm>): Promise<CaptureAutoConfirm>
   }
   app: {
     /** 切换 Windows 11 窗口材质（mica / acrylic / none），返回实际生效值 */

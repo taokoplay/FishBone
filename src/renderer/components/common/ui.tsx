@@ -1,7 +1,15 @@
 import type { Inspiration } from '../../../shared/models'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ComboBox, Select } from './Select'
-import { TableHead, timeValue, useTableSort, type SortState, type TableColumn } from './Table'
+import { useTableSort } from './Table'
+import { DataTable, TableSearch, type DataTableColumn } from './DataTable'
+import { RowMenu, type RowMenuItem } from './RowMenu'
+import {
+  TASK_PAGE_DEFAULT_SIZE,
+  taskRankLabel,
+  type TaskFilterOptions,
+  type TaskPageRow,
+} from '../../../shared/task-page'
 import { REQUIREMENT_STATUS, BUG_STATUS } from '../tasks/TaskEditor'
 
 
@@ -112,19 +120,9 @@ export function Empty({ title, hint }: { title: string; hint?: string }) {
   )
 }
 
-/** 统一成 P0–P3 徽标：严重程度与历史中文优先级都映射过来 */
-const SEVERITY_LABEL: Record<string, string> = {
-  blocker: 'P0', critical: 'P1', major: 'P2', minor: 'P3',
-}
-const PRIORITY_LABEL: Record<string, string> = {
-  紧急: 'P0', 高: 'P1', 中: 'P2', 低: 'P3',
-}
-
-const badgeText = (kind: 'requirements' | 'bugs', row: WorkRow): string => {
-  const raw = kind === 'requirements' ? row.priority : row.severity
-  if (!raw) return ''
-  return (kind === 'requirements' ? PRIORITY_LABEL[raw] : SEVERITY_LABEL[raw]) ?? raw
-}
+/** 统一成 P0–P3 徽标：归一化与排序档位共用 shared/task-page.ts 的实现 */
+const badgeText = (kind: 'requirements' | 'bugs', row: WorkRow): string =>
+  taskRankLabel(kind, row as unknown as TaskPageRow)
 
 /** 中文日期：2025年9月27日 */
 const cnDate = (iso?: string | null) => {
@@ -134,153 +132,27 @@ const cnDate = (iso?: string | null) => {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
 }
 
-/* ── 任务清单排序 ─────────────────────────────── */
+/* 任务清单的排序键：与 shared/task-page.ts 的 TaskSortKey 对齐 */
 type TaskSortKey = 'priority' | 'created' | 'updated'
 
-/** 重要程度权重：P0 最优先；中文 / 英文历史值经 badgeText 归一后取数字，未填写返回 null */
-const priorityRank = (kind: 'requirements' | 'bugs', row: WorkRow): number | null => {
-  const match = /P(\d+)/i.exec(badgeText(kind, row))
-  return match ? Number(match[1]) : null
-}
-
-/** 参与排序的时间：创建时间取 createTime，更新时间缺省时退到创建时间 */
-const sortTimeOf = (row: WorkRow, key: TaskSortKey): number =>
-  timeValue(key === 'created' ? row.createTime : row.updateTime ?? row.createTime)
-
-/**
- * 任务清单排序：重要程度 / 创建时间 / 更新时间。
- * 未填重要程度的行永远沉底；同级（同优先级 / 同一天）按更新时间倒序，顺序稳定。
- */
-const sortWorkRows = (rows: WorkRow[], kind: 'requirements' | 'bugs', sort: SortState<TaskSortKey>): WorkRow[] =>
-  [...rows].sort((a, b) => {
-    if (sort.key === 'priority') {
-      const left = priorityRank(kind, a)
-      const right = priorityRank(kind, b)
-      if (left !== right) {
-        if (left === null) return 1
-        if (right === null) return -1
-        return sort.dir === 'desc' ? left - right : right - left
-      }
-    } else {
-      const left = sortTimeOf(a, sort.key)
-      const right = sortTimeOf(b, sort.key)
-      if (left !== right) return sort.dir === 'desc' ? right - left : left - right
-    }
-    return sortTimeOf(b, 'updated') - sortTimeOf(a, 'updated')
-  })
-
-/** 任务清单表头：列宽由 .task-table 的 --table-cols 决定，这里只声明列与排序键 */
-const TASK_HEAD_COLUMNS: TableColumn<TaskSortKey>[] = [
-  { className: 'task-col-title', label: '标题', sortKey: 'priority', sortName: '重要程度', note: 'P0 最优先' },
-  { className: 'task-col-status', label: '状态' },
-  { className: 'task-col-created', label: '创建时间', sortKey: 'created' },
-  { className: 'task-col-access', label: '更新时间', sortKey: 'updated' },
-  { className: 'task-col-actions', label: '' },
-]
-
-/** 行尾「⋯」菜单：复制标题 / 来源 / ID */
-function RowMenu({ row, kind, onDelete, linkedInspirations, onPreviewInspiration }: {
-  row: WorkRow
-  kind: 'requirements' | 'bugs'
-  onDelete?: (row: WorkRow) => void
-  /** 该需求已关联的灵感（菜单顶部展示） */
-  linkedInspirations?: Inspiration[]
-  /** 点击灵感 / 查看灵感 → 预览弹窗（传入要展示的所有灵感） */
-  onPreviewInspiration?: (list: Inspiration[]) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [arming, setArming] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) {
-        setOpen(false)
-        setArming(false)
-      }
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        setArming(false)
-      }
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  const copy = (value?: string) => {
-    setOpen(false)
-    if (value) navigator.clipboard?.writeText(value).catch(() => undefined)
-  }
-
-  const closeMenu = () => { setOpen(false); setArming(false) }
-
-  return (
-    <div className="task-row-menu" ref={wrapRef}>
-      <button className="task-more" title="更多" onClick={(event) => { event.stopPropagation(); setOpen((v) => { if (v) setArming(false); return !v }) }}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-          <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
-        </svg>
-      </button>
-      {open && (
-        <div className="menu task-row-menu-panel" onClick={(event) => event.stopPropagation()}>
-          {(linkedInspirations ?? []).length > 0 && (
-            <>
-              <button
-                className="menu-item menu-item-ins"
-                onClick={() => {
-                  closeMenu()
-                  onPreviewInspiration?.(linkedInspirations ?? [])
-                }}
-              >
-                查看灵感
-              </button>
-              <div className="menu-divider" />
-            </>
-          )}
-          <button className="menu-item" onClick={() => copy(row.title)}>复制标题</button>
-          <button className="menu-item" onClick={() => copy(row.source)}>复制来源</button>
-          <button className="menu-item" onClick={() => copy(row.id)}>复制 ID</button>
-          {onDelete && (
-            <>
-            <div className="menu-divider" />
-            <button
-              className={`menu-item danger${arming ? ' arming' : ''}`}
-              onClick={() => {
-                if (!arming) { setArming(true); return }
-                closeMenu()
-                onDelete(row)
-              }}
-            >
-              <Icon name="trash" size={15} />{arming ? '确认删除' : '删除'}
-            </button>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  )
+/** 行菜单里的「复制」：剪贴板不可用（沙箱/无权限）时静默忽略 */
+const copyText = (value?: string) => {
+  if (value) navigator.clipboard?.writeText(value).catch(() => undefined)
 }
 
 /** 任务清单表格：标题(含描述与标签) / 状态 / 创建时间 / 更新时间 */
 export function WorkList({
-  rows, kind, owner, ownerInitial, onEdit, onDelete, tagLibrary, inspirationCountOf, inspirationsOf,
+  projectId, rows, kind, onEdit, onDelete, inspirationCountOf, inspirationsOf,
 }: {
+  projectId: string
+  /** 父级的全量行：分页后不再从这里取数据，只作为「外部数据变了 → 重新取页」的信号 */
   rows: WorkRow[]
   kind: 'requirements' | 'bugs'
   owner?: string
   ownerInitial?: string
   onEdit?: (row: WorkRow) => void
   onDelete?: (row: WorkRow) => void
-  /** 标签库：标签筛选候选 = 标签库 + 数据中出现的标签 */
-  tagLibrary?: string[]
-  /** 某需求已关联的灵感数量（关联灵感筛选） */
+  /** 某需求已关联的灵感数量（行内徽标） */
   inspirationCountOf?: (requirementId: string) => number
   /** 某需求已关联的灵感列表（行菜单展示 + 预览） */
   inspirationsOf?: (requirementId: string) => Inspiration[]
@@ -293,147 +165,220 @@ export function WorkList({
   const [categoryFilter, setCategoryFilter] = useState('')
   const [tagFilter, setTagFilter] = useState('')
   const [inspFilter, setInspFilter] = useState('')
+  /** 分页：排序 / 筛选 / 分页都由数据层完成（见 shared/task-page.ts） */
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(TASK_PAGE_DEFAULT_SIZE)
+  const [pageRows, setPageRows] = useState<TaskPageRow[]>([])
+  const [total, setTotal] = useState(0)
+  const [filters, setFilters] = useState<TaskFilterOptions>({ tags: [], versions: [], categories: [] })
+  const [loading, setLoading] = useState(true)
   /** 行菜单点击灵感 / 查看灵感 → 只读预览弹窗（列表） */
   const [previewList, setPreviewList] = useState<Inspiration[] | null>(null)
+
+  const hasFilter = Boolean(search.trim() || statusFilter || versionFilter || categoryFilter || tagFilter || inspFilter)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const currentPage = Math.min(page, totalPages)
+
+  /* 改筛选 / 改排序 / 改每页行数后回到第一页 */
+  useEffect(() => {
+    setPage(1)
+  }, [search, statusFilter, versionFilter, categoryFilter, tagFilter, inspFilter, sort.key, sort.dir, pageSize])
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    void window.desktopApi.tasks.page(projectId, {
+      kind,
+      sortKey: sort.key,
+      sortDir: sort.dir,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      search: search.trim() || undefined,
+      status: statusFilter || undefined,
+      version: versionFilter || undefined,
+      category: categoryFilter || undefined,
+      tag: tagFilter || undefined,
+      inspiration: inspFilter === '有关联灵感' ? 'linked' : inspFilter === '无关联灵感' ? 'unlinked' : '',
+    }).then((result) => {
+      if (cancelled) return
+      setPageRows(result.rows)
+      setTotal(result.total)
+    }).catch(() => {
+      if (cancelled) return
+      setPageRows([])
+      setTotal(0)
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [projectId, kind, sort.key, sort.dir, page, pageSize, search, statusFilter, versionFilter, categoryFilter, tagFilter, inspFilter, rows])
+
+  /* 筛选项只在数据变化（父级重载）时取一次，翻页 / 改排序不重复算 */
+  useEffect(() => {
+    let cancelled = false
+    void window.desktopApi.tasks.filters(projectId, kind).then((next) => {
+      if (!cancelled) setFilters(next)
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [projectId, kind, rows])
 
   // 状态枚举 ↔ 中文标签（与 TaskEditor 枚举一致，前端为准）
   const statusPairs = kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS
   const statusLabelOf = (value?: string | null) =>
     statusPairs.find(([v]) => v === value)?.[1] ?? value ?? ''
-  // 筛选按枚举值过滤、按中文标签展示；数据里的未知值（旧库残留）原样附带
-  // 首项固定「全部」：空值 = 不按状态过滤，选中具体值后可悬停按钮 × 取消
-  const statusOptions = useMemo(() => {
-    const preset = statusPairs.map(([value, label]) => ({ value, label }))
-    const extra = [...new Set(
-      rows.map((row) => row.status).filter(
-        (value): value is string => Boolean(value) && !statusPairs.some(([v]) => v === value),
+  const statusOptions = [
+    { value: '', label: '全部' },
+    ...statusPairs.map(([value, label]) => ({ value, label })),
+  ]
+
+  const sourceRows = pageRows as unknown as WorkRow[]
+
+  /** 列定义同时驱动表头与行：加列 / 调列只改这一处，栅格位置仍由 styles.css 的 --table-cols 决定 */
+  const columns: DataTableColumn<WorkRow, TaskSortKey>[] = [
+    {
+      className: 'task-col-title',
+      label: '标题',
+      sortKey: 'priority',
+      sortName: '重要程度',
+      note: 'P0 最优先',
+      render: (row) => (
+        <>
+          <Badge text={badgeText(kind, row)} />
+          <div className="task-title-main">
+            <div className="task-title-line">
+              <span className="task-title" title={row.title}>{row.title}</span>
+            </div>
+            {row.description && (
+              <div className="task-desc" title={row.description}>
+                {row.description.replace(/[#*`>\-\[\]]/g, '').trim()}
+              </div>
+            )}
+            <div className="task-chips">
+              {(row.tags ?? []).map((tag) => (
+                <span className="task-chip tag" key={tag}>#{tag}</span>
+              ))}
+              {row.version && <span className="task-chip tag" key="ver">#{row.version}</span>}
+              {row.fixVersion && <span className="task-chip tag" key="fixver">#{row.fixVersion}</span>}
+              {row.category && <span className="task-chip category">{row.category}</span>}
+              {(row.projectTypes ?? []).slice(0, 3).map((type) => (
+                <span className="task-chip" key={type}>{type}</span>
+              ))}
+              {row.attachments && row.attachments.length > 0 && (
+                <span className="task-chip attach">📎 {row.attachments.length}</span>
+              )}
+              {(inspirationCountOf?.(row.id) ?? 0) > 0 && (
+                <span className="task-chip attach" title="已关联灵感数量">灵感 {inspirationCountOf?.(row.id)}</span>
+              )}
+            </div>
+          </div>
+        </>
       ),
-    )].map((value) => ({ value, label: value }))
-    return [{ value: '', label: '全部' }, ...preset, ...extra]
-  }, [kind, rows, statusPairs])
-  const versionOptions = useMemo(() => [...new Set(rows.flatMap((row) => [row.version, row.fixVersion]).filter(Boolean))].sort() as string[], [rows])
-  const categoryOptions = useMemo(() => [...new Set(rows.map((row) => row.category).filter(Boolean))].sort() as string[], [rows])
-  const tagOptions = useMemo(
-    () => [...new Set([...(tagLibrary ?? []), ...rows.flatMap((row) => row.tags ?? [])])].sort() as string[],
-    [tagLibrary, rows],
-  )
+    },
+    {
+      className: 'task-col-status',
+      label: '状态',
+      render: (row) => <span className="task-status">{statusLabelOf(row.status)}</span>,
+    },
+    { className: 'task-col-created', label: '创建时间', sortKey: 'created', render: (row) => cnDate(row.createTime) },
+    { className: 'task-col-access', label: '更新时间', sortKey: 'updated', render: (row) => cnDate(row.updateTime ?? row.createTime) },
+    {
+      className: 'task-col-actions',
+      label: '',
+      render: (row) => {
+        const linked = inspirationsOf?.(row.id) ?? []
+        const items: RowMenuItem[] = []
+        if (linked.length > 0) {
+          items.push({ label: '查看灵感', className: 'menu-item-ins', onSelect: () => setPreviewList(linked) })
+        }
+        items.push(
+          { label: '复制标题', separatorBefore: true, onSelect: () => copyText(row.title) },
+          { label: '复制来源', onSelect: () => copyText(row.source) },
+          { label: '复制 ID', onSelect: () => copyText(row.id) },
+        )
+        if (onDelete) {
+          items.push({
+            label: '删除',
+            confirmLabel: '确认删除',
+            icon: <Icon name="trash" size={15} />,
+            danger: true,
+            separatorBefore: true,
+            onSelect: () => onDelete(row),
+          })
+        }
+        return <RowMenu items={items} />
+      },
+    },
+  ]
 
-  const filtered = rows.filter((row) => {
-    if (search && !row.title.toLowerCase().includes(search.trim().toLowerCase())) return false
-    if (statusFilter && row.status !== statusFilter) return false
-    if (versionFilter && row.version !== versionFilter && row.fixVersion !== versionFilter) return false
-    if (categoryFilter && row.category !== categoryFilter) return false
-    if (tagFilter && !(row.tags ?? []).includes(tagFilter)) return false
-    if (inspFilter && inspirationCountOf) {
-      const count = inspirationCountOf(row.id)
-      if (inspFilter === '有关联灵感' && count === 0) return false
-      if (inspFilter === '无关联灵感' && count > 0) return false
-    }
-    return true
-  })
-
-  const sorted = sortWorkRows(filtered, kind, sort)
-
-  if (rows.length === 0) {
+  if (!loading && total === 0 && !hasFilter) {
     return kind === 'requirements'
       ? <Empty title="暂无需求" hint="从渠道、用户访谈或个人规划中收集需求" />
       : <Empty title="暂无 BUG" hint="记录并跟踪开发过程中发现的问题" />
   }
 
+  const goToPage = (next: number) => setPage(Math.min(Math.max(1, next), totalPages))
+
   return (
     <div className="task-list">
-    <div className="task-table">
-      <div className="task-filters">
-        <div className="task-search">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索标题"
+      <DataTable
+        columns={columns}
+        rows={sourceRows}
+        rowKey={(row) => row.id}
+        sort={sort}
+        onToggleSort={toggleSort}
+        onRowOpen={onEdit}
+        endMarker
+        toolbar={<>
+          <TableSearch value={search} onChange={setSearch} placeholder="搜索标题" />
+          <Select value={statusFilter} options={statusOptions} onChange={setStatusFilter} align="left" clearable />
+          <ComboBox value={versionFilter} options={filters.versions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} clearable />
+          <ComboBox value={categoryFilter} options={filters.categories} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} clearable />
+          <ComboBox value={tagFilter} options={filters.tags} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} clearable />
+          {inspirationCountOf && (
+            <ComboBox
+              value={inspFilter}
+              options={['有关联灵感', '无关联灵感']}
+              onChange={setInspFilter}
+              freeText={false}
+              placeholder="关联灵感"
+              menuWidth={140}
+              clearable
+            />
+          )}
+          <button type="button" className="task-filter-clear" onClick={() => {
+            setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter(''); setInspFilter('')
+          }}>清空筛选</button>
+        </>}
+      />
+
+      {!loading && total === 0 && hasFilter && (
+        <Empty
+          title={kind === 'requirements' ? '没有符合条件的需求' : '没有符合条件的 BUG'}
+          hint="调整筛选条件，或清空筛选"
+        />
+      )}
+
+      {total > 0 && (
+        <div className="ver-pager">
+          <span className="ver-pager-total">共 {total} 条</span>
+          <Select
+            value={String(pageSize)}
+            options={[30, 50, 100].map((size) => ({ value: String(size), label: `${size} 条/页` }))}
+            onChange={(value) => setPageSize(Number(value) || TASK_PAGE_DEFAULT_SIZE)}
+            align="left"
+            menuWidth={112}
+            title="每页条数"
           />
-          {search && (
-            <button type="button" className="task-search-clear" title="清空" onClick={() => setSearch('')}>×</button>
+          {totalPages > 1 && (
+            <>
+              <span className="ver-pager-spacer" />
+              <button type="button" className="ver-page-btn" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>上一页</button>
+              <span className="ver-pager-page">第 {currentPage} / {totalPages} 页</span>
+              <button type="button" className="ver-page-btn" disabled={currentPage >= totalPages} onClick={() => goToPage(currentPage + 1)}>下一页</button>
+            </>
           )}
         </div>
-        <Select value={statusFilter} options={statusOptions} onChange={setStatusFilter} align="left" clearable />
-        <ComboBox value={versionFilter} options={versionOptions} onChange={setVersionFilter} freeText={false} placeholder="版本" menuWidth={140} clearable />
-        <ComboBox value={categoryFilter} options={categoryOptions} onChange={setCategoryFilter} freeText={false} placeholder="分类" menuWidth={140} clearable />
-        <ComboBox value={tagFilter} options={tagOptions} onChange={setTagFilter} freeText={false} placeholder="标签" menuWidth={140} clearable />
-        {inspirationCountOf && (
-          <ComboBox
-            value={inspFilter}
-            options={['有关联灵感', '无关联灵感']}
-            onChange={setInspFilter}
-            freeText={false}
-            placeholder="关联灵感"
-            menuWidth={140}
-            clearable
-          />
-        )}
-        <button type="button" className="task-filter-clear" onClick={() => {
-          setSearch(''); setStatusFilter(''); setVersionFilter(''); setCategoryFilter(''); setTagFilter(''); setInspFilter('')
-        }}>清空筛选</button>
-      </div>
-
-      <TableHead columns={TASK_HEAD_COLUMNS} sort={sort} onToggleSort={toggleSort} />
-
-      {sorted.map((row) => (
-        <div
-          className="task-row"
-          key={row.id}
-          onClick={() => onEdit?.(row)}
-          role={onEdit ? 'button' : undefined}
-          tabIndex={onEdit ? 0 : undefined}
-          onKeyDown={(event) => { if (onEdit && event.key === 'Enter') onEdit(row) }}
-        >
-          <div className="task-col-title">
-            <Badge text={badgeText(kind, row)} />
-            <div className="task-title-main">
-              <div className="task-title-line">
-                <span className="task-title" title={row.title}>{row.title}</span>
-              </div>
-              {row.description && (
-                <div className="task-desc" title={row.description}>
-                  {row.description.replace(/[#*`>\-\[\]]/g, '').trim()}
-                </div>
-              )}
-              <div className="task-chips">
-                {(row.tags ?? []).map((tag) => (
-                  <span className="task-chip tag" key={tag}>#{tag}</span>
-                ))}
-                {row.version && <span className="task-chip tag" key="ver">#{row.version}</span>}
-                {row.fixVersion && <span className="task-chip tag" key="fixver">#{row.fixVersion}</span>}
-                {row.category && <span className="task-chip category">{row.category}</span>}
-                {(row.projectTypes ?? []).slice(0, 3).map((type) => (
-                  <span className="task-chip" key={type}>{type}</span>
-                ))}
-                {row.attachments && row.attachments.length > 0 && (
-                  <span className="task-chip attach">📎 {row.attachments.length}</span>
-                )}
-                {(inspirationCountOf?.(row.id) ?? 0) > 0 && (
-                  <span className="task-chip attach" title="已关联灵感数量">灵感 {inspirationCountOf?.(row.id)}</span>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="task-col-status"><span className="task-status">{statusLabelOf(row.status)}</span></div>
-          <div className="task-col-created">{cnDate(row.createTime)}</div>
-          <div className="task-col-access">{cnDate(row.updateTime ?? row.createTime)}</div>
-          <div className="task-col-actions">
-            <RowMenu
-              row={row}
-              kind={kind}
-              onDelete={onDelete}
-              linkedInspirations={inspirationsOf?.(row.id)}
-              onPreviewInspiration={setPreviewList}
-            />
-          </div>
-        </div>
-      ))}
-
-      {sorted.length > 0 && <div className="task-end"><i /><span>已经到底了</span><i /></div>}
+      )}
 
       {previewList && previewList.length > 0 && (
         <div className="ins-preview-mask" onClick={() => setPreviewList(null)}>
@@ -456,15 +401,6 @@ export function WorkList({
             </div>
           </div>
         </div>
-      )}
-
-    </div>
-
-      {sorted.length === 0 && (
-        <Empty
-          title={kind === 'requirements' ? '没有符合条件的需求' : '没有符合条件的 BUG'}
-          hint="调整筛选条件，或清空筛选"
-        />
       )}
     </div>
   )

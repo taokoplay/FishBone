@@ -4,6 +4,7 @@ import type { Project } from '../../shared/models'
 import { Modal } from './Modal'
 import { Select } from './common/Select'
 import { toast } from './common/Toast'
+import { CallRecordDetailDrawer } from './CallRecordDetailDrawer'
 import './CallRecordsSettings.css'
 
 type Range = 'today' | '7d' | 'all'
@@ -25,6 +26,14 @@ const SUBJECT_LABELS: Record<ActivitySubject, string> = {
 
 const PHASE_LABELS: Record<ActivityPhase, string> = {
   started: '进行中', succeeded: '成功', failed: '失败', partial: '部分成功', unknown: '已中断',
+}
+
+function canOpenRecord(item: CallRecord): boolean {
+  if (item.phase !== 'succeeded' || item.action === 'delete') return false
+  if (item.subject === 'project') return Boolean(item.projectId)
+  if (item.subject === 'task' || item.subject === 'inspiration' || item.subject === 'version') return Boolean(item.resourceId)
+  if (item.subject === 'document') return Boolean(item.documentPath || item.resourceId)
+  return false
 }
 
 const KNOWLEDGE_LABELS: Record<KnowledgeOperation, string> = {
@@ -50,6 +59,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   const [clients, setClients] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [clearOpen, setClearOpen] = useState(false)
+  const [detail, setDetail] = useState<CallRecord | null>(null)
 
   const since = useMemo(() => {
     if (range === 'today') return new Date().setHours(0, 0, 0, 0)
@@ -126,10 +136,32 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
               <span className="calls-time">{formatTime(item.updatedAt)}</span>
               <span className={`calls-phase ${item.phase}`}>{PHASE_LABELS[item.phase]}</span>
               <span className="calls-client" title={item.client ?? '未知来源'}>{item.client ?? (item.source === 'gui' ? '桌面端' : '未知来源')}</span>
-              <span className="calls-action">
-                {item.knowledgeOperation ? KNOWLEDGE_LABELS[item.knowledgeOperation] : `${ACTION_LABELS[item.action]}${SUBJECT_LABELS[item.subject]}`}
-                {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
-              </span>
+              {(() => {
+                const label = item.knowledgeOperation
+                  ? KNOWLEDGE_LABELS[item.knowledgeOperation]
+                  : `${ACTION_LABELS[item.action]}${SUBJECT_LABELS[item.subject]}`
+                const openable = canOpenRecord(item)
+                if (!openable) {
+                  return (
+                    <span className="calls-action">
+                      {label}
+                      {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
+                    </span>
+                  )
+                }
+                return (
+                  <button
+                    type="button"
+                    className="calls-action calls-action-link"
+                    title="打开这条记录对应的对象"
+                    aria-label={`打开${label}`}
+                    onClick={() => setDetail(item)}
+                  >
+                    <span className="calls-action-label">{label}<span className="calls-open" aria-hidden="true">↗</span></span>
+                    {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
+                  </button>
+                )
+              })()}
               <span className="calls-project" title={project?.name}>
                 {project && (
                   <span className="p-icon" aria-hidden="true">
@@ -144,6 +176,8 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
           )
         })}
       </div>
+
+      {detail && <CallRecordDetailDrawer record={detail} projects={projects} onClose={() => setDetail(null)} />}
 
       <Modal
         open={clearOpen}

@@ -88,6 +88,8 @@ const api: DesktopApi = {
     checkDirectory: (directory, excludeId) => ipcRenderer.invoke('projects:check-directory', directory, excludeId),
   },
   tasks: {
+    page: (projectId, query) => ipcRenderer.invoke('tasks:page', projectId, query),
+    filters: (projectId, kind) => ipcRenderer.invoke('tasks:filters', projectId, kind),
     addAttachment: (payload) => ipcRenderer.invoke('tasks:add-attachment', payload),
   },
   requirements: {
@@ -112,13 +114,15 @@ const api: DesktopApi = {
   },
   versions: {
     list: (projectId) => ipcRenderer.invoke('versions:list', projectId),
+    page: (projectId, query) => ipcRenderer.invoke('versions:page', projectId, query),
+    options: (projectId) => ipcRenderer.invoke('versions:options', projectId),
+    get: (id) => ipcRenderer.invoke('versions:get', id),
     createContainer: (projectId, input) => ipcRenderer.invoke('versions:create-container', projectId, input),
     updateContainer: (id, input) => ipcRenderer.invoke('versions:update-container', id, input),
     removeContainer: (id) => ipcRenderer.invoke('versions:remove-container', id),
     addBuild: (input) => ipcRenderer.invoke('versions:add-build', input),
     updateBuild: (id, input) => ipcRenderer.invoke('versions:update-build', id, input),
     removeBuild: (id) => ipcRenderer.invoke('versions:remove-build', id),
-    reorder: (projectId, orderedIds) => ipcRenderer.invoke('versions:reorder', projectId, orderedIds),
     transferItems: (payload) => ipcRenderer.invoke('versions:transfer-items', payload),
     linkBuildItems: (payload) => ipcRenderer.invoke('versions:link-build-items', payload),
     generateChangelog: (versionId) => ipcRenderer.invoke('versions:generate-changelog', versionId),
@@ -176,6 +180,10 @@ const api: DesktopApi = {
   dialog: {
     pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', defaultPath),
     pickImage: () => ipcRenderer.invoke('dialog:pick-image'),
+  },
+  capture: {
+    getSettings: () => ipcRenderer.invoke('capture:settings:get'),
+    setSettings: (patch) => ipcRenderer.invoke('capture:settings:set', patch),
   },
   app: {
     setWindowMaterial: (value) => ipcRenderer.invoke('app:set-window-material', value),

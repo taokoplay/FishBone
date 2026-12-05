@@ -56,7 +56,8 @@ export class ActivityFeed {
       .exec(`CREATE TABLE IF NOT EXISTS feed_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cursor INTEGER NOT NULL, secret BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, seq INTEGER NOT NULL UNIQUE, source TEXT NOT NULL,
         sessionId TEXT NOT NULL, projectId TEXT, resourceKey TEXT, domain TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL,
-        phase TEXT NOT NULL, startedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, leaseUntil INTEGER NOT NULL, client TEXT);
+        phase TEXT NOT NULL, startedAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, leaseUntil INTEGER NOT NULL, client TEXT,
+        resourceId TEXT);
       CREATE INDEX IF NOT EXISTS operations_lease ON operations(phase,leaseUntil);
       CREATE TABLE IF NOT EXISTS activity_changes AS SELECT seq,${itemColumns} FROM operations WHERE 0;
       CREATE UNIQUE INDEX IF NOT EXISTS changes_cursor ON activity_changes(seq);
@@ -72,6 +73,9 @@ export class ActivityFeed {
     const columns = this.db.prepare('PRAGMA table_info(operations)').all() as Array<{ name: string }>
     if (!columns.some((column) => column.name === 'client')) {
       this.db.exec('ALTER TABLE operations ADD COLUMN client TEXT')
+    }
+    if (!columns.some((column) => column.name === 'resourceId')) {
+      this.db.exec('ALTER TABLE operations ADD COLUMN resourceId TEXT')
     }
     const changeColumns = this.db.prepare('PRAGMA table_info(activity_changes)').all() as Array<{ name: string }>
     if (!changeColumns.some((column) => column.name === 'client')) {
@@ -114,7 +118,9 @@ export class ActivityFeed {
       .transaction(() => {
         const seq = this.seq()
         this.db
-          .prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .prepare(`INSERT INTO operations
+            (id,seq,source,sessionId,projectId,resourceKey,domain,subject,action,phase,startedAt,updatedAt,leaseUntil,client,resourceId)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(
             id,
             seq,
@@ -130,6 +136,7 @@ export class ActivityFeed {
             now,
             now + LEASE_MS,
             descriptor.client ?? null,
+            descriptor.resource ?? null,
           )
         if (seq % 64 < 2) {
           this.db
@@ -171,9 +178,9 @@ export class ActivityFeed {
         const seq = this.seq()
         this.db
           .prepare(
-            `UPDATE operations SET seq=?,phase=?,updatedAt=?,leaseUntil=0,projectId=?,resourceKey=COALESCE(?,resourceKey) WHERE id=?`,
+            `UPDATE operations SET seq=?,phase=?,updatedAt=?,leaseUntil=0,projectId=?,resourceKey=COALESCE(?,resourceKey),resourceId=COALESCE(?,resourceId) WHERE id=?`,
           )
-          .run(seq, phase, now, projectId, this.resource(resource, projectId, row.subject), id)
+          .run(seq, phase, now, projectId, this.resource(resource, projectId, row.subject), resource ?? null, id)
         if (details) {
           const documentPath = phase === 'succeeded' && details.knowledgeOperation === 'read_document'
             ? details.documentPath ?? null
@@ -245,7 +252,7 @@ export class ActivityFeed {
     if (options.since) { where.push('updatedAt >= ?'); params.push(options.since) }
     const limit = Math.min(500, Math.max(1, options.limit ?? 200))
     return this.db
-      .prepare(`SELECT ${itemColumns}, knowledgeOperation, documentPath
+      .prepare(`SELECT ${itemColumns}, knowledgeOperation, documentPath, resourceId
         FROM operations LEFT JOIN call_record_details USING (id)
         WHERE ${where.join(' AND ')} ORDER BY updatedAt DESC, seq DESC LIMIT ?`)
       .all(...params, limit) as CallRecord[]

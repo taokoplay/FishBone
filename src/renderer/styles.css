@@ -1146,14 +1146,29 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .dir-row { display: flex; gap: 8px; }
 .dir-row input { flex: 1; min-width: 0; }
 
-/* 项目弹窗：次要按钮与图标拖拽区比弹窗底色再压深一档，
-   否则浅色下和弹窗白底、深色下和弹窗灰底几乎融在一起，看不出可点击区域 */
+/* 弹窗（玻璃底）里的次要按钮：比弹窗底色再压深一档，
+   否则浅色下和弹窗白底、深色下和弹窗灰底几乎融在一起，看不出可点击区域。
+   项目弹窗的图标拖拽区沿用同一档底色。 */
 :root[data-theme='light'] .project-modal .btn-soft,
+:root[data-theme='light'] .folder-issue-modal .btn-soft,
 :root[data-theme='light'] .project-modal .icon-drop { background: #e8e8e8; }
-:root[data-theme='light'] .project-modal .btn-soft:hover { background: #dedede; }
+:root[data-theme='light'] .project-modal .btn-soft:hover,
+:root[data-theme='light'] .folder-issue-modal .btn-soft:hover { background: #dedede; }
 :root[data-theme='dark'] .project-modal .btn-soft,
+:root[data-theme='dark'] .folder-issue-modal .btn-soft,
 :root[data-theme='dark'] .project-modal .icon-drop { background: #232326; }
-:root[data-theme='dark'] .project-modal .btn-soft:hover { background: #2f2f33; }
+:root[data-theme='dark'] .project-modal .btn-soft:hover,
+:root[data-theme='dark'] .folder-issue-modal .btn-soft:hover { background: #2f2f33; }
+
+/* 项目文件夹状态弹窗的底部按钮：次要按钮和主按钮同一个高度、字号与内边距，
+   避免小一号的字和更窄的留白把它挤成「另一个层级」的按钮；
+   字号统一收到 13px，两个按钮一起比全局按钮小一点 */
+.folder-issue-modal .modal-actions .btn-soft,
+.folder-issue-modal .modal-actions .btn-primary {
+  height: 34px;
+  padding: 0 18px;
+  font-size: 13px;
+}
 
 .btn-soft {
   height: 34px;
@@ -2323,11 +2338,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .table-head .table-sort:hover { color: var(--ink); }
 
-/* 箭头：↕ 未启用 / ↓ 降序 / ↑ 升序 */
+/* 排序图标（矢量稿）：不选择（上下双箭头）/ 升序 / 降序；颜色跟随表头文字，靠透明度拉开层级 */
 .table-sort-icon {
   flex: none;
-  font-size: 12px;
-  line-height: 1;
+  display: block;
   opacity: 0.6;
   transition: opacity 0.12s ease;
 }
@@ -2340,6 +2354,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   padding-top: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
+  /* 行内布局与绘制隔离：排序/切页整表重排时，浏览器不必重算整张表的布局与绘制 */
+  contain: layout paint;
   transition: background-color 0.12s ease;
 }
 
@@ -3432,21 +3448,33 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .ver-build-status { color: var(--muted); font-size: 12px; }
 
-/* 拖拽排序：抓手只在悬停时显形，拖动中的行半透明，目标行画插入线 */
-.ver-drag-handle {
-  flex: none; width: 18px; height: 24px; padding: 0; border: 0; border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: transparent; color: var(--muted); cursor: grab; opacity: 0;
-  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+/* 版本列表分页：行数 + 每页行数 + 上一页/下一页（列表一次只渲染一页行） */
+.ver-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 0 2px 6px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
-.task-row:hover .ver-drag-handle { opacity: 0.5; }
-.ver-drag-handle:hover { opacity: 1; background: var(--fill-hover); color: var(--ink); }
-.ver-drag-handle.is-disabled { opacity: 0; cursor: default; }
-.task-row:hover .ver-drag-handle.is-disabled { opacity: 0.16; }
-.ver-row.is-dragging { opacity: 0.45; }
-.ver-row.is-drop-before { box-shadow: inset 0 2px 0 0 var(--accent, #2f6feb); }
-.ver-row.is-drop-after { box-shadow: inset 0 -2px 0 0 var(--accent, #2f6feb); }
-.ver-move-hint { margin: 6px 0 0; }
+.ver-pager-total { flex: none; font-variant-numeric: tabular-nums; }
+.ver-pager-spacer { flex: 1 1 auto; }
+.ver-pager-page { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ver-page-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ver-page-btn:hover:not(:disabled) { background: var(--fill); color: var(--ink); }
+.ver-page-btn:disabled { opacity: 0.42; cursor: default; }
+
 
 /* 当前打开的版本：只用浅底标记，不加左侧竖条 */
 .task-row.ver-row.is-active { background: var(--fill); }
@@ -3568,18 +3596,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   .ver-metadata-fields .date-pick-btn { gap: 2px; padding-inline-end: 2px; font-size: 11px; }
 }
 .ver-metadata-fields .field > .set-select-wrap > .set-select { width: 100%; min-width: 0; }
-.ver-channel-input { display: flex; align-items: center; gap: 4px; }
-.ver-channel-input > input { min-width: 0; }
-.ver-channel-input > .set-select-wrap { flex: none; }
-.ver-channel-input > .set-select-wrap > .set-select { width: 28px; min-width: 0; padding: 0; justify-content: center; }
-.ver-channel-input > .set-select-wrap > .set-select > .set-select-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
+
+
 .seg-tabs.ver-build-kind-tabs { width: 100%; }
 .seg-tabs.ver-build-kind-tabs > button {
   flex: 1;
@@ -6657,20 +6675,46 @@ body.reduce-effects .modal {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ── 灵感池（项目级）：随手记 + 一条 tabs（状态 + 未归属）+ 卡片流 ── */
+/* ── 灵感池（项目级）：左栏日历 + 灵感标签，右栏随手记 + 一条 tabs（状态 + 未归属）+ 卡片流 ── */
+/* 左右两列各自滚动：模块内留白从 module-body 挪到 .pool-main，左栏才能顶到内容区上边 */
+.module-body:has(> .pool) { padding: 0; overflow: hidden; }
+
 .pool {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+}
+
+.pool-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  padding: 30px 30px 44px;
 }
 
 /* 整页至少撑满内容区，空态才能在 tabs 以下的剩余空间里上下居中（卡片多时按内容高度滚动） */
-.module-body > .pool { flex: 1 0 auto; }
-.pool > .empty { flex: 1; min-height: 0; }
+.module-body > .pool { flex: 1; min-height: 0; }
+.pool-main > .empty { flex: 1; min-height: 0; }
+
+/* 左栏复用全局灵感页的侧栏组件：内容区里用白底 + 右侧分割线，不再叠一层玻璃 */
+.pool > .inspiration-rail {
+  flex: 0 0 268px;
+  min-height: 0;
+  padding: 22px 14px 24px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-right: 1px solid var(--line);
+}
 
 .pool-composer { width: 100%; }
 
-/* tabs 行：左边一条 tabs，右边标签搜索；窄窗口时搜索折到下一行 */
+/* tabs 行：左边一条 tabs，右边清空筛选；窄窗口时清空折到下一行 */
 .pool-bar {
   display: flex;
   align-items: center;
@@ -6678,12 +6722,13 @@ body.reduce-effects .modal {
   flex-wrap: wrap;
 }
 
-.pool-tabs { flex: 0 0 auto; }
+.pool-tabs { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 
-/* 右侧标签筛选：点开是标签候选，输入即过滤，选中一个按标签筛卡片 */
-.pool-tag-filter { margin-left: auto; }
-.pool-tag-filter .combo-wrap { width: 180px; }
-.pool-tag-filter .combo-input { width: 100%; min-width: 0; }
+/* 筛选本身在左栏日历 / 标签里：这里只留一个恢复全部的出口 */
+.pool-filter-clear { margin-left: auto; }
+
+/* 编辑抽屉打开时收起左栏：抽屉已占用右侧宽度，再留 268 会把卡片挤成不到 200 的两列 */
+.module-body.body-pushed:has(> .pool) > .pool > .inspiration-rail { display: none; }
 
 /* 未归属：卡片 + 底部「收进本项目」组成一条，卡片不再自带下边距 */
 .pool-slot { break-inside: avoid; margin-bottom: 12px; }

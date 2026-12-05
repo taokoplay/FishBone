@@ -9,6 +9,10 @@ interface AppSettingsData {
   defaultProjectDir?: string
   /** Windows 11 窗口材质（mica / acrylic / none）；未设置时由主进程按系统能力取默认值 */
   windowMaterial?: WindowMaterial
+  /** Agent 收录浮窗：倒计时结束自动确认；缺省开启 */
+  captureAutoConfirm?: boolean
+  /** 自动确认秒数；缺省 5 秒 */
+  captureAutoConfirmSeconds?: number
 }
 
 /** 应用级设置：保存在 userData/settings.json，避免跟随渲染层 localStorage 丢失 */
@@ -62,6 +66,30 @@ export class AppSettings {
     this.data.defaultProjectDir = target
     this.persist()
     return target
+  }
+
+  /** 自动确认是否开启；未设置时默认开启 */
+  captureAutoConfirm(): boolean {
+    return this.data.captureAutoConfirm !== false
+  }
+
+  /** 自动确认秒数，归一化到 1-60，默认 5 */
+  captureAutoConfirmSeconds(): number {
+    const value = Number(this.data.captureAutoConfirmSeconds)
+    return Number.isFinite(value) ? Math.min(60, Math.max(1, Math.round(value))) : 5
+  }
+
+  setCaptureAutoConfirm(value: boolean): boolean {
+    this.data.captureAutoConfirm = value === true
+    this.persist()
+    return this.captureAutoConfirm()
+  }
+
+  setCaptureAutoConfirmSeconds(value: number): number {
+    const seconds = Math.min(60, Math.max(1, Math.round(Number(value) || 5)))
+    this.data.captureAutoConfirmSeconds = seconds
+    this.persist()
+    return this.captureAutoConfirmSeconds()
   }
 
   private persist(): void {

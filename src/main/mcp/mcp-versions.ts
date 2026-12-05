@@ -108,7 +108,7 @@ export const versionTools: DomainTool[] = [
       query: { type: 'string', description: '按版本号或更新内容搜索' },
       requirementId: { type: 'string', minLength: 1, description: '仅查看关联此需求 ID 的版本' },
       bugId: { type: 'string', minLength: 1, description: '仅查看关联此 BUG ID 的版本' },
-      sort: { type: 'string', enum: ['manual', 'created_desc', 'created_asc'], description: '排序：manual（默认，沿用桌面端手动顺序）、created_desc（最新在前）、created_asc（最早在前）' },
+      sort: { type: 'string', enum: ['version', 'created_desc', 'created_asc'], description: '排序：version（默认，按版本号从大到小）、created_desc（最新创建在前）、created_asc（最早创建在前）' },
     }),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -128,7 +128,7 @@ export const versionTools: DomainTool[] = [
         if (args.bugId !== undefined && version.id !== bugVersion) return false
         return true
       })
-      /* manual：沿用 db.listVersions 的手动顺序（sortOrder）；created_*：按创建时间 */
+      /* 默认沿用 db.listVersions 的版本号顺序；created_*：按创建时间 */
       if (args.sort === 'created_desc' || args.sort === 'created_asc') {
         const direction = args.sort === 'created_asc' ? 1 : -1
         filtered.sort((a, b) => direction * a.createdAt.localeCompare(b.createdAt))
@@ -207,20 +207,6 @@ export const versionTools: DomainTool[] = [
       if (Object.values(patch).every((value) => value === undefined)) throw new Error('请传入至少一个需要修改的发布字段')
       if (!db.updateVersionBuild(build.id, patch)) throw new Error('发布记录已被删除')
       return requireBuild(db, project.id, build.id)
-    },
-  },
-  {
-    name: 'reorder_versions', description: '按期望顺序重排项目版本（桌面端拖拽排序的 MCP 版本）；只传需要调整的版本 ID 也可，未传的保持相对位置', group: 'versions', write: true,
-    inputSchema: schema({ orderedIds: { type: 'array', items: { type: 'string', minLength: 1 }, description: '按从前往后排列的版本容器 ID 数组（list_versions 可查）' } }, ['orderedIds']),
-    run(db, args) {
-      const project = resolveDomainProject(db, args.project)
-      const orderedIds = [...new Set((args.orderedIds as string[] | undefined) ?? [])]
-      if (orderedIds.length === 0) throw new Error('请提供至少一个需要调整顺序的版本 ID')
-      db.reorderVersionContainers(project.id, orderedIds)
-      return {
-        project: { id: project.id, name: project.name },
-        versions: db.listVersions(project.id).map((version) => ({ id: version.id, version: version.version, sortOrder: version.sortOrder })),
-      }
     },
   },
   {

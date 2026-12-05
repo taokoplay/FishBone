@@ -9,7 +9,7 @@ export default defineConfig({
     outDir: '../../dist/renderer',
     emptyOutDir: true,
     rollupOptions: {
-      input: ['src/renderer/index.html', 'src/renderer/pet.html'],
+      input: ['src/renderer/index.html', 'src/renderer/pet.html', 'src/renderer/capture.html'],
     },
   },
   server: { port: 5173, strictPort: true },

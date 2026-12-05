@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { ProjectDatabase } from '../db/project-database'
 import type { VaultService } from '../vault/vault-service'
 import type { VaultPermissionService } from '../vault/vault-permissions'
+import type { CaptureInbox } from '../capture/capture-inbox'
 import { DEFAULT_MCP_HTTP_PORT, createFishboneMcpServer, type McpAccessKey } from './mcp-server'
 
 /** HTTP 端点的固定路径：客户端配置里只需填 host + 端口 */
@@ -83,7 +84,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
  * @returns 端点 URL、实际端口与关闭函数
  */
 export async function startMcpHttpServer(
-  deps: { database: ProjectDatabase; vault: VaultService; vaultPermissions: VaultPermissionService; skillsDir?: string },
+  deps: { database: ProjectDatabase; vault: VaultService; vaultPermissions: VaultPermissionService; skillsDir?: string; capture?: CaptureInbox },
   options: McpHttpOptions,
 ): Promise<McpHttpHandle> {
   const host = options.host ?? '127.0.0.1'
@@ -122,7 +123,7 @@ export async function startMcpHttpServer(
       sendJson(res, 429, { error: 'too_many_requests', hint: '并发请求过多，稍后重试' })
       return
     }
-    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name })
+    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name }, deps.capture)
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

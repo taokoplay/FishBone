@@ -11,6 +11,9 @@ import { registerUpdater } from './updater'
 import { ActivityRecorder, emptyActivitySnapshot, type ActivityDescriptor } from './activity-feed'
 import type { ActivitySnapshot } from '../shared/activity'
 import { DesktopPet } from './desktop-pet'
+import { CaptureInbox } from './capture/capture-inbox'
+import { CaptureWindow } from './capture/capture-window'
+import { createCapturedItem } from './capture/capture-actions'
 import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
@@ -24,6 +27,8 @@ import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPat
 import { listBundledSkills } from './mcp/mcp-skills'
 import { startMcpHttpServer } from './mcp/mcp-http'
 import type { VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
+import type { VersionPageQuery } from '../shared/version-page'
+import type { TaskKind, TaskPageQuery } from '../shared/task-page'
 import type { ReleaseVersionStatus } from '../shared/models'
 
 protocol.registerSchemesAsPrivileged([
@@ -97,6 +102,7 @@ migrateLegacyDatabase()
 let mainWindow: BrowserWindow | null = null
 let attachTaokoPlayWindow: ReturnType<typeof registerTaokoPlay> | undefined
 let pet: DesktopPet
+let captureWindow: CaptureWindow | null = null
 function openMainWindow(): void {
   if (!app.isReady()) return
   if (!mainWindow) { createWindow(); return }
@@ -113,6 +119,7 @@ const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
+const captureInbox = new CaptureInbox(userDataDir, (item) => createCapturedItem(database, vault, item))
 const mcp = new McpService()
 const guiActivity = new ActivityRecorder(userDataDir, 'gui')
 let activityCache: ActivitySnapshot = emptyActivitySnapshot()
@@ -292,13 +299,17 @@ function registerIpc(): void {
     }
   })
   ipcMain.handle('versions:list', (_event, projectId: string) => database.listVersions(projectId))
+  ipcMain.handle('versions:page', (_event, projectId: string, query: VersionPageQuery) => database.pageVersions(projectId, query))
+  ipcMain.handle('versions:options', (_event, projectId: string) => database.versionFilterOptions(projectId))
+  ipcMain.handle('versions:get', (_event, id: string) => database.getVersionContainer(id))
+  ipcMain.handle('tasks:page', (_event, projectId: string, query: TaskPageQuery) => database.pageTasks(projectId, query))
+  ipcMain.handle('tasks:filters', (_event, projectId: string, kind: TaskKind) => database.taskFilterOptions(kind, projectId))
   ipcMain.handle('versions:create-container', (_event, projectId: string, input: VersionContainerInput) => tracked({ domain: 'version', subject: 'version', action: 'create', projectId }, () => database.createVersionContainer(projectId, input)))
   ipcMain.handle('versions:update-container', (_event, id: string, input: Partial<VersionContainerInput> & { status?: ReleaseVersionStatus; releaseAt?: string; notes?: string; downloadUrl?: string }) => database.updateVersionContainer(id, input))
   ipcMain.handle('versions:remove-container', (_event, id: string) => database.removeVersionContainer(id))
   ipcMain.handle('versions:add-build', (_event, input: VersionBuildInput) => database.addVersionBuild(input))
   ipcMain.handle('versions:update-build', (_event, id: string, input: Partial<VersionBuildInput & { buildNumber: string }>) => database.updateVersionBuild(id, input))
   ipcMain.handle('versions:remove-build', (_event, id: string) => database.removeVersionBuild(id))
-  ipcMain.handle('versions:reorder', (_event, projectId: string, orderedIds: string[]) => database.reorderVersionContainers(projectId, orderedIds))
   ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
   ipcMain.handle('versions:link-build-items', (_event, payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }) => database.linkBuildItems(payload))
   ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))
@@ -568,8 +579,16 @@ function registerIpc(): void {
 
   ipcMain.handle('fs:inspect-project-folder', async (_event, directory: string) => {
     if (!directory) return { status: 'none' as const }
-    const exists = await fsp.stat(directory).then((s) => s.isDirectory()).catch(() => false)
-    if (!exists) return { status: 'missing' as const }
+    try {
+      const stat = await fsp.stat(directory)
+      if (!stat.isDirectory()) return { status: 'missing' as const }
+    } catch (error) {
+      // 只有「确实不存在」才算丢失：无权限、磁盘未挂载、网络断开都另有处理，
+      // 否则会把用户的可用项目误报成「文件夹已不存在」。
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { status: 'missing' as const }
+      return { status: 'unreadable' as const, message: (error as Error).message }
+    }
     const manifestPath = path.join(directory, '.fishbone', 'project.json')
     try {
       const raw = await fsp.readFile(manifestPath, 'utf8')
@@ -649,6 +668,17 @@ function registerIpc(): void {
     return { dataUrl: `data:${mime};base64,${buffer.toString('base64')}` }
   })
 
+  ipcMain.handle('capture:settings:get', (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('来源无效')
+    return { enabled: appSettings.captureAutoConfirm(), seconds: appSettings.captureAutoConfirmSeconds() }
+  })
+  ipcMain.handle('capture:settings:set', (event, patch: { enabled?: boolean; seconds?: number }) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('来源无效')
+    if (typeof patch?.enabled === 'boolean') appSettings.setCaptureAutoConfirm(patch.enabled)
+    if (typeof patch?.seconds === 'number') appSettings.setCaptureAutoConfirmSeconds(patch.seconds)
+    captureWindow?.publish()
+    return { enabled: appSettings.captureAutoConfirm(), seconds: appSettings.captureAutoConfirmSeconds() }
+  })
   ipcMain.handle('app:set-appearance', (_event, mode: 'system' | 'light' | 'dark') => {
     nativeTheme.themeSource = mode
     applyWindowChrome()
@@ -842,7 +872,7 @@ async function syncMcpHttp(): Promise<void> {
   if (mcpHttpServer) return
   try {
     mcpHttpServer = await startMcpHttpServer(
-      { database, vault, vaultPermissions, skillsDir: bundledSkillsDir() },
+      { database, vault, vaultPermissions, skillsDir: bundledSkillsDir(), capture: isMcpHttpMode ? undefined : captureInbox },
       {
         port: config.http.port,
         keys: () => mcpHttpKeys,
@@ -1052,6 +1082,11 @@ app.whenReady().then(async () => {
   registerPreviewProtocol()
   pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel, () => guiActivity.store())
   registerIpc()
+  captureWindow = new CaptureWindow(captureInbox, openMainWindow, () => ({
+    enabled: appSettings.captureAutoConfirm(),
+    seconds: appSettings.captureAutoConfirmSeconds(),
+  }))
+  captureWindow.start()
   registerUpdater()
   attachTaokoPlayWindow = registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
@@ -1062,6 +1097,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', () => {
     clearInterval(activityTimer)
     guiActivity.close()
+    captureWindow?.dispose()
     pet.dispose()
     if (mcpHttpServer) { void mcpHttpServer.close(); mcpHttpServer = null }
     if (keyFlushTimer) { clearTimeout(keyFlushTimer); keyFlushTimer = null; void persistAccessKeys() }
