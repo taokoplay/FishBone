@@ -14,6 +14,37 @@ import { DEVICE_TYPE_ICONS } from '../common/deviceTypeIcons'
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskRow = Requirement | Bug
 
+/** 新建记录时暂存的附件：先预览，保存记录后再逐个落盘上传 */
+export interface PendingAttachment {
+  /** 列表 key（仅渲染用，上传时忽略） */
+  key: string
+  name: string
+  kind: 'image' | 'video'
+  /** data URL：保存前即可预览 */
+  preview: string
+  dataBase64: string
+}
+
+/** 附件放大预览：已保存附件走 fishbone-media，暂存附件走 data URL */
+interface PreviewMedia {
+  name: string
+  kind: 'image' | 'video'
+  url: string
+}
+
+/** 读取文件为 data URL（暂存附件用：既做预览，也取 base64） */
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+/** 附件只接受图片与视频，其它类型统一提示 */
+const MEDIA_ONLY_HINT = '仅支持拖入图片或视频（截图 / 录屏）'
+
 export const REQUIREMENT_STATUS = [
   ['inbox', '收集箱'],
   ['evaluating', '待评估'],
@@ -61,7 +92,8 @@ interface Props {
   onClose: () => void
   /** 全局灵感池（用于关联灵感选择器） */
   inspirations?: Inspiration[]
-  onSubmit: (input: TaskInput, linkedInspirationIds: string[]) => void
+  /** 暂存附件：新建时记录保存成功后由外层落盘并回写附件列表 */
+  onSubmit: (input: TaskInput, linkedInspirationIds: string[], pendingAttachments: PendingAttachment[]) => void
 }
 
 /** 需求 / BUG 的新建与编辑弹窗 */
@@ -137,9 +169,11 @@ export function TaskEditor({
     return [bug?.environment ?? '', legacy].filter(Boolean).join('\n')
   })
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
+  /* 新建记录：附件先暂存（预览），保存成功后由外层落盘上传 */
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([])
   const [uploading, setUploading] = useState(false)
   const dragDepth = useRef(0)
-  const [preview, setPreview] = useState<TaskAttachment | null>(null)
+  const [preview, setPreview] = useState<PreviewMedia | null>(null)
   const [error, setError] = useState('')
   const [dragging, setDragging] = useState(false)
   const [categoryOpen, setCategoryOpen] = useState(false)
@@ -256,22 +290,61 @@ export function TaskEditor({
     }
   }
 
-  /** 拖入文件：自动识别图片/视频并逐个导入 */
+  /** 新建记录：拖入/选择的文件先读成 base64 暂存，保存成功后再落盘 */
+  async function queuePending(files: File[]) {
+    if (files.length === 0) return
+    const media = files.filter(isMediaFile)
+    const skipped = files.length - media.length
+    if (media.length === 0) {
+      setError(MEDIA_ONLY_HINT)
+      return
+    }
+    setUploading(true)
+    setError('')
+    const issues: string[] = []
+    if (skipped > 0) issues.push(`已跳过 ${skipped} 个非图片/视频文件`)
+    const queued: PendingAttachment[] = []
+    try {
+      for (const file of media) {
+        if (file.size > 20 * 1024 * 1024) {
+          issues.push(`「${file.name}」超过 20MB，已跳过`)
+          continue
+        }
+        const dataUrl = await readAsDataUrl(file)
+        const comma = dataUrl.indexOf(',')
+        queued.push({
+          key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: file.name,
+          kind: file.type.startsWith('video/') ? 'video' : 'image',
+          preview: dataUrl,
+          dataBase64: comma >= 0 ? dataUrl.slice(comma + 1) : '',
+        })
+      }
+    } catch {
+      issues.push('读取附件失败，请重新拖入')
+    } finally {
+      setUploading(false)
+    }
+    if (queued.length > 0) setPendingAttachments((current) => [...current, ...queued])
+    if (issues.length > 0) setError(issues.join('；'))
+  }
+
+  /** 拖入文件：已保存记录立即上传，新建记录先暂存 */
   async function handleDrop(event: React.DragEvent) {
     event.preventDefault()
     event.stopPropagation()
     dragDepth.current = 0
     setDragging(false)
-    if (!row) {
-      setError('先保存这条记录，才能添加附件')
-      return
-    }
     const files = Array.from(event.dataTransfer?.files ?? [])
     if (files.length === 0) return
+    if (!row) {
+      await queuePending(files)
+      return
+    }
     const media = files.filter(isMediaFile)
     const skipped = files.length - media.length
     if (media.length === 0) {
-      setError('仅支持拖入图片或视频（截图 / 录屏）')
+      setError(MEDIA_ONLY_HINT)
       return
     }
     for (const file of media) {
@@ -297,7 +370,7 @@ export function TaskEditor({
         ? { severity, environment, acceptance }
         : { priority, acceptance }),
     }
-    onSubmit(input, linkedInsp)
+    onSubmit(input, linkedInsp, pendingAttachments)
   }
 
   if (!open) return null
@@ -327,11 +400,11 @@ export function TaskEditor({
           onDragEnter={(event) => {
             event.preventDefault()
             dragDepth.current += 1
-            if (row) setDragging(true)
+            setDragging(true)
           }}
           onDragOver={(event) => {
             event.preventDefault()
-            if (row) setDragging(true)
+            setDragging(true)
           }}
           onDragLeave={(event) => {
             event.preventDefault()
@@ -377,8 +450,11 @@ export function TaskEditor({
                   <button
                     type="button"
                     className="attachment-preview"
-                    title="点击查看大图"
-                    onClick={() => setPreview(item)}
+                    title={item.kind === 'file' ? item.name : '点击查看大图'}
+                    onClick={() => {
+                      if (item.kind === 'file') return
+                      setPreview({ name: item.name, kind: item.kind, url })
+                    }}
                   >
                     {item.kind === 'video'
                       ? <video src={url} muted preload="metadata" />
@@ -399,19 +475,49 @@ export function TaskEditor({
                 </div>
               )
             })}
-            {row && (
-              <label className="attachment-add">
-                {uploading ? '上传中…' : '＋ 添加'}
-                <input
-                  type="file"
-                  accept="image/*,video/*"
-                  hidden
-                  onChange={(e) => { void upload(e.target.files?.[0]); e.currentTarget.value = '' }}
-                />
-              </label>
-            )}
+            {/* 新建记录：保存前先挂在这里，保存成功后统一上传 */}
+            {pendingAttachments.map((item) => (
+              <div className="attachment-item pending" key={item.key}>
+                <button
+                  type="button"
+                  className="attachment-preview"
+                  title="点击查看大图"
+                  onClick={() => setPreview({ name: item.name, kind: item.kind, url: item.preview })}
+                >
+                  {item.kind === 'video'
+                    ? <video src={item.preview} muted preload="metadata" />
+                    : <img src={item.preview} alt={item.name} />}
+                </button>
+                <span className="attachment-pending-badge">待保存</span>
+                <button
+                  type="button"
+                  className="attachment-remove"
+                  title="移除附件"
+                  onClick={() => setPendingAttachments((current) => current.filter((a) => a.key !== item.key))}
+                >
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                    <path d="m6 6 12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </div>
+            ))}
+            <label className="attachment-add">
+              {uploading ? (row ? '上传中…' : '读取中…') : '＋ 添加'}
+              <input
+                type="file"
+                accept="image/*,video/*"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.currentTarget.value = ''
+                  if (!file) return
+                  if (row) void upload(file)
+                  else void queuePending([file])
+                }}
+              />
+            </label>
           </div>
-          {!row && <p className="field-hint">先保存后即可上传附件</p>}
+          {!row && <p className="field-hint">拖入或点击「＋ 添加」截图 / 录屏，保存记录时会一起上传（单个文件 ≤ 20MB）</p>}
         </div>
 
 
@@ -746,14 +852,14 @@ export function TaskEditor({
           {preview.kind === 'video'
             ? <video
                 className="task-attachment-media"
-                src={`fishbone-media://file?path=${encodeURIComponent(preview.path)}`}
+                src={preview.url}
                 controls
                 autoPlay
                 onClick={(event) => event.stopPropagation()}
               />
             : <img
                 className="task-attachment-media"
-                src={`fishbone-media://file?path=${encodeURIComponent(preview.path)}`}
+                src={preview.url}
                 alt={preview.name}
                 onClick={(event) => event.stopPropagation()}
               />}

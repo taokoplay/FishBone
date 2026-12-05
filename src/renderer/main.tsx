@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
-import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration } from '../shared/models'
+import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment } from '../shared/models'
 import { compareVersionNumbers } from '../shared/version-order'
 import { Modal } from './components/Modal'
 import { ProjectStorageList } from './components/ProjectStorageList'
@@ -80,7 +80,7 @@ import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { DEVICE_TYPE_ICONS } from './components/common/deviceTypeIcons'
 import { ToastHost, toast } from './components/common/Toast'
-import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow } from './components/tasks/TaskEditor'
+import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow, type PendingAttachment } from './components/tasks/TaskEditor'
 import { Dropdown } from './components/common/Dropdown'
 import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
 import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
@@ -995,6 +995,7 @@ function App(): React.JSX.Element {
     row: TaskRow | null,
     input: Parameters<NonNullable<React.ComponentProps<typeof TaskEditor>['onSubmit']>>[0],
     linkedInspirationIds: string[] = [],
+    pendingAttachments: PendingAttachment[] = [],
   ) {
     const projectId = activeProject
     const api = window.desktopApi
@@ -1005,9 +1006,33 @@ function App(): React.JSX.Element {
       : (kind === 'bugs' ? api.bugs.create(projectId, input) : api.requirements.create(projectId, input))
     action
       .then(async (savedRow) => {
+        const saved = savedRow as TaskRow
+        /* 新建时暂存的附件：记录已落库，逐个落盘后回写附件列表 */
+        if (pendingAttachments.length > 0) {
+          const uploaded: TaskAttachment[] = []
+          for (const file of pendingAttachments) {
+            const result = await api.tasks.addAttachment({
+              projectId: saved.projectId,
+              taskId: saved.id,
+              fileName: file.name,
+              dataBase64: file.dataBase64,
+            }).catch((err: Error) => ({ ok: false as const, error: err.message }))
+            if (result.ok) uploaded.push(result.attachment)
+            else window.alert(`附件「${file.name}」保存失败：${result.error}`)
+          }
+          if (uploaded.length > 0) {
+            const nextInput = { ...input, attachments: [...(input.attachments ?? []), ...uploaded] }
+            await (kind === 'bugs'
+              ? api.bugs.update(saved.id, nextInput)
+              : api.requirements.update(saved.id, nextInput)
+            ).catch((err: Error) => {
+              window.alert(`附件已上传，但回写记录失败：${err.message}`)
+            })
+          }
+        }
         /* 关联灵感：把选中的灵感标记为已采纳并写入 requirementId；取消关联的清空 */
         if (kind === 'requirements') {
-          const requirementId = (savedRow as TaskRow).id
+          const requirementId = saved.id
           const prevLinked = insRows.filter((ins) => ins.requirementId === requirementId).map((ins) => ins.id)
           const toLink = linkedInspirationIds.filter((id) => !prevLinked.includes(id))
           const toUnlink = prevLinked.filter((id) => !linkedInspirationIds.includes(id))
@@ -2460,7 +2485,7 @@ function App(): React.JSX.Element {
               busy={taskBusy}
               inspirations={insRows}
               onClose={() => setGanttTaskDrawer(null)}
-              onSubmit={(input, linkedIds) => saveTask(ganttTaskDrawer.kind, ganttTaskDrawer.row, input, linkedIds)}
+              onSubmit={(input, linkedIds, pendingAttachments) => saveTask(ganttTaskDrawer.kind, ganttTaskDrawer.row, input, linkedIds, pendingAttachments)}
             />
           )}
           {ganttVersionDrawer && activeProject && (
@@ -2538,7 +2563,7 @@ function App(): React.JSX.Element {
                 projectTypes={active?.types ?? []}
                 busy={taskBusy}
                 onClose={() => setTaskEditor(null)}
-                onSubmit={(input, linkedIds) => saveTask(taskEditor.kind, taskEditor.row, input, linkedIds)}
+                onSubmit={(input, linkedIds, pendingAttachments) => saveTask(taskEditor.kind, taskEditor.row, input, linkedIds, pendingAttachments)}
               inspirations={insRows}
               />
             )}
