@@ -14,7 +14,10 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
+
+.calls-actions .set-select { max-width: 164px; }
 
 .calls-list {
   border: 1px solid var(--line);

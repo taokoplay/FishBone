@@ -21,7 +21,7 @@ import type { VaultPermissionPatch } from './vault-permissions'
 import type { InstalledSkillInfo, SkillInstallRootInfo } from './skills'
 import type { KnowledgeSearchResult } from './knowledge-search'
 import type { ReleaseNoteEntry } from './release-notes'
-import type { ActivitySnapshot, CallRecord } from './activity'
+import type { ActivitySnapshot, CallRecord, CallRecordQuery } from './activity'
 import type { CaptureAutoConfirm } from './capture'
 import type { VersionFilterOptions, VersionPageQuery, VersionPageResult } from './version-page'
 import type { TaskFilterOptions, TaskKind, TaskPageQuery, TaskPageResult } from './task-page'
@@ -184,8 +184,8 @@ export interface DesktopApi {
   }
   activity: {
     get(): Promise<ActivitySnapshot>
-    /** 调用记录：按凭证与起始时间筛选，附带出现过的凭证名 */
-    list(query?: { client?: string | null; since?: number }): Promise<{ items: CallRecord[]; clients: string[] }>
+    /** 调用记录：按项目、凭证与起始时间筛选，附带出现过的凭证名 */
+    list(query?: CallRecordQuery): Promise<{ items: CallRecord[]; clients: string[] }>
     clear(): Promise<{ removed: number }>
     onChanged(callback: (snapshot: ActivitySnapshot) => void): () => void
     onOpenPanel(callback: () => void): () => void

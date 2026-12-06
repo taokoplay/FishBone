@@ -39,6 +39,13 @@ export interface CallRecord extends ActivityItem {
   resourceId: string | null
 }
 
+export interface CallRecordQuery {
+  client?: string | null
+  since?: number
+  /** 省略时查询全部项目，null 查询没有关联项目的记录。 */
+  projectId?: string | null
+}
+
 export interface ActivitySnapshot {
   cursor: number
   active: ActivityItem[]

@@ -158,16 +158,16 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  /* 点击抽屉外面关闭：行按钮用于切换对象，弹窗 / 浮层 / 顶栏（拖拽窗口、抽屉标签）不算「外面」 */
+  /* 记录入口可以直接切换详情，抽屉标签和浮层各自处理点击。 */
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null
-      if (!target || drawerRef.current?.contains(target)) return
-      if (target.closest('.calls-row, .overlay, .modal, .menu, .popover-layer, [data-popover], .topbar')) return
+      const target = event.target
+      if (event.button !== 0 || !(target instanceof Element) || drawerRef.current?.contains(target)) return
+      if (target.closest('.calls-action-link, .topbar-task-wrap, .overlay, .modal, .menu, .popover-layer, [data-popover]')) return
       onClose()
     }
-    window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
+    window.addEventListener('mousedown', onDown, true)
+    return () => window.removeEventListener('mousedown', onDown, true)
   }, [onClose])
 
   const heading = titleOf(detail)

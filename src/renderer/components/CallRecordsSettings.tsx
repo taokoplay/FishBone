@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActivityAction, ActivityPhase, ActivitySubject, CallRecord, KnowledgeOperation } from '../../shared/activity'
 import type { Project } from '../../shared/models'
 import { Modal } from './Modal'
@@ -50,16 +50,22 @@ function formatTime(timestamp: number): string {
 
 /**
  * 设置 → 集成 → 调用记录。
- * 列出桌面端与各 MCP 凭证对项目的操作，可按凭证和时间筛选，支持一键清理。
+ * 列出桌面端与各 MCP 凭证对项目的操作，可按项目、凭证和时间筛选。
  */
 export function CallRecordsSettings({ projects }: { projects: Project[] }): React.JSX.Element {
   const [range, setRange] = useState<Range>('7d')
   const [client, setClient] = useState('all')
+  const [projectSelection, setProjectSelection] = useState('all')
   const [items, setItems] = useState<CallRecord[]>([])
   const [clients, setClients] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [clearOpen, setClearOpen] = useState(false)
   const [detail, setDetail] = useState<CallRecord | null>(null)
+  const latestRequest = useRef(0)
+
+  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  const projectFilter = projectSelection === 'unlinked' || projectsById.has(projectSelection) ? projectSelection : 'all'
+  const projectId = projectFilter === 'unlinked' ? null : projectFilter === 'all' ? undefined : projectFilter
 
   const since = useMemo(() => {
     if (range === 'today') return new Date().setHours(0, 0, 0, 0)
@@ -68,22 +74,28 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   }, [range])
 
   const load = useCallback(() => {
+    const request = ++latestRequest.current
     setLoading(true)
-    window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since })
+    window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since, projectId })
       .then((data) => {
+        if (request !== latestRequest.current) return
         setItems(data.items)
         setClients(data.clients)
         // 选中的凭证被清理后回退到全部
         setClient((current) => (current !== 'all' && !data.clients.includes(current) ? 'all' : current))
       })
-      .catch(() => undefined)
-      .finally(() => setLoading(false))
-  }, [client, since])
+      .catch(() => {
+        if (request !== latestRequest.current) return
+        setItems([])
+        toast('读取调用记录失败，请刷新重试')
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false)
+      })
+  }, [client, projectId, since])
 
   useEffect(() => { load() }, [load])
   useEffect(() => window.desktopApi?.activity.onChanged(load), [load])
-
-  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
 
   const clearAll = () => {
     window.desktopApi?.activity.clear().then(({ removed }) => {
@@ -98,7 +110,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
       <h4>调用记录</h4>
       <p className="set-hint">
         Agent（MCP）与桌面端对项目的操作流水，按凭证区分来源。记录只存在本机，最近的记录会自动清理；
-        成功读取单篇文档时会记录知识库内的相对路径。这里可以按凭证和时间筛选，也可以手动清空。
+        成功读取单篇文档时会记录知识库内的相对路径。这里可以按项目、凭证和时间筛选，也可以手动清空。
       </p>
 
       <div className="calls-toolbar">
@@ -114,6 +126,20 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
         </div>
         <div className="calls-actions">
           <Select
+            value={projectFilter}
+            options={[
+              { value: 'all', label: '全部项目' },
+              { value: 'unlinked', label: '无关联项目' },
+              ...projects.map(({ id, name }) => ({ value: id, label: name })),
+            ]}
+            onChange={(value) => {
+              setProjectSelection(value)
+              setDetail(null)
+            }}
+            menuMaxWidth={224}
+            searchable
+          />
+          <Select
             value={client}
             options={[{ value: 'all', label: '全部凭证' }, ...clients.map((name) => ({ value: name, label: name }))]}
             onChange={setClient}
@@ -128,7 +154,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
         {loading && items.length === 0 ? (
           <p className="calls-empty" role="status">正在读取调用记录…</p>
         ) : items.length === 0 ? (
-          <p className="calls-empty">这段时间没有调用记录。</p>
+          <p className="calls-empty">当前筛选条件下没有调用记录。</p>
         ) : items.map((item) => {
           const project = item.projectId ? projectsById.get(item.projectId) : undefined
           return (

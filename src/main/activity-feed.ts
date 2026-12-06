@@ -12,6 +12,7 @@ import type {
   ActivitySubject,
   CallRecord,
   CallRecordDetails,
+  CallRecordQuery,
 } from '../shared/activity'
 
 export interface ActivityDescriptor {
@@ -244,12 +245,19 @@ export class ActivityFeed {
     return this.db.prepare('SELECT id,version FROM version_notices WHERE seq>? AND seq<=? ORDER BY seq')
       .all(after, through) as PetVersionCreated[]
   }
-  /** 调用记录列表：只取已结束的操作，支持凭证与起始时间筛选 */
-  list(options: { client?: string | null; since?: number; limit?: number } = {}): CallRecord[] {
+  /** 调用记录列表：先按项目、凭证和起始时间筛选，再取最新的已结束操作。 */
+  list(options: CallRecordQuery & { limit?: number } = {}): CallRecord[] {
     const where = ["phase <> 'started'"]
     const params: Array<string | number> = []
     if (options.client) { where.push('client = ?'); params.push(options.client) }
     if (options.since) { where.push('updatedAt >= ?'); params.push(options.since) }
+    const { projectId } = options
+    if (projectId === null) {
+      where.push('projectId IS NULL')
+    } else if (projectId !== undefined) {
+      where.push('projectId = ?')
+      params.push(projectId)
+    }
     const limit = Math.min(500, Math.max(1, options.limit ?? 200))
     return this.db
       .prepare(`SELECT ${itemColumns}, knowledgeOperation, documentPath, resourceId

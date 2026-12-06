@@ -9,7 +9,7 @@ import os from 'node:os'
 import { registerTaokoPlay } from './taokoplay'
 import { registerUpdater } from './updater'
 import { ActivityRecorder, emptyActivitySnapshot, type ActivityDescriptor } from './activity-feed'
-import type { ActivitySnapshot } from '../shared/activity'
+import type { ActivitySnapshot, CallRecordQuery } from '../shared/activity'
 import { DesktopPet } from './desktop-pet'
 import { CaptureInbox } from './capture/capture-inbox'
 import { CaptureWindow } from './capture/capture-window'
@@ -179,10 +179,10 @@ const previewRoots = new Map<string, string>()
 function registerIpc(): void {
   ipcMain.handle('activity:get', event => { authorizeActivity(event); publishActivity(); return activityCache })
   ipcMain.handle('activity:open', event => { authorizeActivity(event); openActivityPanel() })
-  ipcMain.handle('activity:list', (event, query?: { client?: string | null; since?: number }) => {
+  ipcMain.handle('activity:list', (event, query?: CallRecordQuery) => {
     authorizeActivity(event)
     return {
-      items: guiActivity.list({ client: query?.client ?? null, since: query?.since ?? 0 }),
+      items: guiActivity.list({ client: query?.client, since: query?.since, projectId: query?.projectId }),
       clients: guiActivity.clients(),
     }
   })
