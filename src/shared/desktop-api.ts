@@ -161,7 +161,7 @@ export interface DesktopApi {
   /** 运行平台（process.platform）：渲染层据此调整窗口 chrome（如 Windows 自绘标题栏留白） */
   platform: string
   /** Windows 11 窗口材质：当前值 + 是否支持（Win11 22H2+；其他平台 available=false） */
-  windowMaterial: { value: WindowMaterial; available: boolean }
+  windowMaterial: { value: WindowMaterial; available: boolean; platform?: string; build?: number }
   /** 渲染性能信息：hardwareAcceleration=false 时界面降级毛玻璃 */
   perf: { hardwareAcceleration: boolean }
   updater: {

@@ -6907,3 +6907,33 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .fn-cockpit:hover .fn-home-surface { fill: var(--rail-hover); }
 .fn-cockpit.active .fn-home-surface { fill: var(--rail-active); }
 .fn-cockpit:not(.active) { color: #808080; }
+
+/* ── Windows 浅色模式调色 ──
+   Windows 没有 macOS 的 vibrancy，窗口底色透不出壁纸，整片白会比 Mac 更亮、更平。
+   这里把外壳与二级栏压暗一档，内容页保持纯白，用明度差代替玻璃层次；材质可用时再让 DWM 透出来。 */
+:root:not([data-theme='dark'])[data-platform='win32'] {
+  --rail: #f2f2f5;
+  --app-base: #f2f2f5;
+  --panel: #f6f6f8;
+  --panel-glass: #f6f6f8;
+  --fill: #e8e8ec;
+  --fill-hover: #e0e0e5;
+  --line: #e3e3e7;
+  --rail-hover: rgba(0, 0, 0, 0.06);
+  --rail-active: rgba(0, 0, 0, 0.09);
+}
+
+/* 二级栏比内容页略深半档，避免「白 + 白」糊成一片 */
+:root:not([data-theme='dark'])[data-platform='win32'] .project-rail {
+  background: #fbfbfd;
+}
+
+/* 材质不可用（Windows 10 / 11 21H2）时的兜底层次：一层极轻的纵向渐变，别让整窗死白 */
+:root:not([data-theme='dark'])[data-platform='win32']:not([data-material]) .app-shell {
+  background: linear-gradient(180deg, #f5f5f8 0%, #ededf1 100%);
+}
+
+/* 材质可用时让 DWM 透出得更明显：原来 62% 白偏厚，玻璃感被盖掉了 */
+:root:not([data-theme='dark'])[data-platform='win32'][data-material] .app-shell {
+  background: rgba(255, 255, 255, 0.52);
+}

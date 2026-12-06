@@ -401,7 +401,13 @@ function registerIpc(): void {
     event.returnValue = { hardwareAcceleration }
   })
   ipcMain.on('app:window-material-info', (event) => {
-    event.returnValue = { value: effectiveWindowMaterial(), available: windowMaterialAvailable }
+    // build 一并给出：Windows 10 / 11 21H2 没有 Mica，界面据此说明「为什么没有玻璃」
+    event.returnValue = {
+      value: effectiveWindowMaterial(),
+      available: windowMaterialAvailable,
+      platform: process.platform,
+      build: windowsBuildNumber(),
+    }
   })
 
   ipcMain.handle('app:set-window-material', (_event, value: WindowMaterial) => {

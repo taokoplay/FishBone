@@ -511,6 +511,7 @@ function App(): React.JSX.Element {
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
   /** Windows 11 窗口材质：Mica / 亚克力 / 关闭（只在 22H2+ 提供） */
   const windowMaterialAvailable = Boolean(window.desktopApi?.windowMaterial?.available)
+  const materialBuild = window.desktopApi?.windowMaterial?.build ?? 0
   const [windowMaterial, setWindowMaterial] = useState<WindowMaterial>(
     () => window.desktopApi?.windowMaterial?.value ?? 'none',
   )
@@ -1900,6 +1901,25 @@ function App(): React.JSX.Element {
                       </div>
                     </div>
                   </div>
+
+                  {runtimePlatform === 'win32' && !windowMaterialAvailable && (
+                    <>
+                      <div className="set-caption">窗口</div>
+                      <div className="set-group">
+                        <div className="set-item">
+                          <div>
+                            <div className="t">窗口材质</div>
+                            <div className="d">
+                              {materialBuild > 0
+                                ? `当前 Windows build ${materialBuild} 不提供 Mica / 亚克力（需要 build 22621 及以上），界面使用实色背景。`
+                                : '当前系统不提供 Mica / 亚克力，界面使用实色背景。'}
+                            </div>
+                          </div>
+                          <span className="set-value">不可用</span>
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   {windowMaterialAvailable && (
                     <>
