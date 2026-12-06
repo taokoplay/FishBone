@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AmbientEvent } from '../shared/pet-ambient'
+import type { PetInput } from '../shared/pet-input'
 import type { PetVersionCreated } from '../shared/pet-version'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -34,8 +35,8 @@ contextBridge.exposeInMainWorld('petActivity', {
 })
 
 contextBridge.exposeInMainWorld('petInput', {
-  setHit: (hit: boolean) => ipcRenderer.send('pet:hit', hit),
-  drag: (phase: 'press' | 'move' | 'end', x: number, y: number) => ipcRenderer.send('pet:drag', phase, x, y),
+  setHit: hit => ipcRenderer.send('pet:hit', hit),
+  drag: (phase, x, y) => ipcRenderer.send('pet:drag', phase, x, y),
   openMain: () => ipcRenderer.send('pet:open-main'),
-  onPointer: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:pointer', callback),
-})
+  onPointer: callback => subscribe('pet:pointer', callback),
+} satisfies PetInput)

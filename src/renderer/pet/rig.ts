@@ -29,6 +29,18 @@ export type Part = keyof typeof parts
 export const names = Object.keys(parts) as Part[]
 export type Matrix = { a: number; b: number; c: number; d: number; tx: number; ty: number }
 export type RigFrame = Partial<Record<Part, Matrix>>
+
+type RigFrameOptions = {
+  pose: Pose
+  gesture: GesturePlate
+  nod: number
+  reach: number
+  lid: Lid
+  walk: Walk
+  eyeMatrix?: Matrix
+  useH3Standing: boolean
+}
+
 const standingLids = { open: 'standingOpen', half: 'standingHalf', closed: 'standingClosed' } as const
 
 function actionBody(gesture: GesturePlate, nod: number, reach: number, walk: Walk): Part {
@@ -41,21 +53,19 @@ function actionBody(gesture: GesturePlate, nod: number, reach: number, walk: Wal
   return 'idle'
 }
 
-export function rigFrame(pose: Pose, gesture: GesturePlate, nod: number, reach: number, lid: Lid, walk: Walk,
-  eye: Matrix | undefined, useH3Standing: boolean): RigFrame {
+export function rigFrame({ pose, gesture, nod, reach, lid, walk, eyeMatrix, useH3Standing }: RigFrameOptions): RigFrame {
   const bodyPart = actionBody(gesture, nod, reach, walk)
   const standing = useH3Standing && bodyPart === 'idle'
-  // All baked poses share the eye sockets and ground point; rotate the assembled
-  // character only while held/settling or gently swaying at idle.
+  // Rotate the body and its eye layers together so the eye sockets stay aligned.
   const angle = pose.lean * Math.PI / 180
   const a = Math.cos(angle), b = Math.sin(angle)
   const body = { a, b, c: -b, d: a, tx: 210 * (1 - a) + 360 * b, ty: 360 * (1 - a) - 210 * b + pose.y }
   const result: RigFrame = { [standing ? 'standing' : bodyPart]: body }
   const socketY = bodyPart === 'nod' ? 2 : 0
-  const sockets = eye ? {
-    a: a * eye.a - b * eye.b, b: b * eye.a + a * eye.b,
-    c: a * eye.c - b * eye.d, d: b * eye.c + a * eye.d,
-    tx: body.tx + a * eye.tx - b * eye.ty, ty: body.ty + b * eye.tx + a * eye.ty,
+  const sockets = eyeMatrix ? {
+    a: a * eyeMatrix.a - b * eyeMatrix.b, b: b * eyeMatrix.a + a * eyeMatrix.b,
+    c: a * eyeMatrix.c - b * eyeMatrix.d, d: b * eyeMatrix.c + a * eyeMatrix.d,
+    tx: body.tx + a * eyeMatrix.tx - b * eyeMatrix.ty, ty: body.ty + b * eyeMatrix.tx + a * eyeMatrix.ty,
   } : { ...body, tx: body.tx - b * socketY, ty: body.ty + a * socketY }
   if (lid !== 'closed') {
     const dx = Math.max(-4, Math.min(4, pose.eyeX)), dy = Math.max(-2, Math.min(2, pose.eyeY))
@@ -81,16 +91,17 @@ export function registerAlpha(name: Part, image: HTMLImageElement, ctx: CanvasRe
   for (let i = 0; i < mask.length; i++) mask[i] = rgba[i * 4 + 3]
   alpha.set(name, mask)
 }
-let activeGreetingMask: Uint8Array | undefined
-export function setHitFrame(frame: RigFrame, greetingMask?: Uint8Array) {
-  activeGreetingMask = greetingMask
+let activeBodyMask: Uint8Array | undefined
+export function setHitFrame(frame: RigFrame, bodyMask?: Uint8Array) {
+  activeBodyMask = bodyMask
   hitFrame = frame
   window.dispatchEvent(new Event('pet-painted'))
 }
 export function hitCharacter(x: number, y: number) {
   let transmission = 1
   for (const name of names) {
-    const matrix = hitFrame[name], mask = (name === 'idle' && activeGreetingMask) || alpha.get(name)
+    const matrix = hitFrame[name]
+    const mask = (name === 'idle' && activeBodyMask) || alpha.get(name)
     if (!matrix || !mask) continue
     const dx = x - matrix.tx, dy = y - matrix.ty
     const det = matrix.a * matrix.d - matrix.b * matrix.c

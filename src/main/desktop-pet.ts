@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, nativeImage, screen, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { AmbientClock, type AmbientPose } from '../shared/pet-ambient'
+import { petDragThresholdDip, type PetDragPhase } from '../shared/pet-input'
 import type { ActivityFeed } from './activity-feed'
 
 const WIDTH = 180
@@ -108,7 +109,7 @@ export class DesktopPet {
           this.setInteractive(win, hit)
         }
       })
-      win.webContents.ipc.on('pet:drag', (_event, phase: string, x: number, y: number) => {
+      win.webContents.ipc.on('pet:drag', (_event, phase: PetDragPhase, x: number, y: number) => {
         if (this.window === win) this.drag(win, phase, x, y)
       })
       win.webContents.ipc.on('pet:open-main', event => {
@@ -149,7 +150,14 @@ export class DesktopPet {
       }
       win.webContents.on('did-finish-load', baseline)
       win.on('show', () => { baseline(); this.syncTracking(win) })
-      win.on('hide', () => { this.resetAmbient(); this.press = undefined; this.lastDrop = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
+      win.on('hide', () => {
+        this.resetAmbient()
+        this.press = undefined
+        this.lastDrop = undefined
+        this.pauseWalk()
+        this.setInteractive(win, false)
+        this.stopTracking()
+      })
       win.once('closed', () => {
         if (this.window !== win) return
         this.window = null
@@ -216,7 +224,7 @@ export class DesktopPet {
     else win.setIgnoreMouseEvents(!interactive)
   }
 
-  private drag(win: BrowserWindow, phase: string, x: number, y: number): void {
+  private drag(win: BrowserWindow, phase: PetDragPhase, x: number, y: number): void {
     if (!this.supportsCursor || !Number.isFinite(x) || !Number.isFinite(y)) return
     if (phase === 'press' && this.interactive) {
       this.lastDrop = undefined
@@ -227,9 +235,13 @@ export class DesktopPet {
     const press = this.press
     if (!press) return
     if (phase === 'move') {
-      const dx = x - press.cursor.x, dy = y - press.cursor.y
-      if (!press.moved && Math.hypot(dx, dy) < 5) return
-      if (!press.moved && this.follow) { this.follow = false; this.refreshMenu() }
+      const dx = x - press.cursor.x
+      const dy = y - press.cursor.y
+      if (!press.moved && Math.hypot(dx, dy) < petDragThresholdDip) return
+      if (!press.moved && this.follow) {
+        this.follow = false
+        this.refreshMenu()
+      }
       press.moved = true
       const point = this.clampDock({ x: press.origin.x + dx, y: press.origin.y + dy }, { x, y })
       win.setPosition(point.x, point.y)

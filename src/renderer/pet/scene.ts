@@ -49,6 +49,14 @@ waveCanvas.setAttribute('aria-hidden', 'true')
 waveCanvas.hidden = true
 waveCanvas.style.transformOrigin = '0 0'
 layers.prepend(waveCanvas)
+const canvasHitFrame: RigFrame = { idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }
+
+function hideRigLayers() {
+  for (const image of images) image.hidden = true
+  waveCanvas.hidden = flourish.hidden = true
+  delete document.body.dataset.waveFrame
+}
+
 let greeting: Awaited<ReturnType<typeof loadGreeting>> | undefined
 let writing: Awaited<ReturnType<typeof loadWritingPose>> | undefined
 let celebration: Awaited<ReturnType<typeof loadVersionCelebration>> | undefined
@@ -161,12 +169,10 @@ function draw(time: number) {
   const artKey = busy || walking.active ? undefined : ambient.pose === 'affection' ? 'affection' : ambient.pose === 'corner-settle' ? 'settle' : ambient.pose === 'corner-poke' ? 'twig' : idleKey
   if (artKey && ambientArt?.supports(artKey)) {
     const result = ambientArt.draw(artKey, idle?.elapsed ?? time - ambientSince)
-    for (const image of images) image.hidden = true
-    waveCanvas.hidden = flourish.hidden = true
-    delete document.body.dataset.waveFrame
+    hideRigLayers()
     document.body.dataset.pose = `ambient-${artKey}`
     document.body.dataset.rig = 'stand'
-    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, result.mask)
+    setHitFrame(canvasHitFrame, result.mask)
     clearTimeout(poseTimer)
     poseTimer = window.setTimeout(wake, Math.ceil(result.next) + 1)
     return
@@ -175,23 +181,19 @@ function draw(time: number) {
   const showBook = work && document.body.dataset.workState === 'write' && document.body.dataset.workDomain === 'knowledge' && !held && !kind && !playingVersion && time - liftStart >= motionTime.drop
   if (writing && showBook) {
     writing.show(reduced.matches)
-    for (const image of images) image.hidden = true
-    waveCanvas.hidden = flourish.hidden = true
-    delete document.body.dataset.waveFrame
+    hideRigLayers()
     document.body.dataset.pose = 'knowledge-writing'
-    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, writing.mask)
+    setHitFrame(canvasHitFrame, writing.mask)
     clearTimeout(poseTimer)
     return
   }
   writing?.hide()
   if (celebration && playingVersion) {
     const result = celebration.draw(time - versionStart, playingVersion.version, reduced.matches)
-    for (const image of images) image.hidden = true
-    waveCanvas.hidden = flourish.hidden = true
-    delete document.body.dataset.waveFrame
+    hideRigLayers()
     document.body.dataset.pose = 'version-celebration'
     document.body.dataset.rig = 'stand'
-    setHitFrame({ idle: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 } }, result.mask)
+    setHitFrame(canvasHitFrame, result.mask)
     clearTimeout(poseTimer)
     poseTimer = window.setTimeout(wake, Math.ceil(result.untilNext) + 1)
     return
@@ -241,10 +243,17 @@ function draw(time: number) {
   if (struggle) pose.lean += 2.4 * brace * Math.sin(struggleTime * Math.PI * 4 / motionTime.struggle)
   if (state === 'walk' || state === 'glance') pose.eyeX += current.x * 2
   const index = state === 'wave' ? waveFrame : undefined
-  const sockets = index === undefined ? undefined : greeting?.eyeMatrices[index]
-  // The pointer-responsive stance uses the same artwork and registration as the H3 idle seam.
-  paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace,
-    lid, stepping, sockets, state === 'rest'), index)
+  paint?.(rigFrame({
+    pose,
+    gesture: plate,
+    nod: state === 'requirement' ? pulse : 0,
+    reach: state === 'inspiration' ? pulse : brace,
+    lid,
+    walk: stepping,
+    eyeMatrix: index === undefined ? undefined : greeting?.eyeMatrices[index],
+    // The pointer-responsive stance uses the H3 idle registration.
+    useH3Standing: state === 'rest',
+  }), index)
   const settling = time - liftStart < (held ? motionTime.lift : motionTime.drop)
   const elapsed = state === 'dizzy' ? dizzyTime : waveTime
   const nextBoundary = nextGestureBoundary(state, elapsed)
