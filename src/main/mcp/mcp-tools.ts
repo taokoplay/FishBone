@@ -135,7 +135,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   { name: 'list_projects', description: '用户问「有哪些项目 / 某个项目是做什么的」，或任何操作前需要确定项目时使用。返回 id、名称、分类、类型与简介；不返回本机路径，知识库操作用项目名/ID + 相对路径。', write: false, group: 'basic' },
   {
     name: 'create_project',
-    description: '用户要新建项目时使用。可带简介、分类、本地目录与支持设备（设备类型）；不写入示例数据，知识库绑定仍需在客户端操作。',
+    description: '用户要新建项目时使用。省略 directory 时使用 FishBone 当前的默认存储目录创建项目文件夹。可带简介、分类与支持设备。不写入示例数据，知识库创建与绑定在客户端操作。',
     write: true, group: 'basic',
   },
   {
@@ -308,7 +308,7 @@ function inputSchemaFor(name: string) {
           name: { type: 'string', description: '项目名称（必填）' },
           description: { type: 'string', description: '项目简介' },
           category: { type: 'string', description: '项目分类（自由文本；不存在时自动创建）' },
-          directory: { type: 'string', description: '本地目录（可选，全库内不可与其他项目重复）' },
+          directory: { type: 'string', description: '仅在用户明确指定项目文件夹时填写。省略则使用 FishBone 当前默认存储目录下的项目文件夹。' },
           types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '支持设备（设备类型）子集；建议至少一项，版本迭代的设备类型只能从项目里选' },
         },
         required: ['name'],

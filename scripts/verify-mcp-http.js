@@ -41,6 +41,8 @@ function waitForEndpoint(child) {
 async function main() {
   await fs.access(path.join(appPath, 'dist/main/main.js'))
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'fishbone-mcp-http-'))
+  const customStorage = path.join(profile, '自定义项目存储')
+  await fs.writeFile(path.join(profile, 'settings.json'), JSON.stringify({ defaultProjectDir: customStorage }))
   await fs.writeFile(path.join(profile, 'mcp.json'), JSON.stringify({
     enabled: true,
     allowWrite: false,
@@ -128,6 +130,47 @@ async function main() {
     const guide = await client.callTool({ name: 'get_document_guide', arguments: { type: 'api' } }, undefined, { timeout })
     const text = guide.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
     assert.match(text, /接口详情/)
+
+    const input = { name: 'HTTP 建档', category: '建档回归', types: ['SDK'] }
+    const createProject = (args) => client.callTool({ name: 'create_project', arguments: args }, undefined, { timeout })
+    const rejected = await createProject(input)
+    assert.equal(rejected.isError, true, '只读模式不可创建项目或目录')
+    assert.match(rejected.content[0].text, /只读模式/)
+    await assert.rejects(fs.stat(customStorage), { code: 'ENOENT' })
+    const configPath = path.join(profile, 'mcp.json')
+    const config = JSON.parse(await fs.readFile(configPath, 'utf8'))
+    await fs.writeFile(configPath, JSON.stringify({ ...config, allowWrite: true }))
+
+    const created = await createProject(input)
+    assert.notEqual(created.isError, true, created.content[0].text)
+    const project = JSON.parse(created.content[0].text)
+    assert.equal(project.directory, path.join(customStorage, input.name), '省略 directory 时采用客户端默认存储目录')
+    const manifestPath = path.join(project.directory, '.fishbone', 'project.json')
+    const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'))
+    assert.equal(manifest.id, project.id)
+    assert.equal(manifest.name, input.name)
+    assert.deepEqual(manifest.types, input.types)
+    assert.equal(manifest.app, 'FishBone')
+    await assert.rejects(fs.stat(path.join(project.directory, '知识库')), { code: 'ENOENT' })
+    const duplicate = await createProject(input)
+    assert.equal(duplicate.isError, true, '同名默认目录不可被另一项目采用')
+    assert.deepEqual(JSON.parse(await fs.readFile(manifestPath, 'utf8')), manifest)
+
+    const occupied = path.join(customStorage, '外部文件夹')
+    await fs.mkdir(occupied)
+    await fs.writeFile(path.join(occupied, 'keep.md'), 'existing')
+    const occupiedResult = await createProject({ name: '外部文件夹' })
+    assert.equal(occupiedResult.isError, true, '默认建档不会自动接管已有文件夹')
+    assert.deepEqual(await fs.readdir(occupied), ['keep.md'])
+
+    const explicit = path.join(profile, '指定存储目录')
+    await fs.mkdir(explicit)
+    const explicitResult = await createProject({ name: '显式指定目录', directory: explicit })
+    assert.notEqual(explicitResult.isError, true, explicitResult.content[0].text)
+    assert.equal(JSON.parse(explicitResult.content[0].text).directory, explicit)
+    const listed = await client.callTool({ name: 'list_projects', arguments: {} }, undefined, { timeout })
+    assert.equal(JSON.parse(listed.content[0].text).length, 2, '失败的目录操作不应留下项目记录')
+    console.log('MCP default project storage verified: current setting, manifest, occupied folder and explicit directory')
 
     await client.close()
     client = undefined

@@ -17,6 +17,7 @@ import { PROJECT_TYPES } from '../../shared/models'
 import { collectMarkdownHeadingsWithLines } from '../../shared/markdown-outline'
 import { normalizeVaultPath, resolveVaultAccess } from '../../shared/vault-permissions'
 import type { ProjectDatabase, ProjectInput } from '../db/project-database'
+import { createProjectInDefaultFolder } from '../project-folder'
 import { contentRevision, VaultConflictError, type VaultService } from '../vault/vault-service'
 import type { VaultPermissionService } from '../vault/vault-permissions'
 import { getKnowledgeSearch } from '../search/knowledge-search'
@@ -271,13 +272,19 @@ export function createFishboneMcpServer(
           const directory = typeof args.directory === 'string' ? args.directory.trim() : ''
           const category = typeof args.category === 'string' ? args.category.trim() : ''
           begin()
-          const project = database.createProject({
+          const input = {
             name,
             description: typeof args.description === 'string' ? args.description : undefined,
             category: category || undefined,
-            directory: directory || undefined,
             types: typesCheck.types.length > 0 ? typesCheck.types : undefined,
-          }, { seedSampleData: false })
+          }
+          let project: Project
+          if (directory) {
+            project = database.createProject({ ...input, directory }, { seedSampleData: false })
+          } else {
+            if (!options.defaultProjectDir) return fail('当前服务未连接 FishBone 的默认存储设置')
+            project = await createProjectInDefaultFolder(database, options.defaultProjectDir(), input)
+          }
           projectId = resource = project.id
           return text({
             created: true,

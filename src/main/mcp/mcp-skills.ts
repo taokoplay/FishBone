@@ -17,6 +17,8 @@ export interface FishboneMcpOptions {
   clientName?: string
   /** 这条凭证的工具档位：core 只暴露高频工具，缺省 full */
   toolProfile?: McpToolProfile
+  /** 每次创建项目时读取客户端当前的默认存储目录。 */
+  defaultProjectDir?: () => string
 }
 
 /** 一个内置技能：name/version/sha256 是副本比对的三个锚点 */

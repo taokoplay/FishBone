@@ -84,7 +84,14 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
  * @returns 端点 URL、实际端口与关闭函数
  */
 export async function startMcpHttpServer(
-  deps: { database: ProjectDatabase; vault: VaultService; vaultPermissions: VaultPermissionService; skillsDir?: string; capture?: CaptureInbox },
+  deps: {
+    database: ProjectDatabase
+    vault: VaultService
+    vaultPermissions: VaultPermissionService
+    defaultProjectDir: () => string
+    skillsDir?: string
+    capture?: CaptureInbox
+  },
   options: McpHttpOptions,
 ): Promise<McpHttpHandle> {
   const host = options.host ?? '127.0.0.1'
@@ -123,7 +130,12 @@ export async function startMcpHttpServer(
       sendJson(res, 429, { error: 'too_many_requests', hint: '并发请求过多，稍后重试' })
       return
     }
-    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name, toolProfile: key.profile }, deps.capture)
+    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, {
+      skillsDir: deps.skillsDir,
+      clientName: key.name,
+      toolProfile: key.profile,
+      defaultProjectDir: deps.defaultProjectDir,
+    }, deps.capture)
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

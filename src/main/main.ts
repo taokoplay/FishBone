@@ -22,7 +22,7 @@ import { VaultPermissionService } from './vault/vault-permissions'
 import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
-import { ensureProjectFolder, moveProjectFolder } from './project-folder'
+import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
 import { McpService } from './mcp/mcp-service'
 import { CORE_TOOL_NAMES, MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, createMcpAccessKey, createMcpAccessToken, type McpHttpConfig, type McpAccessKey } from './mcp/mcp-server'
 import { listBundledSkills } from './mcp/mcp-skills'
@@ -620,8 +620,7 @@ function registerIpc(): void {
       const dir = path.join(directory, '.fishbone')
       await fsp.mkdir(dir, { recursive: true })
       const file = path.join(dir, 'project.json')
-      const payload = { app: 'FishBone', schemaVersion: 1, ...manifest, updatedAt: new Date().toISOString() }
-      await fsp.writeFile(file, JSON.stringify(payload, null, 2), 'utf8')
+      await fsp.writeFile(file, projectManifestContents(manifest), 'utf8')
       return { path: file }
     } catch (error) {
       return { error: (error as Error).message }
@@ -923,7 +922,21 @@ async function syncMcpHttp(): Promise<void> {
   if (mcpHttpServer) return
   try {
     mcpHttpServer = await startMcpHttpServer(
-      { database, vault, vaultPermissions, skillsDir: bundledSkillsDir(), capture: isMcpHttpMode ? undefined : captureInbox },
+      {
+        database,
+        vault,
+        vaultPermissions,
+        skillsDir: bundledSkillsDir(),
+        capture: isMcpHttpMode ? undefined : captureInbox,
+        defaultProjectDir: () => {
+          if (process.mas && !appSettings.hasDefaultProjectDir()) {
+            throw new Error('请先在 FishBone 的「设置 → 常规」中选择默认存储目录')
+          }
+          const directory = appSettings.defaultProjectDir()
+          ensureDirectoryAccess(directory)
+          return directory
+        },
+      },
       {
         port: config.http.port,
         keys: () => mcpHttpKeys,

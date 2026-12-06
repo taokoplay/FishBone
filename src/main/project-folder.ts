@@ -1,8 +1,7 @@
-import { promises as fsp } from 'node:fs'
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, promises as fsp, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Project } from '../shared/models'
-import type { ProjectDatabase } from './db/project-database'
+import type { ProjectDatabase, ProjectInput } from './db/project-database'
 import type { VaultPermissionService } from './vault/vault-permissions'
 
 const samePath = (left: string, right: string): boolean => {
@@ -19,8 +18,11 @@ const isInside = (child: string, parent: string): boolean => {
   return Boolean(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
-const folderName = (name: string): string =>
-  name.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim() || '未命名项目'
+const folderName = (name: string): string => {
+  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/\s+/g, ' ').trim()
+  const normalized = process.platform === 'win32' ? safe.replace(/[. ]+$/, '') : safe
+  return !normalized || normalized === '.' || normalized === '..' ? '未命名项目' : normalized
+}
 
 export async function ensureProjectFolder(
   base: string,
@@ -50,6 +52,51 @@ export async function ensureProjectFolder(
   const selectedBase = await authorization.choose(authorization.firstUse ? undefined : base)
   if (!selectedBase) return { canceled: true }
   return { ...await create(selectedBase), selectedBase }
+}
+
+export function projectManifestContents(manifest: Record<string, unknown>): string {
+  const payload = { app: 'FishBone', schemaVersion: 1, ...manifest, updatedAt: new Date().toISOString() }
+  return JSON.stringify(payload, null, 2)
+}
+
+/** 默认建档会新建子目录，复用已有目录须由调用方明确指定。 */
+export async function createProjectInDefaultFolder(
+  database: ProjectDatabase,
+  base: string,
+  input: ProjectInput & { name: string },
+): Promise<Project> {
+  const directory = path.join(base, folderName(input.name))
+  await fsp.mkdir(base, { recursive: true })
+  try {
+    await fsp.mkdir(directory)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error('默认存储目录下已存在同名文件夹，请更换项目名称或明确指定项目目录')
+    }
+    throw error
+  }
+
+  const manifestFolder = path.join(directory, '.fishbone')
+  const manifestFile = path.join(manifestFolder, 'project.json')
+  let project: Project | undefined
+  try {
+    await fsp.mkdir(manifestFolder)
+    return database.withTaskWrite(() => {
+      project = database.createProject({ ...input, directory }, { seedSampleData: false })
+      const contents = projectManifestContents({ id: project.id, name: project.name, types: project.types })
+      writeFileSync(manifestFile, contents, { encoding: 'utf8', flag: 'wx' })
+      return project
+    })
+  } catch (error) {
+    // SQLite 回滚项目记录。内存存储没有事务，在这里撤销刚创建的记录。
+    if (project && database.getProject(project.id)) database.deleteProject(project.id)
+    if (project && (error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      await fsp.unlink(manifestFile).catch(() => undefined)
+    }
+    await fsp.rmdir(manifestFolder).catch(() => undefined)
+    await fsp.rmdir(directory).catch(() => undefined)
+    throw error
+  }
 }
 
 /**
