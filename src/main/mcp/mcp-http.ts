@@ -123,7 +123,7 @@ export async function startMcpHttpServer(
       sendJson(res, 429, { error: 'too_many_requests', hint: '并发请求过多，稍后重试' })
       return
     }
-    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name }, deps.capture)
+    const server = createFishboneMcpServer(deps.database, deps.vault, deps.vaultPermissions, { skillsDir: deps.skillsDir, clientName: key.name, toolProfile: key.profile }, deps.capture)
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

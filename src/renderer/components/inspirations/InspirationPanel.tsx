@@ -7,9 +7,12 @@ import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { InspirationEditable, type InspirationEditableHandle } from './InspirationEditable'
+import { MediaLightbox, MediaThumb, pendingMediaFromPicker, readPendingMedia, type PendingMedia } from './pendingMedia'
 import { orderInspirations } from './order'
 import { TABLER_CATEGORIES, TABLER_ICON_MAP, TABLER_ICON_BY_KEY } from './tabler-categories.gen'
 import { Empty, Icon } from '../common/ui'
+import { alertLines, alertDialog } from '../common/confirm'
+import { toast } from '../common/Toast'
 import {
   IconBulb, IconSparkles, IconBookmark, IconStar, IconHeart, IconBolt,
   IconBook, IconPencil, IconTarget, IconFlag, IconGift, IconCoffee,
@@ -205,7 +208,7 @@ export function InspirationPanel({
   const [draft, setDraft] = useState('')
   const [publishing, setPublishing] = useState(false)
   const [dragOver, setDragOver] = useState(false)
-  const [pendingFiles, setPendingFiles] = useState<Array<{ name: string; dataBase64: string; preview?: string }>>([])
+  const [pendingFiles, setPendingFiles] = useState<PendingMedia[]>([])
   const [composerProjectId, setComposerProjectId] = useState('')
   const [projOpen, setProjOpen] = useState(false)
   const projBtnRef = useRef<HTMLButtonElement>(null)
@@ -233,36 +236,28 @@ export function InspirationPanel({
     if (!api) return
     const r = await api.inspirations.pickFiles()
     if (!r.ok) return
-    if (r.skipped.length > 0) window.alert(`以下文件超过 20MB 已跳过：\n${r.skipped.join('\n')}`)
+    if (r.skipped.length > 0) {
+      void alertDialog({
+        title: '有文件被跳过',
+        message: (
+          <div className="modal-text">
+            <p style={{ margin: 0 }}>以下文件超过 20MB，没有导入：</p>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--muted)' }}>
+              {r.skipped.map((name) => <li key={name}>{name}</li>)}
+            </ul>
+          </div>
+        ),
+      })
+    }
     if (r.files.length === 0) return
-    setPendingFiles((current) => [
-      ...current,
-      ...r.files.map((f) => ({
-        name: f.name,
-        dataBase64: f.dataBase64,
-        preview: f.mime.startsWith('image/') ? `data:${f.mime};base64,${f.dataBase64}` : undefined,
-      })),
-    ])
+    setPendingFiles((current) => [...current, ...pendingMediaFromPicker(r.files)])
   }
 
-  /* 拖入/选择的文件读取为 base64（图片生成预览），单文件上限 20MB */
+  /* 拖入/选择的文件读取为 base64（图片、视频生成预览），单文件上限 20MB */
   const readFiles = (files: FileList | File[]): void => {
-    const list = Array.from(files)
-    if (list.length === 0) return
-    void Promise.all(list.map(async (file) => {
-      if (file.size > 20 * 1024 * 1024) {
-        window.alert(`「${file.name}」超过 20MB，请压缩后再拖入`)
-        return null
-      }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(file)
-      })
-      return { name: file.name, dataBase64: dataUrl.split(',')[1] ?? '', preview: dataUrl }
-    })).then((items) => {
-      setPendingFiles((current) => [...current, ...items.filter(Boolean) as Array<{ name: string; dataBase64: string; preview?: string }>])
+    void readPendingMedia(files).then(({ items, skipped }) => {
+      if (skipped.length > 0) alertLines('有文件被跳过', skipped, '以下文件超过 20MB，没有导入：')
+      if (items.length > 0) setPendingFiles((current) => [...current, ...items])
     }).catch(() => undefined)
   }
 
@@ -294,7 +289,7 @@ export function InspirationPanel({
     if (!api) return
     api.inspirations.remove(row.id)
       .then(() => notify(true))
-      .catch((err: Error) => window.alert(err.message || '删除失败'))
+      .catch((err: Error) => toast(err.message || '删除失败'))
   }
 
   /** 随手发：回车/按钮直接发布，正文里的 #标签 自动识别；附件随发布落盘 */
@@ -312,7 +307,7 @@ export function InspirationPanel({
         for (const f of files) {
           const r = await api.inspirations.addAttachment({ inspirationId: ins.id, fileName: f.name, dataBase64: f.dataBase64 })
           if (r.ok) saved.push(r.attachment)
-          else window.alert(`附件「${f.name}」保存失败：${r.error}`)
+          else toast(`附件「${f.name}」保存失败：${r.error}`)
         }
         if (saved.length > 0) {
           await api.inspirations.update(ins.id, {
@@ -324,7 +319,7 @@ export function InspirationPanel({
         composerApi.current?.clear()
         composerApi.current?.focus()
       })
-      .catch((err: Error) => window.alert(err.message || '发布失败'))
+      .catch((err: Error) => toast(err.message || '发布失败'))
       .finally(() => setPublishing(false))
   }
 
@@ -397,9 +392,7 @@ export function InspirationPanel({
           <div className="ins-attach-strip">
             {pendingFiles.map((f, i) => (
               <span className="ins-attach" key={`${f.name}-${i}`}>
-                {f.preview
-                  ? <img src={f.preview} alt={f.name} />
-                  : <span className="ins-attach-file">{f.name}</span>}
+                <MediaThumb src={f.preview} kind={f.kind} name={f.name} />
                 <button className="ins-attach-x" title="移除" onClick={() => setPendingFiles((cur) => cur.filter((_, idx) => idx !== i))}>×</button>
               </span>
             ))}
@@ -596,7 +589,8 @@ export function InspirationCard({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [arming, setArming] = useState(false)
-  const [imgPreview, setImgPreview] = useState<string | null>(null)
+  /** 卡片内素材放大预览：图片看大图，视频直接播放 */
+  const [mediaPreview, setMediaPreview] = useState<{ src: string; kind: 'image' | 'video'; name: string } | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -642,21 +636,25 @@ export function InspirationCard({
       <div className="ins-card-body">{row.content}</div>
       {visibleAtt.length > 0 && (
         <div className="ins-card-attach">
-          {visibleAtt.map((a) => a.kind === 'image'
-            ? (
-              <img
+          {visibleAtt.map((a) => {
+            if (a.kind === 'file') return <span className="ins-attach-file" key={a.id}>{a.name}</span>
+            const src = `fishbone-media://file?path=${encodeURIComponent(a.path)}`
+            const kind = a.kind === 'video' ? 'video' : 'image'
+            return (
+              <MediaThumb
                 key={a.id}
+                src={src}
+                kind={kind}
+                name={a.name}
                 className="ins-attach-thumb ins-card-thumb"
-                src={`fishbone-media://file?path=${encodeURIComponent(a.path)}`}
-                alt={a.name}
                 loading="lazy"
                 onClick={(event) => {
                   event.stopPropagation()
-                  setImgPreview(`fishbone-media://file?path=${encodeURIComponent(a.path)}`)
+                  setMediaPreview({ src, kind, name: a.name })
                 }}
               />
             )
-            : <span className="ins-attach-file" key={a.id}>{a.name}</span>)}
+          })}
           {extraAtt > 0 && <span className="ins-attach-more">+{extraAtt}</span>}
         </div>
       )}
@@ -673,11 +671,7 @@ export function InspirationCard({
         <span className="ins-card-spacer" />
         {projectName && <span className="ins-card-project" title={`归属于「${projectName}」`}>@{projectName}</span>}
       </div>
-      {imgPreview && (
-        <div className="ins-lightbox" onClick={(event) => { event.stopPropagation(); setImgPreview(null) }}>
-          <img src={imgPreview} alt="素材预览" />
-        </div>
-      )}
+      <MediaLightbox media={mediaPreview} onClose={() => setMediaPreview(null)} stopPropagation />
       <Dropdown
         trigger={
           <button className="task-more" title="更多" onClick={(event) => event.stopPropagation()}>
@@ -769,11 +763,11 @@ export function InspirationEditor({
   const [error, setError] = useState('')
   /* 素材：已存附件（可移除）+ 待落盘的新素材（拖入/选文件） */
   const [attachments, setAttachments] = useState<TaskAttachment[]>(row?.attachments ?? [])
-  const [pendingFiles, setPendingFiles] = useState<Array<{ name: string; dataBase64: string; preview?: string }>>([])
+  const [pendingFiles, setPendingFiles] = useState<PendingMedia[]>([])
   const [uploading, setUploading] = useState(false)
   const [dragging, setDragging] = useState(false)
-  /* 点击缩略图放大预览 */
-  const [preview, setPreview] = useState<string | null>(null)
+  /* 点击缩略图放大预览：图片看大图，视频直接播放 */
+  const [preview, setPreview] = useState<{ src: string; kind: 'image' | 'video'; name: string } | null>(null)
   /* contentEditable：光标/选区由浏览器原生处理（共享 InspirationEditable 组件） */
   const composingRef = useRef(false)
   const drawerArrowUsedRef = useRef(false)
@@ -783,35 +777,16 @@ export function InspirationEditor({
     if (!api) return
     const r = await api.inspirations.pickFiles()
     if (!r.ok) return
-    if (r.skipped.length > 0) window.alert(`以下文件超过 20MB 已跳过：\n${r.skipped.join('\n')}`)
-    setPendingFiles((cur) => [
-      ...cur,
-      ...r.files.map((f) => ({
-        name: f.name,
-        dataBase64: f.dataBase64,
-        preview: f.mime.startsWith('image/') ? `data:${f.mime};base64,${f.dataBase64}` : undefined,
-      })),
-    ])
+    if (r.skipped.length > 0) alertLines('有文件被跳过', r.skipped, '以下文件超过 20MB，没有导入：')
+    if (r.files.length === 0) return
+    setPendingFiles((cur) => [...cur, ...pendingMediaFromPicker(r.files)])
   }
 
-  /* 拖入文件：读取为 base64（图片生成预览），上限 20MB */
+  /* 拖入文件：读取为 base64（图片、视频生成预览），上限 20MB */
   const readDrawerFiles = (files: FileList | File[]): void => {
-    const list = Array.from(files)
-    if (list.length === 0) return
-    void Promise.all(list.map(async (file) => {
-      if (file.size > 20 * 1024 * 1024) {
-        window.alert(`「${file.name}」超过 20MB，请压缩后再拖入`)
-        return null
-      }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(file)
-      })
-      return { name: file.name, dataBase64: dataUrl.split(',')[1] ?? '', preview: dataUrl }
-    })).then((items) => {
-      setPendingFiles((cur) => [...cur, ...items.filter(Boolean) as Array<{ name: string; dataBase64: string; preview?: string }>])
+    void readPendingMedia(files).then(({ items, skipped }) => {
+      if (skipped.length > 0) alertLines('有文件被跳过', skipped, '以下文件超过 20MB，没有导入：')
+      if (items.length > 0) setPendingFiles((cur) => [...cur, ...items])
     }).catch(() => undefined)
   }
 
@@ -953,38 +928,45 @@ export function InspirationEditor({
               )}
               {(attachments.length > 0 || pendingFiles.length > 0) && (
                 <div className="ins-drawer-strip">
-                  {attachments.map((a) => (
-                    <span className="ins-attach" key={a.id}>
-                      {a.kind === 'image'
-                        ? (
-                          <button type="button" className="ins-attach-thumb-btn" title="点击放大" onClick={() => setPreview(`fishbone-media://file?path=${encodeURIComponent(a.path)}`)}>
-                            <img className="ins-attach-thumb" src={`fishbone-media://file?path=${encodeURIComponent(a.path)}`} alt={a.name} />
-                          </button>
-                        )
-                        : <span className="ins-attach-file">{a.name}</span>}
-                      <span
-                        className="ins-attach-x"
-                        title="移除附件记录"
-                        onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
-                      >×</span>
-                    </span>
-                  ))}
-                  {pendingFiles.map((f, i) => (
-                    <span className="ins-attach" key={`p-${f.name}-${i}`}>
-                      {f.preview
-                        ? (
-                          <button type="button" className="ins-attach-thumb-btn" title="点击放大" onClick={() => setPreview(f.preview ?? null)}>
-                            <img className="ins-attach-thumb" src={f.preview} alt={f.name} />
-                          </button>
-                        )
-                        : <span className="ins-attach-file">{f.name}</span>}
-                      <span
-                        className="ins-attach-x"
-                        title="移除待上传素材"
-                        onClick={() => setPendingFiles((cur) => cur.filter((_, idx) => idx !== i))}
-                      >×</span>
-                    </span>
-                  ))}
+                  {attachments.map((a) => {
+                    const src = `fishbone-media://file?path=${encodeURIComponent(a.path)}`
+                    const kind = a.kind === 'video' ? 'video' : a.kind === 'image' ? 'image' : 'file'
+                    return (
+                      <span className="ins-attach" key={a.id}>
+                        {kind === 'file'
+                          ? <MediaThumb kind="file" name={a.name} />
+                          : (
+                            <button type="button" className="ins-attach-thumb-btn" title="点击预览" onClick={() => setPreview({ src, kind, name: a.name })}>
+                              <MediaThumb src={src} kind={kind} name={a.name} />
+                            </button>
+                          )}
+                        <span
+                          className="ins-attach-x"
+                          title="移除附件记录"
+                          onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
+                        >×</span>
+                      </span>
+                    )
+                  })}
+                  {pendingFiles.map((f, i) => {
+                    const kind = f.kind === 'video' ? 'video' : 'image'
+                    return (
+                      <span className="ins-attach" key={`p-${f.name}-${i}`}>
+                        {f.kind === 'file' || !f.preview
+                          ? <MediaThumb kind="file" name={f.name} />
+                          : (
+                            <button type="button" className="ins-attach-thumb-btn" title="点击预览" onClick={() => setPreview({ src: f.preview ?? '', kind, name: f.name })}>
+                              <MediaThumb src={f.preview} kind={kind} name={f.name} />
+                            </button>
+                          )}
+                        <span
+                          className="ins-attach-x"
+                          title="移除待上传素材"
+                          onClick={() => setPendingFiles((cur) => cur.filter((_, idx) => idx !== i))}
+                        >×</span>
+                      </span>
+                    )
+                  })}
                 </div>
               )}
               <div className="ins-content-inline">
@@ -1093,11 +1075,7 @@ export function InspirationEditor({
             {row ? '保存' : '记下这条灵感'}
           </button>
         </footer>
-        {preview && (
-          <div className="ins-lightbox" onClick={() => setPreview(null)}>
-            <img src={preview} alt="素材预览" />
-          </div>
-        )}
+        <MediaLightbox media={preview} onClose={() => setPreview(null)} />
       </DrawerShell>
     </>
   )

@@ -1,9 +1,8 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { feedbackIssue, feedbackLimits } from '../../shared/feedback-validation'
 import { Modal } from './Modal'
-import { Switch } from './common/ui'
 
 type Service = NonNullable<Window['desktopApi']>['taokoplay']
 const website = 'https://www.taokoplay.com'
@@ -80,62 +79,6 @@ function Feedback({ service }: { service: Service }) {
     <div className="modal-actions"><button type="submit" className="btn-primary" disabled={busy || Boolean(issue)}>{busy ? '发送中…' : '发送反馈'}</button></div>
     {status && <p role="status">{status}</p>}
   </form></Modal></>
-}
-
-export function UsageReportingSettings() {
-  const service = window.desktopApi?.taokoplay
-  const titleId = useId()
-  const descriptionId = useId()
-  const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [readAttempt, setReadAttempt] = useState(0)
-
-  useEffect(() => {
-    if (!service) return
-    let active = true
-    service.reportingEnabled().then((value) => {
-      if (active) setEnabled(value)
-    }).catch(() => {
-      if (active) setError('无法读取统计设置。')
-    })
-    return () => { active = false }
-  }, [service, readAttempt])
-
-  async function save(next: boolean) {
-    if (!service || saving) return
-    setSaving(true)
-    setError('')
-    try {
-      setEnabled(await service.setReportingEnabled(next))
-    } catch {
-      setError('未能确认设置已保存，请重试。')
-      setEnabled(await service.reportingEnabled().catch(() => null))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (!service) return null
-  return <>
-    <div className="set-caption">隐私</div>
-    <div className="set-group">
-      <div className="set-item">
-        <div>
-          <div className="t" id={titleId}>发送使用统计</div>
-          <div className="d" id={descriptionId}>
-            开启后，FishBone 会向 TaokoPlay 发送启动记录、前台使用时长、随机安装标识、机型、系统和应用版本。服务端可根据 IP 估算所在国家或地区。
-          </div>
-          {error && <div className="d" role="alert">{error}</div>}
-        </div>
-        {enabled !== null ? (
-          <Switch checked={enabled} disabled={saving} onChange={save} aria-labelledby={titleId} aria-describedby={descriptionId} />
-        ) : error ? (
-          <button type="button" className="set-btn" onClick={() => { setError(''); setReadAttempt((attempt) => attempt + 1) }}>重试</button>
-        ) : <span className="d" role="status">读取中…</span>}
-      </div>
-    </div>
-  </>
 }
 
 export function TaokoPlaySettings() {

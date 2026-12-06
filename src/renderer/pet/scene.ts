@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { loadAmbient } from './ambient'
-import type { AmbientEvent } from '../../shared/pet-ambient'
+import { idleMotionAt, type AmbientEvent } from '../../shared/pet-ambient'
 import { loadWritingPose } from './knowledge-writing'
 import { loadGreeting } from './greeting'
 import { loadVersionCelebration, versionDurationMs, reducedVersionDurationMs, type VersionCreated } from './version-celebration'
@@ -132,7 +132,7 @@ function walk(event: Walk) {
 function scheduleIdle() {
   clearTimeout(idleTimer)
   idleStart = Infinity
-  if (disposed || document.hidden || lastBusy || held || walking.active || reduced.matches) return
+  if (disposed || document.hidden || lastBusy || held || walking.active || ambient.pose !== 'rest' || reduced.matches) return
   idleStart = performance.now() + 6000
   idleTimer = window.setTimeout(wake, 6001)
 }
@@ -154,11 +154,13 @@ function draw(time: number) {
   }
   const busy = Boolean(work || held || kind || playingVersion || pendingVersion || time - liftStart < motionTime.drop || time - dizzyStart < motionTime.dizzy || time - waveStart < motionTime.wave || reduced.matches)
   publishBusy(busy)
-  // Return to the gaze/blink rig between long swaying phrases.
-  if (ambientArt && time - idleStart >= 2 * ambientArt.duration('gentle')) scheduleIdle()
-  const artKey = busy || walking.active ? undefined : ambient.pose === 'affection' ? 'affection' : ambient.pose === 'corner-settle' ? 'settle' : ambient.pose === 'corner-poke' ? 'twig' : ambient.pose === 'rest' && time >= idleStart ? 'gentle' : undefined
+  const idle = !busy && !walking.active && ambient.pose === 'rest' && time >= idleStart && ambientArt?.supports('gentle')
+    ? idleMotionAt(time - idleStart)
+    : undefined
+  const idleKey = idle && (ambientArt?.supports(idle.key) ? idle.key : 'gentle')
+  const artKey = busy || walking.active ? undefined : ambient.pose === 'affection' ? 'affection' : ambient.pose === 'corner-settle' ? 'settle' : ambient.pose === 'corner-poke' ? 'twig' : idleKey
   if (artKey && ambientArt?.supports(artKey)) {
-    const result = ambientArt.draw(artKey, artKey === 'gentle' ? time - idleStart : time - ambientSince)
+    const result = ambientArt.draw(artKey, idle?.elapsed ?? time - ambientSince)
     for (const image of images) image.hidden = true
     waveCanvas.hidden = flourish.hidden = true
     delete document.body.dataset.waveFrame
@@ -328,8 +330,12 @@ window.addEventListener('pet-head-tap', headTap)
 window.addEventListener('pet-work-state', workChanged)
 const stopAmbient = window.fishbonePet?.onAmbient?.(event => {
   if (event.pose !== 'rest' && (lastBusy || disposed || document.hidden || reduced.matches || isWorking())) return
-  if (event.pose !== ambient.pose) ambientSince = performance.now()
+  const changed = event.pose !== ambient.pose
   ambient = event
+  if (changed) {
+    ambientSince = performance.now()
+    scheduleIdle()
+  }
   wake()
 })
 const stopVersion = window.fishbonePet?.onVersionCreated?.(versionCreated)

@@ -4,6 +4,10 @@ import type { TaskMeta } from './taskMeta'
 import type { TaskInput } from '../../../shared/desktop-api'
 import type { VersionOption } from '../versions/VersionPanel'
 import { PROJECT_TYPES, type ProjectType } from '../../../shared/models'
+import {
+  BUG_SEVERITY_OPTIONS, REQUIREMENT_PRIORITY_OPTIONS,
+  REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS,
+} from '../../../shared/task-enums'
 import { ComboBox, Select } from '../common/Select'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { DrawerShell } from '../common/DrawerShell'
@@ -45,24 +49,9 @@ function readAsDataUrl(file: File): Promise<string> {
 /** 附件只接受图片与视频，其它类型统一提示 */
 const MEDIA_ONLY_HINT = '仅支持拖入图片或视频（截图 / 录屏）'
 
-export const REQUIREMENT_STATUS = [
-  ['inbox', '收集箱'],
-  ['evaluating', '待评估'],
-  ['planned', '待排期'],
-  ['doing', '进行中'],
-  ['verifying', '待验证'],
-  ['done', '已完成'],
-  ['dropped', '已放弃'],
-] as const
-
-export const BUG_STATUS = [
-  ['open', '待修复'],
-  ['in_progress', '修复中'],
-  ['pending_verify', '待验证'],
-  ['verified', '已验证关闭'],
-  ['cannot_repro', '无法复现'],
-  ['wontfix', '不修复'],
-] as const
+/* 状态枚举也来自 shared/task-enums：这里只做别名导出，保持既有引用不变 */
+export const REQUIREMENT_STATUS = REQUIREMENT_STATUS_OPTIONS
+export const BUG_STATUS = BUG_STATUS_OPTIONS
 
 /** 常见需求/BUG 来源平台，可直接点选，也可自行输入 */
 const SOURCE_OPTIONS = [
@@ -615,9 +604,7 @@ export function TaskEditor({
             <span>{isBug ? '严重程度' : '优先级'}</span>
             <Select
               value={isBug ? severity : priority}
-              options={isBug
-                ? [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({ value, label }))
-                : [['P0', 'P0 立即做'], ['P1', 'P1 本版本'], ['P2', 'P2 常规'], ['P3', 'P3 以后再说']].map(([value, label]) => ({ value, label }))}
+              options={(isBug ? BUG_SEVERITY_OPTIONS : REQUIREMENT_PRIORITY_OPTIONS).map(([value, label]) => ({ value, label }))}
               onChange={(value) => (isBug ? setSeverity(value) : setPriority(value))}
             />
           </label>

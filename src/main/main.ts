@@ -19,14 +19,16 @@ import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
 import { VaultPermissionService } from './vault/vault-permissions'
+import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
 import { ensureProjectFolder, moveProjectFolder } from './project-folder'
 import { McpService } from './mcp/mcp-service'
-import { MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, createMcpAccessKey, createMcpAccessToken, type McpHttpConfig, type McpAccessKey } from './mcp/mcp-server'
+import { CORE_TOOL_NAMES, MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, createMcpAccessKey, createMcpAccessToken, type McpHttpConfig, type McpAccessKey } from './mcp/mcp-server'
 import { listBundledSkills } from './mcp/mcp-skills'
+import { applySkillUpdate, inspectSkillInstallations, skillInstallRoots } from './skills/skill-installations'
 import { startMcpHttpServer } from './mcp/mcp-http'
-import type { VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
+import type { McpToolProfile, VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { VersionPageQuery } from '../shared/version-page'
 import type { TaskKind, TaskPageQuery } from '../shared/task-page'
 import type { ReleaseVersionStatus } from '../shared/models'
@@ -119,6 +121,7 @@ const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
+const knowledgeSearch = getKnowledgeSearch(database, vault, vaultPermissions, userDataDir)
 const captureInbox = new CaptureInbox(userDataDir, (item) => createCapturedItem(database, vault, item))
 const mcp = new McpService()
 const guiActivity = new ActivityRecorder(userDataDir, 'gui')
@@ -202,6 +205,7 @@ function registerIpc(): void {
     if (!project) return { error: '项目不存在' }
     try {
       const moved = await moveProjectFolder(project, targetBase, database, vaultPermissions)
+      if (project.vaultRoot !== moved.vaultRoot) knowledgeSearch.forget(id)
       if (project.directory && moved.directory && path.resolve(project.directory) !== path.resolve(moved.directory)) {
         forgetDirectoryBookmark(project.directory)
       }
@@ -212,7 +216,8 @@ function registerIpc(): void {
   })
   ipcMain.handle('projects:delete', (_event, id: string) => {
     forgetDirectoryBookmark(database.getProject(id)?.directory)
-    return database.deleteProject(id)
+    database.deleteProject(id)
+    knowledgeSearch.forget(id)
   })
   ipcMain.handle('projects:check-directory', (_event, directory: string, excludeId?: string) => {
     const existing = database.findProjectByDirectory(directory, excludeId)
@@ -330,6 +335,8 @@ function registerIpc(): void {
   ipcMain.handle('vault:init-config', (_event, rootPath: string) => vault.initConfig(rootPath))
   ipcMain.handle('vault:create-in-project', (_event, projectId: string) => tracked({ domain: 'knowledge', subject: 'vault', action: 'create', projectId }, () => vault.createInProject(projectId)))
   ipcMain.handle('vault:list-docs', (_event, projectId: string) => vault.listDocuments(projectId))
+  ipcMain.handle('vault:search-content', (_event, projectId: string, query: string) =>
+    knowledgeSearch.search(projectId, query, { audience: 'desktop', limit: 20 }))
   ipcMain.handle('vault:read', (_event, projectId: string, relativePath: string) => vault.read(projectId, relativePath))
   ipcMain.handle('vault:preview-url', async (_event, projectId: string, relativePath: string) => {
     const root = await vault.root(projectId)
@@ -424,7 +431,11 @@ function registerIpc(): void {
     if (exists) shell.showItemInFolder(databasePath)
     else void shell.openPath(userDataDir)
   })
-  ipcMain.handle('app:reset-data', () => database.resetAll())
+  ipcMain.handle('app:reset-data', () => {
+    const projects = database.listProjects()
+    database.resetAll()
+    for (const project of projects) knowledgeSearch.forget(project.id)
+  })
 
   /* ── MCP 开放能力 ── */
   ipcMain.handle('mcp:status', async () => {
@@ -438,6 +449,7 @@ function registerIpc(): void {
         keys: config.http.keys.map((key) => ({
           id: key.id,
           name: key.name,
+          profile: key.profile,
           createdAt: key.createdAt,
           lastUsedAt: key.lastUsedAt ?? null,
           preview: `${key.token.slice(0, 16)}…${key.token.slice(-6)}`,
@@ -448,14 +460,38 @@ function registerIpc(): void {
       },
       configPath: mcpConfigPath(),
       // 随 App 打包的技能：概览展示，接入话术里带上安装步骤
-      skills: (await listBundledSkills(bundledSkillsDir())).map((skill) => ({ name: skill.name, description: skill.description })),
+      skills: (await listBundledSkills(bundledSkillsDir())).map((skill) => ({ name: skill.name, description: skill.description, version: skill.version })),
       tools: MCP_TOOLS,
       groups: MCP_TOOL_GROUPS,
+      coreToolNames: CORE_TOOL_NAMES,
     }
   })
-  ipcMain.handle('mcp:add-key', async (_event, name: string) => {
+  /** 本机已安装的技能副本：只读扫描默认技能目录 */
+  ipcMain.handle('mcp:installed-skills', async () => {
+    const roots = skillInstallRoots(os.homedir())
+    const bundled = await listBundledSkills(bundledSkillsDir())
+    return { roots, items: inspectSkillInstallations({ roots, bundled }) }
+  })
+  /**
+   * 覆盖一份已安装副本。带侧车且落后才默认允许；
+   * 没有侧车或被手改过的副本必须 force，界面会先让用户确认。
+   */
+  ipcMain.handle('mcp:update-installed-skill', async (_event, payload?: { rootId?: unknown; name?: unknown; force?: unknown }) => {
+    const name = typeof payload?.name === 'string' ? payload.name : ''
+    const rootId = typeof payload?.rootId === 'string' ? payload.rootId : ''
+    const roots = skillInstallRoots(os.homedir())
+    const bundled = await listBundledSkills(bundledSkillsDir())
+    const target = inspectSkillInstallations({ roots, bundled }).find((item) => item.rootId === rootId && item.name === name)
+    if (!target) return { error: '找不到这份技能副本，可能已被移动或删除' }
+    const bundledSkill = bundled.find((skill) => skill.name === name)
+    if (!bundledSkill) return { error: '内置没有同名技能，无法更新' }
+    if (payload?.force !== true && !target.updatable) return { error: '这份副本没有安装凭据或已是最新，需要先确认才能覆盖' }
+    const result = applySkillUpdate({ target, bundled: bundledSkill, appVersion: app.getVersion() })
+    return result.ok ? { ok: true, item: result.item } : { error: result.error ?? '更新失败' }
+  })
+  ipcMain.handle('mcp:add-key', async (_event, name: string, profile?: string) => {
     const current = await readMcpConfig()
-    const key = createMcpAccessKey(typeof name === 'string' ? name : '')
+    const key = createMcpAccessKey(typeof name === 'string' ? name : '', profile === 'full' ? 'full' : 'core')
     await writeMcpConfig({ http: { ...current.http, keys: [...current.http.keys, key] } })
     await syncMcpHttp()
     return { id: key.id, name: key.name, token: key.token }
@@ -482,6 +518,15 @@ function registerIpc(): void {
     await writeMcpConfig({ http: { ...current.http, keys } })
     await syncMcpHttp()
     return { token }
+  })
+  ipcMain.handle('mcp:set-key-profile', async (_event, id: string, profile: string) => {
+    const current = await readMcpConfig()
+    const next: McpToolProfile = profile === 'full' ? 'full' : 'core'
+    const keys = current.http.keys.map((key) => key.id === id ? { ...key, profile: next } : key)
+    if (!keys.some((key) => key.id === id)) return { error: '找不到该凭证' }
+    await writeMcpConfig({ http: { ...current.http, keys } })
+    await syncMcpHttp()
+    return { ok: true, profile: next }
   })
   ipcMain.handle('mcp:delete-key', async (_event, id: string) => {
     const current = await readMcpConfig()
@@ -1090,11 +1135,13 @@ app.whenReady().then(async () => {
   registerUpdater()
   attachTaokoPlayWindow = registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
+  for (const project of database.listProjects()) if (project.vaultRoot) knowledgeSearch.schedule(project.id)
   void syncMcpHttp()
   app.on('activate', openMainWindow)
   const activityTimer = setInterval(publishActivity, 400)
   activityTimer.unref()
   app.on('before-quit', () => {
+    knowledgeSearch.close()
     clearInterval(activityTimer)
     guiActivity.close()
     captureWindow?.dispose()

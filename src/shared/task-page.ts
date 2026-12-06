@@ -5,6 +5,8 @@
  * 内存兜底与校验脚本用它，SQL 实现必须与它逐行一致。
  */
 
+import { rankOfValue } from './task-enums'
+
 export type TaskKind = 'requirements' | 'bugs'
 export type TaskSortKey = 'priority' | 'created' | 'updated'
 export type TaskSortDir = 'asc' | 'desc'
@@ -59,23 +61,10 @@ export interface TaskPageResult {
   total: number
 }
 
-/* ── 重要程度归一化（历史中文值 / BUG 严重程度都会映射成 P0–P3） ── */
-
-const LEGACY_PRIORITY_RANK: Record<string, number> = { 紧急: 0, 高: 1, 中: 2, 低: 3 }
-const SEVERITY_RANK: Record<string, number> = { blocker: 0, critical: 1, major: 2, minor: 3 }
+/* ── 重要程度归一化：推导统一在 shared/task-enums，避免与写入侧的别名表分叉 ── */
 
 /** 任意历史值 → 0–3 的档位；无法识别返回 null（排序时永远沉底） */
-export function taskRankOfValue(value?: string | null): number | null {
-  if (!value) return null
-  const text = String(value).trim()
-  if (!text) return null
-  const legacy = LEGACY_PRIORITY_RANK[text]
-  if (legacy !== undefined) return legacy
-  const severity = SEVERITY_RANK[text]
-  if (severity !== undefined) return severity
-  const match = /^P(\d)$/i.exec(text)
-  return match ? Number(match[1]) : null
-}
+export const taskRankOfValue = rankOfValue
 
 /** 行自己的档位：需求看 priority，BUG 看 severity */
 export function taskRankOfRow(kind: TaskKind, row: TaskPageRow): number | null {

@@ -9,6 +9,7 @@ const domains: Readonly<Record<string, ActivityDomain>> = {
 export function classifyTool(name: string, group: string, write: boolean): ActivityDescriptor {
   const domain = domains[group] ?? 'other'
   let subject: ActivitySubject = domain === 'knowledge' ? 'document' : domain
+  if (name === 'knowledge_index_status') subject = 'vault'
   if (name === 'create_folder') subject = 'folder'
   if (name.includes('build')) subject = 'build'
   if (name.includes('attachment')) subject = 'other'

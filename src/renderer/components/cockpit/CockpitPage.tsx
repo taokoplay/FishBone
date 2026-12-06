@@ -1,6 +1,7 @@
 import { IconActivity, IconAlertTriangle, IconChevronRight, IconCircleCheck, IconClock, IconInbox, IconLayersIntersect, IconRefresh, IconTag } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement } from '../../../shared/models'
+import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
 import { Empty } from '../common/ui'
 import type { TaskKind } from '../tasks/TaskEditor'
@@ -320,7 +321,9 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
               onClick={() => onOpenTask(item.projectId, item.kind, item.row)}
             >
               <span className={`cockpit-pri r${Math.min(item.rank, 3)}`}>
-                {item.kind === 'requirements' ? ((item.row as Requirement).priority ?? 'P2') : ({ blocker: '严重', critical: '严重', major: '一般', minor: '轻微' } as Record<string, string>)[(item.row as Bug).severity ?? 'major']}
+                {item.kind === 'requirements'
+                  ? ((item.row as Requirement).priority ?? 'P2')
+                  : optionLabel(BUG_SEVERITY_OPTIONS, (item.row as Bug).severity ?? 'major')}
               </span>
               <span className="cockpit-todo-body">
                 <span className="tt">{item.row.title}</span>

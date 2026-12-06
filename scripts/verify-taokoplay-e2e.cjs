@@ -1,5 +1,7 @@
 // Run after compiling: node scripts/verify-taokoplay-e2e.cjs [--one-live-login] [--executable=/path/to/FishBone]
-// Default mode reads live data and verifies feedback validation. The opt-in flag creates one production login per invocation.
+// FISHBONE_SMOKE_ARGS adds Chromium flags such as "--no-sandbox --disable-gpu" for restricted environments.
+// Default mode runs with FISHBONE_TELEMETRY=off so smoke runs stay offline, then verifies the settings page
+// has no statistics switch and the feedback flow still works. The opt-in flag sends one production startup report.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -10,19 +12,20 @@ const flags = process.argv.slice(2)
 assert(flags.every(arg => arg === '--one-live-login' || arg.startsWith('--executable=')), 'Unknown argument')
 const liveLogin = flags.includes('--one-live-login')
 const executable = flags.find(arg => arg.startsWith('--executable='))?.slice('--executable='.length)
+const smokeArgs = (process.env.FISHBONE_SMOKE_ARGS ?? '').split(/\s+/).filter(Boolean)
 const root = path.resolve(__dirname, '..')
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-taokoplay-e2e-'))
-// Keep ordinary smoke tests offline for statistics; the live case exercises the fresh default.
-if (!liveLogin) fs.writeFileSync(path.join(profile, 'taokoplay-reporting.json'), 'false')
 const ledgerDir = path.join(profile, 'taokoplay')
 function ledger() {
   const name = fs.existsSync(ledgerDir) && fs.readdirSync(ledgerDir).find(f => f.endsWith('.login.json'))
   return name ? JSON.parse(fs.readFileSync(path.join(ledgerDir, name), 'utf8')) : null
 }
 const env = { ...process.env, FISHBONE_USER_DATA: profile, FISHBONE_ALLOW_MULTI: '1' }
+// Statistics are always on in the app; the smoke test keeps its isolated profile off the production endpoint.
+if (!liveLogin) env.FISHBONE_TELEMETRY = 'off'
 delete env.VITE_DEV_SERVER_URL
 delete env.ELECTRON_RUN_AS_NODE
-const child = spawn(executable || require('electron'), [ ...(executable ? [] : [root]), `--user-data-dir=${profile}`, '--remote-debugging-pipe'], { env, stdio: ['ignore', 'ignore', process.env.FISHBONE_SMOKE_DEBUG ? 'inherit' : 'ignore', 'pipe', 'pipe'] })
+const child = spawn(executable || require('electron'), [ ...(executable ? [] : [root]), ...smokeArgs, `--user-data-dir=${profile}`, '--remote-debugging-pipe'], { env, stdio: ['ignore', 'ignore', process.env.FISHBONE_SMOKE_DEBUG ? 'inherit' : 'ignore', 'pipe', 'pipe'] })
 let launchError
 child.on('error', e => { launchError = e })
 async function until(label, condition, timeout = 25000) {
@@ -72,50 +75,40 @@ async function run() {
   }
   const button = label => `Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === ${JSON.stringify(label)})`
   async function click(label) { await until(label, () => evaluate(`!!(${button(label)})`)); await evaluate(`(${button(label)}).click()`) }
-  const toggle = `document.querySelector('.tp-settings [role=switch]')`
-  const state = `desktopApi.taokoplay.reportingEnabled()`
   await until('settings entry', () => evaluate(`!!document.querySelector('.fn-settings')`))
   await evaluate(`document.querySelector('.fn-settings').click()`)
+  await until('general settings', () => evaluate(`document.querySelector('.settings-content h4')?.textContent === '常规'`))
+  const generalText = `document.querySelector('.settings-content').innerText`
+  assert.equal(await evaluate(`${generalText}.includes('发送使用统计')`), false, 'The statistics switch must be removed')
+  assert.equal(await evaluate(`${generalText}.includes('隐私')`), false, 'The privacy section must be removed')
+  assert.equal(await evaluate(`typeof desktopApi.taokoplay.reportingEnabled`), 'undefined', 'The reporting IPC must be removed')
+
   await click('关于')
-  await until('reporting switch', () => evaluate(`!!${toggle}`))
-  assert.equal(await evaluate(state), liveLogin)
-  assert.equal(await evaluate(`${toggle}.getAttribute('aria-checked')`), String(liveLogin))
+  await until('about page', () => evaluate(`!!document.querySelector('.tp-settings')`))
+  assert.equal(await evaluate(`document.querySelector('.set-about-footer')?.textContent.includes('基本运行统计')`), true)
+  await click('填写反馈')
+  await until('feedback form', () => evaluate(`!!(${button('发送反馈')})`))
   assert.equal(await evaluate(`(${button('发送反馈')}).disabled`), true)
+  assert.equal(await evaluate(`!!document.querySelector('.modal-close')`), true)
   assert.match(await evaluate(`desktopApi.taokoplay.feedback({content:'',authorName:''}).then(() => 'ACCEPTED', e => String(e.message))`), /反馈内容无效/)
-  await click('查看文章')
-  await until('article list success', () => evaluate(`!!(${button('刷新文章')})`))
-  const articles = await evaluate(`document.querySelectorAll('.tp-settings button[aria-label^="阅读："]').length`)
-  if (articles) {
-    await evaluate(`document.querySelector('.tp-settings button[aria-label^="阅读："]').click()`)
-    await until('article detail', () => evaluate(`!!document.querySelector('.tp-settings article h3')`))
-    await click('返回列表')
-  }
-  await click('查看产品')
-  await until('product list success', () => evaluate(`!!(${button('刷新产品')})`))
-  const products = await evaluate(`(${button('刷新产品')}).closest('.set-group').querySelectorAll('.set-item').length - 1`)
-  if (!liveLogin) assert.equal(ledger(), null, 'Explicit opt-out must prevent startup reporting')
-  console.log(JSON.stringify({ui:target.url,reportingEnabled:liveLogin,articles,articleDetailTested:articles>0,products,invalidFeedbackRejected:true}))
+
   if (liveLogin) {
     const started = new Date().toISOString()
-    try {
-      await until('opted-in switch', () => evaluate(`${toggle}.getAttribute('aria-checked') === 'true' && !${toggle}.disabled`))
-      assert.equal(await evaluate(state), true)
-      // A fresh ledger only exists after enqueue. Before opting out, an empty queue means that the SDK consumed the matching server ACK.
-      await until('login acknowledgement', () => {
-        const records = ledger()?.records
-        if (records?.some(record => record.blocked)) {
-          throw Error('SDK blocked the login event. Check the SDK diagnostic code in the main-process log (FISHBONE_SMOKE_DEBUG=1).')
-        }
-        return records?.length === 0
-      }, 65000)
-      console.log(JSON.stringify({defaultStartup:1,started,acknowledged:new Date().toISOString()}))
-    } finally {
-      if (await evaluate(state)) await evaluate(`desktopApi.taokoplay.setReportingEnabled(false)`)
-    }
-    assert.equal(await evaluate(state), false)
-    assert.equal(JSON.parse(fs.readFileSync(path.join(profile,'taokoplay-reporting.json'),'utf8')), false)
-    assert.deepEqual(ledger().records, [])
+    await until('login acknowledgement', () => {
+      const records = ledger()?.records
+      if (records?.some(record => record.blocked)) {
+        throw Error('SDK blocked the login event. Check the SDK diagnostic code in the main-process log (FISHBONE_SMOKE_DEBUG=1).')
+      }
+      return records?.length === 0
+    }, 65000)
+    const page = await evaluate(`desktopApi.taokoplay.articles(1)`)
+    assert.ok(Array.isArray(page.list), 'Article list should be an array')
+    console.log(JSON.stringify({defaultStartup:1,started,acknowledged:new Date().toISOString(),articles:page.list.length}))
+  } else {
+    // The preference file was removed; FISHBONE_TELEMETRY=off must keep the ledger empty.
+    await delay(1000)
+    assert.equal(ledger(), null, 'Smoke runs must not write startup statistics')
   }
-  console.log(JSON.stringify({finalEnabled:false,pass:true,liveLogin}))
+  console.log(JSON.stringify({ui:target.url,privacySectionRemoved:true,statisticsSwitchRemoved:true,feedbackValidated:true,liveLogin}))
 }
 run().catch(error => { console.error(error.message); process.exitCode = 1 }).finally(() => { child.kill() })

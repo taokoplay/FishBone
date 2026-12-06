@@ -35,6 +35,11 @@ async function verify() {
   const at=name=>js(`document.body.dataset.pose===${JSON.stringify(name)}`)
   const area=screen.getDisplayMatching(pet.getBounds()).workArea
   const cursor=screen.getCursorScreenPoint()
+  // Keep the OS cursor untouched while making this probe's input deterministic.
+  screen.getCursorScreenPoint = () => cursor
+  const dbg = pet.webContents.debugger
+  dbg.attach('1.3')
+  await dbg.sendCommand('Input.setIgnoreInputEvents', { ignore: true })
   const x=cursor.x>area.x+area.width/2 ? area.x+30 : area.x+area.width-210
   pet.setPosition(x,area.y+45)
   async function capture(name) {
@@ -50,6 +55,36 @@ async function verify() {
   })
   const first=await js(`document.querySelector('[data-layer=ambient]').dataset.frame`)
   await until('gentle advances',()=>js(`document.querySelector('[data-layer=ambient]').dataset.frame!==${JSON.stringify(first)}`))
+  const stillBounds = pet.getBounds()
+  await js(`(() => {
+    const trace = []
+    const stats = { paints: 0, nearby: 0, firstAt: performance.now(), lastAt: 0, trace }
+    window.__petIdleProbe = stats
+    window.fishbonePet.onNearbyPointer(point => { if (point) stats.nearby++ })
+    window.addEventListener('pet-painted', () => {
+      const pose = document.body.dataset.pose
+      const frame = Number(document.querySelector('[data-layer=ambient]').dataset.frame)
+      stats.paints++
+      stats.lastAt = performance.now()
+      if (trace.at(-1)?.pose !== pose) trace.push({ pose, frame })
+    })
+  })()`)
+  try {
+    for (const key of ['hairpin', 'notebook', 'peek']) {
+      const pose = `ambient-${key}`
+      await until(pose, () => js(`document.body.dataset.pose === '${pose}' && Number(document.querySelector('[data-layer=ambient]').dataset.frame) >= 20`))
+      await capture(pose)
+      await until(`${pose} returns to H3`, () => at('ambient-gentle'))
+    }
+  } catch (error) {
+    console.error('Idle motion trace', await js(`({ ...window.__petIdleProbe, now: performance.now(), visibility: document.visibilityState, work: document.body.dataset.workState, pose: document.body.dataset.pose, frame: document.querySelector('[data-layer=ambient]').dataset.frame })`))
+    throw error
+  }
+  const { trace } = await js('window.__petIdleProbe')
+  assert.deepEqual(trace.slice(1), ['hairpin', 'gentle', 'notebook', 'gentle', 'peek', 'gentle']
+    .map(key => ({ pose: `ambient-${key}`, frame: 0 })))
+  assert.deepEqual(pet.getBounds(), stillBounds, 'Idle fidgets keep the native window anchored')
+  console.log('PASS native H3 idle and all three one-shots return to frame zero')
   advance+=91_000
   await capture('ambient-affection')
   advance+=310_000
@@ -84,7 +119,7 @@ async function verify() {
   advance+=320_000;await wait(240);assert.deepEqual(pet.getBounds(),corner)
   feed.finish(op,'succeeded'); feed.close()
   await until('receipt ends',()=>js(`document.body.dataset.workState==='idle'`))
-  const dbg=pet.webContents.debugger;dbg.attach('1.3');await dbg.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await dbg.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   await until('reduced',()=>js(`matchMedia('(prefers-reduced-motion:reduce)').matches && document.querySelector('canvas[data-layer=ambient]').hidden`))
   advance+=320_000;await wait(250);assert.deepEqual(pet.getBounds(),corner);assert.ok(await at('rest'))
   dbg.detach();console.log('PASS ambient native movement, artwork, work priority, reduced motion',{anchor,corner,output})

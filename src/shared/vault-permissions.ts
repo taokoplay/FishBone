@@ -33,7 +33,7 @@ export function normalizeVaultPath(raw: unknown): string {
 }
 
 /** 大小写不敏感比较（macOS / Windows 文件系统默认不区分大小写） */
-const fold = (value: string): string => value.toLowerCase()
+const fold = (value: string): string => value.normalize('NFC').toLowerCase()
 
 /** parent 是否就是 path 本身或以 `parent/` 开头；空 parent 不覆盖任何路径 */
 export function isSameOrDescendant(parent: string, path: string): boolean {

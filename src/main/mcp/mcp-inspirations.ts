@@ -138,7 +138,7 @@ export const inspirationTools: DomainTool[] = [
   },
   {
     name: 'create_inspiration',
-    description: '用户说「有个想法 / 灵感 / 先记下来」时使用。记录灵感，可选归入项目；还没决定做的东西记这里，不要直接建需求。',
+    description: '用户说「有个想法 / 灵感 / 先记下来」时使用。记录灵感，可选归入项目；还没决定做的东西记这里，不要直接建需求。用户带了截图/设计稿就建完用 add_attachment（kind=inspiration）挂上。',
     group: 'inspirations',
     write: true,
     inputSchema: {

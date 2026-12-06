@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement, VaultDocEntry } from '../../shared/models'
+import { BUG_SEVERITY_OPTIONS, REQUIREMENT_PRIORITY_OPTIONS, optionLabel } from '../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../shared/models'
 import { REQUIREMENT_STATUS, BUG_STATUS } from './tasks/TaskEditor'
+import { FileFormatIcon } from './knowledge/FileFormatIcon'
+import './knowledge/search-hits.css'
 
 type Scope = 'all' | 'knowledge' | 'requirements' | 'bugs' | 'versions'
 
@@ -11,6 +15,7 @@ interface ResultItem {
   title: string
   meta: string
   icon: React.ReactNode
+  hit?: KnowledgeSearchHit
 }
 
 interface Props {
@@ -18,7 +23,7 @@ interface Props {
   project: Project | null
   onClose: () => void
   /** 打开某个结果：知识库文档 / 任务清单 tab / 版本 */
-  onOpen: (target: { scope: Exclude<Scope, 'all'>; id: string }) => void
+  onOpen: (target: Pick<ResultItem, 'scope' | 'id' | 'hit'>) => void
 }
 
 const SCOPE_LABELS: Array<{ id: Scope; label: string }> = [
@@ -29,11 +34,6 @@ const SCOPE_LABELS: Array<{ id: Scope; label: string }> = [
   { id: 'versions', label: '版本迭代' },
 ]
 
-const docIcon = (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-    <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />
-  </svg>
-)
 const taskIcon = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
     <path d="M4 7h16M4 12h16M4 17h10" />
@@ -50,77 +50,104 @@ const versionIcon = (
   </svg>
 )
 
-export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
+export function GlobalSearch({ open, ...props }: Props) {
+  if (!open) return null
+  return <SearchDialog key={JSON.stringify([props.project?.id, props.project?.vaultRoot])} {...props} />
+}
+
+function SearchDialog({ project, onClose, onOpen }: Omit<Props, 'open'>) {
   const api = window.desktopApi
+  const projectId = project?.id
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<Scope>('all')
-  const [docs, setDocs] = useState<VaultDocEntry[]>([])
-  const [reqs, setReqs] = useState<Requirement[]>([])
-  const [bugs, setBugs] = useState<Bug[]>([])
-  const [versions, setVersions] = useState<ReleaseVersionWithBuilds[]>([])
-  const [loading, setLoading] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const [catalog, setCatalog] = useState<{
+    docs: VaultDocEntry[]; reqs: Requirement[]; bugs: Bug[]; versions: ReleaseVersionWithBuilds[]
+  } | null>(null)
+  const [content, setContent] = useState<{ query: string; hits: KnowledgeSearchHit[]; failed?: boolean } | null>(null)
+  const keyword = query.trim()
+  const contentQuery = project?.vaultRoot && (scope === 'all' || scope === 'knowledge') ? keyword : ''
 
   useEffect(() => {
-    if (!open) { setQuery(''); setScope('all'); return }
-    setTimeout(() => inputRef.current?.focus(), 40)
-    if (!api || !project) return
-    setLoading(true)
-    Promise.all([
-      api.vault.listDocs(project.id).catch(() => []),
-      api.requirements.list(project.id).catch(() => []),
-      api.bugs.list(project.id).catch(() => []),
-      api.versions.list(project.id).catch(() => []),
-    ]).then(([d, r, b, v]) => {
-      setDocs(d); setReqs(r); setBugs(b); setVersions(v)
-    }).finally(() => setLoading(false))
-    setQuery('')
-    setScope('all')
-  }, [open, project, api])
+    if (!api || !projectId) return
+    let cancelled = false
+    void Promise.all([
+      api.vault.listDocs(projectId).catch(() => []),
+      api.requirements.list(projectId).catch(() => []),
+      api.bugs.list(projectId).catch(() => []),
+      api.versions.list(projectId).catch(() => []),
+    ]).then(([docs, reqs, bugs, versions]) => {
+      if (!cancelled) setCatalog({ docs, reqs, bugs, versions })
+    })
+    return () => { cancelled = true }
+  }, [api, projectId])
 
   useEffect(() => {
-    if (!open) return
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
+    setContent(null)
+    if (!api || !projectId || !contentQuery) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const { hits } = await api.vault.searchContent(projectId, contentQuery)
+        if (!cancelled) setContent({ query: contentQuery, hits: hits.filter((hit) => hit.projectId === projectId) })
+      } catch {
+        if (!cancelled) setContent({ query: contentQuery, hits: [], failed: true })
+      }
+    }, 200)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [api, projectId, contentQuery])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing) onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [onClose])
 
   const items = useMemo<ResultItem[]>(() => {
-    if (!project) return []
+    if (!catalog) return []
+    const { docs, reqs, bugs, versions } = catalog
     const list: ResultItem[] = []
     for (const doc of docs.filter((entry) => entry.path.toLowerCase().endsWith('.md'))) {
-      list.push({ id: doc.path, scope: 'knowledge', title: doc.title, meta: `${doc.path} · ${new Date(doc.updatedAt).toLocaleDateString('zh-CN')}`, icon: docIcon })
+      list.push({ id: doc.path, scope: 'knowledge', title: doc.title, meta: `${doc.path} · ${new Date(doc.updatedAt).toLocaleDateString('zh-CN')}`, icon: <FileFormatIcon path={doc.path} /> })
     }
     for (const req of reqs) {
-      list.push({ id: req.id, scope: 'requirements', title: req.title, meta: `需求 · ${REQUIREMENT_STATUS.find(([v]) => v === req.status)?.[1] ?? req.status ?? '—'} · ${req.priority ?? ''}`, icon: taskIcon })
+      list.push({ id: req.id, scope: 'requirements', title: req.title, meta: `需求 · ${REQUIREMENT_STATUS.find(([v]) => v === req.status)?.[1] ?? req.status ?? '—'}${req.priority ? ` · ${optionLabel(REQUIREMENT_PRIORITY_OPTIONS, req.priority)}` : ''}`, icon: taskIcon })
     }
     for (const bug of bugs) {
-      list.push({ id: bug.id, scope: 'bugs', title: bug.title, meta: `BUG · ${BUG_STATUS.find(([v]) => v === bug.status)?.[1] ?? bug.status ?? '—'} · ${bug.severity ?? ''}`, icon: bugIcon })
+      list.push({ id: bug.id, scope: 'bugs', title: bug.title, meta: `BUG · ${BUG_STATUS.find(([v]) => v === bug.status)?.[1] ?? bug.status ?? '—'}${bug.severity ? ` · ${optionLabel(BUG_SEVERITY_OPTIONS, bug.severity)}` : ''}`, icon: bugIcon })
     }
     for (const ver of versions) {
       list.push({ id: ver.id, scope: 'versions', title: `v${ver.version}`, meta: `版本 · ${VERSION_STATUS_LABELS[ver.status]} · 需求 ${ver.requirementCount} · BUG ${ver.bugCount}`, icon: versionIcon })
     }
     return list
-  }, [project, docs, reqs, bugs, versions])
+  }, [catalog])
 
-  const scoped = scope === 'all' ? items : items.filter((item) => item.scope === scope)
-
+  const currentContent = content?.query === contentQuery ? content : null
   const results = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
+    const scoped = scope === 'all' ? items : items.filter((item) => item.scope === scope)
     if (!keyword) return scoped.slice(0, 30)
-    return scoped
-      .filter((item) => `${item.title} ${item.meta}`.toLowerCase().includes(keyword))
-      .slice(0, 50)
-  }, [scoped, query])
+    const term = keyword.toLowerCase()
+    const metadata = scoped.filter((item) => `${item.title} ${item.meta}`.toLowerCase().includes(term)).slice(0, 50)
+    const passages: ResultItem[] = (currentContent?.hits ?? []).map((hit) => ({
+      id: hit.path, scope: 'knowledge', title: hit.title, meta: `第 ${hit.matchLine} 行 · ${hit.path}`, icon: <FileFormatIcon path={hit.path} />, hit,
+    }))
+    return [...passages, ...metadata]
+  }, [items, scope, keyword, currentContent])
 
-  const counts = useMemo(() => ({
-    knowledge: docs.length,
-    requirements: reqs.length,
-    bugs: bugs.length,
-    versions: versions.length,
-  }), [docs, reqs, bugs, versions])
+  const counts = {
+    knowledge: catalog?.docs.length ?? 0,
+    requirements: catalog?.reqs.length ?? 0,
+    bugs: catalog?.bugs.length ?? 0,
+    versions: catalog?.versions.length ?? 0,
+  }
+  const loadingCatalog = Boolean(api && projectId && !catalog)
+  const searchingContent = Boolean(api && projectId && contentQuery && !currentContent)
+  let emptyHint = keyword ? `没有匹配「${keyword}」的结果` : '没有可搜索的内容'
+  if (!project) emptyHint = '请先选择项目'
+  else if (scope === 'knowledge' && !project.vaultRoot) emptyHint = '此项目尚未绑定知识库'
 
-  if (!open) return null
+  function openItem({ scope, id, hit }: ResultItem) {
+    onOpen(hit ? { scope, id, hit } : { scope, id })
+  }
 
   return (
     <div className="gs-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
@@ -132,13 +159,13 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
             </svg>
           </span>
           <input
-            ref={inputRef}
+            autoFocus
             className="gs-input"
             placeholder={project ? `在「${project.name}」中搜索文档、需求、BUG、版本…` : '搜索…'}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && results[0]) onOpen({ scope: results[0].scope, id: results[0].id })
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && results[0]) openItem(results[0])
             }}
           />
           <kbd className="gs-esc">Esc</kbd>
@@ -149,25 +176,38 @@ export function GlobalSearch({ open, project, onClose, onOpen }: Props) {
             <button
               key={item.id}
               className={`gs-scope${scope === item.id ? ' active' : ''}`}
+              aria-pressed={scope === item.id}
               onClick={() => setScope(item.id)}
             >
               {item.label}
-              {item.id !== 'all' && <span className="gs-count">{counts[item.id as keyof typeof counts]}</span>}
+              {item.id !== 'all' && <span className="gs-count">{counts[item.id]}</span>}
             </button>
           ))}
         </div>
 
         <div className="gs-results">
-          {loading && <p className="gs-hint">加载中…</p>}
-          {!loading && results.length === 0 && <p className="gs-hint">{query.trim() ? `没有匹配「${query.trim()}」的结果` : '没有可搜索的内容'}</p>}
+          {searchingContent && <p className="gs-hint" role="status">正在检索知识库正文…</p>}
+          {loadingCatalog && !searchingContent && <p className="gs-hint" role="status">加载中…</p>}
+          {currentContent?.failed && <p className="gs-hint" role="status">知识库正文搜索失败，请稍后重试。</p>}
+          {!loadingCatalog && !searchingContent && !currentContent?.failed && results.length === 0 && (
+            <p className="gs-hint" role="status">{emptyHint}</p>
+          )}
           {results.map((item) => (
-            <button key={`${item.scope}:${item.id}`} className="gs-row" onClick={() => onOpen({ scope: item.scope, id: item.id })}>
-              <span className="gs-row-icon">{item.icon}</span>
+            <button
+              key={item.hit ? JSON.stringify([item.id, item.hit.headingId, item.hit.lineRange, item.hit.matchLine]) : `${item.scope}:${item.id}`}
+              className="gs-row"
+              onClick={() => openItem(item)}
+            >
+              <span className="gs-row-icon" data-scope={item.scope} aria-hidden="true">{item.icon}</span>
               <span className="gs-row-text">
-                <span className="gs-row-title">{item.title}</span>
-                <span className="gs-row-meta">{item.meta}</span>
+                <span className="gs-row-title" title={item.title}>{item.title}</span>
+                {item.hit && <>
+                  <span className="gs-row-meta" title={item.hit.headingPath.join(' › ')}>{item.hit.headingPath.join(' › ') || '文档开头'}</span>
+                  <span className="gs-hit-snippet" title={item.hit.snippet}>{item.hit.snippet}</span>
+                </>}
+                <span className="gs-row-meta" title={item.meta}>{item.meta}</span>
               </span>
-              <span className="gs-row-scope">{SCOPE_LABELS.find((s) => s.id === item.scope)?.label}</span>
+              <span className="gs-row-scope">{item.hit ? '知识库正文' : SCOPE_LABELS.find((s) => s.id === item.scope)?.label}</span>
             </button>
           ))}
         </div>

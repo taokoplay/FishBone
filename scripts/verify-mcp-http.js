@@ -2,6 +2,7 @@
 
 /* 本地 HTTP 端点端到端断言：node scripts/verify-mcp-http.js（需先 build） */
 const assert = require('node:assert/strict')
+const { CORE_TOOL_NAMES } = require('../dist/main/mcp/mcp-tools.js')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
@@ -13,6 +14,7 @@ const electron = require('electron')
 const appPath = path.resolve(__dirname, '..')
 const token = 'fbk_verify-primary-token-0000000000'
 const secondToken = 'fbk_verify-secondary-token-1111111111'
+const coreToken = 'fbk_verify-core-token-2222222222'
 const port = 47300 + (process.pid % 200)
 const timeout = 20_000
 
@@ -46,8 +48,10 @@ async function main() {
       enabled: true,
       port,
       keys: [
+        // 没有 profile 的是旧配置：必须按 full 处理，升级不能悄悄收走已接入的工具
         { id: 'k_primary', name: '主客户端', token, createdAt: '2026-12-02T00:00:00.000Z', lastUsedAt: null },
         { id: 'k_second', name: '第二客户端', token: secondToken, createdAt: '2026-12-02T00:00:00.000Z', lastUsedAt: null },
+        { id: 'k_core', name: '核心档客户端', token: coreToken, profile: 'core', createdAt: '2026-12-02T00:00:00.000Z', lastUsedAt: null },
       ],
     },
   }), { mode: 0o600 })
@@ -92,12 +96,27 @@ async function main() {
     const secondClient = new Client({ name: 'fishbone-http-verification-2', version: '1.0.0' })
     await secondClient.connect(second, { timeout })
     const secondTools = await secondClient.listTools({}, { timeout })
-    assert.equal(secondTools.tools.length, 45, '第二条凭证应看到同一套工具')
     await secondClient.close()
 
     const { tools } = await client.listTools({}, { timeout })
-    assert.equal(tools.length, 45, '应暴露全部 45 个工具')
+    const listedNames = tools.map((tool) => tool.name).sort()
+    assert.deepEqual(secondTools.tools.map((tool) => tool.name).sort(), listedNames, '第二条凭证应看到同一套工具')
+    assert.equal(listedNames.length, 49, '端点应暴露全部 49 个工具')
+    for (const name of ['search_knowledge', 'knowledge_index_status', 'outline_document', 'get_skill_manifest']) assert.ok(listedNames.includes(name))
     assert.ok(tools.every((tool) => tool.description?.trim()), '每个工具都要有描述')
+
+    // 核心档：tools/list 只给高频工具，档位外调用要返回明确出口而不是「未知工具」
+    const coreTransport = new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${coreToken}` } } })
+    const coreClient = new Client({ name: 'fishbone-http-verification-core', version: '1.0.0' })
+    await coreClient.connect(coreTransport, { timeout })
+    const coreTools = (await coreClient.listTools({}, { timeout })).tools.map((tool) => tool.name).sort()
+    assert.deepEqual(coreTools, [...CORE_TOOL_NAMES].sort(), '核心档只暴露 CORE_TOOL_NAMES')
+    const blocked = await coreClient.callTool({ name: 'create_document', arguments: {} }, undefined, { timeout })
+    assert.equal(blocked.isError, true, '档位外工具应被拒绝')
+    assert.match(blocked.content[0].text, /不在当前凭证的「核心」档/, '拒绝理由要说清怎么切档')
+    const coreGuide = await coreClient.callTool({ name: 'get_task_field_guide', arguments: {} }, undefined, { timeout })
+    assert.notEqual(coreGuide.isError, true, '核心档内工具照常可用')
+    await coreClient.close()
 
     // Sequential requests should release their slots and never exhaust the 32-request limit.
     for (let i = 0; i < 40; i++) {
@@ -112,7 +131,7 @@ async function main() {
 
     await client.close()
     client = undefined
-    console.log(`MCP HTTP verified: bearer auth, 405 for non-POST, ${tools.length} tools, stateless requests over ${url}`)
+    console.log(`MCP HTTP verified: bearer auth, 405 for non-POST, ${tools.length} tools（核心档 ${CORE_TOOL_NAMES.length} 个）, stateless requests over ${url}`)
   } finally {
     if (client) await client.close().catch(() => undefined)
     child.kill('SIGTERM')

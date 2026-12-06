@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
+import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
+import { alertDialog, confirmDialog } from './common/confirm'
 import './knowledge/draft-guard.css'
 import { inspectDraft, projectMutationIds } from './knowledge/draft-guard'
 import type { ActivitySnapshot } from '../../shared/activity'
@@ -26,16 +28,26 @@ import { CreateEntryModal } from './knowledge/CreateEntryModal'
 import { Splitter } from './Splitter'
 import { renderMarkdown } from './markdown'
 
+export interface KnowledgeFocus {
+  projectId: string
+  vaultRoot?: string
+  path: string
+  location?: Pick<KnowledgeSearchHit, 'headingId' | 'matchLine' | 'revision'>
+}
+
+type DocSelection = Pick<KnowledgeFocus, 'path' | 'location'>
+
 interface Props {
   project: Project
   /** 绑定/解绑后同步项目数据到上层 */
   onProjectPatch: (patch: { vaultRoot?: string; directory?: string }) => void
   /** 项目还没有文件夹时，引导用户先设置 */
   onSetupFolder?: (project: Project) => void
-  /** 由全局搜索指定要打开的文档路径 */
-  focusPath?: string | null
-  /** 消费掉 focusPath 后通知上层清空 */
-  onFocusConsumed?: () => void
+  /** 全局搜索选择的文档，正文结果还携带定位信息 */
+  focus?: KnowledgeFocus | null
+  onFocusConsumed?: (focus: KnowledgeFocus) => void
+  /** ⌘K 打开其他模块时，卸载编辑器前也要核对草稿。 */
+  beforeSearchLeaveRef?: Ref<() => Promise<boolean>>
   /** 窗口重新获得焦点时由上层递增；用于静默同步外部（MCP）写入 */
   refreshSignal?: number
 }
@@ -45,7 +57,7 @@ export function KnowledgePanel(props: Props) {
 }
 
 function KnowledgeWorkspace({
-  project, onProjectPatch, onSetupFolder, focusPath, onFocusConsumed, refreshSignal,
+  project, onProjectPatch, onSetupFolder, focus, onFocusConsumed, beforeSearchLeaveRef, refreshSignal,
 }: Props) {
   const api = window.desktopApi
   const [entries, setEntries] = useState<VaultDocEntry[]>([])
@@ -55,9 +67,14 @@ function KnowledgeWorkspace({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [query] = useState('')
-  const [activePath, setActivePath] = useState<string | null>(null)
+  const [selection, setSelection] = useState<DocSelection | null>(null)
+  const activePath = selection?.path ?? null
+  const setActivePath = useCallback((path: string | null) => {
+    setSelection((current) => current?.path === path ? current : (path ? { path } : null))
+  }, [])
   const [doc, setDoc] = useState<VaultDocument | null>(null)
   const [docLoading, setDocLoading] = useState(false)
+  const [openedHit, setOpenedHit] = useState<{ selection: DocSelection; doc: VaultDocument } | null>(null)
   /** 超过预览上限的纯文本文件：不读正文，引导用默认应用打开 */
   const [oversize, setOversize] = useState<{ path: string; size: number } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -105,7 +122,6 @@ function KnowledgeWorkspace({
   })
 
   const vaultRoot = project.vaultRoot
-  const pendingFocusRef = useRef<string | null>(null)
 
   // Scope every asynchronous comparison to the actual editor and trusted GUI path.
   const key = JSON.stringify([project.id, vaultRoot, activePath])
@@ -118,20 +134,29 @@ function KnowledgeWorkspace({
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { setIssue(null); setReview(null) }, [key])
+  useImperativeHandle(beforeSearchLeaveRef, () => async () => mode !== 'edit' || flushSave())
 
-  /* 全局搜索指定要打开的文档 */
+  /* 和树里的文档切换共用草稿守卫。每次点击都是新的选择，同页命中也要重读磁盘版本。 */
   useEffect(() => {
-    if (!focusPath) return
+    if (!focus) return
+    if (focus.projectId !== project.id || focus.vaultRoot !== vaultRoot) {
+      onFocusConsumed?.(focus)
+      return
+    }
     let cancelled = false
     void (async () => {
-      if (mode === 'edit' && !(await flushSave())) return
+      const saved = mode !== 'edit' || await flushSave()
       if (cancelled) return
-      pendingFocusRef.current = focusPath
-      setActivePath(focusPath)
-      onFocusConsumed?.()
+      if (saved && live.current.key === key) {
+        anchorRef.current = null
+        setMode('preview')
+        setDocLoading(true)
+        setSelection({ path: focus.path, location: focus.location })
+      }
+      onFocusConsumed?.(focus)
     })()
     return () => { cancelled = true }
-  }, [focusPath, onFocusConsumed])
+  }, [focus, onFocusConsumed])
 
   const expanded = documentExpanded && !!doc
   const expandLabel = expanded ? '还原文档布局' : '放大文档'
@@ -189,16 +214,17 @@ function KnowledgeWorkspace({
       .then(([list, dirs, perms]) => {
         setFolders(dirs)
         setPermissions(perms.items)
-        const wanted = pendingFocusRef.current
-        pendingFocusRef.current = null
         setEntries(list)
         /* 首次进入优先选 Markdown；没有文档时再选可预览的纯文本，图片/视频不自动进阅读区 */
         const firstReadable = list.find((entry) => (entry.kind ?? 'doc') === 'doc')
           ?? list.find((entry) => entry.kind === 'text')
-        setActivePath((current) => {
-          if (live.current.dirty && current === live.current.doc?.path) return current
-          const target = wanted ?? current
-          return target && list.some((e) => e.path === target) ? target : (firstReadable?.path ?? null)
+        setSelection((current) => {
+          if (current) {
+            if (live.current.dirty && current.path === live.current.doc?.path) return current
+            if (list.some((entry) => entry.path === current.path)) return current
+            if (current.location && current.path !== live.current.doc?.path) return current
+          }
+          return firstReadable ? { path: firstReadable.path } : null
         })
       })
       .catch((err: Error) => { setEntries([]); setError(err.message || '读取 Vault 失败') })
@@ -243,16 +269,16 @@ function KnowledgeWorkspace({
     }
   }, [api, project.id, vaultRoot])
 
-  /* 切换文档时初始化草稿与撤销栈 */
+  /* 切换文档或在预览中重读磁盘版本后同步草稿与撤销栈。 */
   useEffect(() => {
     if (!doc) return
-    if (docPathRef.current === doc.path) return
+    if (docPathRef.current === doc.path && (mode === 'edit' || draftRef.current === doc.content)) return
     docPathRef.current = doc.path
     setDraft(doc.content)
     historyRef.current = []
     setSaveState('idle')
     setCopied(false)
-  }, [doc])
+  }, [doc, mode])
 
   const activeEntry = useMemo(
     () => entries.find((entry) => entry.path === activePath) ?? null,
@@ -348,10 +374,10 @@ function KnowledgeWorkspace({
     return `fishbone-media://file?path=${encodeURIComponent(`${root}/${chosen}`)}`
   }, [vaultRoot, doc?.path, knownMediaPaths])
 
-  /* 选中文档后按需读取正文；图片/视频/其他文件不进阅读区，超大纯文本不读取。
-     activeEntry 只在 activePath 变化的那次渲染里取值，故意不放进依赖，避免刷新目录时重复读文件。 */
+  /* 按选择读取正文。目录刷新保留同一选择，不会反复读盘。 */
   useEffect(() => {
-    if (!api || !activePath) { setDoc(null); setOversize(null); return }
+    setOpenedHit(null)
+    if (!api || !activePath) { setDoc(null); setDocLoading(false); setOversize(null); return }
 
     // PDF / Office 等二进制预览：不读正文，只给阅读区一个元数据壳，内容由 page 组件按 URL 取
     const activeType = activeEntry ? vaultFileTypeForPath(activeEntry.path) : null
@@ -385,11 +411,15 @@ function KnowledgeWorkspace({
     let cancelled = false
     setDocLoading(true)
     api.vault.read(project.id, activePath)
-      .then((content) => { if (!cancelled) setDoc(content) })
+      .then((content) => {
+        if (cancelled) return
+        setDoc(content)
+        if (selection?.location && selection.path === content.path) setOpenedHit({ selection, doc: content })
+      })
       .catch((err: Error) => { if (!cancelled) { setDoc(null); setError(err.message) } })
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
-  }, [api, project.id, activePath])
+  }, [api, project.id, selection])
 
   /* page 预览 URL：由主进程按项目 Vault 根生成 token，不把绝对路径交给渲染层 */
   useEffect(() => {
@@ -426,6 +456,18 @@ function KnowledgeWorkspace({
     })
     return () => cancelAnimationFrame(frame)
   }, [activePath, doc?.path, docLoading, navTick])
+
+  // 只定位本次点击实际读回的文档，防止同路径旧预览或编辑后的版本触发滚动。
+  const location = !docLoading && openedHit?.selection === selection && openedHit?.doc === doc
+    ? selection?.location : undefined
+  const revisionMatches = !!doc?.revision && doc.revision === location?.revision
+  const searchHeading = revisionMatches && headings.some((heading) => heading.id === location?.headingId)
+    ? location?.headingId : null
+  useEffect(() => {
+    if (!location) return
+    if (searchHeading) jumpToHeading(searchHeading)
+    else if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [location, searchHeading, jumpToHeading])
 
   /* 纯文本只读：无论从哪条路径切进来，都退回预览态 */
   useEffect(() => {
@@ -707,7 +749,10 @@ function KnowledgeWorkspace({
       .then((res) => {
         if (res?.needsInstall) { setInstallTip(true); return }
         if (res?.needsRestart) {
-          window.alert(`已把「${baseName(vaultRoot ?? '')}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`)
+          alertDialog({
+            title: '已注册到 Obsidian',
+            message: `已把「${baseName(vaultRoot ?? '')}」注册到 Obsidian。\n\n请重启一次 Obsidian，之后就能直接打开文档了。`,
+          })
         }
       })
       .catch((err: Error) => setError(err.message))
@@ -754,13 +799,18 @@ function KnowledgeWorkspace({
   function acceptPickedDirectory(root: string) {
     if (!api) return
     setBusy(true)
-    api.vault.inspect(root).then((info) => {
+    api.vault.inspect(root).then(async (info) => {
       setBusy(false)
       if (info.hasConfig) { doBind(root); return }
       const tip = info.mdCount > 0
         ? `「${info.name}」里已有 ${info.mdCount} 篇 Markdown，但还不是 Obsidian 库。\n\n是否初始化（写入 .obsidian 配置）后绑定？`
         : `「${info.name}」还不是 Obsidian 库。\n\n是否初始化后绑定？`
-      if (!window.confirm(tip)) return
+      const confirmed = await confirmDialog({
+        title: '初始化并绑定知识库',
+        message: tip,
+        confirmLabel: '初始化并绑定',
+      })
+      if (!confirmed) return
       setBusy(true)
       api.vault.initConfig(root)
         .then(() => doBind(root))
@@ -1071,6 +1121,11 @@ function KnowledgeWorkspace({
                 <p className="kb-doc-path">
                   {doc.path} · {formatSize(doc.size)} · 更新于 {day(doc.updatedAt)}{dirty ? ' · 未保存' : ''}
                 </p>
+                {location && mode === 'preview' && !searchHeading && (
+                  <p className="kb-doc-path" role="status">{revisionMatches
+                    ? `正文命中位于第 ${location.matchLine} 行。`
+                    : '文档已更新，已打开最新内容。请重新搜索以定位段落。'}</p>
+                )}
               </div>
               <div className="kb-doc-actions">
                 {mode === 'edit' ? (
@@ -1137,6 +1192,7 @@ function KnowledgeWorkspace({
                       className="btn-ghost kb-doc-icon"
                       title="编辑文档"
                       aria-label="编辑文档"
+                      disabled={docLoading || doc.path !== activePath}
                       onClick={() => {
                         setDraft(doc.content)
                         setMode('edit')

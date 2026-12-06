@@ -9,47 +9,17 @@ import type { Bug, ProjectType, Requirement } from '../../shared/models'
  * 本模块保持纯数据、零 Electron 依赖，可被 ELECTRON_RUN_AS_NODE 冒烟脚本直接加载。
  */
 
-export type TaskKind = 'requirements' | 'bugs'
-
-export const REQUIREMENT_STATUS_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['inbox', '收集箱'],
-  ['evaluating', '待评估'],
-  ['planned', '待排期'],
-  ['doing', '进行中'],
-  ['verifying', '待验证'],
-  ['done', '已完成'],
-  ['dropped', '已放弃'],
-]
-
-export const BUG_STATUS_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['open', '待修复'],
-  ['in_progress', '修复中'],
-  ['pending_verify', '待验证'],
-  ['verified', '已验证关闭'],
-  ['cannot_repro', '无法复现'],
-  ['wontfix', '不修复'],
-]
-
-export const REQUIREMENT_PRIORITY_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['P0', 'P0 立即做'],
-  ['P1', 'P1 本版本'],
-  ['P2', 'P2 常规'],
-  ['P3', 'P3 以后再说'],
-]
-
-export const BUG_SEVERITY_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['blocker', 'P0 致命'],
-  ['critical', 'P1 严重'],
-  ['major', 'P2 一般'],
-  ['minor', 'P3 轻微'],
-]
-
-export const REPRO_RATE_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['always', '必现 100%'],
-  ['high', '高频 >50%'],
-  ['low', '偶现 <50%'],
-  ['once', '仅出现一次'],
-]
+/* 枚举值与显示标签统一放在 shared/task-enums：渲染层直接复用，避免标签在两处各写一遍 */
+export type { TaskKind, TaskOption } from '../../shared/task-enums'
+export {
+  REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS, REQUIREMENT_PRIORITY_OPTIONS,
+  BUG_SEVERITY_OPTIONS, REPRO_RATE_OPTIONS, optionLabel,
+} from '../../shared/task-enums'
+import type { TaskKind } from '../../shared/task-enums'
+import {
+  REQUIREMENT_STATUS_OPTIONS, BUG_STATUS_OPTIONS, REQUIREMENT_PRIORITY_OPTIONS,
+  BUG_SEVERITY_OPTIONS, REPRO_RATE_OPTIONS, PRIORITY_ALIASES, SEVERITY_ALIASES,
+} from '../../shared/task-enums'
 
 /** 项目类型子集校验：不在 PROJECT_TYPES 内即拒绝 */
 export function validateProjectTypes(raw: unknown): { ok: true; types: ProjectType[] } | { ok: false; error: string } {
@@ -92,8 +62,7 @@ const SEVERITY_INDEX = statusIndex(BUG_SEVERITY_OPTIONS)
 const REPRO_RATE_INDEX = statusIndex(REPRO_RATE_OPTIONS)
 
 /** 中文旧值兼容：与 TaskEditor 的旧值映射一致 */
-const PRIORITY_ALIASES: Record<string, string> = { 紧急: 'P0', 高: 'P1', 中: 'P2', 低: 'P3' }
-const SEVERITY_ALIASES: Record<string, string> = { 致命: 'blocker', 严重: 'critical', 一般: 'major', 轻微: 'minor' }
+
 
 export function resolveStatus(kind: TaskKind, raw: string): string | null {
   const value = raw.trim()

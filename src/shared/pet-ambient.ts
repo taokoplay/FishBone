@@ -1,3 +1,24 @@
+export const idleFrameMs = 40
+export const idleFrameCounts = { gentle: 72, hairpin: 64, notebook: 99, peek: 98 } as const
+export type IdleArt = keyof typeof idleFrameCounts
+
+const fidgets = ['hairpin', 'notebook', 'peek'] as const
+const quietMs = 4 * idleFrameCounts.gentle * idleFrameMs
+const sequenceMs = fidgets.reduce((sum, key) => sum + quietMs + idleFrameCounts[key] * idleFrameMs, 0)
+
+/** Each one-shot starts after a complete idle loop and returns to idle frame zero. */
+export function idleMotionAt(elapsed: number): { key: IdleArt; elapsed: number } {
+  let remaining = Math.max(0, elapsed) % sequenceMs
+  for (const key of fidgets) {
+    if (remaining < quietMs) return { key: 'gentle', elapsed: remaining }
+    remaining -= quietMs
+    const duration = idleFrameCounts[key] * idleFrameMs
+    if (remaining < duration) return { key, elapsed: remaining }
+    remaining -= duration
+  }
+  return { key: 'gentle', elapsed: 0 }
+}
+
 export const pickupFrameTimes = [210, 160, 160, 120, 130, 140, 150]
 export const rubFrameMs = 150
 // The last pickup drawing is also the first rub drawing. Let the loop time it once.

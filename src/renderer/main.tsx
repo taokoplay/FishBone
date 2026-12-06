@@ -3,13 +3,16 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
 import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment } from '../shared/models'
+import type { InstalledSkillInfo } from '../shared/skills'
+import type { McpToolProfile } from '../shared/desktop-api'
+import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
 import { compareVersionNumbers } from '../shared/version-order'
 import { Modal } from './components/Modal'
 import { ProjectStorageList } from './components/ProjectStorageList'
 import { ProjectCategorySettings } from './components/ProjectCategorySettings'
 import { ProjectCategoryField } from './components/ProjectCategoryField'
 import { chevronGlyph } from './components/knowledge/icons'
-import { KnowledgePanel } from './components/KnowledgePanel'
+import { KnowledgePanel, type KnowledgeFocus } from './components/KnowledgePanel'
 import { HomeTrendChart, trendTotals } from './components/HomeTrendChart'
 import { buildTrendSeries } from './trendSeries'
 
@@ -30,7 +33,9 @@ function mcpKeySnippet(
   client: string,
   url: string,
   token: string,
-  skills: ReadonlyArray<{ name: string }>,
+  skills: ReadonlyArray<{ name: string; version: number }>,
+  profile: McpToolProfile,
+  coreToolNames: ReadonlyArray<string>,
 ): string {
   const connect = client === 'claude-code'
     ? `claude mcp add --transport http fishbone ${url} --header "Authorization: Bearer ${token}"`
@@ -51,22 +56,74 @@ function mcpKeySnippet(
         : JSON.stringify({
             mcpServers: { fishbone: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } },
           }, null, 2)
-  const resources = skills.map((skill) => `fishbone://skills/${skill.name}`).join('、') || '（暂无内置技能）'
+  const resources = skills.map((skill) => `fishbone://skills/${skill.name}（v${skill.version}）`).join('、') || '（暂无内置技能）'
   return [
     '把 FishBone 接入你的 MCP，并安装它自带的技能。',
     '',
     '【1】连接 FishBone（只监听本机回环，需 Bearer 令牌）',
     connect,
     '',
+    profile === 'core'
+      ? `这条凭证是「核心」档，只暴露 ${coreToolNames.length} 个工具：${coreToolNames.join('、')}。知识库写入、版本迭代、灵感管理、附件需要「全部」档，届时在 FishBone 设置里切换即可。`
+      : '这条凭证是「全部」档，可以调用 FishBone 的所有工具。',
+    '',
     '【2】安装技能',
     `连接成功后调用 list_mcp_resources，读取 ${resources}，把 SKILL.md 原文写入你的技能目录：`,
     'Claude Code → ~/.claude/skills/，Codex → ~/.codex/skills/，DSH / PI-Desktop → ~/.agents/skills/。',
     '客户端不支持 resources 时跳过这步，工具描述本身已够用。',
+    '',
+    '【3】装完写安装凭据（FishBone 靠它判断这份副本能不能安全更新）',
+    '调用 get_skill_manifest，按返回的 sidecar 约定在技能目录写 .fishbone-skill.json：',
+    '{"skill":"<name>","version":<version>,"sha256":"<同名同版本的 sha256>","installedAt":"<ISO 时间>","appVersion":"<appVersion>"}',
+    '没有这个文件的副本会被当成用户手装，升级时只提示、不覆盖。',
   ].join('\n')
 }
 
+/** 已安装副本的状态说明：一眼看出落后、被手改还是来源未知 */
+function skillInstallNote(item: InstalledSkillInfo): string {
+  if (item.state === 'no-bundled') return '内置没有同名技能，只展示不处理'
+  if (item.state === 'current') return `与内置 v${item.bundledVersion} 一致`
+  if (item.state === 'ahead') return `高于内置 v${item.bundledVersion}，可能是开发中的版本`
+  const gap = item.version > 0
+    ? `落后于内置 v${item.bundledVersion}`
+    : `未标版本（早于版本机制），内置 v${item.bundledVersion}`
+  if (item.ownership === 'modified') return `${gap}；装后被改过，覆盖会丢失本地改动`
+  if (item.ownership === 'foreign') return `${gap}；FishBone 没有这份副本的安装记录（多半是手动复制装的），覆盖前要确认`
+  return `${gap}，可一键更新`
+}
+
+/** 覆盖确认：用应用自己的弹窗，并把「没有安装记录」和「会丢什么」讲清楚 */
+function SkillOverwriteDialog({ item, onClose, onConfirm }: {
+  item: InstalledSkillInfo | null
+  onClose: () => void
+  onConfirm: () => void
+}): React.JSX.Element {
+  return (
+    <Modal
+      open={item !== null}
+      title="覆盖技能副本"
+      onClose={onClose}
+      width={560}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>取消</button>
+        <button className="btn-danger" onClick={onConfirm}>覆盖</button>
+      </>}
+    >
+      <p className="modal-text">
+        {item === null ? '' : `将用内置 v${item.bundledVersion} 覆盖 ${item.rootLabel} 的这一份：`}
+      </p>
+      {item !== null && <code className="set-path set-path-inline">{item.file}</code>}
+      <p className="modal-text muted" style={{ marginTop: 10 }}>
+        {item?.ownership === 'modified'
+          ? '覆盖会写入安装凭据 .fishbone-skill.json，之后 FishBone 就能自动更新它；这份副本里的本地修改不会保留。'
+          : '覆盖会写入安装凭据 .fishbone-skill.json，之后 FishBone 就能自动更新它；现在这份文件的内容不会保留。'}
+      </p>
+    </Modal>
+  )
+}
+
 import { Splitter } from './components/Splitter'
-import { OfficialWebsite, TaokoPlaySettings, UsageReportingSettings } from './components/TaokoPlaySettings'
+import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
@@ -80,6 +137,7 @@ import { GlobalSearch } from './components/GlobalSearch'
 import { Select } from './components/common/Select'
 import { DEVICE_TYPE_ICONS } from './components/common/deviceTypeIcons'
 import { ToastHost, toast } from './components/common/Toast'
+import { ConfirmHost, confirmDialog } from './components/common/confirm'
 import { TaskEditor, REQUIREMENT_STATUS, BUG_STATUS, type TaskKind, type TaskRow, type PendingAttachment } from './components/tasks/TaskEditor'
 import { Dropdown } from './components/common/Dropdown'
 import { DrawerTabContext, type DrawerTabInfo } from './components/common/DrawerTabContext'
@@ -150,13 +208,15 @@ const SET_NAV_GROUPS = [
 
 /* ── 应用 ─────────────────────────────────────── */
 /** 复制命令弹窗：按客户端类型展示接入话术，底部一次性复制给 Agent */
-function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
+function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills, profile, coreToolNames }: {
   open: boolean
   onClose: () => void
   keyId: string
   keyName: string
   url: string
-  skills: ReadonlyArray<{ name: string }>
+  skills: ReadonlyArray<{ name: string; version: number }>
+  profile: McpToolProfile
+  coreToolNames: ReadonlyArray<string>
 }): React.JSX.Element {
   const [client, setClient] = useState('claude-code')
   const [token, setToken] = useState('')
@@ -175,7 +235,7 @@ function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
       .catch(() => setLoadError('读取令牌失败，请重试'))
   }, [open, keyId])
 
-  const snippet = token ? mcpKeySnippet(client, url, token, skills) : (loadError || '正在读取令牌…')
+  const snippet = token ? mcpKeySnippet(client, url, token, skills, profile, coreToolNames) : (loadError || '正在读取令牌…')
 
   const copy = () => {
     if (!token) return
@@ -215,19 +275,21 @@ function CopyCommandDialog({ open, onClose, keyId, keyName, url, skills }: {
 function NewCredentialDialog({ open, onClose, onCreate }: {
   open: boolean
   onClose: () => void
-  onCreate: (name: string) => void
+  onCreate: (name: string, profile: McpToolProfile) => void
 }): React.JSX.Element {
   const [name, setName] = useState('')
+  const [profile, setProfile] = useState<McpToolProfile>('core')
 
   useEffect(() => {
     if (!open) return
     setName('')
+    setProfile('core')
   }, [open])
 
   const submit = () => {
     const trimmed = name.trim()
     if (!trimmed) return
-    onCreate(trimmed)
+    onCreate(trimmed, profile)
   }
 
   return (
@@ -251,6 +313,17 @@ function NewCredentialDialog({ open, onClose, onCreate }: {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
           }}
         />
+      </div>
+      <div className="field">
+        <label>工具档位</label>
+        <Select
+          value={profile}
+          options={[{ value: 'core', label: '核心：11 个高频工具（推荐）' }, { value: 'full', label: '全部：所有工具' }]}
+          onChange={(next) => setProfile(next as McpToolProfile)}
+        />
+        <p className="modal-text muted" style={{ marginTop: 6 }}>
+          核心档覆盖查项目、记需求/BUG（含截图附件）、读知识库、记灵感与收录；知识库写入、版本迭代、灵感管理需要「全部」档，之后也能在凭证列表里随时切换。
+        </p>
       </div>
       <p className="modal-text muted">新建后自动生成一条 token；在凭证列表里选择要复制成哪种客户端格式即可，接入话术会连带内置技能的安装步骤。</p>
     </Modal>
@@ -454,28 +527,69 @@ function App(): React.JSX.Element {
     http: {
       enabled: boolean
       port: number
-      keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
+      keys: ReadonlyArray<{ id: string; name: string; profile: McpToolProfile; createdAt: string; lastUsedAt: string | null; preview: string }>
       url: string | null
       running: boolean
       error: string | null
     }
     configPath: string
-    skills: ReadonlyArray<{ name: string; description: string }>
+    skills: ReadonlyArray<{ name: string; description: string; version: number }>
     tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
     groups: ReadonlyArray<{ id: string; label: string }>
+    coreToolNames: ReadonlyArray<string>
   } | null>(null)
   const [mcpGroup, setMcpGroup] = useState<string>('all')
   const [mcpTab, setMcpTab] = useState<'overview' | 'keys' | 'tools'>('overview')
+  const [skillInstalls, setSkillInstalls] = useState<ReadonlyArray<InstalledSkillInfo> | null>(null)
+  const [installConfirm, setInstallConfirm] = useState<InstalledSkillInfo | null>(null)
   const [keyDialogOpen, setKeyDialogOpen] = useState(false)
-  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string } | null>(null)
+  const [copyTarget, setCopyTarget] = useState<{ id: string; name: string; profile: McpToolProfile } | null>(null)
   const [mcpToolOpen, setMcpToolOpen] = useState<string | null>(null)
 
   const loadMcp = () => {
     window.desktopApi?.mcp.status().then(setMcpInfo).catch(() => undefined)
   }
 
-  const createAccessKey = (name: string) => {
-    window.desktopApi?.mcp.addKey(name).then(() => {
+  /* 本机已安装副本只在设置页用：进页面时扫一次，扫描失败就保持「检查中」不吓人 */
+  const loadSkillInstalls = () => {
+    window.desktopApi?.mcp.installedSkills().then((result) => setSkillInstalls(result.items)).catch(() => undefined)
+  }
+
+  /* 带安装凭据的副本直接更新；来源未知/被改过的先弹自己的确认框，不用系统 confirm */
+  const updateInstalledSkill = (item: InstalledSkillInfo) => {
+    if (item.ownership !== 'managed') {
+      setInstallConfirm(item)
+      return
+    }
+    runInstalledSkillUpdate(item, false)
+  }
+
+  const runInstalledSkillUpdate = (item: InstalledSkillInfo, force: boolean) => {
+    window.desktopApi?.mcp.updateInstalledSkill(item.rootId, item.name, force)
+      .then((result) => {
+        if ('error' in result) { toast(result.error); return }
+        toast(`已把 ${item.name} 更新到 v${item.bundledVersion ?? ''}，并写入安装凭据`)
+        loadSkillInstalls()
+      })
+      .catch((error: Error) => toast(error.message || '更新失败'))
+  }
+
+  /* 只更新带安装凭据、且确实落后的副本：其它情况要逐项确认，不批量动用户文件 */
+  const updateAllOutdated = async () => {
+    const api = window.desktopApi
+    if (!api) return
+    const stale = (skillInstalls ?? []).filter((item) => item.updatable)
+    let done = 0
+    for (const item of stale) {
+      const result = await api.mcp.updateInstalledSkill(item.rootId, item.name, false)
+      if (!('error' in result)) done += 1
+    }
+    toast(done === stale.length ? `已更新 ${done} 份副本` : `更新 ${done}/${stale.length} 份，其余跳过`)
+    loadSkillInstalls()
+  }
+
+  const createAccessKey = (name: string, profile: McpToolProfile) => {
+    window.desktopApi?.mcp.addKey(name, profile).then(() => {
       setKeyDialogOpen(false)
       loadMcp()
     }).catch(() => undefined)
@@ -537,13 +651,21 @@ function App(): React.JSX.Element {
   }
 
   useEffect(() => {
-    if (module === 'settings' && setSection === 'mcp') loadMcp()
+    if (module === 'settings' && setSection === 'mcp') {
+      loadMcp()
+      loadSkillInstalls()
+    }
   }, [module, setSection])
 
   const [setSearch, setSetSearch] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false)
-  const [focusDocPath, setFocusDocPath] = useState<string | null>(null)
+  const [docFocus, setDocFocus] = useState<KnowledgeFocus | null>(null)
+  const beforeSearchLeaveRef = useRef<(() => Promise<boolean>) | null>(null)
+  const searchChoiceRef = useRef(0)
+  const consumeDocFocus = React.useCallback((focus: KnowledgeFocus) => {
+    setDocFocus((current) => current === focus ? null : current)
+  }, [])
   /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
   const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
   /** 项目概况「知识库」卡片：文档数与文件夹数；null = 尚未绑定知识库 */
@@ -828,7 +950,7 @@ function App(): React.JSX.Element {
       label, count: bugs.filter((b) => b.status === value).length,
     })).filter((item) => item.count > 0)
     /* BUG 严重度 */
-    const severities = [['blocker', 'P0 致命'], ['critical', 'P1 严重'], ['major', 'P2 一般'], ['minor', 'P3 轻微']].map(([value, label]) => ({
+    const severities = BUG_SEVERITY_OPTIONS.map(([value, label]) => ({
       label, count: bugs.filter((b) => b.severity === value).length,
     }))
     /* 新增趋势（需求/BUG/灵感）：按所选时间窗聚合；KPI 迷你柱固定近 7 天 */
@@ -1018,7 +1140,7 @@ function App(): React.JSX.Element {
               dataBase64: file.dataBase64,
             }).catch((err: Error) => ({ ok: false as const, error: err.message }))
             if (result.ok) uploaded.push(result.attachment)
-            else window.alert(`附件「${file.name}」保存失败：${result.error}`)
+            else toast(`附件「${file.name}」保存失败：${result.error}`)
           }
           if (uploaded.length > 0) {
             const nextInput = { ...input, attachments: [...(input.attachments ?? []), ...uploaded] }
@@ -1026,7 +1148,7 @@ function App(): React.JSX.Element {
               ? api.bugs.update(saved.id, nextInput)
               : api.requirements.update(saved.id, nextInput)
             ).catch((err: Error) => {
-              window.alert(`附件已上传，但回写记录失败：${err.message}`)
+              toast(`附件已上传，但回写记录失败：${err.message}`)
             })
           }
         }
@@ -1058,7 +1180,7 @@ function App(): React.JSX.Element {
         setGanttTaskDrawer(null)
         loadTasks(projectId)
       })
-      .catch((err: Error) => window.alert(err.message || '保存失败'))
+      .catch((err: Error) => toast(err.message || '保存失败'))
       .finally(() => setTaskBusy(false))
   }
 
@@ -1069,7 +1191,7 @@ function App(): React.JSX.Element {
     const action = kind === 'bugs' ? api.bugs.remove(row.id) : api.requirements.remove(row.id)
     action
       .then(() => { setTaskEditor(null); loadTasks(projectId) })
-      .catch((err: Error) => window.alert(err.message || '删除失败'))
+      .catch((err: Error) => toast(err.message || '删除失败'))
   }
 
   /** Windows 11 窗口材质：写入主进程并同步 data-material（CSS 据此恢复玻璃分层） */
@@ -1091,7 +1213,7 @@ function App(): React.JSX.Element {
     const result: { path: string } | { error: string } = await api.fs.setDefaultDir(picked)
       .catch((error: Error) => ({ error: error.message }))
     if ('error' in result) {
-      window.alert(`保存默认存储目录失败：${result.error}`)
+      toast(`保存默认存储目录失败：${result.error}`)
       return
     }
     setDefaultDir(result.path)
@@ -1274,7 +1396,7 @@ function App(): React.JSX.Element {
     try {
       const result = await api.fs.ensureProjectFolder('', p.name, 'create-default')
       if ('canceled' in result) return
-      if ('error' in result) { window.alert(result.error); return }
+      if ('error' in result) { toast(result.error); return }
       const updated = await api.projects.update(p.id, { directory: result.path })
       if (updated) {
         setProjects((all) => all.map((x) => (x.id === updated.id ? updated : x)))
@@ -1283,7 +1405,7 @@ function App(): React.JSX.Element {
       }
       setFolderIssue(null)
     } catch (error) {
-      window.alert((error as Error).message)
+      toast((error as Error).message)
     }
   }
 
@@ -1320,9 +1442,14 @@ function App(): React.JSX.Element {
     }).catch((error: Error) => toast(error.message || '重建文件夹失败'))
   }
 
-  function removeProject(id: string, skipConfirm = false) {
+  async function removeProject(id: string, skipConfirm = false) {
     const target = projects.find((p) => p.id === id)
-    if (!skipConfirm && !window.confirm(`删除项目「${target?.name ?? ''}」及其全部需求、BUG 与版本？此操作不可恢复。`)) return
+    if (!skipConfirm && !await confirmDialog({
+      title: '删除项目',
+      message: `「${target?.name ?? ''}」及其全部需求、BUG 与版本都会被删除，此操作不可恢复。`,
+      confirmLabel: '删除',
+      danger: true,
+    })) return
     window.desktopApi?.projects.remove(id).then(() => {
       const next = projects.filter((p) => p.id !== id)
       const matches = next.filter(p => categoryFilter === null || (p.category || '') === categoryFilter)
@@ -1743,7 +1870,6 @@ function App(): React.JSX.Element {
                   </div>
 
                   <PetSetting />
-                  <UsageReportingSettings />
                 </>
               )}
               {setSection === 'categories' && (
@@ -1864,7 +1990,7 @@ function App(): React.JSX.Element {
                   <h4>MCP 与技能</h4>
                   <p className="set-hint">
                     开启后，Agent（Claude Code、Cursor、DSH 等）可以通过 MCP 访问本机知识库、灵感、需求、BUG 和版本。
-                    服务通过本地 HTTP 端点通信，每个客户端用各自的凭证接入，便于区分来源。
+                    服务通过本地 HTTP 端点通信，每个客户端用各自的凭证接入，便于区分来源；切换档位后，收窄立即生效，放宽要重开会话才看得到新增工具。
                   </p>
 
                   <div className="set-tabs-row">
@@ -1937,7 +2063,7 @@ function App(): React.JSX.Element {
                     {(mcpInfo?.skills ?? []).length > 0 ? (mcpInfo?.skills ?? []).map((skill) => (
                       <div className="set-item" key={skill.name}>
                         <div>
-                          <div className="t">{skill.name}</div>
+                          <div className="t">{skill.name}<span className="d"> v{skill.version}</span></div>
                           <div className="d">{skill.description || '随 App 打包的 Agent 技能'}</div>
                           <code className="set-path set-path-inline">{`fishbone://skills/${skill.name}`}</code>
                         </div>
@@ -1945,6 +2071,42 @@ function App(): React.JSX.Element {
                     )) : (
                       <div className="set-item"><div className="d">没有随 App 打包的技能</div></div>
                     )}
+                  </div>
+
+                  <div className="set-caption">已安装副本</div>
+                  <div className="set-group">
+                    {skillInstalls === null ? (
+                      <div className="set-item"><div className="d">正在检查本机技能目录…</div></div>
+                    ) : skillInstalls.length === 0 ? (
+                      <div className="set-item">
+                        <div className="d">没有检测到已安装副本。用「复制命令」把接入话术交给 Agent，它会按步骤装到自己的技能目录并写安装凭据。</div>
+                      </div>
+                    ) : (<>
+                      {skillInstalls.map((item) => (
+                        <div className="set-item set-item-path" key={`${item.rootId}/${item.name}`}>
+                          <div className="set-item-path-main">
+                            <div className="t">{item.name}<span className="d"> {item.version > 0 ? `v${item.version}` : '未标版本'} · {item.rootLabel}</span></div>
+                            <code className="set-path set-path-inline" title={item.file}>{item.file}</code>
+                            <div className="d" style={{ marginTop: 2 }}>{skillInstallNote(item)}</div>
+                          </div>
+                          <div className="set-item-actions">
+                            {item.state !== 'current' && item.state !== 'no-bundled' && (
+                              <button className="set-btn" onClick={() => updateInstalledSkill(item)}>
+                                {item.ownership === 'managed' ? '更新' : '覆盖'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      {skillInstalls.some((item) => item.updatable) && (
+                        <div className="set-item">
+                          <div><div className="d">{skillInstalls.filter((item) => item.updatable).length} 份带安装凭据的副本落后于内置版本</div></div>
+                          <div className="set-item-actions">
+                            <button className="set-btn" onClick={updateAllOutdated}>全部更新</button>
+                          </div>
+                        </div>
+                      )}
+                    </>)}
                   </div>
                   </>)}
 
@@ -1959,13 +2121,32 @@ function App(): React.JSX.Element {
                               <div className="t">{key.name}</div>
                               <code className="set-path set-path-inline" title={key.preview}>{key.preview}</code>
                               <div className="d" style={{ marginTop: 2 }}>
-                                {key.lastUsedAt ? `最近使用 ${new Date(key.lastUsedAt).toLocaleString()}` : '尚未使用'}
+                                {key.profile === 'core'
+                                  ? `核心档 · ${(mcpInfo?.coreToolNames ?? []).length} 个高频工具`
+                                  : `全部档 · ${(mcpInfo?.tools ?? []).length} 个工具`}
+                                {key.lastUsedAt ? ` · 最近使用 ${new Date(key.lastUsedAt).toLocaleString()}` : ' · 尚未使用'}
                               </div>
                             </div>
                             <div className="set-item-actions">
+                              <Select
+                                value={key.profile}
+                                options={[{ value: 'core', label: '核心' }, { value: 'full', label: '全部' }]}
+                                title="切换这条凭证能看到的工具范围"
+                                onChange={(next) => {
+                                  window.desktopApi?.mcp.setKeyProfile(key.id, next as McpToolProfile)
+                                    .then((result) => {
+                                      if ('error' in result && result.error) { toast(result.error); return }
+                                      toast(next === 'core'
+                                        ? '已切到核心档：被收走的工具一调用就会被拒绝'
+                                        : '已切到全部档：重开会话或重连 Agent 才能看到新增工具')
+                                      loadMcp()
+                                    })
+                                    .catch((error: Error) => toast(error.message || '切换失败'))
+                                }}
+                              />
                               <button
                                 className="set-btn"
-                                onClick={() => setCopyTarget({ id: key.id, name: key.name })}
+                                onClick={() => setCopyTarget({ id: key.id, name: key.name, profile: key.profile })}
                               >复制命令</button>
                               <button
                                 className="set-btn"
@@ -2095,6 +2276,17 @@ function App(): React.JSX.Element {
                     keyName={copyTarget?.name ?? ''}
                     url={mcpInfo?.http?.url ?? ''}
                     skills={mcpInfo?.skills ?? []}
+                    profile={copyTarget?.profile ?? 'core'}
+                    coreToolNames={mcpInfo?.coreToolNames ?? []}
+                  />
+                  <SkillOverwriteDialog
+                    item={installConfirm}
+                    onClose={() => setInstallConfirm(null)}
+                    onConfirm={() => {
+                      const target = installConfirm
+                      setInstallConfirm(null)
+                      if (target) runInstalledSkillUpdate(target, true)
+                    }}
                   />
                 </>
               )}
@@ -2513,8 +2705,9 @@ function App(): React.JSX.Element {
                 setProjects((all) => all.map((p) => (p.id === active.id ? { ...p, ...patch } : p)))
               }}
               onSetupFolder={(target) => relocateProjectFolder(target)}
-              focusPath={focusDocPath}
-              onFocusConsumed={() => setFocusDocPath(null)}
+              focus={docFocus}
+              onFocusConsumed={consumeDocFocus}
+              beforeSearchLeaveRef={beforeSearchLeaveRef}
             />
           ) : <Empty title="请先选择项目" hint="知识库按项目绑定 Vault" />
         ) : module === 'tasks' ? (
@@ -2672,14 +2865,23 @@ function App(): React.JSX.Element {
       open={globalSearchOpen}
       project={active}
       onClose={() => setGlobalSearchOpen(false)}
-      onOpen={(target) => {
+      onOpen={async (target) => {
+        const choice = ++searchChoiceRef.current
         setGlobalSearchOpen(false)
         if (!active) return
         if (target.scope === 'knowledge') {
-          setFocusDocPath(target.id)
+          const hit = target.hit
+          setDocFocus({
+            projectId: active.id, vaultRoot: active.vaultRoot, path: target.id,
+            location: hit && { headingId: hit.headingId, matchLine: hit.matchLine, revision: hit.revision },
+          })
           setModule('knowledge')
           return
         }
+        setDocFocus(null)
+        const beforeLeave = beforeSearchLeaveRef.current
+        if (beforeLeave && !(await beforeLeave())) return
+        if (choice !== searchChoiceRef.current || activeRef.current !== active.id) return
         if (target.scope === 'versions') { setSelectedVersionId(target.id); setModule('versions'); return }
         setTaskTab(target.scope === 'bugs' ? 'bugs' : 'requirements')
         setModule('tasks')
@@ -2816,4 +3018,4 @@ if (window.desktopApi?.perf.hardwareAcceleration === false) {
   document.body.classList.add('reduce-effects')
 }
 
-createRoot(document.getElementById('root')!).render(<><App /><ToastHost /></>)
+createRoot(document.getElementById('root')!).render(<><App /><ToastHost /><ConfirmHost /></>)

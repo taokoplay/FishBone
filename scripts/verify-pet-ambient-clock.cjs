@@ -1,6 +1,14 @@
 // After build. Virtual monotonic time, production thresholds, negative-origin display.
 const assert = require('node:assert/strict')
-const { AmbientClock } = require('../dist/shared/pet-ambient.js')
+const { AmbientClock, idleMotionAt } = require('../dist/shared/pet-ambient.js')
+for (const [key, start, end] of [['hairpin', 11520, 14080], ['notebook', 25600, 29560], ['peek', 41080, 45000]]) {
+  assert.equal(idleMotionAt(start - 1).key, 'gentle')
+  assert.deepEqual(idleMotionAt(start), { key, elapsed: 0 })
+  assert.deepEqual(idleMotionAt(end - 1), { key, elapsed: end - start - 1 })
+  assert.deepEqual(idleMotionAt(end), { key: 'gentle', elapsed: 0 })
+}
+assert.deepEqual(idleMotionAt(45000 + 11520), { key: 'hairpin', elapsed: 0 })
+
 const clock = new AmbientClock(0, () => 0)
 const area = {x:-1500, y:-50, width:1500, height:950}
 const pet = {x:-830, y:280, width:180, height:220}

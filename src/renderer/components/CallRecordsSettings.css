@@ -163,15 +163,40 @@
   word-break: break-word;
   user-select: text;
 }
-.calls-detail-doc {
+/* 详情正文（Markdown 渲染）：抽屉只有 520px，标题与段落按抽屉宽度收紧。
+   选择器叠加 .md-body 提高权重，避免依赖 CSS 文件的引入顺序 */
+.calls-detail-md.md-body {
+  flex: none;
+  overflow: visible;
   margin: 0;
-  padding: 12px;
-  border-radius: 8px;
-  background: var(--fill);
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.7;
   color: var(--ink-2);
-  font: 12px/1.65 ui-monospace, "SF Mono", Menlo, monospace;
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
   user-select: text;
 }
+.calls-detail-md.md-body > * { max-width: none; }
+.calls-detail-md.md-body > :first-child { margin-top: 0; }
+.calls-detail-md .md-h { margin: 14px 0 6px; }
+.calls-detail-md .md-h1 { font-size: 18px; }
+.calls-detail-md .md-h2 { font-size: 16px; }
+.calls-detail-md .md-h3 { font-size: 14.5px; }
+.calls-detail-md .md-h4,
+.calls-detail-md .md-h5,
+.calls-detail-md .md-h6 { font-size: 13.5px; }
+.calls-detail-md.md-body p { margin: 0 0 8px; }
+.calls-detail-md .md-list { margin: 0 0 8px; padding-left: 20px; }
+.calls-detail-md .md-list .md-list { margin: 2px 0; padding-left: 18px; }
+.calls-detail-md .md-quote,
+.calls-detail-md .md-code,
+.calls-detail-md .md-table-wrap { margin: 0 0 10px; }
+.calls-detail-md .md-quote { padding: 6px 12px; }
+.calls-detail-md .md-code { padding: 10px 12px; font-size: 12px; }
+.calls-detail-md .md-table { font-size: 12px; }
+.calls-detail-md .md-table th,
+.calls-detail-md .md-table td { padding: 6px 10px; }
+.calls-detail-md .md-hr { margin: 12px 0; }
+.calls-detail-md .md-image { max-width: 100%; border-radius: 8px; }
 .calls-detail-error { margin: 0; color: var(--danger); font-size: 13px; }

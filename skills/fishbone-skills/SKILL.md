@@ -1,5 +1,8 @@
 ---
 name: fishbone-skills
+version: 8
+updated: 2026-12-06
+minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
 ---
 
@@ -15,7 +18,40 @@ FishBone 桌面端通过本地 HTTP 端点（默认 `http://127.0.0.1:47821/mcp`
 
 各类客户端的接入写法：Claude Code 用 `claude mcp add --transport http …`；Cursor / Claude Desktop 用 `mcpServers` JSON；Codex 写 `[mcp_servers.fishbone]` 的 `url` + `http_headers`；DSH 用 `@deepseek-ai/dsh-mcp-client` 配置项。常见报错：401 令牌不对或刚重置过；403 不是本机回环地址；413 请求体超 2 MiB；连接被拒说明端点没起来。
 
-### 0.1 先看该不该用别的技能
+### 0.1 工具看起来「没上线」时
+
+MCP 工具在服务端，随 FishBone 升级即刻生效；但**每个会话的工具列表是会话开始时拉的一次快照**，之后不会自动刷新。所以「刚升级/刚切档，Agent 却说没有这个工具」通常不是工具没上线：
+
+- **刚升级 App、多了新工具** → 结束当前会话重开（或在客户端里重连 FishBone）。旧会话手里的列表不会变。
+- **刚把凭证切到「全部」档** → 同样要重连才看得到新工具；反过来切到「核心」档**不用**重连，被收走的工具一调用就返回切档提示。
+- **工具列表里缺工具** → 先看凭证档位：核心档只有 11 个高频工具（`list_projects` `list_tasks` `get_task` `get_task_field_guide` `create_task` `update_task` `search_knowledge` `read_document` `create_inspiration` `propose_capture` `add_attachment`）。知识库写入、版本迭代、灵感管理与附件删除（`remove_attachment`）在「全部」档。
+- **调用报「未知工具」** → 先按 §0.2 对一次技能版本：技能比 MCP 新说明该升级 App；版本对得上还报未知，才往端点/令牌方向查。
+- 客户端**收不到**工具列表变更通知（FishBone 是无状态端点，没有长连接），不要等它自动刷新。
+
+### 0.2 版本自检（每次加载先做一次）
+
+技能装到本地后就跟 FishBone 脱钩了，所以每次加载先用 `get_skill_manifest` 对一次版本：
+
+1. 取返回里 `skills` 中 `name` 为 `fishbone-skills` 的 `version`，与本文件 frontmatter 的 `version` 比。
+2. **本地更低** → 副本过期：读 `fishbone://skills/fishbone-skills` 拿全文覆盖本文件，同目录写 `.fishbone-skill.json`（字段见下），然后重新读取本技能再继续。
+3. **返回的 `appVersion` 低于本文件的 `minApp`** → 提示用户升级 FishBone 客户端，不要执行写操作。
+4. 客户端读不到 `fishbone://skills/…` → 跳过第 2 步，只提示用户「技能副本落后，请在客户端重装技能」。
+
+侧车 `.fishbone-skill.json`：与 SKILL.md 同目录，安装或更新时一并写。FishBone 靠它认领副本、判断能否自动更新。下面的 version / sha256 是示意值，安装时一律取 `get_skill_manifest` 返回的真实值。
+
+```json
+{
+  "skill": "fishbone-skills",
+  "version": 4,
+  "sha256": "取 get_skill_manifest 里同名同版本的值",
+  "installedAt": "2026-12-06T10:40:00+08:00",
+  "appVersion": "0.7.0"
+}
+```
+
+没有侧车的副本会被当成用户手装或手改，只提示、不覆盖——所以装完要写。
+
+### 0.3 先看该不该用别的技能
 
 FishBone 相关技能不止这一个。按意图选，**专项技能优先于本技能**：
 
@@ -42,9 +78,10 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 | 写入需求 / 提个需求 / 加到需求池 / 把这些功能逐条登记成需求 | list_projects → get_task_field_guide → list_tasks 查重 → create_task（kind=requirement）→ get_task 回读 | 定项目 |
 | 这个 BUG / 闪退 / 报错了 / 帮我提个 bug | 同上，kind=bug；复现步骤、环境、期望、实际各有专属字段 | 定项目 |
 | 有个想法 / 灵感 / 先记下来别丢 | list_projects → create_inspiration | 定项目 |
+| 用户给了截图 / 报错图 / 设计稿 / 录屏 | 先建记录（create_task 或 create_inspiration）拿 id → add_attachment（返回里带 attachment.id 即已挂上） | 别用 description 记「见附件」了事 |
 | 整理开发进度，把当前 App 的需求模块全部列出来 | list_tasks 等只读查询，按需结合项目资料，直接在对话回复 | 按项目、模块或版本查现有记录 |
 | 放进知识库 / 保存成知识库文档 / 更新指定文档 | get_organization_rules → list_documents → get_document_guide → 定位并写入对应文档 → read_document 回读 | 先看现有分组 |
-| 知识库里之前写过什么 | list_documents / search_documents → read_document | 只读检索 |
+| 知识库里之前写过什么 | search_knowledge 找段落 → 按命中行号与 revision 用 read_document 回读。浏览标题用 outline_document | 先定项目 |
 | 版本 / 发版 / 上线 / 测试包 / 这个版本发了什么 | list_versions → get_version → list_version_scope | 无 |
 | 把这条需求挂到 0.9.2 | list_tasks → list_versions → link_build_items | 先拿到两边的 ID |
 | 改项目名称 / 介绍 / 分类 / 图标 | update_project（只改传入字段；icon 传 data URL，空串清除，同时写库与 `.fishbone/icon.png`） | 先 list_projects 确认项目 |
@@ -98,10 +135,14 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 `list_inspirations` `get_inspiration` `create_inspiration` `update_inspiration` `link_inspiration` `unlink_inspiration` `adopt_inspiration` `delete_inspiration`
 
 - 灵感是「还没决定做」的东西，默认**不要**直接转成需求；用户说「采纳 / 转需求」才 `adopt_inspiration`，采纳会标记并关联需求。
+- 用户给了截图 / 设计稿 / 参考链接：先 `create_inspiration` 拿 id，再 `add_attachment`（`kind=inspiration`）；来源写 `source`，灵感没有联系人字段。
 - `icon` 传 Tabler 图标名（如 `bulb`）。
 
 ### 知识库
-`get_organization_rules` `get_document_guide` `audit_documents` `list_documents` `search_documents` `read_document` `create_folder` `create_document` `write_document` `append_to_document` `move_document` `delete_document`
+`get_organization_rules` `get_document_guide` `audit_documents` `list_documents` `search_knowledge` `knowledge_index_status` `outline_document` `read_document` `search_documents` `create_folder` `create_document` `write_document` `append_to_document` `move_document` `delete_document`
+
+- 按主题用 `search_knowledge`，按连续字面串用 `search_documents`。`knowledge_index_status` 给出当前项目在 MCP 可读范围内的索引统计。
+- `search_knowledge` 返回标题链和原文行区间 `lineRange`。例如命中第 12 至 16 行，调用 `read_document` 时沿用相同项目和路径，传 `offset=12`、`limit=5` 和 `expectedRevision=命中的 revision`。遇到 `revision_conflict` 就重新检索或用 `outline_document` 获取当前标题行号。
 
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
@@ -119,20 +160,23 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 `get_task_field_guide` `list_tasks` `get_task` `create_task` `update_task` `delete_task` `add_attachment` `remove_attachment`
 
 - 先读字段指南再动笔：现象进 description、步骤进 reproSteps、环境进 environment、期望/实际各归位，不要全塞 description。
-- 中文枚举自动映射（收集箱 / 紧急 / 必现 100% / 待验证 等）。
+- 来源与联系方式一起收：`source` 写渠道（小红书 / App Store 评论 / 用户访谈 / 自测），`contact` 写能直接联系到的账号（QQ 号、邮箱，有昵称写「昵称+账号」）。用户没提就先问一次；拿不到就省略，**不要编**。公开渠道的匿名反馈留空即可。
+- **定档用两把尺**：需求看业务价值（P0 = 阻塞核心链路 / 资损 / 阻塞发版 / 合规风险），BUG 看技术后果（崩溃、数据丢失、隐私越界、支付错误 → blocker；主流程不可用且**无绕行** → critical；有绕行 → major）。用户催得急不等于 blocker，severity 高也不等于本版本必须修。
+- **概率不参与降档**：偶现的崩溃仍是 blocker，把 `reproRate` 填准就行。BUG 没有 priority 字段，排期写进 `tags`（`#紧急` / `#下版本`）。
+- 中文枚举自动映射（收集箱 / 紧急 / 必现 100% / 待验证 等）。写库时用枚举值（`blocker`、`P1`），不要照抄界面标签（「致命」「P1 本版本」只是显示文案）。
 - 需求默认 inbox，BUG 默认 open；用户没提就**不传** status。
 - `acceptance` 写可独立验证的条件，不写「体验良好」这类空话。
 - `update_task` 只改传入字段，省略的保持原值。
-- 附件：`add_attachment` 收 Base64、单文件 ≤20 MiB，靠模型手打不现实，超过几百 KB 让用户在客户端拖拽；`remove_attachment` 只解除引用，磁盘文件保留。
+- 图片 / 录屏 / 日志：**用户提供了就要存进去** —— 先 `create_task` 拿 id，再 `add_attachment`（`kind` 传 requirement 或 bug，`dataBase64` 必须真实读取文件后编码，别凭空写）。单文件 ≤20 MiB，超过就请用户把文件拖进客户端。返回里带 `attachment.id` 说明已挂上，需要复核再 `get_task`。`remove_attachment` 在「全部」档，只解除引用，磁盘文件保留。
 - 并发改状态：先 `get_task` 拿当前状态，改时带 `expectedStatus`；被 `status_conflict` 拒绝就重新读取，不要盲改。
 
 ### 版本迭代
-`list_versions` `get_version` `create_version` `update_version` `delete_version` `reorder_versions` `add_version_build` `update_version_build` `delete_version_build` `list_version_scope` `link_build_items` `transfer_version_items` `generate_version_changelog`
+`list_versions` `get_version` `create_version` `update_version` `delete_version` `add_version_build` `update_version_build` `delete_version_build` `list_version_scope` `link_build_items` `transfer_version_items` `generate_version_changelog`
 
 - 两层结构：版本容器（`versionId`）与发布记录（`buildId`）；测试包是 build，类型 internal / beta / production。
 - 挂需求或 BUG 到发版用 `link_build_items`；跨版本挪动用 `transfer_version_items`；只传 `buildId` 时会自动归属对应版本。
 - 测试包挂错正式版：`update_version_build` 传 `versionId` 换到目标版本（Build 号按目标版本判重；正式包不能换）。
-- 版本顺序：`list_versions` 默认沿用手动顺序，用 `reorder_versions` 的 `orderedIds` 调整；`sort` 传 created_desc / created_asc 才按时间排。
+- 版本顺序：`list_versions` 默认按版本号从大到小；`sort` 传 created_desc / created_asc 才按创建时间排。桌面端的拖拽排序已下线（`reorder_versions` 工具随之删除），不要再承诺能调整顺序。
 - `delete_version` 会把关联的需求和 BUG 退回未分配池，删前先说清楚。
 
 #### 版本内容（notes）怎么写

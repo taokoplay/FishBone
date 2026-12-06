@@ -3,6 +3,7 @@
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { createHash, randomBytes } from 'node:crypto'
+import type { McpToolProfile } from '../../shared/desktop-api'
 
 /**
  * MCP 运行环境。GUI 与 --mcp-http 进程都用 Electron app 懒加载得到；测试脚本可显式注入。
@@ -39,12 +40,17 @@ export function mcpConfigPath(): string {
 /** 本地 HTTP 端点默认端口 */
 export const DEFAULT_MCP_HTTP_PORT = 47821
 
+/* 工具档位类型的两端共用一份定义（shared/desktop-api），这里只复述给主进程内部用 */
+export type { McpToolProfile } from '../../shared/desktop-api'
+
 /** 一条 MCP 访问凭证：名称用于识别来源，token 不透明、与名称解耦；客户端格式只在复制时选择 */
 export interface McpAccessKey {
   id: string
   name: string
   token: string
   createdAt: string
+  /** 这条凭证能看到的工具范围；缺省按 full 兼容旧配置 */
+  profile: McpToolProfile
   /** 最近一次成功鉴权时间；只在内存里更新，按需落盘 */
   lastUsedAt?: string | null
 }
@@ -60,13 +66,14 @@ export function createMcpAccessToken(): string {
   return `fbk_${randomBytes(24).toString('base64url')}`
 }
 
-/** 新建一条凭证 */
-export function createMcpAccessKey(name: string): McpAccessKey {
+/** 新建一条凭证：默认「核心」档，需要长尾工具时显式传 full */
+export function createMcpAccessKey(name: string, profile: McpToolProfile = 'core'): McpAccessKey {
   return {
     id: `k_${randomBytes(4).toString('hex')}`,
     name: name.trim().slice(0, 60) || '未命名凭证',
     token: createMcpAccessToken(),
     createdAt: new Date().toISOString(),
+    profile: profile === 'core' ? 'core' : 'full',
     lastUsedAt: null,
   }
 }
@@ -104,6 +111,8 @@ function normalizeAccessKeys(raw: unknown, legacyToken?: unknown): McpAccessKey[
       name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 60) : '未命名凭证',
       token: value.token,
       createdAt: typeof value.createdAt === 'string' ? value.createdAt : new Date().toISOString(),
+      // 旧配置没有 profile：按 full 保住原有工具面，档位由用户在设置页显式收窄
+      profile: value.profile === 'core' ? 'core' : 'full',
       lastUsedAt: typeof value.lastUsedAt === 'string' ? value.lastUsedAt : null,
     })
   }
@@ -113,6 +122,7 @@ function normalizeAccessKeys(raw: unknown, legacyToken?: unknown): McpAccessKey[
       name: '默认客户端',
       token: legacyToken,
       createdAt: new Date().toISOString(),
+      profile: 'full',
       lastUsedAt: null,
     })
   }

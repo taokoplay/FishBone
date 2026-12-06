@@ -8,6 +8,7 @@ import { InspirationCalendar } from '../inspirations/InspirationCalendar'
 import { Popover } from '../common/Popover'
 import type { TaskInput } from '../../../shared/desktop-api'
 import { Modal } from '../Modal'
+import { toast } from '../common/Toast'
 import { Select } from '../common/Select'
 import { DEVICE_TYPE_ICONS } from '../common/deviceTypeIcons'
 import { Dropdown } from '../common/Dropdown'
@@ -370,7 +371,7 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
   }, [projectId, dataVersion])
 
   const alertRef = useRef<(message: string) => void>(() => undefined)
-  alertRef.current = (message: string) => window.alert(message)
+  alertRef.current = (message: string) => toast(message)
 
   /* 抽屉指向的容器（创建中为空） */
   const drawerContainerId = drawer ? (drawer.kind === 'version' ? drawer.containerId : drawer.versionId) : ''

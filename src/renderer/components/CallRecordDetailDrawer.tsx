@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
   Bug, Inspiration, Project, ReleaseVersionWithBuilds, Requirement, VaultDocument,
 } from '../../shared/models'
 import { INSPIRATION_STATUS_LABELS, VERSION_STATUS_LABELS } from '../../shared/models'
+import { BUG_SEVERITY_OPTIONS, REQUIREMENT_PRIORITY_OPTIONS, optionLabel } from '../../shared/task-enums'
 import type { CallRecord } from '../../shared/activity'
 import { BUG_STATUS, REQUIREMENT_STATUS, type TaskKind, type TaskRow } from './tasks/TaskEditor'
 import { useDrawerTabReporter } from './common/DrawerTabContext'
+import { renderMarkdown } from './markdown'
 
 type Detail =
   | { kind: 'task'; taskKind: TaskKind; row: TaskRow }
@@ -36,12 +38,40 @@ function statusLabel(kind: TaskKind, status?: string): string {
   return table.find(([value]) => value === status)?.[1] ?? status ?? '—'
 }
 
-function Field({ label, value }: { label: string; value?: React.ReactNode }): React.JSX.Element | null {
+function Field({ label, value, markdown = false }: {
+  label: string
+  value?: React.ReactNode
+  /** 长文本按 Markdown 渲染（描述 / 验收条件 / 更新内容 / 文档正文等） */
+  markdown?: boolean
+}): React.JSX.Element | null {
   if (value === undefined || value === null || value === '') return null
   return (
     <div className="calls-detail-field">
       <div className="calls-detail-label">{label}</div>
-      <div className="calls-detail-value">{value}</div>
+      {markdown ? <MarkdownText text={String(value)} /> : <div className="calls-detail-value">{value}</div>}
+    </div>
+  )
+}
+
+/**
+ * 详情正文：按 Markdown 渲染。
+ * 单换行保留为换行（运行环境这类键值行不会被拼成一段）；链接交给系统浏览器，
+ * 渲染器里直接 window.open 会另开一个 Electron 窗口。
+ */
+function MarkdownText({ text }: { text: string }): React.JSX.Element {
+  return (
+    <div
+      className="md-body calls-detail-md"
+      onClickCapture={(event) => {
+        const anchor = (event.target as HTMLElement).closest('a.md-link')
+        const href = anchor?.getAttribute('href')
+        if (!href) return
+        event.preventDefault()
+        event.stopPropagation()
+        void window.desktopApi?.app.openUrl(href)
+      }}
+    >
+      {renderMarkdown(text, { softBreaks: true })}
     </div>
   )
 }
@@ -67,6 +97,7 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const drawerRef = useRef<HTMLElement | null>(null)
   const project = record.projectId ? projects.find((item) => item.id === record.projectId) : undefined
 
   useEffect(() => {
@@ -127,6 +158,18 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  /* 点击抽屉外面关闭：行按钮用于切换对象，弹窗 / 浮层 / 顶栏（拖拽窗口、抽屉标签）不算「外面」 */
+  useEffect(() => {
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target || drawerRef.current?.contains(target)) return
+      if (target.closest('.calls-row, .overlay, .modal, .menu, .popover-layer, [data-popover], .topbar')) return
+      onClose()
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [onClose])
+
   const heading = titleOf(detail)
   const kindLabel = detail
     ? detail.kind === 'task'
@@ -136,7 +179,7 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
   useDrawerTabReporter({ label: heading, kind: kindLabel, close: onClose }, DRAWER_WIDTH)
 
   return (
-    <aside className="task-drawer calls-detail-drawer" style={{ width: `min(${DRAWER_WIDTH}px, 92vw)` }} role="dialog" aria-label="调用记录详情">
+    <aside ref={drawerRef} className="task-drawer calls-detail-drawer" style={{ width: `min(${DRAWER_WIDTH}px, 92vw)` }} role="dialog" aria-label="调用记录详情">
       <div className="calls-detail-head">
         <div className="calls-detail-heading">
           <div className="calls-detail-kind">{kindLabel}</div>
@@ -155,20 +198,25 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
                 <>
                   <div className="calls-detail-grid">
                     <Field label="状态" value={statusLabel(detail.taskKind, detail.row.status)} />
-                    <Field label={detail.taskKind === 'requirements' ? '优先级' : '严重程度'} value={detail.taskKind === 'requirements' ? (detail.row as Requirement).priority : (detail.row as Bug).severity} />
+                    <Field
+                      label={detail.taskKind === 'requirements' ? '优先级' : '严重程度'}
+                      value={detail.taskKind === 'requirements'
+                        ? optionLabel(REQUIREMENT_PRIORITY_OPTIONS, (detail.row as Requirement).priority ?? '')
+                        : optionLabel(BUG_SEVERITY_OPTIONS, (detail.row as Bug).severity ?? '')}
+                    />
                     <Field label="来源" value={detail.row.source} />
                     <Field label="分类" value={detail.row.category} />
                     <Field label="标签" value={detail.row.tags?.length ? detail.row.tags.join(' · ') : undefined} />
                     <Field label="更新时间" value={fmtDate(detail.row.updatedAt)} />
                   </div>
-                  <Field label="描述" value={detail.row.description} />
+                  <Field label="描述" markdown value={detail.row.description} />
                   {detail.taskKind === 'requirements'
-                    ? <Field label="验收条件" value={(detail.row as Requirement).acceptance} />
+                    ? <Field label="验收条件" markdown value={(detail.row as Requirement).acceptance} />
                     : <>
-                      <Field label="复现步骤" value={(detail.row as Bug).reproSteps} />
-                      <Field label="运行环境" value={(detail.row as Bug).environment} />
-                      <Field label="期望结果" value={(detail.row as Bug).expected} />
-                      <Field label="实际结果" value={(detail.row as Bug).actual} />
+                      <Field label="复现步骤" markdown value={(detail.row as Bug).reproSteps} />
+                      <Field label="运行环境" markdown value={(detail.row as Bug).environment} />
+                      <Field label="期望结果" markdown value={(detail.row as Bug).expected} />
+                      <Field label="实际结果" markdown value={(detail.row as Bug).actual} />
                     </>}
                 </>
               ) : detail.kind === 'inspiration' ? (
@@ -178,7 +226,7 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
                     <Field label="时间" value={fmtDate(detail.row.updatedAt ?? detail.row.createdAt)} />
                     <Field label="标签" value={detail.row.tags?.length ? detail.row.tags.join(' · ') : undefined} />
                   </div>
-                  <Field label="内容" value={detail.row.content} />
+                  <Field label="内容" markdown value={detail.row.content} />
                 </>
               ) : detail.kind === 'version' ? (
                 <>
@@ -190,7 +238,7 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
                     <Field label="设备类型" value={detail.row.deviceTypes?.length ? detail.row.deviceTypes.join(' · ') : undefined} />
                     <Field label="渠道" value={detail.row.channelType} />
                   </div>
-                  <Field label="更新内容" value={detail.row.notes} />
+                  <Field label="更新内容" markdown value={detail.row.notes} />
                 </>
               ) : detail.kind === 'document' ? (
                 <>
@@ -199,7 +247,9 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
                     <Field label="更新时间" value={fmtDate(detail.doc.updatedAt)} />
                     <Field label="大小" value={detail.doc.size === undefined ? undefined : `${detail.doc.size} B`} />
                   </div>
-                  <pre className="calls-detail-doc">{detail.doc.content || '（空文档）'}</pre>
+                  {detail.doc.content.trim()
+                    ? <Field label="正文" markdown value={detail.doc.content} />
+                    : <Field label="正文" value="（空文档）" />}
                 </>
               ) : (
                 <>
@@ -207,7 +257,7 @@ export function CallRecordDetailDrawer({ record, projects, onClose }: {
                     <Field label="分类" value={detail.project.category} />
                     <Field label="类型" value={detail.project.types?.length ? detail.project.types.join(' · ') : undefined} />
                   </div>
-                  <Field label="简介" value={detail.project.description} />
+                  <Field label="简介" markdown value={detail.project.description} />
                 </>
               )}
       </div>

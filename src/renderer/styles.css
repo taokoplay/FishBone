@@ -1223,6 +1223,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .btn-danger:active { transform: scale(0.97); }
 
+/* 列表行里 danger 靠左，弹窗底部按钮仍需靠右：这里把列表的 margin-right:auto 抵消掉 */
+.modal-actions .btn-danger { margin-right: 0; }
+
 .btn-danger:hover { background: var(--danger-soft-hover); }
 
 /* 已进入确认态：实心红，提示再点一次即删除 */
@@ -1704,22 +1707,39 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   align-items: flex-start;
   justify-content: center;
   padding-top: 12vh;
-  background: rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgb(0 0 0 / 18%);
 }
 
 .gs-card {
+  --gs-gutter: 18px;
+  --gs-glass: rgb(250 250 252 / 70%);
+  --gs-edge: rgb(255 255 255 / 58%);
+  --gs-sheen: rgb(255 255 255 / 38%);
   width: min(760px, calc(100vw - 80px));
   max-height: 68vh;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  border: 1px solid var(--line);
+  border-radius: 20px;
+  border: 1px solid var(--gs-edge);
   background: var(--surface);
-  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.36);
+  box-shadow: inset 0 1px 0 var(--gs-sheen), 0 24px 64px rgb(0 0 0 / 24%), 0 3px 12px rgb(0 0 0 / 10%);
   overflow: hidden;
   animation: gs-in 140ms ease both;
+}
+
+:root[data-theme='dark'] .gs-card {
+  --gs-glass: rgb(48 48 52 / 74%);
+  --gs-edge: rgb(255 255 255 / 18%);
+  --gs-sheen: rgb(255 255 255 / 9%);
+}
+
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  @supports (backdrop-filter: blur(1px)) {
+    body:not(.reduce-effects) .gs-card {
+      background: var(--gs-glass);
+      backdrop-filter: blur(28px) saturate(150%);
+    }
+  }
 }
 
 @keyframes gs-in {
@@ -1731,8 +1751,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 18px;
-  border-bottom: 1px solid var(--line);
+  flex: none;
+  margin-inline: var(--gs-gutter);
+  padding: 16px 0;
+  border-bottom: 1px solid var(--divider);
 }
 .gs-icon { display: flex; color: var(--muted); flex: none; }
 .gs-input {
@@ -1761,9 +1783,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  flex: none;
+  padding: 16px var(--gs-gutter) 4px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
 }
 .gs-scope {
   display: flex;
@@ -1772,20 +1795,42 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   height: 28px;
   padding: 0 12px;
   border-radius: 8px;
-  background: var(--fill);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink-2);
   font-size: 12.5px;
   white-space: nowrap;
   flex: none;
 }
-.gs-scope:hover { background: var(--fill-hover); color: var(--ink); }
-.gs-scope.active { background: var(--ink); color: var(--surface); }
+.gs-scope:hover { background: color-mix(in srgb, var(--ink) 13%, transparent); color: var(--ink); }
+.gs-scope.active { background: color-mix(in srgb, var(--ink) 20%, transparent); color: var(--ink); font-weight: 600; }
+.gs-scope:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
 .gs-count { font-size: 11px; opacity: 0.7; }
 
 .gs-results { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
+
+/* 将透明端从滚动区域上方移入视口，距离跟随列表自身的滚动进度。 */
+@supports (animation-timeline: scroll(self block)) {
+  @media (prefers-reduced-motion: no-preference) and (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+    .gs-results {
+      --gs-edge-fade: 20px;
+      mask-image: linear-gradient(to bottom, transparent, black var(--gs-edge-fade));
+      mask-size: 100% calc(100% + var(--gs-edge-fade));
+      mask-repeat: no-repeat;
+      mask-position: 0 calc(-1 * var(--gs-edge-fade));
+      animation: gs-results-top-fade linear both;
+      animation-timeline: scroll(self block);
+      animation-range: 0px var(--gs-edge-fade);
+    }
+  }
+}
+
+@keyframes gs-results-top-fade {
+  to { mask-position: 0 0; }
+}
 .gs-hint { margin: 16px; font-size: 13px; color: var(--muted); text-align: center; }
 
 .gs-row {
+  --gs-title-line: 24px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1796,15 +1841,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .gs-row:hover, .gs-row:focus-visible { background: var(--fill); }
 .gs-row-icon {
-  width: 30px; height: 30px;
-  border-radius: 8px;
+  align-self: flex-start;
+  width: 30px; height: var(--gs-title-line);
+  border-radius: 6px;
   display: flex; align-items: center; justify-content: center;
   background: var(--fill);
   color: var(--ink-2);
   flex: none;
 }
+/* 折角轮廓占满 SVG，按首行标题的可见字形上沿对齐。 */
+.gs-row-icon[data-scope='knowledge'] { margin-block-start: 5px; }
+.gs-row-icon > svg { display: block; width: 24px; height: 24px; }
 .gs-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.gs-row-title { font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-row-title { font-size: 13.5px; font-weight: 600; line-height: var(--gs-title-line); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-row-meta { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-row-scope { flex: none; font-size: 11px; color: var(--muted); }
 
@@ -3745,6 +3794,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .ins-attach img,
+.ins-attach video.ins-attach-thumb,
 .ins-attach .ins-attach-file {
   width: 44px;
   height: 44px;
@@ -3882,7 +3932,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   cursor: zoom-out;
 }
 
-.ins-lightbox img { max-width: 90vw; max-height: 90vh; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4); }
+.ins-lightbox img,
+.ins-lightbox video { max-width: 90vw; max-height: 90vh; border-radius: 10px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4); }
+.ins-lightbox video { cursor: default; background: #000; }
 
 .ins-drawer-close:hover { background: var(--fill); color: var(--ink); }
 

@@ -57,7 +57,7 @@ function scan(file) {
       let name = token
       const prefix = PREFIXES.find((value) => token.startsWith(value))
       if (prefix) name = token.slice(prefix.length)
-      if (!prefix && !TOOL_SHAPE.test(token)) continue
+      if (!prefix && !known.has(name) && !TOOL_SHAPE.test(token)) continue
       mentions += 1
       if (known.has(name)) used.add(name)
       else if (!NEGATIVE.test(line)) unknown.push({ at, token, name })

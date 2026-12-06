@@ -18,11 +18,16 @@ import type {
   TaskAttachment,
 } from './models'
 import type { VaultPermissionPatch } from './vault-permissions'
+import type { InstalledSkillInfo, SkillInstallRootInfo } from './skills'
+import type { KnowledgeSearchResult } from './knowledge-search'
 import type { ReleaseNoteEntry } from './release-notes'
 import type { ActivitySnapshot, CallRecord } from './activity'
 import type { CaptureAutoConfirm } from './capture'
 import type { VersionFilterOptions, VersionPageQuery, VersionPageResult } from './version-page'
 import type { TaskFilterOptions, TaskKind, TaskPageQuery, TaskPageResult } from './task-page'
+
+/** MCP 凭证能看到的工具范围：core 十个高频工具，full 全部 */
+export type McpToolProfile = 'core' | 'full'
 
 /** 新建/编辑需求与 BUG 的输入（字段按类型可选） */
 export interface TaskInput {
@@ -172,8 +177,6 @@ export interface DesktopApi {
     onState(callback: (state: UpdateState) => void): () => void
   }
   taokoplay: {
-    reportingEnabled(): Promise<boolean>
-    setReportingEnabled(enabled: boolean): Promise<boolean>
     articles(page?: number): Promise<import('@taokoplay/sdk-node').ArticlePage>
     article(slug: string): Promise<import('@taokoplay/sdk-node').ArticleDetail>
     recommendations(): Promise<import('@taokoplay/sdk-node').OtherProduct[]>
@@ -273,6 +276,7 @@ export interface DesktopApi {
     initConfig(rootPath: string): Promise<void>
     createInProject(projectId: string): Promise<VaultBinding>
     listDocs(projectId: string): Promise<VaultDocEntry[]>
+    searchContent(projectId: string, query: string): Promise<KnowledgeSearchResult>
     listFolders(projectId: string): Promise<string[]>
     stats(projectId: string): Promise<{ docs: number; folders: number }>
     read(projectId: string, path: string): Promise<VaultDocument>
@@ -305,22 +309,35 @@ export interface DesktopApi {
       http: {
         enabled: boolean
         port: number
-        keys: ReadonlyArray<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; preview: string }>
+        keys: ReadonlyArray<{ id: string; name: string; profile: McpToolProfile; createdAt: string; lastUsedAt: string | null; preview: string }>
         url: string | null
         running: boolean
         error: string | null
       }
       configPath: string
-      skills: ReadonlyArray<{ name: string; description: string }>
+      skills: ReadonlyArray<{ name: string; description: string; version: number }>
       tools: ReadonlyArray<{ name: string; description: string; write: boolean; group: string; params?: ReadonlyArray<{ name: string; description: string; required?: boolean }> }>
       groups: ReadonlyArray<{ id: string; label: string }>
+      /** 核心档包含的工具名：界面与接入话术据此说明档位范围 */
+      coreToolNames: ReadonlyArray<string>
     }>
     setConfig(patch: { enabled?: boolean; allowWrite?: boolean; http?: { enabled?: boolean; port?: number } }): Promise<{ enabled: boolean; allowWrite: boolean }>
-    addKey(name: string): Promise<{ id: string; name: string; token: string }>
+    addKey(name: string, profile?: McpToolProfile): Promise<{ id: string; name: string; token: string }>
+    /** 切换凭证的工具档位：core 只看高频工具，full 看全部 */
+    setKeyProfile(id: string, profile: McpToolProfile): Promise<{ ok?: true; profile?: McpToolProfile; error?: string }>
     renameKey(id: string, name: string): Promise<{ ok?: true; error?: string }>
     rotateKey(id: string): Promise<{ token?: string; error?: string }>
     deleteKey(id: string): Promise<{ ok?: true; error?: string }>
     copyKey(id: string): Promise<{ token: string }>
+    /** 本机已安装的技能副本：默认扫 ~/.claude、~/.codex、~/.agents、~/.cursor 四个技能目录 */
+    installedSkills(): Promise<{
+      roots: ReadonlyArray<SkillInstallRootInfo>
+      items: ReadonlyArray<InstalledSkillInfo>
+    }>
+    /** 覆盖一份副本；force 用于没有安装凭据或被手改过的副本（界面先确认再传） */
+    updateInstalledSkill(rootId: string, name: string, force?: boolean): Promise<
+      { ok: true; item?: InstalledSkillInfo } | { error: string }
+    >
   }
   copyText(text: string): Promise<{ ok: true }>
   storageMode(): Promise<'sqlite' | 'memory'>

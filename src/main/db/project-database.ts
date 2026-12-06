@@ -384,6 +384,7 @@ class SqliteStorage implements Storage {
     this.db.exec(SCHEMA)
     this.ensureColumns()
     this.migratePriorityRank()
+    this.backfillPriorityRank()
     this.migrateProjectCategories()
     this.migrateVersionsV2(databasePath)
     this.db.transaction(() => {
@@ -452,6 +453,25 @@ class SqliteStorage implements Storage {
     }
     addRank('db_requirements', 'priority')
     addRank('db_bugs', 'severity')
+  }
+
+  /**
+   * 老库补算排序键：中文严重度/优先级曾被 task_rank 认不出，存成兜底值 9（永远沉底）。
+   * 只命中「当前是 9 但按新规则能算出档位」的行，幂等、可每次启动跑。
+   */
+  private backfillPriorityRank(): void {
+    const targets = [
+      ['db_requirements', 'priority'],
+      ['db_bugs', 'severity'],
+    ] as const
+    const statement = (table: string, column: string) => this.db.prepare(
+      `UPDATE ${table} SET priorityRank = COALESCE(task_rank(${column}), 9)
+       WHERE priorityRank = 9 AND ${column} IS NOT NULL AND ${column} <> ''
+         AND COALESCE(task_rank(${column}), 9) <> 9`,
+    )
+    this.db.transaction(() => {
+      for (const [table, column] of targets) statement(table, column).run()
+    }).immediate()
   }
 
   /** 写入后刷新排序键：按主键命中一行，成本可忽略 */

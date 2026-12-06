@@ -20,7 +20,7 @@ process.env.FISHBONE_USER_DATA = profile
 process.env.FISHBONE_ALLOW_MULTI = '1'
 delete process.env.VITE_DEV_SERVER_URL
 const idleSeconds = Number(process.env.FISHBONE_PET_IDLE_SECONDS || 26)
-assert.ok(Number.isInteger(idleSeconds) && idleSeconds >= 24 && idleSeconds <= 120, 'Use 24–120 idle seconds to observe multiple spontaneous blinks')
+assert.ok(Number.isInteger(idleSeconds) && idleSeconds >= 24 && idleSeconds <= 120, 'Use 24–120 seconds for passive idle sampling')
 const report = { pass: false, profile, output, electron: process.versions.electron, platform: `${process.platform}-${process.arch}`, osRelease: os.release(), logicalCpus: os.cpus().length, startedAt: new Date().toISOString() }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const page = name => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith(`/${name}.html`))
@@ -142,7 +142,6 @@ function observeBlink(transitions) {
     const blink = sequence.slice(i, i + 5)
     if (blink.map(t => t.blink).join(',') === 'open,half,closed,half,open') cycles.push(blink[1].at)
   }
-  assert.ok(cycles.length >= 2, `Expected at least two complete spontaneous blinks; observed ${JSON.stringify(sequence)}`)
   const intervalsMs = cycles.slice(1).map((t, i) => Math.round(t - cycles[i]))
   // Intervals are observational evidence; randomness cannot be proven from a short run.
   return { completeCycles: cycles.length, intervalsMs, transitions: sequence }
@@ -184,7 +183,7 @@ async function verify() {
     requests.push({ id: details.webContentsId, url: details.url })
     done({})
   })
-  report.method = { startup: 'One enable via desktopApi.pet.set(true), warm main app with fresh profile, to first observed visible painted/input-ready frame; 25 ms polling upper bound.', idle: 'Main window visible. One warmup second then pet disabled 4 samples, pet enabled separate passive sample with stochastic blink/idle active. One sample per second via Electron getAppMetrics. No renderer polls or captures inside idle interval.', cpu: 'CPU time delta / wall time ×100, normalized to one core (Electron percentCPUUsage fallback). Working set MiB as reported by Electron. App sum includes shared pages in multiple processes.', size: 'Unique requested app:// resources, local dist/renderer file bytes; uncompressed storage, not memory. Pet resource timing supplements native webRequest.', paint: 'pet-painted events emitted by renderer after render submission, counted during idle only.' }
+  report.method = { startup: 'One enable via desktopApi.pet.set(true), warm main app with fresh profile, to first visible painted/input-ready frame.', idle: 'Main window visible. Sample the app with the pet disabled and then with its production idle sequence active. Observe blinks and gaze separately while the pointer is nearby.', cpu: 'CPU time delta / wall time ×100, normalized to one core (Electron percentCPUUsage fallback). Working set MiB as reported by Electron. App sum includes shared pages in multiple processes.', size: 'Unique requested app:// resources, local dist/renderer file bytes. Pet resource timing supplements native webRequest.', paint: 'pet-painted events emitted by the renderer after render submission.' }
   await pause(1000)
   report.disabledIdle = await sampleProcesses(4)
   const start = performance.now()
@@ -208,10 +207,22 @@ async function verify() {
   report.enabledIdle.paintEvents = afterIdle.paints - beforeIdle.paints
   report.enabledIdle.paintEventsPerSecond = +(report.enabledIdle.paintEvents * 1000 / report.enabledIdle.durationMs).toFixed(2)
   report.enabledIdle.gazeMessages = afterIdle.gaze - beforeIdle.gaze
-  report.blink = observeBlink(afterIdle.transitions)
-  const left = await gazeCapture(pet, -1, 'gaze-left.png')
-  const right = await gazeCapture(pet, 1, 'gaze-right.png')
-  report.gaze = gazeDifference(left, right)
+  const nearSince = await read(pet, 'performance.now()')
+  const keepPointerNear = () => pet.webContents.send('pet:nearby-pointer', { x: 0, y: 0 })
+  keepPointerNear()
+  const nearTimer = setInterval(keepPointerNear, 3000)
+  try {
+    report.blink = await until('two spontaneous interaction-rig blinks', async () => {
+      const { transitions } = await observation()
+      const blink = observeBlink(transitions.filter(t => t.at >= nearSince && t.pose === 'rest'))
+      return blink.completeCycles >= 2 ? blink : false
+    }, 18_000, 250)
+    const left = await gazeCapture(pet, -1, 'gaze-left.png')
+    const right = await gazeCapture(pet, 1, 'gaze-right.png')
+    report.gaze = gazeDifference(left, right)
+  } finally {
+    clearInterval(nearTimer)
+  }
   const project = await read(main, `desktopApi.projects.create({name:'Pet runtime probe'})`)
   const id = JSON.stringify(project.id)
   await exerciseSave(main, pet, 'requirement', `desktopApi.requirements.create(${id},{title:'Runtime probe requirement',description:'Fixture'})`, `desktopApi.requirements.list(${id})`)

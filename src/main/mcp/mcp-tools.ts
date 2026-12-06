@@ -20,6 +20,31 @@ export const MCP_TOOL_GROUPS = [
 
 type McpToolGroupId = (typeof MCP_TOOL_GROUPS)[number]['id']
 
+/**
+ * 「核心」档：新建凭证默认只看得到这些工具。
+ * 30 多个长尾工具（知识库写入、版本、附件、灵感管理）收进「全部」档，避免列表压垮判断。
+ * create_task 的描述里引用 get_task_field_guide，所以指南必须留在核心档。
+ */
+export const CORE_TOOL_NAMES: ReadonlyArray<string> = [
+  'list_projects',
+  'list_tasks',
+  'get_task',
+  'get_task_field_guide',
+  'create_task',
+  'update_task',
+  'search_knowledge',
+  'read_document',
+  'create_inspiration',
+  'propose_capture',
+  // 有图就要能存：附件写入与建记录同属默认链路，否则核心档拿到的图片无处安放
+  'add_attachment',
+]
+
+export const CORE_TOOL_SET: ReadonlySet<string> = new Set(CORE_TOOL_NAMES)
+
+const KNOWLEDGE_PROJECT = { type: 'string', minLength: 1, maxLength: 256, pattern: '\\S', description: '项目名称或 ID，只查询该项目。省略时使用第一个已绑定知识库的项目' }
+const KNOWLEDGE_PATH = { type: 'string', minLength: 1, maxLength: 4096, description: '相对该项目知识库根目录的文档路径' }
+
 const TASK_PROJECT = { type: 'string', minLength: 1, description: '项目名称或 ID（list_projects 可查；列表省略时取第一个项目）' }
 const TASK_KIND = { type: 'string', description: '任务类型：requirement（需求）或 bug（BUG）；兼容复数和中文' }
 const TASK_ID = { type: 'string', minLength: 1, description: '任务 ID（可用 list_tasks 查询）' }
@@ -119,6 +144,11 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
     write: true, group: 'basic',
   },
   {
+    name: 'get_skill_manifest',
+    description: '安装或升级内置技能前调用：返回 FishBone 版本与内置技能的版本、内容指纹，以及安装侧车的写法，用来判断本地技能副本是否落后或被人改过。',
+    write: false, group: 'basic',
+  },
+  {
     name: 'get_organization_rules',
     description: '整理或新建知识库文档前先调用。返回放置决策步骤、新建分组政策与当前可见分组列表（读锁分组不会列出）。',
     write: false, group: 'knowledge',
@@ -140,12 +170,27 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'read_document',
-    description: '需要读取文档正文时使用；读锁文件按不存在处理。',
+    description: '读当前文档。省略 offset 和 limit 时返回全文，也可按 search_knowledge 的原始行区间回读，传 expectedRevision 校验版本。读锁文件按不存在处理。',
     write: false, group: 'knowledge',
   },
   {
     name: 'search_documents',
-    description: '用户说「找一下之前写过的 / 知识库里关于 X 的」时使用。在 Markdown 正文中搜关键词；读锁文件不会出现在结果里。',
+    description: '在当前项目可读的 Markdown 正文中按不区分大小写的连续字面串查找，最多返回 30 篇。按主题找段落、标题链和行号请用 search_knowledge。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'search_knowledge',
+    description: '按主题在当前项目可读的知识库正文中检索段落。返回相对路径、标题链、原文行区间（从 1 起，含首尾）、片段和 revision，可直接交给 read_document 回读。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'knowledge_index_status',
+    description: '查看当前项目的索引模式、已索引的可读文档数与段落数。mode=scan 表示本次检索按需扫描正文。',
+    write: false, group: 'knowledge',
+  },
+  {
+    name: 'outline_document',
+    description: '读取当前项目指定文档的 Markdown 标题大纲。返回标题层级、标题文本、锚点、从 1 起的原文行号和文档 revision，可据此按行回读。',
     write: false, group: 'knowledge',
   },
   {
@@ -191,7 +236,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'create_task',
-    description: '在 FishBone「需求 / BUG」中登记任务。用户要求「写入需求 / 加到需求池 / 逐条登记功能 / 提 BUG」时使用；先读 get_task_field_guide 并用 list_tasks 查重，写完用 get_task 回读。',
+    description: '在 FishBone「需求 / BUG」中登记任务。用户要求「写入需求 / 加到需求池 / 逐条登记功能 / 提 BUG」时使用；先读 get_task_field_guide 并用 list_tasks 查重，写完用 get_task 回读。用户给了截图/录屏时，建完用 add_attachment 挂上去。',
     write: true, group: 'tasks',
   },
   {
@@ -254,6 +299,7 @@ function inputSchemaFor(name: string) {
   const projectProp = { type: 'string', description: '项目名称或 ID（省略时取第一个已绑定知识库的项目）' }
   switch (name) {
     case 'list_projects':
+    case 'get_skill_manifest':
       return { type: 'object', properties: {}, additionalProperties: false }
     case 'create_project':
       return {
@@ -303,7 +349,27 @@ function inputSchemaFor(name: string) {
     case 'list_documents':
       return { type: 'object', properties: { project: projectProp }, additionalProperties: false }
     case 'read_document':
-      return { type: 'object', properties: { project: projectProp, path: { type: 'string', description: '相对知识库根目录的路径' } }, required: ['path'], additionalProperties: false }
+      return {
+        type: 'object', properties: {
+          project: { ...projectProp, maxLength: 256 },
+          path: KNOWLEDGE_PATH,
+          offset: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER, description: '原文起始行号（从 1 起，含该行），仅传 limit 时从第 1 行开始' },
+          limit: { type: 'integer', minimum: 1, maximum: 2000, description: '最多读取的行数，仅传 offset 时读取最多 200 行' },
+          expectedRevision: { type: 'string', minLength: 1, maxLength: 64, description: '可选的文档 revision，版本已变时返回 revision_conflict，请重新定位' },
+        }, required: ['path'], additionalProperties: false,
+      }
+    case 'outline_document':
+      return { type: 'object', properties: { project: KNOWLEDGE_PROJECT, path: KNOWLEDGE_PATH }, required: ['path'], additionalProperties: false }
+    case 'knowledge_index_status':
+      return { type: 'object', properties: { project: KNOWLEDGE_PROJECT }, additionalProperties: false }
+    case 'search_knowledge':
+      return {
+        type: 'object', properties: {
+          project: KNOWLEDGE_PROJECT,
+          query: { type: 'string', minLength: 1, maxLength: 256, pattern: '\\S', description: '查找的主题、问题或关键词（最多 256 字符）' },
+          limit: { type: 'integer', minimum: 1, maximum: 30, description: '最多返回的命中段落数，默认 8' },
+        }, required: ['query'], additionalProperties: false,
+      }
     case 'search_documents':
       return { type: 'object', properties: { project: projectProp, query: { type: 'string', description: '关键词' } }, required: ['query'], additionalProperties: false }
     case 'create_folder':

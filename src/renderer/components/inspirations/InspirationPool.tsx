@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { INSPIRATION_STATUS, type Inspiration, type InspirationStatus, type Project } from '../../../shared/models'
+import { INSPIRATION_STATUS, type Inspiration, type InspirationStatus, type Project, type TaskAttachment } from '../../../shared/models'
 import { InspirationCard, InspirationEditor, InspirationIconPicker, parseInlineTags } from './InspirationPanel'
 import { InspirationEditable } from './InspirationEditable'
+import { MediaThumb, pendingMediaFromPicker, readPendingMedia, type PendingMedia } from './pendingMedia'
 import { InspirationSidebar } from './InspirationSidebar'
 import { orderInspirations } from './order'
 import { Empty, Icon } from '../common/ui'
+import { alertLines } from '../common/confirm'
+import { toast } from '../common/Toast'
 
 /** 单条 tabs：状态三档 + 全部，最后一项是全局池里「未归属」的那批 */
 type PoolTab = 'all' | InspirationStatus | 'inbox'
@@ -59,6 +62,9 @@ export function InspirationPool({
   /* 随手记输入状态（与项目概况页同一套组件与提交口径） */
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  /* 拖入/选择的素材：先暂存预览，记下灵感后随记录一起落盘 */
+  const [pendingFiles, setPendingFiles] = useState<PendingMedia[]>([])
+  const [dragOver, setDragOver] = useState(false)
   const [composerIcon, setComposerIcon] = useState('bulb')
   const [composerIconOpen, setComposerIconOpen] = useState(false)
   const composerIconBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -111,24 +117,65 @@ export function InspirationPool({
     [mine, inbox],
   )
 
+  /* 拖入/选择的素材读成待上传列表（图片、视频生成预览，单文件上限 20MB） */
+  const readFiles = (files: FileList | File[]): void => {
+    void readPendingMedia(files).then(({ items, skipped }) => {
+      if (skipped.length > 0) alertLines('有文件被跳过', skipped, '以下文件超过 20MB，没有导入：')
+      if (items.length > 0) setPendingFiles((cur) => [...cur, ...items])
+    }).catch(() => undefined)
+  }
+
+  /* ＋ 系统文件选择：图片 / 媒体 / 文件多选 */
+  const pickFiles = async (): Promise<void> => {
+    if (!api) return
+    const r = await api.inspirations.pickFiles()
+    if (!r.ok) return
+    if (r.skipped.length > 0) alertLines('有文件被跳过', r.skipped, '以下文件超过 20MB，没有导入：')
+    if (r.files.length === 0) return
+    setPendingFiles((cur) => [...cur, ...pendingMediaFromPicker(r.files)])
+  }
+
   const submitDraft = (): void => {
     const text = draft.trim()
     if (!api || !text || saving) return
     setSaving(true)
+    const files = pendingFiles
     /* 左栏选中日期时：新灵感记入那一天（保留当前时分秒），方便按日期补记 */
     const occurredAt = selectedDate ? `${selectedDate}T${new Date().toTimeString().slice(0, 8)}` : undefined
-    api.inspirations.create({
+    const payload = {
       content: text,
       projectId,
       status: 'storage',
       tags: parseInlineTags(text),
       icon: composerIcon,
       occurredAt,
-    }).then((saved) => {
-      setRows((prev) => [saved, ...prev])
+    }
+    api.inspirations.create(payload).then(async (saved) => {
+      /* 素材随灵感落盘：create 拿到 id → 逐个上传 → 回填附件 */
+      const savedAttachments: TaskAttachment[] = []
+      for (const file of files) {
+        const result = await api.inspirations.addAttachment({
+          inspirationId: saved.id,
+          fileName: file.name,
+          dataBase64: file.dataBase64,
+        })
+        if (result.ok) savedAttachments.push(result.attachment)
+        else toast(`素材「${file.name}」保存失败：${result.error}`)
+      }
+      let savedRow: Inspiration = saved
+      if (savedAttachments.length > 0) {
+        const updated = await api.inspirations.update(saved.id, { ...payload, attachments: savedAttachments })
+          .catch((err: Error) => {
+            toast(`素材已上传，但回写灵感失败：${err.message}`)
+            return null
+          })
+        if (updated) savedRow = updated
+      }
+      setRows((prev) => [savedRow, ...prev])
       setDraft('')
+      setPendingFiles([])
       onChanged?.()
-    }).catch((err: Error) => window.alert(err.message || '保存失败'))
+    }).catch((err: Error) => toast(err.message || '保存失败'))
       .finally(() => setSaving(false))
   }
 
@@ -147,7 +194,7 @@ export function InspirationPool({
     }).then(() => {
       load()
       onChanged?.()
-    }).catch((err: Error) => window.alert(err.message || '收进本项目失败'))
+    }).catch((err: Error) => toast(err.message || '收进本项目失败'))
       .finally(() => setAssigningId(null))
   }
 
@@ -155,7 +202,7 @@ export function InspirationPool({
     if (!api) return
     api.inspirations.remove(row.id)
       .then(() => { load(); onChanged?.() })
-      .catch((err: Error) => window.alert(err.message || '删除失败'))
+      .catch((err: Error) => toast(err.message || '删除失败'))
   }
 
   const card = (row: Inspiration) => (
@@ -185,18 +232,42 @@ export function InspirationPool({
       />
 
       <div className="pool-main">
-        {/* ── 随手记：与项目概况灵感页签同一套输入卡 ── */}
-        <div className="ins-composer pool-composer">
+        {/* ── 随手记：与项目概况灵感页签同一套输入卡，支持拖入/选择图片、视频 ── */}
+        <div
+          className={`ins-composer pool-composer${dragOver ? ' drag' : ''}`}
+          onDragOver={(event) => { event.preventDefault(); setDragOver(true) }}
+          onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false) }}
+          onDrop={(event) => {
+            event.preventDefault()
+            setDragOver(false)
+            if (event.dataTransfer.files.length > 0) readFiles(event.dataTransfer.files)
+          }}
+        >
           <InspirationEditable
             text={draft}
             onTextChange={setDraft}
-            placeholder="记个点子，#标签 自动识别（⌘Enter 记下）"
+            placeholder="记个点子，#标签 自动识别（⌘Enter 记下，可拖入图片/视频）"
             minHeight={66}
             composingRef={composerComposingRef}
             onHashTrigger={() => undefined}
             onSubmit={submitDraft}
             menuAnchorRef={composerMenuAnchorRef}
           />
+          {pendingFiles.length > 0 && (
+            <div className="ins-attach-strip">
+              {pendingFiles.map((file, index) => (
+                <span className="ins-attach" key={`${file.name}-${index}`}>
+                  <MediaThumb src={file.preview} kind={file.kind} name={file.name} />
+                  <button
+                    type="button"
+                    className="ins-attach-x"
+                    title="移除"
+                    onClick={() => setPendingFiles((cur) => cur.filter((_, i) => i !== index))}
+                  >×</button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="ins-composer-foot">
             <InspirationIconPicker
               value={composerIcon}
@@ -205,6 +276,14 @@ export function InspirationPool({
               open={composerIconOpen}
               setOpen={setComposerIconOpen}
             />
+            <button
+              type="button"
+              className="ins-composer-more"
+              title="添加素材（图片 / 视频 / 文件）"
+              onClick={() => void pickFiles()}
+            >
+              <Icon name="plus" size={15} />
+            </button>
             {projectName && <span className="ins-card-project" title="保存到当前项目">@{projectName}</span>}
             {selectedDate && (
               <button

@@ -7,6 +7,7 @@ import {
   type VaultAccess,
 } from '../../shared/vault-permissions'
 import type { ProjectDatabase } from '../db/project-database'
+import { vaultIndexChanged } from '../search/changes'
 
 /**
  * 知识库 MCP 访问限制：只存显式配置，继承结果由 shared/vault-permissions 计算。
@@ -62,9 +63,12 @@ export class VaultPermissionService {
         this.database.deleteVaultPermission(projectId, row.path)
       }
     }
-    if (!denyRead && !denyWrite) return null
+    if (!denyRead && !denyWrite) {
+      vaultIndexChanged(this.database, projectId, clean)
+      return null
+    }
 
-    return this.database.upsertVaultPermission({
+    const saved = this.database.upsertVaultPermission({
       projectId,
       path: clean,
       kind,
@@ -73,6 +77,8 @@ export class VaultPermissionService {
       vaultRoot: rootPath,
       updateTime: now,
     })
+    vaultIndexChanged(this.database, projectId, clean)
+    return saved
   }
 
   /** 清除某路径自身的限制；继承自上级目录的锁不受影响 */
@@ -86,6 +92,7 @@ export class VaultPermissionService {
         this.database.deleteVaultPermission(projectId, row.path)
       }
     }
+    vaultIndexChanged(this.database, projectId, clean)
   }
 
   /** 整个 Vault 根目录移动后，迁移该库的权限快照 */
@@ -96,6 +103,7 @@ export class VaultPermissionService {
       if (!isSameVaultRoot(row.vaultRoot, fromRoot)) continue
       this.database.upsertVaultPermission({ ...row, vaultRoot: toRoot, updateTime: now })
     }
+    vaultIndexChanged(this.database, projectId)
   }
 
   /**
@@ -129,5 +137,6 @@ export class VaultPermissionService {
       }
       this.database.upsertVaultPermission({ ...row, path: nextPath, updateTime: now })
     }
+    vaultIndexChanged(this.database, projectId, from, to)
   }
 }

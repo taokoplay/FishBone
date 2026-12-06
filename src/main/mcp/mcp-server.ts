@@ -7,16 +7,19 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { currentRuntime, readMcpConfig } from './mcp-config'
 import { MCP_TOOLS, domainByName, toolCatalog } from './mcp-tools'
-import { registerSkillResources, type FishboneMcpOptions } from './mcp-skills'
+import { listBundledSkills, registerSkillResources, skillManifestLine, skillSidecarSpec, type FishboneMcpOptions } from './mcp-skills'
+import { CORE_TOOL_NAMES, CORE_TOOL_SET } from './mcp-tools'
 
-export { MCP_TOOL_GROUPS, MCP_TOOLS } from './mcp-tools'
+export { CORE_TOOL_NAMES, MCP_TOOL_GROUPS, MCP_TOOLS } from './mcp-tools'
 export type { McpToolEntry, McpToolParam } from './mcp-tools'
 import type { Bug, Project, Requirement } from '../../shared/models'
 import { PROJECT_TYPES } from '../../shared/models'
+import { collectMarkdownHeadingsWithLines } from '../../shared/markdown-outline'
 import { normalizeVaultPath, resolveVaultAccess } from '../../shared/vault-permissions'
 import type { ProjectDatabase, ProjectInput } from '../db/project-database'
 import { contentRevision, VaultConflictError, type VaultService } from '../vault/vault-service'
 import type { VaultPermissionService } from '../vault/vault-permissions'
+import { getKnowledgeSearch } from '../search/knowledge-search'
 import { TaskService } from '../tasks/task-service'
 import { findTaskRow, taskDetail, taskKindName, taskListRow, taskProject, taskTimes } from '../tasks/task-presenter'
 import {
@@ -62,7 +65,7 @@ const DELETE_TREE_LOCKED = '该文件夹内有受 MCP 限制的文件，无法�
 /** 归一化 MCP 传入的知识库路径；create 时按 VaultService 规则补 .md */
 function knowledgePath(value: unknown, options: { addMarkdownExtension?: boolean } = {}): string {
   const raw = String(value ?? '').trim()
-  if (/^(?:[A-Za-z]:|\\\\|\/)/.test(raw)) {
+  if (/^(?:[A-Za-z]:|[\\/])/.test(raw)) {
     throw new Error('path 必须是相对知识库根目录的路径')
   }
   let clean = normalizeVaultPath(raw)
@@ -115,6 +118,24 @@ function knowledgeAccess(permissions: VaultPermissionService, project: Project) 
   }
 }
 
+async function readAccessibleDocument(
+  database: ProjectDatabase, vault: VaultService, permissions: VaultPermissionService, project: Project, target: string,
+) {
+  if (knowledgeAccess(permissions, project).readDenied(target)) return null
+  const root = await vault.root(project.id)
+  if (root !== project.vaultRoot) return null
+  // 与 Vault 列表一致，只接受库内的真实路径，文件或父目录的符号链接不能成为另一条读取入口。
+  const fullPath = path.join(root, target)
+  const [realRoot, realFile, entry] = await Promise.all([fs.realpath(root), fs.realpath(fullPath), fs.lstat(fullPath)])
+  const relative = path.relative(realRoot, realFile).split(path.sep).join('/')
+  if (!entry.isFile() || relative.normalize('NFC') !== target.normalize('NFC')) return null
+  const doc = await vault.read(project.id, target)
+  // 等待读盘期间路径、绑定或读锁都可能改变。
+  if (doc.path !== target || await fs.realpath(fullPath) !== realFile) return null
+  if (database.getProject(project.id)?.vaultRoot !== root || knowledgeAccess(permissions, project).readDenied(target)) return null
+  return doc
+}
+
 export function createFishboneMcpServer(
   database: ProjectDatabase,
   vault: VaultService,
@@ -122,11 +143,23 @@ export function createFishboneMcpServer(
   options: FishboneMcpOptions = {},
   capture?: CaptureInbox,
 ): Server {
+  // 版本自检放在 instructions 第一行：客户端连上就能看到 App 与内置技能的版本，不必再调工具
+  const appVersion = currentRuntime().version
+  /* 档位只在服务端裁剪：tools/list 与调用校验共用同一份集合，避免「看得到调不通」 */
+  const profile = options.toolProfile ?? 'full'
+  const skillVersions = skillManifestLine(options.skillsDir)
+  const versionLine = `当前 FishBone ${appVersion}${skillVersions ? `，内置技能 ${skillVersions}` : ''}。本地技能副本 frontmatter 的 version 低于这里列出的版本时，先读对应的 fishbone://skills/<name> 覆盖本地副本，再按技能执行。`
   const server = new Server(
-    { name: 'fishbone', version: currentRuntime().version },
+    { name: 'fishbone', version: appVersion },
     { capabilities: { tools: {}, resources: {} }, instructions: [
+      versionLine,
+      '用户提到 FishBone、需求、BUG、知识库、灵感或版本时，先加载 fishbone-skills 技能选路，再按技能调工具；只有单一明确动作（如「列出项目」）才直接调工具。不要在目标不清时连续试探多个写工具。',
+      profile === 'core'
+        ? `当前凭证是「核心」档，只暴露 ${CORE_TOOL_NAMES.length} 个高频工具（${CORE_TOOL_NAMES.join('、')}）。知识库写入、版本迭代、灵感管理、附件不在此列：需要时提示用户到 设置 → 集成 → MCP 与技能 切换档位，不要用其它工具替代。`
+        : '当前凭证是「全部」档，可以调用所有工具。',
       'list_projects 返回项目 ID。通过 list_inspirations、list_tasks 和 list_versions 查找记录；关联需求、灵感、版本和测试包时使用返回的 ID。',
-      '知识库文件可能被用户设置为「禁止读取」或「禁止写入」：被禁止读取的文件不会出现在 list_documents 与 search_documents 中，不要猜测路径或反复重试；list_documents 返回的 writable=false 表示该文件不可写。',
+      '查知识库主题先用 search_knowledge。用返回的相对路径、原文行号区间和 revision 调用 read_document：offset 从 1 起，limit 是行数，expectedRevision 用于回读校验。outline_document 可浏览标题和行号，knowledge_index_status 可查询当前项目的可读索引统计。search_documents 用于连续字面串匹配。',
+      '知识库文件可能被用户设置为「禁止读取」或「禁止写入」。只检索当前项目可读的内容，读锁文件按不存在处理。不要猜测路径或反复重试。list_documents 返回的 writable=false 表示该文件不可写。',
       '技能分发：fishbone://skills/<name> 是随 FishBone 打包的 Agent 技能（SKILL.md 原文）。用户要「安装技能」时，读取对应 resource 后写入你自己的技能目录，不要修改 FishBone 数据。',
       ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY, DOCUMENT_GUIDE_SUMMARY,
     ].join('\n\n') },
@@ -134,8 +167,9 @@ export function createFishboneMcpServer(
 
   const taskService = new TaskService(database)
   const { tools, validators } = toolCatalog()
+  const visibleTools = profile === 'core' ? tools.filter((tool) => CORE_TOOL_SET.has(tool.name)) : tools
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools,
+    tools: visibleTools,
   }))
 
   const activities = new ActivityRecorder(currentRuntime().userDataDir, 'mcp')
@@ -144,10 +178,12 @@ export function createFishboneMcpServer(
     const args = (request.params.arguments ?? {}) as Record<string, unknown>
     const tool = MCP_TOOLS.find((item) => item.name === name)
     if (!tool) return fail(`未知工具：${name}`)
+    if (profile === 'core' && !CORE_TOOL_SET.has(name)) {
+      return fail(`工具 ${name} 不在当前凭证的「核心」档里。需要时提示用户到 FishBone → 设置 → 集成 → MCP 与技能 → 凭证切到「全部」档，不要用其它工具替代；核心档可用：${CORE_TOOL_NAMES.join('、')}`)
+    }
     const descriptor = classifyTool(name, tool.group, tool.write)
-    const knowledgeOperation = name === 'read_document' || name === 'list_documents' || name === 'search_documents'
-      ? name
-      : undefined
+    const knowledgeOperation = name === 'search_knowledge' ? 'search_documents'
+      : name === 'read_document' || name === 'list_documents' || name === 'search_documents' ? name : undefined
     let documentPath: string | undefined
     let resource: string | undefined
     let projectId: string | undefined
@@ -430,21 +466,59 @@ export function createFishboneMcpServer(
           resource = target
           return text({ deleted: target, kind: isFolder ? 'folder' : 'file', movedTo: result.movedTo })
         }
+        case 'outline_document':
         case 'read_document': {
           const project = resolveProject(database, args)
           if (!project) return fail('找不到该项目，或该项目未绑定知识库')
           const target = knowledgePath(args.path)
           if (!target) return fail('请提供 path')
-          if (knowledgeAccess(vaultPermissions, project).readDenied(target)) return fail(HIDDEN_DOCUMENT)
           projectId = project.id
           begin()
-          const doc = await vault.read(project.id, target).catch((error: NodeJS.ErrnoException) => {
-            if (error?.code === 'ENOENT') return null
-            throw error
-          })
+          const doc = await readAccessibleDocument(database, vault, vaultPermissions, project, target).catch(() => null)
           if (!doc) return fail(HIDDEN_DOCUMENT)
           documentPath = doc.path
-          return text({ path: doc.path, updatedAt: doc.updatedAt, size: doc.size, content: doc.content, revision: doc.revision })
+          if (name === 'outline_document') {
+            return text({ path: doc.path, title: doc.title, updatedAt: doc.updatedAt, revision: doc.revision, headings: collectMarkdownHeadingsWithLines(doc.content) })
+          }
+          if (args.expectedRevision !== undefined && args.expectedRevision !== doc.revision) {
+            return fail(JSON.stringify({ code: 'revision_conflict', currentRevision: doc.revision, message: '文档版本已变，请重新定位后再按行读取' }))
+          }
+          const metadata = { path: doc.path, updatedAt: doc.updatedAt, size: doc.size }
+          if (args.offset === undefined && args.limit === undefined) return text({ ...metadata, content: doc.content, revision: doc.revision })
+          // 偶数下标是原文行，奇数下标是换行符。保留区间内部的 CRLF 和空行。
+          const parts = doc.content.split(/(\r\n|\n|\r)/)
+          const totalLines = (parts.length + 1) / 2
+          const offset = typeof args.offset === 'number' ? args.offset : 1
+          const limit = typeof args.limit === 'number' ? args.limit : 200
+          if (offset > totalLines) return fail(`offset 超出文档范围（共 ${totalLines} 行）`)
+          const end = Math.min(totalLines, offset + limit - 1)
+          const content = parts.slice((offset - 1) * 2, end * 2 - 1).join('')
+          return text({ ...metadata, content, revision: doc.revision, lineRange: [offset, end], totalLines })
+        }
+        case 'search_knowledge':
+        case 'knowledge_index_status': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          projectId = project.id
+          begin()
+          const svc = getKnowledgeSearch(database, vault, vaultPermissions, currentRuntime().userDataDir)
+          const sameVault = () => database.getProject(project.id)?.vaultRoot === project.vaultRoot
+          if (name === 'knowledge_index_status') {
+            const { mode, docs, chunks, lastIndexedAt } = await svc.status(project.id)
+            if (!sameVault()) return fail('知识库绑定已变更，请重试')
+            return text({ mode, docs, chunks, lastIndexedAt })
+          }
+          const query = (args.query as string).trim()
+          const limit = typeof args.limit === 'number' ? args.limit : 8
+          const result = await svc.search(project.id, query, { audience: 'mcp', limit })
+          if (!sameVault()) return fail('知识库绑定已变更，请重试')
+          const access = knowledgeAccess(vaultPermissions, project)
+          const hits = result.hits
+            .filter((hit) => hit.projectId === project.id && hit.path && knowledgePath(hit.path) === hit.path && !access.readDenied(hit.path))
+            .map(({ projectId, path, title, headingId, headingPath, lineRange, matchLine, snippet, revision, score }) => ({
+              projectId, path, title, headingId, headingPath, lineRange, matchLine, snippet, revision, score,
+            }))
+          return text({ query: result.query, count: hits.length, hits, mode: result.mode })
         }
         case 'search_documents': {
           const project = resolveProject(database, args)
@@ -470,7 +544,10 @@ export function createFishboneMcpServer(
             }
             if (hits.length >= 30) break
           }
-          return text({ query: keyword, count: hits.length, hits })
+          if (database.getProject(project.id)?.vaultRoot !== project.vaultRoot) return fail('知识库绑定已变更，请重试')
+          const currentAccess = knowledgeAccess(vaultPermissions, project)
+          const readableHits = hits.filter((hit) => !currentAccess.readDenied(hit.path))
+          return text({ query: keyword, count: readableHits.length, hits: readableHits })
         }
         case 'create_folder': {
           const project = resolveProject(database, args)
@@ -607,10 +684,24 @@ export function createFishboneMcpServer(
           begin()
           return writeTask(database, taskService, project, kind, fields, undefined, (id) => { resource = id })
         }
+        case 'get_skill_manifest': {
+          begin()
+          const skills = await listBundledSkills(options.skillsDir)
+          return text({
+            appVersion: currentRuntime().version,
+            skills: skills.map((skill) => ({ name: skill.name, version: skill.version, sha256: skill.sha256 })),
+            sidecar: skillSidecarSpec(),
+            refresh: '本地副本 frontmatter 的 version 低于这里的版本时：读 fishbone://skills/<name> 覆盖本地 SKILL.md，同时按 sidecar 约定重写侧车，然后重新读取技能再继续。',
+          })
+        }
         default:
           return fail(`工具未实现：${name}`)
       }
     } catch (error) {
+      if (name === 'search_knowledge' || name === 'knowledge_index_status' || name === 'search_documents') {
+        // 文件系统和 SQLite 异常可能含本机绝对路径。
+        return fail(`${name} 执行失败，请确认项目知识库可访问后重试`)
+      }
       return fail(`${name} 执行失败：${(error as Error).message}`)
     }
     }

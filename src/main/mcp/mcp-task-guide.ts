@@ -52,7 +52,7 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'attachments', label: '附件', appliesTo: 'both',
-    what: '任务详情 get_task 返回附件的 id、name、kind 和 size；附件操作使用专用工具或 FishBone 客户端。普通任务字段更新保留现有附件。',
+    what: '任务详情 get_task 返回附件的 id、name、kind 和 size。新增用 add_attachment（先 create 拿到记录 id 再挂），删除用 remove_attachment（只解除引用，磁盘文件保留）；普通任务字段更新保留现有附件。',
     format: '只读元数据', example: '{"id":"…","name":"截图.png","kind":"image","size":1024}',
   },
   {
@@ -73,12 +73,12 @@ export const TASK_FIELD_NOTES: ReadonlyArray<TaskFieldNote> = [
   },
   {
     field: 'priority', label: '优先级（需求）', appliesTo: 'requirements',
-    what: '业务价值排序：P0 立即做（不修会流失/资损）/ P1 本版本 / P2 常规 / P3 以后再说。兼容中文（紧急/高/中/低）。',
+    what: '业务价值排序，取最高命中项。P0：阻塞启动或付费核心链路 / 造成资损或可量化的用户流失 / 阻塞发版 / 商店审核与合规风险。P1：本版本已承诺的功能缺口 / 影响面广且有明确用户反馈 / 绕行成本高。P2：常规改进 / 影响局部用户 / 有低成本绕行。P3：探索性 / 低占比 / 用户能自行绕过。依据不足时按最坏可达影响取档，并在 description 注明「优先级待评估」。兼容中文（紧急/高/中/低）。',
     format: 'P0-P3', example: 'P1',
   },
   {
     field: 'severity', label: '严重程度（BUG）', appliesTo: 'bugs',
-    what: '技术影响面：blocker 崩溃/数据丢失 / critical 主流程不可用 / major 功能异常但有替代 / minor 轻微体验。兼容中文（致命/严重/一般/轻微）。',
+    what: '技术后果，不是排期。blocker：崩溃 / 数据丢失或损坏 / 隐私与权限越界 / 支付或计费错误 / 无法启动。critical：主流程不可用且无绕行（有替代路径就降为 major）。major：功能异常但有绕行。minor：体验、文案、视觉。复现概率不参与降档——偶现的崩溃仍是 blocker，把 reproRate 填准即可；BUG 没有 priority 字段，排期用 tags（#紧急 / #下版本）表达。兼容中文（致命/严重/一般/轻微）。',
     format: 'blocker / critical / major / minor', example: 'critical',
   },
   {
@@ -164,6 +164,7 @@ export const BUG_COLLECT_TEMPLATE = [
   'expected：〔应该发生什么〕',
   'actual：〔实际发生什么〕',
   'reproRate：〔always/high/low/once〕',
+  'contact：〔昵称 + 可联络账号；拿不到就省略，不要编〕',
   'acceptance：〔回归判定条件〕',
 ].join('\n')
 
@@ -172,6 +173,7 @@ export const REQUIREMENT_COLLECT_TEMPLATE = [
   'title：〔动词 + 能力，一句话〕',
   'priority：〔P0/P1/P2/P3〕',
   'source：〔渠道〕',
+  'contact：〔昵称 + 可联络账号；拿不到就省略，不要编〕',
   'description：',
   '  ## 背景',
   '  〔谁在什么场景遇到什么问题〕',
@@ -184,10 +186,20 @@ export const REQUIREMENT_COLLECT_TEMPLATE = [
 export const TASK_FIELD_GUIDE_TEXT = [
   '## 需求 / BUG 字段采集指南',
   '',
-  '收集反馈时，把信息拆进对应字段，不要全部塞进 description：',
+  '收集反馈时，把信息拆进对应字段，不要全部塞进 description；来源渠道与联系方式主动问一次，拿不到就省略，不要编造：',
   '',
   '### 字段放置与格式',
   ...TASK_FIELD_NOTES.map((note) => `- **${note.label}（${note.field}，${note.appliesTo === 'both' ? '需求+BUG' : note.appliesTo === 'requirements' ? '仅需求' : '仅BUG'}）**：${note.what} 格式：${note.format}。例：${note.example}`),
+  '',
+  '### 定档（priority / severity）',
+  '- 需求看业务价值与代价（要不要做、什么时候做），BUG 看技术后果（坏到什么程度）。两者不是同一把尺：用户催得急不等于 blocker，severity 高也不等于本版本必须修。',
+  '- 判据按「最高命中项」取档，不取平均：命中 blocker 里任意一条就是 blocker。命不中高档时再往下看。',
+  '- 拿不准时按最坏可达影响取档，并在 description 写明「档位待评估」，不要留空——这两项是列表排序的依据。',
+  '',
+  '### 附件（截图 / 录屏 / 设计稿 / 日志）',
+  '- 用户提供了图片、录屏或日志文件时：先 create_task（或 create_inspiration）拿到记录 id，再 add_attachment 挂上去；kind 传 requirement / bug / inspiration，fileName 与实际文件名一致。',
+  '- dataBase64 必须由你读取真实文件后编码，不要凭空编造；单文件 ≤20 MiB，超过就请用户把文件拖进 FishBone 客户端。',
+  '- 挂完用 get_task（灵感用 get_inspiration）回读一次，确认附件出现在列表里。附件是只读元数据，不要试图用 update_task 改它。',
   '',
   '### 查找与维护',
   '- 用 list_tasks 按标题、状态、版本、分类、标签和关联灵感筛选。先取任务 ID，再用 get_task 查看完整字段和关联。',
@@ -217,7 +229,7 @@ export const TASK_FIELD_GUIDE_TEXT = [
 /** 供 Server instructions 追加的短摘要（全量走工具获取） */
 export const TASK_FIELD_GUIDE_SUMMARY = [
   '## 需求 / BUG 采集要点',
-  '- BUG 拆字段：现象→title/description，操作步骤→reproSteps（编号一行一步），软硬件→environment（逐行键值），应该/实际→expected/actual，影响面→severity，渠道→source；不要全塞 description。',
-  '- 需求：背景与价值写 description（## 背景 / ## 价值），业务排序→priority，完成条件→acceptance。',
+  '- BUG 拆字段：现象→title/description，操作步骤→reproSteps（编号一行一步），软硬件→environment（逐行键值），应该/实际→expected/actual，技术后果→severity（崩溃/数据丢失/越界/支付错误优先；概率填 reproRate，不要用降档表示偶现），渠道→source；不要全塞 description。',
+  '- 需求：背景与价值写 description（## 背景 / ## 价值），业务价值→priority（需求才有；BUG 无该字段，排期用 tags），完成条件→acceptance。',
   '- 中文名枚举（致命/必现 100%/待验证…）自动映射；完整字段指南与采集模板用 get_task_field_guide 工具获取。',
 ].join('\n')

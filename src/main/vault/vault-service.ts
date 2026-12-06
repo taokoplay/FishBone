@@ -8,6 +8,7 @@ import type { VaultBinding, VaultDocEntry, VaultDocument } from '../../shared/mo
 import { fileKindForExt } from '../../shared/file-types'
 import type { ProjectDatabase } from '../db/project-database'
 import { appDataDir, homeDir, tempDir } from '../platform-paths'
+import { vaultIndexChanged } from '../search/changes'
 
 const execFileAsync = promisify(execFile)
 
@@ -70,11 +71,13 @@ export class VaultService {
     if (!stat) throw new Error('无法访问该目录：未授权或不存在，请在文件选择器中重新选择')
     if (!stat.isDirectory()) throw new Error('Vault 根路径必须是目录')
     this.database.setVaultRoot(projectId, root)
+    vaultIndexChanged(this.database, projectId)
     return { projectId, rootPath: root, connectedAt: new Date().toISOString() }
   }
 
   unbind(projectId: string): void {
     this.database.setVaultRoot(projectId, null)
+    vaultIndexChanged(this.database, projectId)
   }
 
   /** 读取项目已绑定的 Vault 根目录 */
@@ -332,6 +335,7 @@ export class VaultService {
     await fs.writeFile(fullPath, content, 'utf8')
     const stat = await fs.stat(fullPath)
     const relative = path.relative(root, fullPath).split(path.sep).join('/')
+    vaultIndexChanged(this.database, projectId, relative)
     return {
       path: relative,
       title: path.basename(fullPath, path.extname(fullPath)),
@@ -368,6 +372,7 @@ export class VaultService {
     await fs.writeFile(fullPath, content, 'utf8')
     const stat = await fs.stat(fullPath)
     const relative = path.relative(root, fullPath).split(path.sep).join('/')
+    vaultIndexChanged(this.database, projectId, relative)
     return {
       path: relative,
       title: path.basename(fullPath, path.extname(fullPath)),
@@ -414,6 +419,7 @@ export class VaultService {
     }
     await fs.writeFile(target, buffer)
     const relative = path.relative(root, target).split(path.sep).join('/')
+    if (/\.md$/i.test(relative)) vaultIndexChanged(this.database, projectId, relative)
     return { path: relative, kind }
   }
 
@@ -518,6 +524,7 @@ export class VaultService {
       index += 1
     }
     await fs.rename(target, movedTo)
+    vaultIndexChanged(this.database, projectId, path.relative(root, target).split(path.sep).join('/'))
     return { movedTo: path.relative(root, movedTo).split(path.sep).join('/') }
   }
 
@@ -543,6 +550,7 @@ export class VaultService {
     )
     await fs.mkdir(path.dirname(to), { recursive: true })
     await fs.rename(from, to)
+    vaultIndexChanged(this.database, projectId, path.relative(root, from).split(path.sep).join('/'), path.relative(root, to).split(path.sep).join('/'))
     return { path: path.relative(root, to).split(path.sep).join('/') }
   }
 

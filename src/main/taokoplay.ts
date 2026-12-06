@@ -1,14 +1,11 @@
 import { app, ipcMain, powerMonitor, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { DesktopUsage } from './taokoplay-usage'
 import { feedbackIssue, feedbackLimits } from '../shared/feedback-validation'
-import fs from 'node:fs'
-import path from 'node:path'
 import type { TaokoPlayClient } from '@taokoplay/sdk-node'
 
 export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWindow | null) {
-  const preference = path.join(userData, 'taokoplay-reporting.json')
-  let enabled = false
-  try { enabled = JSON.parse(fs.readFileSync(preference, 'utf8')) === true } catch (error) { enabled = (error as NodeJS.ErrnoException).code === 'ENOENT' }
+  // 使用统计没有应用内开关，默认始终开启；只有自动化冒烟测试用 FISHBONE_TELEMETRY=off 避开生产统计。
+  const telemetry = process.env.FISHBONE_TELEMETRY !== 'off'
   let reported = false
   let client: TaokoPlayClient | undefined
   function sdk() {
@@ -26,13 +23,13 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
     console.warn('[taokoplay] SDK 服务暂不可用', category(failure?.code), category(failure?.serverCode))
   }
   function reportStartup() {
-    if (!enabled || reported) return
+    if (!telemetry || reported) return
     const active = sdk()
     reported = true
     void active.reportLogin().catch(unavailable)
   }
-  const usage = app.isPackaged && !process.env.VITE_DEV_SERVER_URL
-    ? new DesktopUsage(sdk, unavailable, enabled)
+  const usage = telemetry && app.isPackaged && !process.env.VITE_DEV_SERVER_URL
+    ? new DesktopUsage(sdk, unavailable)
     : undefined
   if (usage) {
     powerMonitor.on('suspend', () => usage.suspend())
@@ -58,18 +55,6 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
   async function request<T>(operation: () => Promise<T>) {
     try { return await operation() } catch (error) { unavailable(error); throw new Error('TaokoPlay 请求失败，请稍后重试') }
   }
-  handle('reporting-enabled', () => enabled)
-  handle('set-reporting-enabled', (value) => {
-    if (typeof value !== 'boolean') throw new Error('开关值无效')
-    const temporary = `${preference}.${process.pid}.tmp`
-    fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 })
-    fs.renameSync(temporary, preference)
-    enabled = value
-    usage?.setEnabled(enabled)
-    if (enabled) reportStartup()
-    else sdk().clearPendingLoginReports()
-    return enabled
-  })
   handle('articles', (page = 1) => {
     if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1) throw new Error('页码无效')
     return request(() => sdk().articles({ page, pageSize: 20 }))
@@ -90,13 +75,13 @@ export function registerTaokoPlay(userData: string, mainWindow: () => BrowserWin
     return request(async () => { await sdk().submitMessage({ content, authorName, authorEmail }) })
   })
   try {
-    sdk() // local initialization and packaged integrity checks, even when reporting is off
+    // Local initialization and packaged integrity checks also back feedback and article requests.
+    sdk()
     reportStartup()
   } catch { unavailable() }
   app.on('activate', () => {
-    if (enabled) {
-      try { void sdk().flushLoginReports().catch(unavailable) } catch { unavailable() }
-    }
+    if (!telemetry) return
+    try { void sdk().flushLoginReports().catch(unavailable) } catch { unavailable() }
   })
   return (window: BrowserWindow) => usage?.attach(window)
 }

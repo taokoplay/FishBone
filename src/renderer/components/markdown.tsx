@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { collectMarkdownHeadings } from '../../shared/markdown-outline'
+import { markdownBlocks, markdownLines } from '../../shared/markdown-outline'
 
 interface RenderOptions {
   /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
@@ -12,22 +12,34 @@ interface RenderOptions {
   resolveWikiLink?: (target: string) => { resolved: boolean } | null
   /** 点击双链：target 为文档名，可能带 #标题 */
   onWikiLinkClick?: (target: string) => void
+  /** 段落内的单换行保留为换行（详情预览的键值行 / 手写换行更需要原始换行；正文默认拼成一段） */
+  softBreaks?: boolean
 }
 
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv)$/i
 
 /** 极简 Markdown 渲染：标题 / 列表 / 表格 / 代码 / 引用 / 分割线 / 链接 / 强调 / 双链 / 图片 / 视频 */
 export function renderMarkdown(source: string, options: RenderOptions = {}): React.ReactNode[] {
-  const lines = source.replace(/\r\n/g, '\n').split('\n')
+  const lines = markdownLines(source)
   const blocks: React.ReactNode[] = []
-  const headings = collectMarkdownHeadings(source)
-  let headingIndex = 0
+  const structure = new Map(Array.from(markdownBlocks(lines), block => [block.start, block] as const))
   let i = 0
   let key = 0
 
   const pushParagraph = (buffer: string[]) => {
     if (buffer.length === 0) return
-    blocks.push(<p key={`p${key++}`}>{inline(buffer.join(' '), 0, options)}</p>)
+    blocks.push(
+      <p key={`p${key++}`}>
+        {options.softBreaks
+          ? buffer.map((line, index) => (
+            <React.Fragment key={index}>
+              {index > 0 && <br />}
+              {inline(line, 0, options)}
+            </React.Fragment>
+          ))
+          : inline(buffer.join(' '), 0, options)}
+      </p>,
+    )
     buffer.length = 0
   }
 
@@ -36,15 +48,16 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
   while (i < lines.length) {
     const line = lines[i]
 
-    // 代码块
-    const fence = line.match(/^```(\w*)\s*$/)
-    if (fence) {
+    const block = structure.get(i)
+    if (block?.kind === 'frontmatter') { i = block.end; continue }
+    // 搜索定位、右侧目录和正文共用围栏边界与标题 id。
+    if (block?.kind === 'fence') {
       pushParagraph(paragraph)
-      const lang = fence[1]
-      const code: string[] = []
-      i += 1
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) { code.push(lines[i]); i += 1 }
-      i += 1
+      const [, opening, info] = line.trimStart().match(/^(`{3,}|~{3,})(.*)$/)!
+      const lang = info.trim().split(/\s+/)[0]
+      const closed = block.end - 1 > i && new RegExp(`^ {0,3}${opening[0]}{${opening.length},}\\s*$`).test(lines[block.end - 1])
+      const code = lines.slice(i + 1, closed ? block.end - 1 : block.end)
+      i = block.end
       blocks.push(
         <pre key={`c${key++}`} className="md-code">
           {lang && <span className="md-code-lang">{lang}</span>}
@@ -66,17 +79,16 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
     }
 
     // 标题
-    const heading = line.match(/^(#{1,6})\s+(.*)$/)
-    if (heading) {
+    if (block?.kind === 'heading') {
       pushParagraph(paragraph)
-      const level = heading[1].length
-      const meta = headings[headingIndex]
-      headingIndex += 1
+      const meta = block.heading
+      const level = meta.level
+      const headingText = line.trimStart().replace(/^#{1,6}(?:\s+|$)/, '').replace(/\s+#+\s*$/, '')
       blocks.push(
         React.createElement(
           `h${level}`,
-          { key: `t${key++}`, id: meta?.id, className: `md-h md-h${level}` },
-          inline(heading[2], 0, options),
+          { key: `t${key++}`, id: meta.id, className: `md-h md-h${level}` },
+          inline(headingText, 0, options),
         ),
       )
       i += 1
@@ -121,7 +133,7 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
         }
         // 续行：缩进 ≥2 的普通文本并回上一项，保持段落整洁
         const previous = flat[flat.length - 1]
-        if (previous && lines[i].trim() && /^\s{2,}\S/.test(lines[i])) {
+        if (previous && structure.get(i)?.kind === 'line' && lines[i].trim() && /^\s{2,}\S/.test(lines[i])) {
           previous.text = `${previous.text} ${lines[i].trim()}`
           i += 1
           continue

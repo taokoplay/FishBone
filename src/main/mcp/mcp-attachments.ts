@@ -82,7 +82,7 @@ const missingRecord = '此项目下找不到对应记录，请重新查询记录
 export const attachmentTools: DomainTool[] = [
   {
     name: 'add_attachment',
-    description: '给灵感、需求或 BUG 加附件时使用，最多 20 MiB。需提供文件名与 Base64 内容；超过几百 KB 建议让用户在客户端拖拽。',
+    description: '把截图、录屏、设计稿或日志存进需求、BUG 或灵感的附件时使用：先拿到记录 id 再挂，最多 20 MiB。需提供文件名与真实读取后的 Base64 内容；超过几百 KB 建议让用户在客户端拖拽。',
     group: 'tasks',
     write: true,
     inputSchema: {

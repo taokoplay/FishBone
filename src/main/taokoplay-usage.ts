@@ -4,19 +4,17 @@ import type { BrowserWindow } from 'electron'
 const CHECKPOINT_INTERVAL_MS = 15_000
 const FLUSH_INTERVAL_MS = 60_000
 
-type UsageReason = 'coldStart' | 'foreground' | 'trackingEnabled'
+type UsageReason = 'coldStart' | 'foreground'
 type UsageClient = {
   beginUsageSession(reason: UsageReason): void
   checkpointUsageSession(): void
   endUsageSession(): void
-  clearPendingUsageReports(): void
   flushUsageReports(): Promise<number>
 }
 
 /** Connect the SDK's single durable usage span to the main window and app lifecycle. */
 export class DesktopUsage {
   private window: BrowserWindow | null = null
-  private enabled: boolean
   private suspended = false
   private quitting = false
   private inSession = false
@@ -28,11 +26,8 @@ export class DesktopUsage {
   constructor(
     private readonly sdk: () => UsageClient,
     private readonly onError: (error: unknown) => void,
-    enabled: boolean,
   ) {
-    this.enabled = enabled
-    if (enabled) this.startTimer()
-    else this.clear()
+    this.startTimer()
   }
 
   attach(window: BrowserWindow): void {
@@ -47,20 +42,6 @@ export class DesktopUsage {
     window.on('minimize', this.leaveForeground)
     window.once('closed', this.windowClosed)
     this.reconcile()
-  }
-
-  setEnabled(enabled: boolean): void {
-    if (this.quitting || this.enabled === enabled) return
-    this.enabled = enabled
-    if (enabled) {
-      this.nextReason = 'trackingEnabled'
-      this.startTimer()
-      this.reconcile()
-    } else {
-      this.stopTimer()
-      this.end()
-      this.clear()
-    }
   }
 
   suspend(): void {
@@ -84,7 +65,7 @@ export class DesktopUsage {
 
   private readonly reconcile = (): void => {
     const window = this.window
-    const foreground = this.enabled && !this.suspended && !this.quitting && window &&
+    const foreground = !this.suspended && !this.quitting && window &&
       !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()
     if (foreground && !this.inSession) {
       this.inSession = this.run((client) => client.beginUsageSession(this.nextReason))
@@ -126,10 +107,6 @@ export class DesktopUsage {
     return true
   }
 
-  private clear(): void {
-    this.run((client) => client.clearPendingUsageReports())
-  }
-
   private run(action: (client: UsageClient) => void): boolean {
     try {
       action(this.sdk())
@@ -142,7 +119,7 @@ export class DesktopUsage {
 
   private startTimer(): void {
     this.timer = setInterval(() => {
-      if (this.suspended || !this.enabled || this.quitting) return
+      if (this.suspended || this.quitting) return
       if (this.inSession) this.run((client) => client.checkpointUsageSession())
       this.flushIfDue()
     }, CHECKPOINT_INTERVAL_MS)
@@ -155,7 +132,7 @@ export class DesktopUsage {
   }
 
   private flushIfDue(): void {
-    if (!this.enabled || this.suspended || this.flushing) return
+    if (this.suspended || this.flushing) return
     const now = performance.now()
     if (now - this.lastFlushAt < FLUSH_INTERVAL_MS) return
     this.lastFlushAt = now
