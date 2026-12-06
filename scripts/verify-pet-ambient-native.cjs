@@ -1,5 +1,5 @@
 // Desktop-only integration probe. Host clock offsets exist exclusively in this test process.
-const { app, BrowserWindow, screen } = require('electron')
+const { app, BrowserWindow, nativeImage, screen } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -21,7 +21,11 @@ require('../dist/main/main.js')
 const wait = ms=>new Promise(resolve=>setTimeout(resolve,ms))
 async function until(name, check) {
   const deadline=Date.now()+15000
-  do { if (await check()) return; await wait(35) } while(Date.now()<deadline)
+  do {
+    const value = await check()
+    if (value) return value
+    await wait(35)
+  } while (Date.now() < deadline)
   throw Error('Timed out: '+name)
 }
 const page = filename=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith(filename+'.html'))
@@ -34,8 +38,8 @@ async function verify() {
   pet.webContents.on('console-message', (_e,level,message)=>{if(level>=2) console.error('[pet]',message)})
   const at=name=>js(`document.body.dataset.pose===${JSON.stringify(name)}`)
   const area=screen.getDisplayMatching(pet.getBounds()).workArea
-  const cursor=screen.getCursorScreenPoint()
-  // Keep the OS cursor untouched while making this probe's input deterministic.
+  const outOfReach = { x: area.x + area.width / 2, y: area.y + area.height / 2 }
+  let cursor = outOfReach
   screen.getCursorScreenPoint = () => cursor
   const dbg = pet.webContents.debugger
   dbg.attach('1.3')
@@ -85,6 +89,44 @@ async function verify() {
     .map(key => ({ pose: `ambient-${key}`, frame: 0 })))
   assert.deepEqual(pet.getBounds(), stillBounds, 'Idle fidgets keep the native window anchored')
   console.log('PASS native H3 idle and all three one-shots return to frame zero')
+  function footprint(image, display) {
+    const { width, height } = image.getSize()
+    const pixels = image.toBitmap()
+    let left = width, right = 0, top = height, sole = 0
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (pixels[(y * width + x) * 4 + 3] <= 128) continue
+        left = Math.min(left, x); right = Math.max(right, x + 1)
+        top = Math.min(top, y); sole = Math.max(sole, y + 1)
+      }
+    }
+    assert.ok(right > left && sole > top)
+    return { width: (right - left) * display.width / width, sole: display.top + sole * display.height / height }
+  }
+  async function idleFootprint() {
+    // Reading the canvas in the same turn as the frame check avoids sampling an animated pose later.
+    const sample = await until('H3 neutral frame footprint', () => js(`(() => {
+      const canvas = document.querySelector('canvas[data-layer=ambient]')
+      if (document.body.dataset.pose !== 'ambient-gentle' || canvas?.dataset.frame !== '0' || canvas.hidden) return false
+      const { width, height, top } = canvas.getBoundingClientRect()
+      return { pixels: canvas.toDataURL(), width, height, top }
+    })()`))
+    return footprint(nativeImage.createFromDataURL(sample.pixels), sample)
+  }
+  const standby = await idleFootprint()
+  cursor = { x: stillBounds.x + 105, y: stillBounds.y + 120 }
+  await until('pointer switches to interactive standing', () => at('rest'))
+  const standingImage = nativeImage.createFromBuffer((await pet.webContents.capturePage()).toPNG())
+  const interactive = footprint(standingImage, { width: stillBounds.width, height: stillBounds.height, top: 0 })
+  assert.ok(Math.abs(standby.width - interactive.width) <= 1 && Math.abs(standby.sole - interactive.sole) <= 1,
+    `Pointer changed the character footprint: ${JSON.stringify({ standby, interactive })}`)
+  assert.deepEqual(pet.getBounds(), stillBounds)
+  await until('visible H3 gaze layer', () => js(`!!document.querySelector('[data-layer=standingEyes]:not([hidden])')`))
+  cursor = outOfReach
+  const returned = await idleFootprint()
+  assert.ok(Math.abs(returned.width - interactive.width) <= 1 && Math.abs(returned.sole - interactive.sole) <= 1,
+    `Return to idle changed the character footprint: ${JSON.stringify({ interactive, returned })}`)
+  console.log('PASS pointer entry and exit retain character registration', { standby, interactive, returned })
   advance+=91_000
   await capture('ambient-affection')
   advance+=310_000

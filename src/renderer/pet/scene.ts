@@ -242,7 +242,9 @@ function draw(time: number) {
   if (state === 'walk' || state === 'glance') pose.eyeX += current.x * 2
   const index = state === 'wave' ? waveFrame : undefined
   const sockets = index === undefined ? undefined : greeting?.eyeMatrices[index]
-  paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace, lid, stepping, sockets), index)
+  // The pointer-responsive stance uses the same artwork and registration as the H3 idle seam.
+  paint?.(rigFrame(pose, plate, state === 'requirement' ? pulse : 0, state === 'inspiration' ? pulse : brace,
+    lid, stepping, sockets, state === 'rest'), index)
   const settling = time - liftStart < (held ? motionTime.lift : motionTime.drop)
   const elapsed = state === 'dizzy' ? dizzyTime : waveTime
   const nextBoundary = nextGestureBoundary(state, elapsed)
