@@ -6,6 +6,8 @@ import type { ActivityFeed } from './activity-feed'
 
 const WIDTH = 180
 const HEIGHT = 220
+const DRAG_ACTIVATION_GRACE_MS = 500
+const DRAG_RELEASE_RADIUS = 12
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 
 export class DesktopPet {
@@ -24,6 +26,7 @@ export class DesktopPet {
   private follow = false
   private dock?: Electron.Point
   private press?: { cursor: Electron.Point; origin: Electron.Point; moved: boolean }
+  private lastDrop?: { point: Electron.Point; at: number }
   private interactive = false
   private readonly forwardedMouse = process.platform === 'darwin' || process.platform === 'win32'
   private readonly supportsCursor = !(process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland')
@@ -48,6 +51,16 @@ export class DesktopPet {
   private persist(): void {
     fs.mkdirSync(path.dirname(this.prefs), { recursive: true })
     fs.writeFileSync(this.prefs, JSON.stringify({ enabled: this.enabled, follow: this.follow, stroll: this.stroll, position: this.dock }))
+  }
+
+  shouldIgnoreActivation(): boolean {
+    if (!this.window?.isVisible()) return false
+    if (this.press) return true
+    const drop = this.lastDrop
+    if (!drop || performance.now() - drop.at >= DRAG_ACTIVATION_GRACE_MS) return false
+    // macOS can reactivate the app at mouse-up, after the renderer has finished the drag.
+    const cursor = screen.getCursorScreenPoint()
+    return Math.hypot(cursor.x - drop.point.x, cursor.y - drop.point.y) <= DRAG_RELEASE_RADIUS
   }
 
   async setEnabled(value: boolean): Promise<boolean> {
@@ -80,6 +93,8 @@ export class DesktopPet {
         ...position,
         transparent: true, backgroundColor: '#00000000', frame: false, hasShadow: false,
         show: false, alwaysOnTop: true, focusable: false, resizable: false, skipTaskbar: true,
+        // A normal macOS window activates the app on click even when it cannot take focus.
+        ...(process.platform === 'darwin' ? { type: 'panel', acceptFirstMouse: true } : {}),
         webPreferences: { preload: path.join(__dirname, '../preload/pet.js'), sandbox: true, contextIsolation: true, nodeIntegration: false },
       })
       this.ambientBusy = false
@@ -95,6 +110,11 @@ export class DesktopPet {
       })
       win.webContents.ipc.on('pet:drag', (_event, phase: string, x: number, y: number) => {
         if (this.window === win) this.drag(win, phase, x, y)
+      })
+      win.webContents.ipc.on('pet:open-main', event => {
+        if (this.window !== win || this.press || !win.isVisible() || event.senderFrame !== win.webContents.mainFrame) return
+        this.openMain()
+        if (process.platform === 'darwin') app.focus({ steal: true })
       })
       win.webContents.ipc.on('pet:ambient-busy', (_event, busy: boolean) => {
         if (this.window !== win || typeof busy !== 'boolean') return
@@ -129,7 +149,7 @@ export class DesktopPet {
       }
       win.webContents.on('did-finish-load', baseline)
       win.on('show', () => { baseline(); this.syncTracking(win) })
-      win.on('hide', () => { this.resetAmbient(); this.press = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
+      win.on('hide', () => { this.resetAmbient(); this.press = undefined; this.lastDrop = undefined; this.pauseWalk(); this.setInteractive(win, false); this.stopTracking() })
       win.once('closed', () => {
         if (this.window !== win) return
         this.window = null
@@ -199,6 +219,7 @@ export class DesktopPet {
   private drag(win: BrowserWindow, phase: string, x: number, y: number): void {
     if (!this.supportsCursor || !Number.isFinite(x) || !Number.isFinite(y)) return
     if (phase === 'press' && this.interactive) {
+      this.lastDrop = undefined
       this.pauseWalk()
       this.press = { cursor: { x, y }, origin: win.getBounds(), moved: false }
       return
@@ -217,6 +238,7 @@ export class DesktopPet {
         const bounds = win.getBounds()
         this.dock = { x: bounds.x, y: bounds.y }
         this.persist()
+        this.lastDrop = { point: { x, y }, at: performance.now() }
       }
       this.press = undefined
       this.restBetweenWalks()
@@ -369,6 +391,7 @@ export class DesktopPet {
     this.stopTracking()
     this.trackingAllowed = false
     this.press = undefined
+    this.lastDrop = undefined
     this.interactive = false
     this.loading = undefined
     this.tray?.destroy()

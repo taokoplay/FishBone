@@ -4,6 +4,7 @@ type Gesture = 'tap' | 'lift' | 'drop' | 'dizzy' | 'struggle'
 type Input = {
   setHit(hit: boolean): void
   drag(phase: 'press' | 'move' | 'end', x: number, y: number): void
+  openMain(): void
   onPointer(handler: (point: Point) => void): () => void
 }
 declare global { interface Window { petInput?: Input } }
@@ -31,6 +32,9 @@ function enable(frame: HTMLElement, input: Input) {
   }
   let active = false
   let press: { id: number; x: number; y: number; moved: boolean; head: boolean } | undefined
+  let completedTap: { head: boolean } | undefined
+  let previousTap = false
+  let discardDragClick = false
   const setHit = (next: boolean) => {
     if (next !== active) { active = next; input.setHit(next) }
   }
@@ -58,7 +62,13 @@ function enable(frame: HTMLElement, input: Input) {
   window.addEventListener('mousemove', e => hover({ x: e.clientX, y: e.clientY }), options)
   window.addEventListener('mouseout', e => { if (!press && !e.relatedTarget) { pointer = undefined; setHit(false) } }, options)
   window.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || press || (e.target instanceof Element && e.target.closest('.activity-bookmark')) || isBookmark(e.clientX,e.clientY) || !hit(e.clientX, e.clientY)) return
+    completedTap = undefined
+    discardDragClick = false
+    if (e.button !== 0 || press || (e.target instanceof Element && e.target.closest('.activity-bookmark')) ||
+        isBookmark(e.clientX, e.clientY) || !hit(e.clientX, e.clientY)) {
+      previousTap = false
+      return
+    }
     e.preventDefault()
     nearby.reset(); dragging.reset()
     setHit(true)
@@ -84,19 +94,39 @@ function enable(frame: HTMLElement, input: Input) {
     press = undefined
     input.drag('end', e?.screenX ?? state.x, e?.screenY ?? state.y)
     if (state.moved) gesture('drop')
-    else if (!canceled) {
-      gesture('tap')
-      if (state.head) window.dispatchEvent(new Event('pet-head-tap'))
-    }
+    discardDragClick = state.moved || canceled
+    const hitAtRelease = !!e && !canceled && hit(e.clientX, e.clientY)
+    const bookmarkAtRelease = !!e && !canceled && isBookmark(e.clientX, e.clientY)
+    if (!state.moved && hitAtRelease && !bookmarkAtRelease) completedTap = { head: state.head }
+    else previousTap = false
     dragging.reset(); nearby.reset()
     if (frame.hasPointerCapture(state.id)) frame.releasePointerCapture(state.id)
-    setHit(!!e && !canceled && (isBookmark(e.clientX,e.clientY) || hit(e.clientX, e.clientY)))
+    setHit(hitAtRelease || bookmarkAtRelease)
   }
   window.addEventListener('pointerup', e => finish(e), options)
   window.addEventListener('pointercancel', e => finish(e, true), options)
   window.addEventListener('lostpointercapture', e => finish(e, true), options)
+  window.addEventListener('click', event => {
+    if (!event.isTrusted || event.button !== 0) return
+    if (discardDragClick && event.detail > 0) {
+      discardDragClick = false
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return
+    }
+    const tap = completedTap
+    // Chromium supplies the native click count after the pointer gesture completes.
+    completedTap = undefined
+    const open = tap && previousTap && event.detail === 2
+    previousTap = Boolean(tap && event.detail === 1)
+    if (open) input.openMain()
+    else if (tap && event.detail === 1) {
+      gesture('tap')
+      if (tap.head) window.dispatchEvent(new Event('pet-head-tap'))
+    }
+  }, options)
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { finish(undefined, true); setHit(false) }
+    if (document.hidden) { finish(undefined, true); completedTap = undefined; previousTap = false; setHit(false) }
   }, options)
   window.addEventListener('pagehide', () => {
     finish(undefined, true); setHit(false); stopPointer(); stopNearby?.(); events.abort()

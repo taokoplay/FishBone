@@ -1143,7 +1143,9 @@ app.whenReady().then(async () => {
   createWindow()
   for (const project of database.listProjects()) if (project.vaultRoot) knowledgeSearch.schedule(project.id)
   void syncMcpHttp()
-  app.on('activate', openMainWindow)
+  app.on('activate', () => {
+    if (!pet.shouldIgnoreActivation()) openMainWindow()
+  })
   const activityTimer = setInterval(publishActivity, 400)
   activityTimer.unref()
   app.on('before-quit', () => {

@@ -36,5 +36,6 @@ contextBridge.exposeInMainWorld('petActivity', {
 contextBridge.exposeInMainWorld('petInput', {
   setHit: (hit: boolean) => ipcRenderer.send('pet:hit', hit),
   drag: (phase: 'press' | 'move' | 'end', x: number, y: number) => ipcRenderer.send('pet:drag', phase, x, y),
+  openMain: () => ipcRenderer.send('pet:open-main'),
   onPointer: (callback: (point: { x: number; y: number }) => void) => subscribe('pet:pointer', callback),
 })
