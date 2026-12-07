@@ -1691,8 +1691,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   top: auto;
   bottom: 44px;
   left: 0;
-  /* 比侧栏宽：项目名 + 路径两行要放得下，宁可溢出到右侧也不要截断成「BonePopoverKit › 知…」 */
-  width: 340px;
+  /* 只剩标题 + 几个操作，比侧栏略宽即可 */
+  width: 268px;
   max-width: calc(100vw - 32px);
   min-width: 0;
   max-height: 360px;
@@ -7266,3 +7266,11 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   padding: 0 5px; border-radius: 4px; background: var(--fill);
   font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
 }
+
+/* Vault 菜单标题：当前库名 + 路径，替代原来的长列表 */
+.kb-vault-menu-title {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 6px 10px 4px; min-width: 0;
+}
+.kb-vault-menu-title .kb-vault-item-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.kb-vault-menu-title .kb-vault-item-hint { font-size: 10.5px; color: var(--muted); }

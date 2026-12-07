@@ -138,49 +138,19 @@ export class VaultService {
     return root
   }
 
-  /** 读取本机 Obsidian 已登记的 Vault 列表（含项目当前绑定的库） */
+  /**
+   * 当前项目的知识库信息（一对一绑定下，菜单只显示这一条）。
+   *
+   * 不再列 Obsidian 登记过的全部库：里面既有别的项目已绑定的（绑不上），
+   * 也有导入设计文件时在系统 temp 下建的临时库（几十条噪音）。
+   * 换库走「打开本地仓库」选目录，新建走「创建新 Vault」。
+   */
   async listKnownVaults(projectId?: string): Promise<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>> {
-    const configPath = path.join(appDataDir(), 'obsidian', 'obsidian.json')
-    const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
-    const found: Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }> = []
-    const seen = new Set<string>()
-
-    const push = (target: string): void => {
-      if (!target || seen.has(target)) return
-      seen.add(target)
-      /* 已被其他项目绑定的库照常列出，但带上归属信息，菜单里置灰说明 */
-      const owner = this.database.findProjectByVaultRoot(target, projectId)
-      found.push({
-        name: path.basename(target),
-        ...vaultLabels(target),
-        path: target,
-        ownerProject: owner ? { id: owner.id, name: owner.name } : null,
-      })
-    }
-
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { vaults?: Record<string, { path?: string }> }
-        for (const value of Object.values(parsed.vaults ?? {})) {
-          const candidate = value?.path
-          if (!candidate) continue
-          const ok = await fs.stat(candidate).then((s) => s.isDirectory()).catch(() => false)
-          if (ok) push(candidate)
-        }
-      } catch {
-        /* 配置损坏时忽略 */
-      }
-    }
-
-    /* 所有项目已绑定的库都列出来：菜单就是一张「项目 ↔ Vault」映射表，
-     * 别的项目的库能看到（置灰），当前项目的库打勾 */
-    for (const item of this.database.listProjects()) {
-      if (!item.vaultRoot) continue
-      const ok = await fs.stat(item.vaultRoot).then((s) => s.isDirectory()).catch(() => false)
-      if (ok) push(item.vaultRoot)
-    }
-
-    return found
+    const current = projectId ? this.database.getProject(projectId)?.vaultRoot : undefined
+    if (!current) return []
+    const ok = await fs.stat(current).then((s) => s.isDirectory()).catch(() => false)
+    if (!ok) return []
+    return [{ name: path.basename(current), ...vaultLabels(current), path: current, ownerProject: null }]
   }
 
   /** 检查目录是否为 Obsidian 库（是否有 .obsidian 配置）*/

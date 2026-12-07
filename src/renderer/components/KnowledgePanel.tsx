@@ -118,13 +118,18 @@ function KnowledgeWorkspace({
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
-  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>>([])
   const [sideWidth, setSideWidth] = useState(() => {
     const saved = Number(localStorage.getItem('fb.kbSideWidth'))
     return Number.isFinite(saved) && saved >= 200 && saved <= 480 ? saved : 264
   })
 
   const vaultRoot = project.vaultRoot
+  /** 底部栏显示「项目名 › 知识库」，避免每个项目都只写「知识库」 */
+  const vaultDisplayName = vaultRoot
+    ? (project.name && project.name !== baseName(vaultRoot) ? `${project.name} › ${baseName(vaultRoot)}` : baseName(vaultRoot))
+    : '未绑定知识库'
+  /** `~/xxx` 缩写，菜单标题用 */
+  const shortPath = (target: string) => target.replace(/^\/Users\/[^/]+/, '~')
 
   // Scope every asynchronous comparison to the actual editor and trusted GUI path.
   const key = JSON.stringify([project.id, vaultRoot, activePath])
@@ -574,14 +579,6 @@ function KnowledgeWorkspace({
     setCollapsed(allCollapsed ? new Set() : new Set(allDirPaths))
   }
 
-  function loadKnownVaults() {
-    if (!api) return
-    api.vault.listKnown(project.id)
-      .then((list) => setKnownVaults(list))
-      .catch(() => setKnownVaults([]))
-  }
-
-  /** 切到已知 Vault：MAS 沙箱下可能没有该目录的 bookmark，先确认授权，不行就让用户重选一次 */
   /** 解绑当前项目的 Vault：只解除绑定，不动磁盘文件；解绑后这个库可以被别的项目绑定 */
   async function unbindVault() {
     if (!api || !project.vaultRoot) return
@@ -596,30 +593,6 @@ function KnowledgeWorkspace({
     api.vault.unbind(project.id)
       .then(() => { onProjectPatch({ vaultRoot: '' }); setError('') })
       .catch((err: Error) => setError(err.message || '解绑失败'))
-  }
-
-  async function switchVault(target: string) {
-    if (!api) return
-    setSwitcherOpen(false)
-    if (target === project.vaultRoot) return
-    if (mode === 'edit' && !(await flushSave())) return
-    const accessible = await api.vault.ensureAccess(target).catch(() => false)
-    if (!accessible) {
-      const picked = await api.dialog.pickDirectory(target)
-      if (!picked) { setError('该目录尚未授权访问，请重新选择目录'); return }
-      acceptPickedDirectory(picked)
-      return
-    }
-    setBusy(true)
-    try {
-      await api.vault.bind(project.id, target)
-      onProjectPatch({ vaultRoot: target })
-      setError('')
-    } catch (err) {
-      setError((err as Error).message || '切换失败')
-    } finally {
-      setBusy(false)
-    }
   }
 
   const inspectCurrent = useCallback(async () => {
@@ -1107,55 +1080,38 @@ function KnowledgeWorkspace({
 
         <div className="kb-vault-bar">
           {switcherOpen && (
+            /* 一对一绑定：菜单只放操作，不再列其他项目的库（绑不上）或 Obsidian 历史库（噪音） */
             <div className="menu kb-vault-menu">
-              {knownVaults.map((vault) => {
-                /* 一个 Vault 只属于一个项目：别处的库能看见但不能直接抢，先让用户在原项目里解绑 */
-                const ownedByOther = Boolean(vault.ownerProject) && vault.ownerProject!.id !== project.id
-                return (
-                  <button
-                    key={vault.path}
-                    className={`menu-item${ownedByOther ? ' locked' : ''}`}
-                    title={ownedByOther ? `已属于项目「${vault.ownerProject!.name}」，一个知识库只能绑定一个项目` : vault.path}
-                    disabled={ownedByOther}
-                    onClick={() => switchVault(vault.path)}
-                  >
-                    {vaultGlyph}
-                    <span className="kb-vault-item-text">
-                      <span className="kb-vault-item-name">{vault.label}</span>
-                      <span className="kb-vault-item-hint">
-                        {ownedByOther ? `属于 ${vault.ownerProject!.name}` : vault.hint}
-                      </span>
-                    </span>
-                    {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
-                  </button>
-                )
-              })}
-              {knownVaults.length > 0 && <div className="menu-sep" />}
-              <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
-                {plusGlyph}
-                <span className="kb-vault-item-name">创建新 Vault</span>
-              </button>
+              <div className="kb-vault-menu-title">
+                <span className="kb-vault-item-name">{vaultDisplayName}</span>
+                <span className="kb-vault-item-hint">{shortPath(vaultRoot ?? '')}</span>
+              </div>
+              <div className="menu-sep" />
               <button className="menu-item" onClick={() => { setSwitcherOpen(false); pickVault() }}>
                 {folderGlyph}
-                <span className="kb-vault-item-name">打开本地仓库</span>
+                <span className="kb-vault-item-name">打开本地仓库…</span>
               </button>
-              {project.vaultRoot && (
-                <button className="menu-item" onClick={() => { setSwitcherOpen(false); unbindVault() }}>
-                  <span className="kb-vault-item-name">解绑当前知识库</span>
-                </button>
-              )}
+              <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
+                {plusGlyph}
+                <span className="kb-vault-item-name">在项目目录新建 Vault</span>
+              </button>
+              <div className="menu-sep" />
+              <button className="menu-item" onClick={() => { setSwitcherOpen(false); openInObsidian() }}>
+                <span className="kb-vault-item-name">注册到 Obsidian</span>
+              </button>
+              <button className="menu-item danger" onClick={() => { setSwitcherOpen(false); unbindVault() }}>
+                <span className="kb-vault-item-name">解绑当前知识库</span>
+              </button>
             </div>
           )}
           <button
             className="kb-vault-switch"
             onClick={() => {
-              const next = !switcherOpen
-              setSwitcherOpen(next)
-              if (next) loadKnownVaults()
+              setSwitcherOpen((open) => !open)
             }}
           >
             <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
-            <span className="kb-vault-switch-name">{baseName(vaultRoot)}</span>
+            <span className="kb-vault-switch-name">{vaultDisplayName}</span>
           </button>
         </div>
       </aside>

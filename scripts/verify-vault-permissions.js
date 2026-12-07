@@ -70,12 +70,13 @@ async function main() {
   vault.unbind(other.id)
   await vault.bind(project.id, vaultDir)
 
-  /* 已知库列表带上归属信息，供菜单置灰 */
-  const known = await vault.listKnownVaults(other.id)
-  const owned = known.find((item) => item.path === path.resolve(vaultDir))
-  assert.equal(owned?.ownerProject?.name, '权限验证项目', '列表里标出该库属于哪个项目')
-  const knownForOwner = await vault.listKnownVaults(project.id)
-  assert.equal(knownForOwner.find((item) => item.path === path.resolve(vaultDir))?.ownerProject, null, '自己绑定的库不算被占用')
+  /* 切换菜单只返回当前项目的库：别的项目的库不出现（绑不上，纯噪音） */
+  const mine = await vault.listKnownVaults(project.id)
+  assert.equal(mine.length, 1, '当前项目只返回自己那一个库')
+  assert.equal(mine[0].path, path.resolve(vaultDir))
+  assert.equal(mine[0].ownerProject, null, '自己绑定的不算被占用')
+  assert.equal((await vault.listKnownVaults(other.id)).length, 0, '没绑定的项目菜单为空')
+  assert.equal((await vault.listKnownVaults()).length, 0, '不传项目时为空')
 
   const permissions = new VaultPermissionService(database)
 
