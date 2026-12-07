@@ -6999,12 +6999,12 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .dbml-search:focus { border-color: var(--ink); }
 .dbml-group-title {
-  padding: 6px 8px 3px; font-size: 10.5px; font-weight: 600; color: var(--muted);
+  padding: 9px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.04em;
 }
 .dbml-table-item {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  width: 100%; padding: 5px 8px; border: 0; border-radius: 6px;
+  width: 100%; padding: 7px 8px; border: 0; border-radius: 6px;
   background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
 }
 .dbml-table-item:hover { background: var(--fill); }
