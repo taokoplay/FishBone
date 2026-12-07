@@ -1427,7 +1427,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
-  margin-left: 16px;      /* 引导线落在上一级箭头图标的中线上 */
+  /* 每级缩进：值来自 TreeView 的 TREE_INDENT（KnowledgePanel 注入 CSS 变量） */
+  margin-left: var(--kb-tree-indent, 5px);
   border-left: 1px solid var(--line);
 }
 

@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
 import { IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
@@ -15,7 +15,7 @@ import { collectMarkdownHeadings } from '../../shared/markdown-outline'
 import { resolveMediaCandidates } from '../../shared/media-path'
 import { TEXT_PREVIEW_MAX_BYTES } from '../../shared/text-highlight'
 import { vaultFileTypeForPath } from '../../shared/file-types'
-import { TreeView } from './knowledge/TreeView'
+import { TreeView, TREE_INDENT } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
   denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph,
@@ -1098,7 +1098,8 @@ function KnowledgeWorkspace({
         </div>
 
         <div className="kb-tree-viewport">
-          <div className="kb-tree">
+          {/* 缩进值由 TreeView 提供，CSS 通过 --kb-tree-indent 消费，避免两处写死不同步 */}
+          <div className="kb-tree" style={{ '--kb-tree-indent': `${TREE_INDENT}px` } as CSSProperties}>
             {loading && <p className="kb-hint">加载中…</p>}
             {!loading && entries.length === 0 && <p className="kb-hint">这个 Vault 里还没有 Markdown 文档</p>}
             {!loading && entries.length > 0 && filtered.length === 0 && <p className="kb-hint">没有匹配「{query}」的文档</p>}

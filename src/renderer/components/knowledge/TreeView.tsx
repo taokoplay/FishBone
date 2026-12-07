@@ -56,8 +56,13 @@ export function FolderOption({
   )
 }
 
-/** 每级缩进像素：16 偏大，子级容易顶到右边；12 刚好能看出层级又不浪费宽度 */
-const INDENT = 12
+/**
+ * 每级缩进像素。真实缩进由 .kb-children 的 margin-left 决定（同源注入，
+ * 见 KnowledgePanel 上的 --kb-tree-indent）；这里只用来把按钮往左拉回，
+ * 再用 paddingLeft 精确摆放内容，所以两者必须同值。
+ */
+export const TREE_INDENT = 5
+const INDENT = TREE_INDENT
 
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
