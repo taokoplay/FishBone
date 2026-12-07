@@ -104,6 +104,22 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
   )
 }
 
+/** 表头显示的中文名：优先 alias，否则取 Note 第一句（到句号/换行为止） */
+function displayAlias(table: DbmlTable): string | null {
+  if (table.alias && table.alias !== table.name) return table.alias
+  if (!table.note) return null
+  const firstSentence = table.note.split(/[。\n]/)[0]?.trim() ?? ''
+  return firstSentence || null
+}
+
+/** 首句之外剩下的 Note：为空就不重复渲染 */
+function remainingNote(table: DbmlTable): string | null {
+  if (!table.note) return null
+  const sentence = table.note.split(/[。\n]/)[0]?.trim() ?? ''
+  const rest = table.note.slice(sentence.length).replace(/^[。\n]+/, '').trim()
+  return rest || null
+}
+
 /** 左侧表清单按 TableGroup 分组（按声明顺序，未分组放最后）；库由上层筛选，单库视角不需要再分层 */
 function groupByTableGroup(schema: DbmlSchema, tables: DbmlTable[]): Array<[string, DbmlTable[]]> {
   const buckets = new Map<string, DbmlTable[]>()
@@ -136,12 +152,13 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
   return (
     <>
       <header className="dbml-table-header">
-        <div>
+        <div className="dbml-table-title">
+          {/* 表名 + 中文名（Note 首句）；完整 Note 只在首句之外还有内容时才另起一段，避免重复 */}
           <h3>
-            {table.alias || table.name}
-            {table.alias && <span className="dbml-physical-name">{table.name}</span>}
+            <span className="dbml-table-name-main">{table.name}</span>
+            {displayAlias(table) && <span className="dbml-table-alias">{displayAlias(table)}</span>}
           </h3>
-          {table.note && <p className="dbml-table-note">{table.note}</p>}
+          {remainingNote(table) && <p className="dbml-table-note">{remainingNote(table)}</p>}
         </div>
         <span className="dbml-count">{table.columns.length} 字段</span>
       </header>
