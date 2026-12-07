@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
-import { folderSmall } from './icons'
+import { chevronGlyph, folderSmall } from './icons'
 
 interface Props {
   /** openapi.yaml / json 源码 */
@@ -245,9 +245,10 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
               type="button"
               className="dbml-sidebar-action"
               title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
+              aria-label={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
               onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
             >
-              {collapsed.size > 0 ? '全部展开' : '全部折叠'}
+              {chevronGlyph}
             </button>
           </div>
           {filtered.length === 0 && <div className="dbml-empty">没有匹配的接口</div>}

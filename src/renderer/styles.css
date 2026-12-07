@@ -7202,10 +7202,10 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-sidebar-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .dbml-sidebar-row .dbml-search { flex: 1; min-width: 0; margin-bottom: 0; }
 .dbml-sidebar-action {
-  flex: none; height: 28px; padding: 0 8px;
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
   border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--muted);
-  font-size: 11px; white-space: nowrap; cursor: pointer;
+  background: var(--surface); color: var(--muted); cursor: pointer;
 }
 .dbml-sidebar-action:hover { color: var(--ink); border-color: var(--muted); }
 /* 层级竖线：从父级箭头中心垂下，只画有子内容的区域（与参考图一致） */
