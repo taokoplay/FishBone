@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 17
+version: 18
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -167,10 +167,9 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 - **结构真相只有一份**：数据库结构存 `<分组>/schema.dbml`，接口存 `<分组>/openapi.yaml`，都是知识库里的普通文件，Obsidian 可读、git 跟版本、受权限锁约束。不要再生成 Markdown 字段表或接口表格。
 - `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
-- **先判断切一个文件还是多个**，按「是不是同一份数据的不同视角」，不是按库的数量：
-  - **跨平台 / 跨端且表结构不同**（后端、管理后台、iOS / Android 用户端；或不同产品线共用一个项目）→ **一个平台一个 `.dbml`**：`数据库设计/后端.dbml`、`数据库设计/iOS.dbml`，**每次同步都传 `name` 或 `path`**（不传会落到默认 `schema.dbml`，凭空多一份谁都不是的表）。各平台同名表各写各的，不为「统一」硬凑；跨文件不画 Ref，共享表在 Table Note 注明「与 X 同源」。
-  - **同一平台内的多个库**（主库 + 缓存库 + 本地 `.sqlite`，同一套代码、有真实跨库引用）→ **合并成一个文件**，表名带库前缀 `Table cache.parsed_txt { … }`，Ref 跨库也带前缀。按库推送（tables 全在同一 schema）到已有文件时是**合并**不是覆盖，`.sqlite` 导入也并进已有文件。
-  - `@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀；单库文件不用前缀。拿不准就问「这几个端是同一套数据吗」。
+- **默认一个项目一个 `.dbml`**：自己产品的所有端、所有库全放这个文件，**用表名前缀当平台 / 库标识**——`Table backend.users`、`Table admin.users`、`Table ios.profiles`、`Table cache.parsed_txt`。同名表各占一个前缀；知识库顶部切库就能只看某一个端，各端独立成 ER 图；真实跨库引用照常画带前缀的 Ref。按端推送（tables 全在同一 schema）到已有文件是**合并**不是覆盖，可以分几次同步。
+- **竞品 / 第三方收集来的数据库单独一个文件**：`竞品-得到.dbml`、`竞品对比.dbml`。这是别人的结构、不是本项目真相，混进来会分不清哪些是自己要实现的表；绝不把自己的表和竞品的表放同一文件。
+- `@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀；单库文件不用前缀。拿不准就问「这是咱们自己的表，还是从别处收集来的」。
 - `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
 - **接口分类用层级 tag**：`tags: ['App/用户中心/我的资产']`，知识库接口视图渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。一个接口一个 tag 就够，不要为了分类给它塞多个。
 - 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免一个库两份），没有就按 get_organization_rules 的分组新建；`name` 是文件名（不含扩展名），多库 / 多服务传不同 name。

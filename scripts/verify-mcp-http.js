@@ -138,7 +138,9 @@ async function main() {
     const dbGuide = await client.callTool({ name: 'get_document_guide', arguments: { type: 'database' } }, undefined, { timeout })
     const dbText = dbGuide.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
     assert.match(dbText, /一个文件还是多个文件/)
-    assert.match(dbText, /一个平台一个/)
+    assert.match(dbText, /一个项目一个/)
+    assert.match(dbText, /竞品/)
+    assert.doesNotMatch(dbText, /一个平台一个/)
     assert.match(dbText, /表的简介要一眼看懂/)
     assert.match(dbText, /字段说明要能直接用/)
 
