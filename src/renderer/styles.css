@@ -1662,6 +1662,28 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .kb-vault-bar { position: relative; flex: none; }
 
+/* ── Vault 切换弹窗 ────────────────────────────────────────
+   复用 .menu / .menu-item / .menu-sep 的外观，只覆盖定位与间距。
+   一项行高 32px、内容垂直居中；不要再设 align-items 或固定 width。 */
+.kb-vault-menu {
+  top: auto;
+  bottom: 44px;
+  /* 与底部栏（侧栏内容区）同宽 */
+  left: 0;
+  right: 0;
+  width: auto;
+  min-width: 0;
+  padding: 4px;
+  /* 内容很少，不需要滚动容器（max-height + overflow 会留下多余底部留白） */
+  max-height: none;
+  overflow: visible;
+}
+.kb-vault-menu .menu-item { height: 32px; gap: 10px; padding: 0 10px; }
+.kb-vault-menu .menu-sep { margin: 4px 2px; }
+.kb-vault-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 当前绑定的库右侧打勾 */
+.kb-vault-check { color: var(--muted); font-size: 12px; flex: none; }
+
 .kb-vault-switch {
   display: flex;
   align-items: center;
@@ -1686,28 +1708,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   white-space: nowrap;
 }
 
-/* 复用项目菜单外观（.menu / .menu-item / .menu-sep），只改定位 */
-.kb-vault-menu {
-  top: auto;
-  bottom: 44px;
-  /* 与底部栏（即侧栏内容区）同宽 */
-  left: 0;
-  right: 0;
-  width: auto;
-  min-width: 0;
-  /* 内容很少，不需要滚动容器（曾设 max-height + overflow 触发了多余的底部留白） */
-  max-height: none;
-  overflow: visible;
-}
-
-.kb-vault-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 次要路径提示：同样叫「知识库」时靠它分辨是哪个项目的 */
-.kb-vault-menu .menu-item { align-items: flex-start; }
-.kb-vault-menu .menu-item > svg { margin-top: 2px; }
-.kb-vault-check { color: var(--muted); font-size: 12px; flex: none; }
-/* 已属于其他项目的库：能看见但不可选 */
-.kb-vault-menu .menu-item.locked { opacity: 0.5; cursor: default; }
-.kb-vault-menu .menu-item.locked:hover { background: transparent; }
 
 /* ══ 全局搜索弹层 ══ */
 .gs-overlay {
@@ -7262,11 +7262,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
 }
 
-/* 单行菜单项：高度沿用通用 30px，只把间距略微放开 */
-.kb-vault-menu .menu-item { height: 32px; gap: 10px; padding: 0 10px; }
 /* 分隔线与上下内容各留 8px，不贴字 */
-.kb-vault-menu { padding: 4px; }
-.kb-vault-menu .menu-sep { margin: 4px 2px; }
 
 /* 解绑确认：把「会 / 不会发生什么」列清楚 */
 .kb-unbind-confirm { display: flex; flex-direction: column; gap: 8px; }
