@@ -2516,12 +2516,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-more:hover { background: var(--fill-hover); color: var(--ink); }
 
-.task-row-menu-panel {
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 140px;
-}
-
 .task-end {
   display: flex;
   align-items: center;

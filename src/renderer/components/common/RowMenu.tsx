@@ -1,8 +1,11 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Popover } from './Popover'
 
 /**
  * 行尾「⋯」菜单：需求/BUG 行、版本行、测试包行共用一份实现。
  *
+ * - 面板走 Popover portal 挂到 body：行上有 `contain: layout paint`，行内绝对定位的菜单会被行盒裁掉，
+ *   还会被后一行的绘制层盖住，所以不能渲染在行里
  * - 点菜单外部或按 Esc 关闭；关闭时一并清掉两步确认的中间态
  * - 带 confirmLabel 的项需要点两次：第一次只把文案换成确认文案，第二次才执行
  * - 菜单按钮与面板都拦下点击冒泡，避免点菜单时把她所在的行一起打开
@@ -26,29 +29,23 @@ export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; tit
   const [open, setOpen] = useState(false)
   /** 已进入两步确认的项（下标）；-1 = 没有 */
   const [arming, setArming] = useState(-1)
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   const close = () => { setOpen(false); setArming(-1) }
 
   useEffect(() => {
     if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) close()
-    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close()
     }
-    window.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
+    return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
   return (
-    <div className="task-row-menu" ref={wrapRef}>
+    <div className="task-row-menu">
       <button
+        ref={triggerRef}
         type="button"
         className="task-more"
         title={title}
@@ -62,8 +59,16 @@ export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; tit
           <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
         </svg>
       </button>
-      {open && (
-        <div className="menu task-row-menu-panel" onClick={(event) => event.stopPropagation()}>
+      <Popover
+        open={open}
+        anchor={triggerRef.current}
+        align="right"
+        minWidth={140}
+        estimatedHeight={200}
+        maxHeight={320}
+        onOutsideClick={close}
+      >
+        <div className="dropdown-menu" onClick={(event) => event.stopPropagation()}>
           {items.map((item, index) => {
             const armed = arming === index
             const label = armed ? (item.confirmLabel ?? item.label) : item.label
@@ -95,7 +100,7 @@ export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; tit
             )
           })}
         </div>
-      )}
+      </Popover>
     </div>
   )
 }
