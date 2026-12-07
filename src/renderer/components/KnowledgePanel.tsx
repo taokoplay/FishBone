@@ -1147,10 +1147,7 @@ function KnowledgeWorkspace({
                   onClick={() => { setSwitcherOpen(false); if (vault.path !== project.vaultRoot) switchVault(vault.path) }}
                 >
                   {vaultGlyph}
-                  <span className="kb-vault-item-text">
-                    <span className="kb-vault-item-name">{vault.label}</span>
-                    <span className="kb-vault-item-hint">{vault.hint}</span>
-                  </span>
+                  <span className="kb-vault-item-name">{vault.label}</span>
                   {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
                 </button>
               ))}

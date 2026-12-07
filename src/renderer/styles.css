@@ -1691,28 +1691,22 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   top: auto;
   bottom: 44px;
   left: 0;
-  /* 库名（项目 › 知识库）+ 路径两行要放得下 */
-  width: 320px;
+  /* 单行菜单项：与侧栏同宽左右即可 */
+  width: 236px;
   max-width: calc(100vw - 32px);
   min-width: 0;
   max-height: 360px;
   overflow-y: auto;
 }
 
-.kb-vault-item-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .kb-vault-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 次要路径提示：同样叫「知识库」时靠它分辨是哪个项目的 */
-.kb-vault-item-hint {
-  font-size: 10.5px; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .kb-vault-menu .menu-item { align-items: flex-start; }
 .kb-vault-menu .menu-item > svg { margin-top: 2px; }
 .kb-vault-check { color: var(--muted); font-size: 12px; flex: none; }
 /* 已属于其他项目的库：能看见但不可选 */
 .kb-vault-menu .menu-item.locked { opacity: 0.5; cursor: default; }
 .kb-vault-menu .menu-item.locked:hover { background: transparent; }
-.kb-vault-menu .menu-item.locked .kb-vault-item-hint { color: var(--danger); opacity: 0.9; }
 
 /* ══ 全局搜索弹层 ══ */
 .gs-overlay {
@@ -7267,9 +7261,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
 }
 
-/* 两行菜单项（名称 + 路径）：高度自适应，不能沿用固定 30px */
-.kb-vault-menu .menu-item { height: auto; min-height: 34px; gap: 10px; padding: 6px 10px; align-items: flex-start; }
-.kb-vault-menu .menu-item > svg { margin-top: 2px; }
+/* 单行菜单项：高度沿用通用 30px，只把间距略微放开 */
+.kb-vault-menu .menu-item { height: 32px; gap: 10px; padding: 0 10px; }
 /* 分隔线与上下内容各留 8px，不贴字 */
 .kb-vault-menu { padding: 6px; }
 .kb-vault-menu .menu-sep { margin: 8px 4px; }
