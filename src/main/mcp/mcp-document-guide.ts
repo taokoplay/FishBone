@@ -87,6 +87,7 @@ const API_DOC_TEMPLATE = [
   '## 接口文档：优先 OpenAPI 文件',
   '项目有 openapi.yaml / swagger.json 时，直接用 sync_api_design 把全文放进知识库（文件名 `openapi.yaml`，知识库点开按分组看接口）；不要把 OpenAPI 再手抄成 Markdown 表格。',
   '没有 OpenAPI、只有代码里的路由与注解时，用 sync_api_design 的 `endpoints` 方式推送整理好的接口数组，FishBone 会转成 OpenAPI 3.0 落盘。',
+  'OpenAPI 的 tag 用 `/` 分隔表示层级（`App/用户中心/我的资产`），知识库接口视图会渲染成可折叠的分类树；每个接口只取第一个 tag，不写 tag 的归到「默认」。',
   '只有鉴权约定、错误格式、分页规则这类跨接口的说明才写成 Markdown，放「接口约定.md」。',
   '',
   '# 接口文档 · <服务名>',

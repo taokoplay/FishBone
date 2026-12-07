@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
+import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
 
 interface Props {
   /** openapi.yaml / json 源码 */
@@ -29,6 +30,66 @@ function FieldTable({ fields }: { fields: NonNullable<DevApiEndpoint['body']>['f
         ))}
       </tbody>
     </table>
+  )
+}
+
+interface TagBranchProps {
+  node: DevApiTagNode
+  depth: number
+  activeId: string | null
+  collapsed: Set<string>
+  onToggle: (path: string) => void
+  onSelect: (id: string) => void
+}
+
+/** 递归渲染文件夹树：文件夹可折叠，接口项一行「方法 + 摘要」 */
+function TagBranch({ node, depth, activeId, collapsed, onToggle, onSelect }: TagBranchProps) {
+  return (
+    <>
+      {node.children.map((child) => {
+        const isOpen = !collapsed.has(child.path)
+        return (
+          <div key={child.path} className="api-tree-folder" style={{ '--depth': depth } as CSSProperties}>
+            <button
+              type="button"
+              className="api-tree-folder-head"
+              aria-expanded={isOpen}
+              onClick={() => onToggle(child.path)}
+            >
+              <span className={`api-tree-chevron${isOpen ? ' open' : ''}`}>›</span>
+              <span className="api-tree-folder-name">{child.name}</span>
+              <span className="api-tree-count">{apiTagCount(child)}</span>
+            </button>
+            {isOpen && (
+              <div className="api-tree-children">
+                {/* 递归渲染子文件夹与本单位自己的接口，避免在父层重复输出 */}
+                <TagBranch
+                  node={child}
+                  depth={depth + 1}
+                  activeId={activeId}
+                  collapsed={collapsed}
+                  onToggle={onToggle}
+                  onSelect={onSelect}
+                />
+              </div>
+            )}
+          </div>
+        )
+      })}
+      {node.endpoints.map((endpoint) => (
+        <button
+          key={endpoint.id}
+          type="button"
+          className={`api-tree-leaf${activeId === endpoint.id ? ' active' : ''}${endpoint.deprecated ? ' deprecated' : ''}`}
+          style={{ '--depth': depth } as CSSProperties}
+          onClick={() => onSelect(endpoint.id)}
+          title={`${endpoint.method} ${endpoint.path}`}
+        >
+          <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
+          <span className="api-tree-leaf-name">{endpoint.summary || endpoint.path}</span>
+        </button>
+      ))}
+    </>
   )
 }
 
@@ -109,6 +170,8 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
   const [parsed, setParsed] = useState<Parsed | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  /** 已折叠的文件夹路径；默认全部展开 */
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
 
   /* 解析：JSON 直接 parse；YAML 按需加载 yaml 包后再解析 */
   useEffect(() => {
@@ -129,16 +192,7 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
       `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''} ${endpoint.description ?? ''} ${(endpoint.tags ?? []).join(' ')}`.toLowerCase().includes(needle))
   }, [design, needle])
 
-  const groups = useMemo(() => {
-    const map = new Map<string, DevApiEndpoint[]>()
-    for (const endpoint of filtered) {
-      const tag = (endpoint.tags && endpoint.tags[0]) || '默认'
-      const bucket = map.get(tag)
-      if (bucket) bucket.push(endpoint)
-      else map.set(tag, [endpoint])
-    }
-    return map
-  }, [filtered])
+  const tree = useMemo(() => buildApiTagTree(filtered), [filtered])
 
   if (!parsed) return <div className="dbml-empty">正在解析…</div>
   if (parsed.error) {
@@ -176,32 +230,28 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          {groups.size === 0 && <div className="dbml-empty">没有匹配的接口</div>}
-          {Array.from(groups, ([tag, endpoints]) => (
-            <div key={tag} className="dbml-group">
-              <div className="dbml-group-title">
-                {tag}<span className="dbml-table-meta">{endpoints.length}</span>
-              </div>
-              {endpoints.map((endpoint) => {
-                const isActive = active?.id === endpoint.id
-                return (
-                  <button
-                    key={endpoint.id}
-                    type="button"
-                    className={`api-item${isActive ? ' active' : ''}${endpoint.deprecated ? ' deprecated' : ''}`}
-                    onClick={() => setSelectedId(endpoint.id)}
-                    title={`${endpoint.method} ${endpoint.path}${endpoint.summary ? ` · ${endpoint.summary}` : ''}`}
-                  >
-                    <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
-                    <span className="api-item-text">
-                      <code className="api-path">{endpoint.path}</code>
-                      {endpoint.summary && <span className="api-summary">{endpoint.summary}</span>}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
+          <div className="api-tree-tools">
+            <button
+              type="button"
+              onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
+            >
+              {collapsed.size > 0 ? '全部展开' : '全部折叠'}
+            </button>
+          </div>
+          {filtered.length === 0 && <div className="dbml-empty">没有匹配的接口</div>}
+          <TagBranch
+            node={tree}
+            depth={0}
+            activeId={active?.id ?? null}
+            collapsed={collapsed}
+            onToggle={(path) => setCollapsed((current) => {
+              const next = new Set(current)
+              if (next.has(path)) next.delete(path)
+              else next.add(path)
+              return next
+            })}
+            onSelect={setSelectedId}
+          />
         </aside>
 
         <section className="dbml-main">

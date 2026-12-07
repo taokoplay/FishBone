@@ -119,3 +119,55 @@ export function apiDesignToMermaid(design: DevApiDesign): string {
   }
   return lines.join('\n')
 }
+
+/* ── 接口分类树 ──────────────────────────────── */
+
+/**
+ * tag 用 `/` 分隔表示层级（`App/用户中心/我的资产`），构造成可折叠的文件夹树。
+ * 只用第一个 tag；没写 tag 的归到「默认」。层级与顺序按接口在文档里的出现顺序。
+ */
+export interface DevApiTagNode {
+  /** 当前层名字 */
+  name: string
+  /** 从根开始的完整路径，用作折叠状态的 key */
+  path: string
+  children: DevApiTagNode[]
+  endpoints: DevApiEndpoint[]
+}
+
+export function buildApiTagTree(endpoints: DevApiEndpoint[]): DevApiTagNode {
+  const root: DevApiTagNode = { name: '', path: '', children: [], endpoints: [] }
+  const ensureChild = (parent: DevApiTagNode, name: string): DevApiTagNode => {
+    const path = parent.path ? `${parent.path}/${name}` : name
+    let node = parent.children.find((item) => item.name === name)
+    if (!node) {
+      node = { name, path, children: [], endpoints: [] }
+      parent.children.push(node)
+    }
+    return node
+  }
+  for (const endpoint of endpoints) {
+    const segments = ((endpoint.tags && endpoint.tags[0]) || '默认')
+      .split('/')
+      .map((part) => part.trim())
+      .filter(Boolean)
+    let node = root
+    for (const segment of segments) node = ensureChild(node, segment)
+    node.endpoints.push(endpoint)
+  }
+  return root
+}
+
+/** 收集所有文件夹路径（「全部展开 / 全部折叠」用） */
+export function apiTagPaths(node: DevApiTagNode, out: string[] = []): string[] {
+  for (const child of node.children) {
+    out.push(child.path)
+    apiTagPaths(child, out)
+  }
+  return out
+}
+
+/** 该文件夹下的接口总数（含所有子文件夹） */
+export function apiTagCount(node: DevApiTagNode): number {
+  return node.endpoints.length + node.children.reduce((sum, child) => sum + apiTagCount(child), 0)
+}

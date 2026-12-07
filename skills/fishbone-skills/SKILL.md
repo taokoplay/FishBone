@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 11
+version: 12
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -169,6 +169,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
 - **一个文件可装多个库**：表加 `schema: 'cache'` 字段即属于该库（省略 = public）；DBML 里写 `Table cache.books { … }`，Ref 跨库要带前缀 `Ref: main.books.id < cache.parsed.book_id`。按库推送（tables 全在同一 schema）到已有 `schema.dbml` 时是**合并**不是覆盖；`.sqlite` 导入也并进已有文件。`@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀。
 - `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
+- **接口分类用层级 tag**：`tags: ['App/用户中心/我的资产']`，知识库接口视图渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。一个接口一个 tag 就够，不要为了分类给它塞多个。
 - 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免一个库两份），没有就按 get_organization_rules 的分组新建；`name` 是文件名（不含扩展名），多库 / 多服务传不同 name。
 - **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
 - **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。

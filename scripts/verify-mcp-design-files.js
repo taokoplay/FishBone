@@ -183,11 +183,30 @@ async function main() {
   const req = fromSqlite.tables.find((t) => t.name === 'db_requirements')
   assert.equal(req.columns.find((c) => c.primaryKey)?.name, 'id')
 
+  /* ── 9b. tag 层级解析为分类树 ── */
+  const { buildApiTagTree, apiTagPaths, apiTagCount } = require('../dist/shared/api-design.js')
+  const tree = buildApiTagTree([
+    { id: 'A', method: 'GET', path: '/a', tags: ['App/用户中心/我的资产'] },
+    { id: 'B', method: 'POST', path: '/b', tags: ['App/用户中心/我的资产'] },
+    { id: 'C', method: 'POST', path: '/c', tags: ['App/登录注册'] },
+    { id: 'D', method: 'GET', path: '/d' },
+    { id: 'E', method: 'GET', path: '/e', tags: ['App/登录注册'] },
+  ])
+  assert.deepEqual(tree.children.map((node) => node.name), ['App', '默认'], '顶层按出现顺序，无 tag 归「默认」')
+  const app = tree.children[0]
+  assert.equal(apiTagCount(app), 4, 'App 下共 4 个接口')
+  assert.deepEqual(app.children.map((node) => node.name), ['用户中心', '登录注册'])
+  const center = app.children[0]
+  assert.deepEqual(center.children.map((node) => node.name), ['我的资产'])
+  assert.deepEqual(center.children[0].endpoints.map((item) => item.id), ['A', 'B'], '同一路径的接口归到同一节点且保持顺序')
+  assert.deepEqual(apiTagPaths(tree), ['App', 'App/用户中心', 'App/用户中心/我的资产', 'App/登录注册', '默认'], '折叠 key 用完整路径')
+  assert.equal(tree.children[1].endpoints.length, 1, '无 tag 的接口挂在「默认」')
+
   /* ── 10. endpointsToOpenApi 无 responses 时补 200 ── */
   const minimal = endpointsToOpenApi({ endpoints: [{ id: 'GET /p', method: 'GET', path: '/p' }] }, { projectName: 'X' })
   assert.equal(minimal.paths['/p'].get.responses['200'].description, '成功')
 
-  console.log(`设计文件验证通过：${normalized.tables.length} 表闭环、MCP 同步幂等、多库合并、DBML 标识符规则、OpenAPI 2 种落盘、写锁生效、SQLite 内省 ${fromSqlite.tables.length} 表`)
+  console.log(`设计文件验证通过：${normalized.tables.length} 表闭环、MCP 同步幂等、多库合并、DBML 标识符规则、接口分类树、OpenAPI 2 种落盘、写锁生效、SQLite 内省 ${fromSqlite.tables.length} 表`)
   await client.close()
   await fs.rm(root, { recursive: true, force: true })
 }
