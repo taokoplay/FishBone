@@ -952,7 +952,7 @@ function KnowledgeWorkspace({
           <div className="kb-side-actions">
           <div className="kb-add-wrap">
             <button className="kb-icon-btn" title="添加" onClick={() => setAddMenuOpen((v) => !v)}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                 <path d="M12 5.5v13M5.5 12h13" />
               </svg>
             </button>
@@ -975,12 +975,12 @@ function KnowledgeWorkspace({
             )}
           </div>
           <button className="kb-icon-btn" title={allCollapsed ? '全部展开' : '全部收起'} onClick={toggleAllFolders}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               {allCollapsed ? <path d="m7 10 5 5 5-5" /> : <path d="m7 14 5-5 5 5" />}
             </svg>
           </button>
           <button className="kb-icon-btn" title="刷新" onClick={load}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" />
             </svg>
           </button>
