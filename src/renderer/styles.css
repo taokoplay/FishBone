@@ -7198,14 +7198,16 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-schema-menu button span { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
 /* 左侧接口列表项：方法徽标 + 路径（下一行摘要），与 DBML 表清单同一套 hover / 选中样式 */
-/* 接口树：文件夹可折叠，接口项一行「方法 + 名称」，缩进由 --depth 控制 */
-.api-tree-tools {
-  display: flex; justify-content: flex-end; padding: 0 4px 4px;
+/* 搜索行：输入框占满剩余宽度，折叠按钮固定在右 */
+.dbml-sidebar-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.dbml-sidebar-row .dbml-search { flex: 1; min-width: 0; margin-bottom: 0; }
+.dbml-sidebar-action {
+  flex: none; height: 28px; padding: 0 8px;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--muted);
+  font-size: 11px; white-space: nowrap; cursor: pointer;
 }
-.api-tree-tools button {
-  border: 0; background: transparent; color: var(--muted); font-size: 10.5px; cursor: pointer; padding: 0;
-}
-.api-tree-tools button:hover { color: var(--ink); }
+.dbml-sidebar-action:hover { color: var(--ink); border-color: var(--muted); }
 /* 层级竖线：从父级箭头中心垂下，只画有子内容的区域（与参考图一致） */
 .api-tree-children { position: relative; }
 .api-tree-children::before {

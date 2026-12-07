@@ -232,16 +232,19 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
 
       <div className="dbml-view">
         <aside className="dbml-sidebar">
-          <input
-            className="dbml-search"
-            type="search"
-            placeholder="搜索接口…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <div className="api-tree-tools">
+          {/* 搜索框与折叠按钮同一行：省掉一整行，接口多时左栏能多看几条 */}
+          <div className="dbml-sidebar-row">
+            <input
+              className="dbml-search"
+              type="search"
+              placeholder="搜索接口…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
             <button
               type="button"
+              className="dbml-sidebar-action"
+              title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
               onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
             >
               {collapsed.size > 0 ? '全部展开' : '全部折叠'}
