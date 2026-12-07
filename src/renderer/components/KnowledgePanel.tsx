@@ -1096,9 +1096,6 @@ function KnowledgeWorkspace({
                 <span className="kb-vault-item-name">在项目目录新建 Vault</span>
               </button>
               <div className="menu-sep" />
-              <button className="menu-item" onClick={() => { setSwitcherOpen(false); openInObsidian() }}>
-                <span className="kb-vault-item-name">注册到 Obsidian</span>
-              </button>
               <button className="menu-item danger" onClick={() => { setSwitcherOpen(false); unbindVault() }}>
                 <span className="kb-vault-item-name">解绑当前知识库</span>
               </button>
