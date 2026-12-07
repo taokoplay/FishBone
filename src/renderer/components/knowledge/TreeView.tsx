@@ -57,12 +57,15 @@ export function FolderOption({
 }
 
 /**
- * 每级缩进像素。真实缩进由 .kb-children 的 margin-left 决定（同源注入，
- * 见 KnowledgePanel 上的 --kb-tree-indent）；这里只用来把按钮往左拉回，
- * 再用 paddingLeft 精确摆放内容，所以两者必须同值。
+ * 层级引导线位置：.kb-children 每层往右挪这么多，竖线就落在上一级箭头下方。
+ * 按钮用等量的负 margin 抵消回去，内容再用 paddingLeft 自左摆放。
+ */
+export const TREE_GUIDE = 16
+/**
+ * 内容每级实际缩进。与 TREE_GUIDE 分开：竖线可以留在 16px 处不动，
+ * 文字只轻微错位，长文件名不容易被挤窄。
  */
 export const TREE_INDENT = 5
-const INDENT = TREE_INDENT
 
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
@@ -86,7 +89,7 @@ export function TreeView({
           <div key={dir.path} className="kb-dir-group">
             <button
               className="kb-dir"
-              style={{ marginLeft: -depth * INDENT, paddingLeft: depth * INDENT + 10, width: `calc(100% + ${depth * INDENT}px)` }}
+              style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 10, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
               onClick={() => onToggle(dir.path)}
               onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
@@ -135,7 +138,7 @@ export function TreeView({
           <button
             key={file.path}
             className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
-            style={{ marginLeft: -depth * INDENT, paddingLeft: depth * INDENT + 29, width: `calc(100% + ${depth * INDENT}px)` }}
+            style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 29, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
             title={file.ext ? `${file.path}（${file.ext}）` : file.path}
             onClick={() => onPickFile(file)}
             onContextMenu={(event) => onContextMenu(file.path, 'file', event)}

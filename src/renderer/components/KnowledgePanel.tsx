@@ -15,7 +15,7 @@ import { collectMarkdownHeadings } from '../../shared/markdown-outline'
 import { resolveMediaCandidates } from '../../shared/media-path'
 import { TEXT_PREVIEW_MAX_BYTES } from '../../shared/text-highlight'
 import { vaultFileTypeForPath } from '../../shared/file-types'
-import { TreeView, TREE_INDENT } from './knowledge/TreeView'
+import { TreeView, TREE_GUIDE } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
   denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph,
@@ -1098,8 +1098,8 @@ function KnowledgeWorkspace({
         </div>
 
         <div className="kb-tree-viewport">
-          {/* 缩进值由 TreeView 提供，CSS 通过 --kb-tree-indent 消费，避免两处写死不同步 */}
-          <div className="kb-tree" style={{ '--kb-tree-indent': `${TREE_INDENT}px` } as CSSProperties}>
+          {/* 引导线位置由 TreeView 提供，CSS 通过 --kb-tree-guide 消费，避免两处写死不同步 */}
+          <div className="kb-tree" style={{ '--kb-tree-guide': `${TREE_GUIDE}px` } as CSSProperties}>
             {loading && <p className="kb-hint">加载中…</p>}
             {!loading && entries.length === 0 && <p className="kb-hint">这个 Vault 里还没有 Markdown 文档</p>}
             {!loading && entries.length > 0 && filtered.length === 0 && <p className="kb-hint">没有匹配「{query}」的文档</p>}
