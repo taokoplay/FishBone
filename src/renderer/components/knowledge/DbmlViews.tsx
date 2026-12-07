@@ -79,9 +79,11 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
                   type="button"
                   className={`dbml-table-item${key === selected ? ' active' : ''}`}
                   onClick={() => onSelect(key)}
-                  title={item.note || item.alias || item.name}
+                  title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
                 >
-                  <span className="dbml-table-name">{item.alias || item.name}</span>
+                  {/* 清单显示真实表名，中文名（alias）跟在后面做次要标记 */}
+                  <span className="dbml-table-name">{item.name}</span>
+                  {item.alias && item.alias !== item.name && <span className="dbml-table-alias-inline">{item.alias}</span>}
                   <span className="dbml-table-meta">{item.columns.length}</span>
                 </button>
               )
