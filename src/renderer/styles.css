@@ -7003,12 +7003,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-table-item:hover { background: var(--fill); }
 .dbml-table-item.active { background: var(--fill); font-weight: 600; }
 .dbml-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
-/* 清单里的中文名：跟在真实表名后的次要标记，不挤占表名宽度 */
-.dbml-table-alias-inline {
-  flex-shrink: 1; min-width: 0; margin-left: 6px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--muted); font-size: 10.5px;
-}
 .dbml-table-meta { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
 .dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 0 24px 14px; }
 .dbml-table-header {

@@ -81,9 +81,8 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
                   onClick={() => onSelect(key)}
                   title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
                 >
-                  {/* 清单显示真实表名，中文名（alias）跟在后面做次要标记 */}
+                  {/* 清单只显示真实表名：中文名会增加一列噪音，放表头标签里就够了 */}
                   <span className="dbml-table-name">{item.name}</span>
-                  {item.alias && item.alias !== item.name && <span className="dbml-table-alias-inline">{item.alias}</span>}
                   <span className="dbml-table-meta">{item.columns.length}</span>
                 </button>
               )
