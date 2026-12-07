@@ -104,19 +104,23 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
   )
 }
 
-/** 表头显示的中文名：优先 alias，否则取 Note 第一句（到句号/换行为止） */
+/** 表的中文名：优先 alias，否则用 Note 第一句（到句号 / 换行） */
 function displayAlias(table: DbmlTable): string | null {
   if (table.alias && table.alias !== table.name) return table.alias
-  if (!table.note) return null
-  const firstSentence = table.note.split(/[。\n]/)[0]?.trim() ?? ''
-  return firstSentence || null
+  const first = firstSentenceOf(table.note)
+  return first || null
 }
 
-/** 首句之外剩下的 Note：为空就不重复渲染 */
+function firstSentenceOf(note: string | undefined): string {
+  if (!note) return ''
+  return note.split(/[。\n]/)[0]?.trim() ?? ''
+}
+
+/** 简介：Note 去掉首句后剩下的内容；没有就不渲染，避免和标题重复 */
 function remainingNote(table: DbmlTable): string | null {
   if (!table.note) return null
-  const sentence = table.note.split(/[。\n]/)[0]?.trim() ?? ''
-  const rest = table.note.slice(sentence.length).replace(/^[。\n]+/, '').trim()
+  const first = firstSentenceOf(table.note)
+  const rest = table.note.slice(first.length).replace(/^[。\n]+/, '').trim()
   return rest || null
 }
 
@@ -153,10 +157,17 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
     <>
       <header className="dbml-table-header">
         <div className="dbml-table-title">
-          {/* 表名 + 中文名（Note 首句）；完整 Note 只在首句之外还有内容时才另起一段，避免重复 */}
+          {/* 中文名做主标题（alias，没有则用表名）；物理表名单独占一行做副标题；简介放最后一行 */}
           <h3>
-            <span className="dbml-table-name-main">{table.name}</span>
-            {displayAlias(table) && <span className="dbml-table-alias">{displayAlias(table)}</span>}
+            {/* 有中文名时它做主标题，表名做副标题；没有中文名时只显示表名，不重复 */}
+            {displayAlias(table) ? (
+              <>
+                {displayAlias(table)}
+                <span className="dbml-table-name-main">{table.name}</span>
+              </>
+            ) : (
+              <span className="dbml-table-name-main dbml-table-name-main--solo">{table.name}</span>
+            )}
           </h3>
           {remainingNote(table) && <p className="dbml-table-note">{remainingNote(table)}</p>}
         </div>
