@@ -133,6 +133,9 @@ async function main() {
     assert.match(text, /接口约定/)
     assert.match(text, /OpenAPI 存结构/)
     assert.doesNotMatch(text, /接口详情/)
+    /* 分组：一个业务模块一个组，操作名写 summary，不再默认两层 tag */
+    assert.match(text, /一个业务模块一个组/)
+    assert.match(text, /tag 只写业务模块名/)
 
     /* 数据库规范：跨平台分文件 vs 同平台多库合并的界线，以及表/字段说明要求 */
     const dbGuide = await client.callTool({ name: 'get_document_guide', arguments: { type: 'database' } }, undefined, { timeout })
