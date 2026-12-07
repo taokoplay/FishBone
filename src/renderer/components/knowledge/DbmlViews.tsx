@@ -147,15 +147,9 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
         <div className="dbml-table-title">
           {/* 中文名（alias）做主标题、物理表名做副标题；Table Note 作为简介跟在下面 */}
           <h3>
-            {/* 有 alias 时它做主标题、表名做副标题；没有 alias 时只显示表名 */}
-            {displayAlias(table) ? (
-              <>
-                {displayAlias(table)}
-                <span className="dbml-table-name-main">{table.name}</span>
-              </>
-            ) : (
-              <span className="dbml-table-name-main dbml-table-name-main--solo">{table.name}</span>
-            )}
+            {/* 表名做主标题；alias 做标签（与「PK / NN」同一套视觉语言），没有 alias 就只显示表名 */}
+            <span className={displayAlias(table) ? 'dbml-table-name-main' : 'dbml-table-name-main dbml-table-name-main--solo'}>{table.name}</span>
+            {displayAlias(table) && <span className="dbml-table-tag">{displayAlias(table)}</span>}
           </h3>
           {table.note && <p className="dbml-table-note">{table.note}</p>}
         </div>
