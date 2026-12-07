@@ -18,6 +18,9 @@
   --line: #ebebeb;
   /* 详情面板与工作区右侧的间隙（面板与分割线对齐用） */
   --task-drawer-gap: 5px;
+  /* 可点行列表（知识库树 / 表清单 / 接口树）的行间距：
+   * 紧贴时 hover 高亮块连成一片，分不清点的是哪一行 */
+  --list-row-gap: 2px;
   --rail-icon: #5f5f63;          /* 左侧功能图标：浅色模式 */
   --rail-icon-active: #1a1c1f;
   --divider: rgba(0, 0, 0, 0.14); /* 顶栏分割线：浅色模式 */
@@ -1410,8 +1413,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex; align-items: center; gap: 7px;
   width: 100%; box-sizing: border-box;
   height: 29px;
-  /* 行按钮之间留 2px：紧贴时 hover 高亮块连成一片，分不清点的是哪一行 */
-  margin-bottom: 2px;
+  margin-bottom: var(--list-row-gap);
   padding-right: 0;
   border-radius: 7px;
   font-size: 12.5px;
@@ -2208,7 +2210,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* HTML 网页 / 源码切换 */
 .kb-mode-toggle {
   display: inline-flex; align-items: center; gap: 2px;
-  height: 30px; padding: 2px;
+  /* 在设计视图工具条里跟随 --design-control-h；文档头等其他位置仍按 30px */
+  height: var(--design-control-h, 30px); padding: 2px;
   border: 1px solid var(--line); border-radius: 8px;
   background: var(--fill);
 }
@@ -6952,7 +6955,12 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 
 /* ── 知识库：DBML 数据库结构视图 ───────────────────────────── */
-.dbml-preview, .api-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dbml-preview, .api-preview {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  /* 工具条里同一行的控件必须等高，否则一高一低（曾踩过：28/28/30 混排）；
+   * 新增控件也用它，只改这里 */
+  --design-control-h: 30px;
+}
 /* 设计视图的工具条自带上下居中留白，再叠 doc-head 的 6px margin-bottom
  * 会让上方明显比下方空；贴紧分隔线，视觉才是上下等距 */
 .kb-main:has(> .dbml-preview) > .kb-doc-head,
@@ -6960,11 +6968,11 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-toolbar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   /* 左右不留内边距：内容与面板边缘齐平，和上方的文件名/路径那栏对齐。
-   * 上下用 min-height + center 而非 padding：控件高度不一（胶囊 28 / 切换 30 / 缩放 26），
-   * padding 会被行盒基线带偏，固定高度居中才是上下等距。 */
-  min-height: 48px; padding: 0; border-bottom: 1px solid var(--line);
-  /* flex-wrap 下 align-content 默认 stretch，单行会被拉到容器高再按行盒居中，
-   * 行盒受字体行高影响会整体下移几像素；显式 center 让行居中对齐。 */
+   * 上下用 min-height + center 而非 padding：行盒基线会把内容带偏，
+   * 固定高度居中是唯一能保证上下等距的写法。
+   * flex-wrap 下 align-content 默认 stretch，还要显式 center 才真正居中。 */
+  min-height: calc(var(--design-control-h) + 18px);
+  padding: 0; border-bottom: 1px solid var(--line);
   align-content: center;
 }
 .dbml-toolbar > * { flex-shrink: 0; }
@@ -6980,8 +6988,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* 缩放控件与「字段 / ER 关系图」同一行右侧：省掉一整行高度 */
 .dbml-zoom {
   display: inline-flex; align-items: center; gap: 2px;
-  /* 与库选择胶囊、模式切换统一 30px，一行控件同高才不显一高一低 */
-  height: 30px; padding: 0 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--fill);
+  height: var(--design-control-h, 30px);
+  padding: 0 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--fill);
 }
 .dbml-zoom button {
   min-width: 24px; height: 24px; padding: 0 6px; border: 0; border-radius: 6px;
@@ -7009,8 +7017,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-table-item {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   width: 100%; padding: 7px 8px; border: 0; border-radius: 6px;
-  /* 与知识库树一致：行按钮之间 2px，避免高亮块粘连 */
-  margin-bottom: 2px;
+  margin-bottom: var(--list-row-gap);
   background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
 }
 .dbml-table-item:hover { background: var(--fill); }
@@ -7206,9 +7213,9 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .folder-import-vault small { font-size: 11px; color: var(--muted); }
 /* 包着 button 的 div 默认按 inline 基线排，行盒会比按钮高几像素，
  * 导致工具条里这个胶囊整体偏下；改成 flex 让高度精确等于按钮高度 */
-.dbml-schema-picker { position: relative; display: flex; align-items: center; height: 30px; }
+.dbml-schema-picker { position: relative; display: flex; align-items: center; height: var(--design-control-h); }
 .dbml-schema-current {
-  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; height: var(--design-control-h); padding: 0 8px 0 10px;
   border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
   /* 不论是否 hover / 展开，始终有灰底，明确这是个可点的选择器 */
   background: var(--fill); color: var(--ink);
@@ -7256,8 +7263,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-tree-folder-head {
   display: flex; align-items: center; gap: 5px; width: 100%;
   padding: 6px 8px 6px calc(8px + var(--depth, 0) * 12px);
-  /* 与知识库树 / 表清单一致：行之间 2px，hover 高亮块不粘连 */
-  margin-bottom: 2px;
+  margin-bottom: var(--list-row-gap);
   border: 0; border-radius: 6px; background: transparent; color: var(--ink);
   font-size: 11.5px; text-align: left; cursor: pointer;
 }
@@ -7277,8 +7283,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   display: flex; align-items: center; gap: 6px; width: 100%;
   /* 行高略放开：接口多时 4px 上下内边距太挤，点起来也容易误触 */
   padding: 6px 8px 6px calc(8px + var(--depth, 0) * 12px);
-  /* 与知识库树 / 表清单一致：行之间 2px，hover 高亮块不粘连 */
-  margin-bottom: 2px;
+  margin-bottom: var(--list-row-gap);
   border: 0; border-radius: 6px; background: transparent; color: var(--ink);
   font-size: 11.5px; text-align: left; cursor: pointer;
 }
