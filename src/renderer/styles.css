@@ -1410,6 +1410,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex; align-items: center; gap: 7px;
   width: 100%; box-sizing: border-box;
   height: 29px;
+  /* 行按钮之间留 2px：紧贴时 hover 高亮块连成一片，分不清点的是哪一行 */
+  margin-bottom: 2px;
   padding-right: 0;
   border-radius: 7px;
   font-size: 12.5px;
@@ -7007,6 +7009,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-table-item {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   width: 100%; padding: 7px 8px; border: 0; border-radius: 6px;
+  /* 与知识库树一致：行按钮之间 2px，避免高亮块粘连 */
+  margin-bottom: 2px;
   background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
 }
 .dbml-table-item:hover { background: var(--fill); }
