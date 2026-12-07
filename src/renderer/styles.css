@@ -1687,10 +1687,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-vault-switch {
   display: flex;
   align-items: center;
-  gap: 8px;
+  /* 图标与文字的间距：箭头 viewBox 收紧后视觉间距才是真的 */
+  gap: 9px;
   width: 100%;
   height: 36px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 9px;
   background: var(--fill);
   color: var(--ink-2);

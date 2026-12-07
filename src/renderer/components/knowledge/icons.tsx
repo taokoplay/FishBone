@@ -113,8 +113,10 @@ export const folderGlyph = (
   </svg>
 )
 
+/* 上下双箭头：路径包围盒是 x 8–16 / y 5–19，viewBox 收紧到 6 3 12 18，
+   让箭头填满 14px 盒子；否则图标盒子有一半是空白，和文字的间距看起来被吃掉 */
 export const chevronGlyph = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+  <svg width="14" height="14" viewBox="6 3 12 18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
     <path d="m8 9 4-4 4 4M8 15l4 4 4-4" />
   </svg>
 )
