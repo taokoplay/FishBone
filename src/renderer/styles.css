@@ -1506,6 +1506,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+/* 放大文档：表格不再压在正文 760px 阅读度量内，用满可用宽度，宽表不再横向滚动 */
+.kb-expanded .md-table-wrap { max-width: none; }
 .md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.7; }
 .md-table th,
 .md-table td {

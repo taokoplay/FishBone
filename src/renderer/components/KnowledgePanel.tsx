@@ -165,6 +165,12 @@ function KnowledgeWorkspace({
     if (!doc) setDocumentExpanded(false)
   }, [doc])
 
+  /* 放大/还原会改变表格与代码块的容器宽度：此前横向滚过的残留偏移只会被浏览器
+     clamp 到新上限而不会归零，首列或代码开头会被裁出视口，切换后统一回到起点 */
+  useEffect(() => {
+    bodyRef.current?.querySelectorAll('.md-table-wrap, .md-code').forEach((block) => { block.scrollLeft = 0 })
+  }, [expanded])
+
   /* 所有浮层统一行为：点击外部收起、Esc 关闭 */
   useEffect(() => {
     const anyOpen = addMenuOpen || moreOpen || switcherOpen || !!mediaMenu || !!nodeMenu || !!lightbox
