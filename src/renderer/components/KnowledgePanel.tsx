@@ -118,7 +118,7 @@ function KnowledgeWorkspace({
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
-  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; path: string }>>([])
+  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string }>>([])
   const [sideWidth, setSideWidth] = useState(() => {
     const saved = Number(localStorage.getItem('fb.kbSideWidth'))
     return Number.isFinite(saved) && saved >= 200 && saved <= 480 ? saved : 264
@@ -1100,7 +1100,10 @@ function KnowledgeWorkspace({
                   onClick={() => switchVault(vault.path)}
                 >
                   {vaultGlyph}
-                  <span className="kb-vault-item-name">{vault.name}</span>
+                  <span className="kb-vault-item-text">
+                    <span className="kb-vault-item-name">{vault.label}</span>
+                    <span className="kb-vault-item-hint">{vault.hint}</span>
+                  </span>
                   {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
                 </button>
               ))}
