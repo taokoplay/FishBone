@@ -1690,13 +1690,14 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-vault-menu {
   top: auto;
   bottom: 44px;
+  /* 与底部栏（即侧栏内容区）同宽 */
   left: 0;
-  /* 单行菜单项：与侧栏同宽左右即可 */
-  width: 236px;
-  max-width: calc(100vw - 32px);
+  right: 0;
+  width: auto;
   min-width: 0;
-  max-height: 360px;
-  overflow-y: auto;
+  /* 内容很少，不需要滚动容器（曾设 max-height + overflow 触发了多余的底部留白） */
+  max-height: none;
+  overflow: visible;
 }
 
 .kb-vault-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -7264,8 +7265,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* 单行菜单项：高度沿用通用 30px，只把间距略微放开 */
 .kb-vault-menu .menu-item { height: 32px; gap: 10px; padding: 0 10px; }
 /* 分隔线与上下内容各留 8px，不贴字 */
-.kb-vault-menu { padding: 6px; }
-.kb-vault-menu .menu-sep { margin: 8px 4px; }
+.kb-vault-menu { padding: 4px; }
+.kb-vault-menu .menu-sep { margin: 4px 2px; }
 
 /* 解绑确认：把「会 / 不会发生什么」列清楚 */
 .kb-unbind-confirm { display: flex; flex-direction: column; gap: 8px; }
