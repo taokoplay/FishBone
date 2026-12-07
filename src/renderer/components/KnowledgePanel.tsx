@@ -118,7 +118,7 @@ function KnowledgeWorkspace({
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
   const [switcherOpen, setSwitcherOpen] = useState(false)
-  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string }>>([])
+  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>>([])
   const [sideWidth, setSideWidth] = useState(() => {
     const saved = Number(localStorage.getItem('fb.kbSideWidth'))
     return Number.isFinite(saved) && saved >= 200 && saved <= 480 ? saved : 264
@@ -582,6 +582,22 @@ function KnowledgeWorkspace({
   }
 
   /** 切到已知 Vault：MAS 沙箱下可能没有该目录的 bookmark，先确认授权，不行就让用户重选一次 */
+  /** 解绑当前项目的 Vault：只解除绑定，不动磁盘文件；解绑后这个库可以被别的项目绑定 */
+  async function unbindVault() {
+    if (!api || !project.vaultRoot) return
+    if (mode === 'edit' && !(await flushSave())) return
+    const confirmed = await confirmDialog({
+      title: '解绑知识库',
+      message: `将解除与「${baseName(project.vaultRoot)}」的绑定。\n\n磁盘上的文件不会被删除；解绑后这个知识库可以被其他项目绑定。`,
+      confirmLabel: '解绑',
+      danger: true,
+    })
+    if (!confirmed) return
+    api.vault.unbind(project.id)
+      .then(() => { onProjectPatch({ vaultRoot: '' }); setError('') })
+      .catch((err: Error) => setError(err.message || '解绑失败'))
+  }
+
   async function switchVault(target: string) {
     if (!api) return
     setSwitcherOpen(false)
@@ -1092,21 +1108,28 @@ function KnowledgeWorkspace({
         <div className="kb-vault-bar">
           {switcherOpen && (
             <div className="menu kb-vault-menu">
-              {knownVaults.map((vault) => (
-                <button
-                  key={vault.path}
-                  className="menu-item"
-                  title={vault.path}
-                  onClick={() => switchVault(vault.path)}
-                >
-                  {vaultGlyph}
-                  <span className="kb-vault-item-text">
-                    <span className="kb-vault-item-name">{vault.label}</span>
-                    <span className="kb-vault-item-hint">{vault.hint}</span>
-                  </span>
-                  {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
-                </button>
-              ))}
+              {knownVaults.map((vault) => {
+                /* 一个 Vault 只属于一个项目：别处的库能看见但不能直接抢，先让用户在原项目里解绑 */
+                const ownedByOther = Boolean(vault.ownerProject) && vault.ownerProject!.id !== project.id
+                return (
+                  <button
+                    key={vault.path}
+                    className={`menu-item${ownedByOther ? ' locked' : ''}`}
+                    title={ownedByOther ? `已属于项目「${vault.ownerProject!.name}」，一个知识库只能绑定一个项目` : vault.path}
+                    disabled={ownedByOther}
+                    onClick={() => switchVault(vault.path)}
+                  >
+                    {vaultGlyph}
+                    <span className="kb-vault-item-text">
+                      <span className="kb-vault-item-name">{vault.label}</span>
+                      <span className="kb-vault-item-hint">
+                        {ownedByOther ? `属于 ${vault.ownerProject!.name}` : vault.hint}
+                      </span>
+                    </span>
+                    {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
+                  </button>
+                )
+              })}
               {knownVaults.length > 0 && <div className="menu-sep" />}
               <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
                 {plusGlyph}
@@ -1116,6 +1139,11 @@ function KnowledgeWorkspace({
                 {folderGlyph}
                 <span className="kb-vault-item-name">打开本地仓库</span>
               </button>
+              {project.vaultRoot && (
+                <button className="menu-item" onClick={() => { setSwitcherOpen(false); unbindVault() }}>
+                  <span className="kb-vault-item-name">解绑当前知识库</span>
+                </button>
+              )}
             </div>
           )}
           <button

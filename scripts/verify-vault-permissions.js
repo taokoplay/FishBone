@@ -53,6 +53,30 @@ async function main() {
   const project = database.createProject({ name: '权限验证项目' })
   const vault = new VaultService(database)
   await vault.bind(project.id, vaultDir)
+
+  /* Vault 与项目是一对一：另一个项目不能抢同一个库 */
+  const other = database.createProject({ name: '另一个项目' })
+  await assert.rejects(
+    () => vault.bind(other.id, vaultDir),
+    /已属于项目「权限验证项目」/,
+    '同一个 Vault 不能被两个项目绑定',
+  )
+  assert.equal(database.getProject(other.id).vaultRoot, undefined, '拒绝后不留下绑定')
+  assert.equal(database.findProjectByVaultRoot(vaultDir)?.id, project.id, '按 Vault 能反查到项目')
+  /* 解绑后可以给别的项目 */
+  vault.unbind(project.id)
+  await vault.bind(other.id, vaultDir)
+  assert.equal(database.getProject(other.id).vaultRoot, path.resolve(vaultDir), '解绑后能被其他项目绑定')
+  vault.unbind(other.id)
+  await vault.bind(project.id, vaultDir)
+
+  /* 已知库列表带上归属信息，供菜单置灰 */
+  const known = await vault.listKnownVaults(other.id)
+  const owned = known.find((item) => item.path === path.resolve(vaultDir))
+  assert.equal(owned?.ownerProject?.name, '权限验证项目', '列表里标出该库属于哪个项目')
+  const knownForOwner = await vault.listKnownVaults(project.id)
+  assert.equal(knownForOwner.find((item) => item.path === path.resolve(vaultDir))?.ownerProject, null, '自己绑定的库不算被占用')
+
   const permissions = new VaultPermissionService(database)
 
   const configPath = path.join(profile, 'mcp.json')

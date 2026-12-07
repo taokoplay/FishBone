@@ -291,7 +291,7 @@ export interface DesktopApi {
     /** 读盘前确认目录授权（MAS 沙箱按需恢复 bookmark）；返回是否可访问 */
     ensureAccess(rootPath: string): Promise<boolean>
     unbind(projectId: string): Promise<void>
-    listKnown(projectId?: string): Promise<Array<{ name: string; /** 菜单显示名；通用名（知识库）时带父目录前缀 */ label: string; /** 次要提示：父目录或完整路径（~ 缩写） */ hint: string; path: string }>>
+    listKnown(projectId?: string): Promise<Array<{ name: string; /** 菜单显示名；通用名（知识库）时带父目录前缀 */ label: string; /** 次要提示：父目录或完整路径（~ 缩写） */ hint: string; path: string; /** 已绑定该库的项目；非空时菜单置灰，一个 Vault 只属于一个项目 */ ownerProject: { id: string; name: string } | null }>>
     inspect(rootPath: string): Promise<{ hasConfig: boolean; mdCount: number; name: string }>
     initConfig(rootPath: string): Promise<void>
     createInProject(projectId: string): Promise<VaultBinding>

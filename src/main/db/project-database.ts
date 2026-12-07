@@ -150,6 +150,8 @@ interface Storage {
   updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null
   deleteProject(id: string): void
   findProjectByDirectory(directory: string, excludeId?: string): Project | null
+  /** 按 Vault 根目录反查项目：一个 Vault 只属于一个项目 */
+  findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null
   getProject(id: string): Project | null
   setVaultRoot(projectId: string, rootPath: string | null): void
   /** 知识库 MCP 访问限制（只存显式配置，继承在读取时计算） */
@@ -857,6 +859,14 @@ class SqliteStorage implements Storage {
     const row = this.db
       .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE directory = ? AND id <> ? LIMIT 1')
       .get(directory, excludeId ?? '') as Record<string, string | null> | undefined
+    return row ? this.mapProject(row) : null
+  }
+
+  findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null {
+    if (!vaultRoot) return null
+    const row = this.db
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE vaultRoot = ? AND id <> ? LIMIT 1')
+      .get(vaultRoot, excludeId ?? '') as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
 
@@ -1889,6 +1899,11 @@ class MemoryStorage implements Storage {
     return this.projects.find((p) => p.id === id) ?? null
   }
 
+  findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null {
+    if (!vaultRoot) return null
+    return this.projects.find((item) => item.vaultRoot === vaultRoot && item.id !== excludeId) ?? null
+  }
+
   setVaultRoot(projectId: string, rootPath: string | null): void {
     const target = this.projects.find((p) => p.id === projectId)
     if (!target) return
@@ -2536,6 +2551,9 @@ export class ProjectDatabase {
   deleteProject(id: string): void { this.storage.deleteProject(id) }
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     return this.storage.findProjectByDirectory(directory, excludeId)
+  }
+  findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null {
+    return this.storage.findProjectByVaultRoot(vaultRoot, excludeId)
   }
 
   getProject(id: string): Project | null { return this.storage.getProject(id) }

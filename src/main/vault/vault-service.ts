@@ -113,6 +113,9 @@ export class VaultService {
     const stat = await fs.stat(root).catch(() => null)
     if (!stat) throw new Error('无法访问该目录：未授权或不存在，请在文件选择器中重新选择')
     if (!stat.isDirectory()) throw new Error('Vault 根路径必须是目录')
+    /* 一个 Vault 只属于一个项目：权限锁、索引、MCP 读取都按项目隔离，共用会让两边串 */
+    const owner = this.database.findProjectByVaultRoot(root, projectId)
+    if (owner) throw new Error(`这个 Vault 已属于项目「${owner.name}」，一个知识库只能绑定一个项目。想给当前项目用，请先在那个项目里解绑。`)
     this.database.setVaultRoot(projectId, root)
     vaultIndexChanged(this.database, projectId)
     return { projectId, rootPath: root, connectedAt: new Date().toISOString() }
@@ -136,16 +139,23 @@ export class VaultService {
   }
 
   /** 读取本机 Obsidian 已登记的 Vault 列表（含项目当前绑定的库） */
-  async listKnownVaults(projectId?: string): Promise<Array<{ name: string; label: string; hint: string; path: string }>> {
+  async listKnownVaults(projectId?: string): Promise<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>> {
     const configPath = path.join(appDataDir(), 'obsidian', 'obsidian.json')
     const raw = await fs.readFile(configPath, 'utf8').catch(() => null)
-    const found: Array<{ name: string; label: string; hint: string; path: string }> = []
+    const found: Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }> = []
     const seen = new Set<string>()
 
     const push = (target: string): void => {
       if (!target || seen.has(target)) return
       seen.add(target)
-      found.push({ name: path.basename(target), ...vaultLabels(target), path: target })
+      /* 已被其他项目绑定的库照常列出，但带上归属信息，菜单里置灰说明 */
+      const owner = this.database.findProjectByVaultRoot(target, projectId)
+      found.push({
+        name: path.basename(target),
+        ...vaultLabels(target),
+        path: target,
+        ownerProject: owner ? { id: owner.id, name: owner.name } : null,
+      })
     }
 
     if (raw) {
@@ -162,13 +172,12 @@ export class VaultService {
       }
     }
 
-    // 项目当前绑定的库也放进列表，保证切换菜单里有当前项
-    if (projectId) {
-      const current = this.database.getProject(projectId)?.vaultRoot
-      if (current) {
-        const ok = await fs.stat(current).then((s) => s.isDirectory()).catch(() => false)
-        if (ok) push(current)
-      }
+    /* 所有项目已绑定的库都列出来：菜单就是一张「项目 ↔ Vault」映射表，
+     * 别的项目的库能看到（置灰），当前项目的库打勾 */
+    for (const item of this.database.listProjects()) {
+      if (!item.vaultRoot) continue
+      const ok = await fs.stat(item.vaultRoot).then((s) => s.isDirectory()).catch(() => false)
+      if (ok) push(item.vaultRoot)
     }
 
     return found

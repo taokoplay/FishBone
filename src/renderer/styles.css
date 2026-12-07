@@ -1709,6 +1709,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-vault-menu .menu-item { align-items: flex-start; }
 .kb-vault-menu .menu-item > svg { margin-top: 2px; }
 .kb-vault-check { color: var(--muted); font-size: 12px; flex: none; }
+/* 已属于其他项目的库：能看见但不可选 */
+.kb-vault-menu .menu-item.locked { opacity: 0.5; cursor: default; }
+.kb-vault-menu .menu-item.locked:hover { background: transparent; }
+.kb-vault-menu .menu-item.locked .kb-vault-item-hint { color: var(--danger); opacity: 0.9; }
 
 /* ══ 全局搜索弹层 ══ */
 .gs-overlay {
