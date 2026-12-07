@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 15
+version: 17
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -167,12 +167,17 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 - **结构真相只有一份**：数据库结构存 `<分组>/schema.dbml`，接口存 `<分组>/openapi.yaml`，都是知识库里的普通文件，Obsidian 可读、git 跟版本、受权限锁约束。不要再生成 Markdown 字段表或接口表格。
 - `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
-- **一个文件可装多个库**：表加 `schema: 'cache'` 字段即属于该库（省略 = public）；DBML 里写 `Table cache.books { … }`，Ref 跨库要带前缀 `Ref: main.books.id < cache.parsed.book_id`。按库推送（tables 全在同一 schema）到已有 `schema.dbml` 时是**合并**不是覆盖；`.sqlite` 导入也并进已有文件。`@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀。
+- **先判断切一个文件还是多个**，按「是不是同一份数据的不同视角」，不是按库的数量：
+  - **跨平台 / 跨端且表结构不同**（后端、管理后台、iOS / Android 用户端；或不同产品线共用一个项目）→ **一个平台一个 `.dbml`**：`数据库设计/后端.dbml`、`数据库设计/iOS.dbml`，**每次同步都传 `name` 或 `path`**（不传会落到默认 `schema.dbml`，凭空多一份谁都不是的表）。各平台同名表各写各的，不为「统一」硬凑；跨文件不画 Ref，共享表在 Table Note 注明「与 X 同源」。
+  - **同一平台内的多个库**（主库 + 缓存库 + 本地 `.sqlite`，同一套代码、有真实跨库引用）→ **合并成一个文件**，表名带库前缀 `Table cache.parsed_txt { … }`，Ref 跨库也带前缀。按库推送（tables 全在同一 schema）到已有文件时是**合并**不是覆盖，`.sqlite` 导入也并进已有文件。
+  - `@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀；单库文件不用前缀。拿不准就问「这几个端是同一套数据吗」。
 - `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
 - **接口分类用层级 tag**：`tags: ['App/用户中心/我的资产']`，知识库接口视图渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。一个接口一个 tag 就够，不要为了分类给它塞多个。
 - 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免一个库两份），没有就按 get_organization_rules 的分组新建；`name` 是文件名（不含扩展名），多库 / 多服务传不同 name。
 - **中文名写 alias**：`Table db_books as 书架表`，表头显示为「表名 + 中文名标签」，左侧清单只显示真实表名；`Note` 只写简介，不要当名字用。
 - **跨表说明不进 DBML**：DBML 视图只渲染结构，`Project` 的 Note 不显示；设计原则 / 身份约定 / 级联取舍另写一篇 `设计原则.md` 与 `[[schema.dbml]]` 互链。
+- **表简介（Table Note）要一眼看懂**：第一句直说「这张表存什么」（「书架主记录：身份、资料、低频个人状态、封面意图」，不是「图书信息表」）；第二句起写取舍与边界（刻意不拆表的理由、与其他表的分工）；1–3 句，字段级规则不进这里。
+- **字段 note 要能直接照着写代码**：枚举列出全部取值 + 非法值处理；外键写指向哪张表 + 删父怎么办；`NULL` 的含义（不是「无」）与默认值含义；格式（UTC 毫秒 / BCP-47 / 六位色值 / JSON 校验）；回退链。主键唯一可空用 `[pk]` `[unique]` `[not null]`，别在 note 里重复。
 - **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
 - **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。
 - 同步后返回 `path` 和表数 / 接口数，向用户报「已写入 知识库/<path>，在知识库里点开可看表结构和 ER 图」。

@@ -129,7 +129,18 @@ async function main() {
 
     const guide = await client.callTool({ name: 'get_document_guide', arguments: { type: 'api' } }, undefined, { timeout })
     const text = guide.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
-    assert.match(text, /接口详情/)
+    /* 接口规范已改成「OpenAPI 存结构，Markdown 只写约定」：结构不再手抄成 Markdown 表格 */
+    assert.match(text, /接口约定/)
+    assert.match(text, /OpenAPI 存结构/)
+    assert.doesNotMatch(text, /接口详情/)
+
+    /* 数据库规范：跨平台分文件 vs 同平台多库合并的界线，以及表/字段说明要求 */
+    const dbGuide = await client.callTool({ name: 'get_document_guide', arguments: { type: 'database' } }, undefined, { timeout })
+    const dbText = dbGuide.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n')
+    assert.match(dbText, /一个文件还是多个文件/)
+    assert.match(dbText, /一个平台一个/)
+    assert.match(dbText, /表的简介要一眼看懂/)
+    assert.match(dbText, /字段说明要能直接用/)
 
     const input = { name: 'HTTP 建档', category: '建档回归', types: ['SDK'] }
     const createProject = (args) => client.callTool({ name: 'create_project', arguments: args }, undefined, { timeout })
