@@ -1,5 +1,5 @@
 import { ActivityRecorder, type ActivityOutcome } from '../activity-feed'
-import { classifyTool } from './mcp-activity'
+import { classifyTool, dataChangeDomain } from './mcp-activity'
 import { resolveDomainProject } from './mcp-domain'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -811,6 +811,11 @@ export function createFishboneMcpServer(
     const outcome: ActivityOutcome = 'isError' in result && result.isError ? (committed ? 'partial' : 'failed') : 'succeeded'
     finish!(outcome, outcome === 'failed' ? undefined : resource, projectId, committedVersion,
       knowledgeOperation && { knowledgeOperation, documentPath })
+    /* 写成功才通知界面重拉：用户正看着 FishBone 时 Agent 写入，不能等到切窗口才看到 */
+    if (outcome === 'succeeded' && tool.write) {
+      const changed = dataChangeDomain(descriptor.domain)
+      if (changed) options.onDataChanged?.(changed)
+    }
     return result
   })
 

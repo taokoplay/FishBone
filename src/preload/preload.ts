@@ -70,6 +70,15 @@ const api: DesktopApi = {
     get: () => ipcRenderer.invoke('pet:get'),
     set: (enabled) => ipcRenderer.invoke('pet:set', enabled),
   },
+  dataChange: {
+    onChanged: (callback) => {
+      /* 频道名与 shared/data-change.ts 的 DATA_CHANGED_CHANNEL 保持一致；
+       * preload 在沙箱里跑，不能 require 相对模块，所以这里写字面量（同本文件其他频道） */
+      const listener = (_event: unknown, payload: Parameters<typeof callback>[0]) => callback(payload)
+      ipcRenderer.on('data:changed', listener)
+      return () => { ipcRenderer.removeListener('data:changed', listener) }
+    },
+  },
   projectCategories: {
     list: () => ipcRenderer.invoke('projectCategories:list'),
     create: (name) => ipcRenderer.invoke('projectCategories:create', name),

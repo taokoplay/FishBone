@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { ListResourcesRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { McpToolProfile } from './mcp-config'
+import type { DataChangeDomain } from '../../shared/data-change'
 
 /** 工具目录与校验器只依赖静态 schema：缓存一次，供每个 HTTP 会话复用 */
 export interface FishboneMcpOptions {
@@ -19,6 +20,11 @@ export interface FishboneMcpOptions {
   toolProfile?: McpToolProfile
   /** 每次创建项目时读取客户端当前的默认存储目录。 */
   defaultProjectDir?: () => string
+  /**
+   * 写工具成功后通知宿主界面刷新对应数据。
+   * 只在结果无错时调用；宿主负责合并短时间内的多次调用再广播。
+   */
+  onDataChanged?: (domain: DataChangeDomain) => void
 }
 
 /** 一个内置技能：name/version/sha256 是副本比对的三个锚点 */

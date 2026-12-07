@@ -670,6 +670,8 @@ function App(): React.JSX.Element {
   }, [])
   /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
   const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
+  /** 后台写入后的全局信号：给「自有一份数据加载」的页面（控制舱）用来重拉 */
+  const [dataChangeTick, setDataChangeTick] = useState(0)
   /** 项目概况「知识库」卡片：文档数与文件夹数；null = 尚未绑定知识库 */
   const [vaultStatsByProject, setVaultStatsByProject] = useState(() => new Map<string, {
     root: string; refreshTick: number; docs: number; folders: number
@@ -871,6 +873,34 @@ function App(): React.JSX.Element {
     reloadInspirations()
     setKnowledgeRefreshTick((tick) => tick + 1)
   }
+
+  /**
+   * 后台写入（MCP / Agent）后按域重拉。
+   *
+   * 只刷列表与文件树，不碰正在编辑的内容：知识库编辑器由 KnowledgeWorkspace
+   * 的 `mode === 'edit' && dirty` 守卫跳过，任务编辑器用的是挂载时的
+   * useState 初值，重拉列表不会重置草稿。
+   */
+  useEffect(() => {
+    return window.desktopApi?.dataChange.onChanged((event) => {
+      const domains = new Set(event.domains)
+      setDataChangeTick((tick) => tick + 1)
+      if (domains.has('projects')) refreshProjectsFromDisk()
+      const projectId = activeRef.current
+      if (projectId && domains.has('tasks')) loadTasks(projectId)
+      if (projectId && domains.has('versions')) {
+        window.desktopApi?.versions.list(projectId).then((list) => setVers(list)).catch(() => undefined)
+      }
+      if (projectId && domains.has('inspirations')) {
+        window.desktopApi?.inspirations.list(projectId, { limit: 200, offset: 0 })
+          .then((rows) => setProjectIns(rows))
+          .catch(() => undefined)
+        reloadInspirations()
+      }
+      /* 知识库只递增信号量：文件树重拉，打开中的正文交给 KnowledgeWorkspace 自己判断 */
+      if (domains.has('knowledge')) setKnowledgeRefreshTick((tick) => tick + 1)
+    })
+  }, [])
 
   useEffect(() => {
     const refresh = () => {
@@ -2381,6 +2411,7 @@ function App(): React.JSX.Element {
         ) : module === 'cockpit' ? (
           <CockpitPage
             projects={projects}
+            refreshSignal={dataChangeTick}
             onOpenTask={(projectId, kind, row) => {
               setActiveProject(projectId)
               setExpanded(projectId)

@@ -20,6 +20,11 @@ interface Props {
   onOpenProject: (projectId: string) => void
   /** 进入某项目的任务清单 */
   onOpenTaskList: (projectId: string) => void
+  /**
+   * 后台写入（MCP / Agent）后递增，用来重拉各项目的任务与版本。
+   * 本页自己按项目查数据，不共用 main.tsx 的状态，所以要单独通知。
+   */
+  refreshSignal?: number
 }
 
 /** 需求优先级 / BUG 严重程度换算成统一排序权重（0 最高） */
@@ -121,7 +126,7 @@ function ProgressStat({ completed, total, today, kind }: { completed: number; to
 const VERIFY_WARN_DAYS = 3
 const STALE_DAYS = 7
 
-export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskList }: Props) {
+export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskList, refreshSignal }: Props) {
   const [tasks, setTasks] = useState<Array<{ projectId: string; kind: TaskKind; rows: Array<Requirement | Bug> }>>([])
   const [versions, setVersions] = useState<Array<{ projectId: string; rows: ReleaseVersionWithBuilds[] }>>([])
   const [loading, setLoading] = useState(true)
@@ -153,7 +158,7 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
     }
   }, [projects])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshSignal])
 
   const versionById = useMemo(() => {
     const map = new Map<string, ReleaseVersionWithBuilds>()

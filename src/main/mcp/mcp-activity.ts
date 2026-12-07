@@ -1,8 +1,18 @@
 import type { ActivityDescriptor } from '../activity-feed'
 import type { ActivityAction, ActivityDomain, ActivitySubject } from '../../shared/activity'
+import type { DataChangeDomain } from '../../shared/data-change'
 
 const domains: Readonly<Record<string, ActivityDomain>> = {
   knowledge: 'knowledge', versions: 'version', tasks: 'task', inspirations: 'inspiration', basic: 'project',
+}
+
+/** 调用记录的域（单数）→ 界面要重拉的域（复数）；other（如 propose_capture）不触发刷新 */
+const changeDomains: Partial<Record<ActivityDomain, DataChangeDomain>> = {
+  project: 'projects', task: 'tasks', version: 'versions', inspiration: 'inspirations', knowledge: 'knowledge',
+}
+
+export function dataChangeDomain(domain: ActivityDomain): DataChangeDomain | null {
+  return changeDomains[domain] ?? null
 }
 
 /** All strings returned by this classifier come from a closed taxonomy. */

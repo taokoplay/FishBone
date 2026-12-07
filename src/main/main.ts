@@ -37,6 +37,7 @@ import { applySkillUpdate, inspectSkillInstallations, skillInstallRoots } from '
 import { startMcpHttpServer } from './mcp/mcp-http'
 import type { McpToolProfile, VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { ProjectType } from '../shared/models'
+import { DATA_CHANGED_CHANNEL, type DataChangeDomain, type DataChangedEvent } from '../shared/data-change'
 import type { VersionPageQuery } from '../shared/version-page'
 import type { TaskKind, TaskPageQuery } from '../shared/task-page'
 import type { ReleaseVersionStatus } from '../shared/models'
@@ -157,6 +158,30 @@ function openActivityPanel(): void {
   if (opening || wc.isLoadingMainFrame()) wc.once('did-finish-load', notify)
   else notify()
 }
+/**
+ * MCP 写成功后通知界面重拉数据。
+ *
+ * Agent 一次任务往往连续调多个写工具（同步 10 张表可能分几次 push），
+ * 每个都广播会让界面反复重拉；这里攒 300ms 合并成一次，同域去重。
+ */
+const pendingChanges = new Set<DataChangeDomain>()
+let changeTimer: ReturnType<typeof setTimeout> | null = null
+function queueDataChange(domain: DataChangeDomain): void {
+  pendingChanges.add(domain)
+  if (changeTimer) return
+  changeTimer = setTimeout(() => {
+    changeTimer = null
+    const domains = [...pendingChanges]
+    pendingChanges.clear()
+    if (domains.length === 0) return
+    const event: DataChangedEvent = { domains, origin: 'mcp', at: Date.now() }
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(DATA_CHANGED_CHANNEL, event)
+    }
+  }, 300)
+  changeTimer.unref?.()
+}
+
 function publishActivity(): void {
   const next = guiActivity.snapshot(activityCache.cursor)
   if (!next) return
@@ -999,6 +1024,7 @@ async function syncMcpHttp(): Promise<void> {
           ensureDirectoryAccess(directory)
           return directory
         },
+        onDataChanged: queueDataChange,
       },
       {
         port: config.http.port,

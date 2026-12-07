@@ -7,6 +7,7 @@ import type { VaultService } from '../vault/vault-service'
 import type { VaultPermissionService } from '../vault/vault-permissions'
 import type { CaptureInbox } from '../capture/capture-inbox'
 import { DEFAULT_MCP_HTTP_PORT, createFishboneMcpServer, type McpAccessKey } from './mcp-server'
+import type { DataChangeDomain } from '../../shared/data-change'
 
 /** HTTP 端点的固定路径：客户端配置里只需填 host + 端口 */
 const MCP_HTTP_PATH = '/mcp'
@@ -91,6 +92,8 @@ export async function startMcpHttpServer(
     defaultProjectDir: () => string
     skillsDir?: string
     capture?: CaptureInbox
+    /** 写工具成功后转发给宿主，由宿主合并后广播给界面 */
+    onDataChanged?: (domain: DataChangeDomain) => void
   },
   options: McpHttpOptions,
 ): Promise<McpHttpHandle> {
@@ -135,6 +138,7 @@ export async function startMcpHttpServer(
       clientName: key.name,
       toolProfile: key.profile,
       defaultProjectDir: deps.defaultProjectDir,
+      onDataChanged: deps.onDataChanged,
     }, deps.capture)
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

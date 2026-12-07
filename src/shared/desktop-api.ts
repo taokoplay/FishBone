@@ -212,6 +212,13 @@ export interface DesktopApi {
     get(): Promise<boolean>
     set(enabled: boolean): Promise<boolean>
   }
+  /**
+   * 后台写入（MCP / 脚本）成功后主进程广播的数据变更。
+   * 宿主已按 300ms 合并同域调用，回调里拿到的是一次去重后的结果。
+   */
+  dataChange: {
+    onChanged(callback: (event: import('./data-change').DataChangedEvent) => void): () => void
+  }
   projectCategories: {
     list(): Promise<string[]>
     create(name: string): Promise<string[]>
