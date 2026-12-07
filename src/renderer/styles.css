@@ -1691,8 +1691,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   top: auto;
   bottom: 44px;
   left: 0;
-  /* 只剩标题 + 几个操作，比侧栏略宽即可 */
-  width: 268px;
+  /* 库名（项目 › 知识库）+ 路径两行要放得下 */
+  width: 320px;
   max-width: calc(100vw - 32px);
   min-width: 0;
   max-height: 360px;
@@ -7267,23 +7267,9 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
 }
 
-/* Vault 菜单标题：当前库名 + 路径，替代原来的长列表 */
-.kb-vault-menu-title {
-  display: flex; flex-direction: column; gap: 3px;
-  padding: 2px 10px 8px; min-width: 0;
-}
-.kb-vault-menu-title .kb-vault-item-name {
-  font-size: 12.5px; font-weight: 600; color: var(--ink); line-height: 1.4;
-}
-/* 路径太长时从左侧省略：用左向渐隐遮罩，不用 direction:rtl（会把 `~` 排到末尾） */
-.kb-vault-menu-title .kb-vault-item-hint {
-  font-size: 10.5px; color: var(--muted); line-height: 1.4;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  mask-image: linear-gradient(to right, transparent, #000 18px);
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px);
-}
-/* 菜单项之间留出气口：默认 30px 高 + 无间距会显得挤 */
-.kb-vault-menu .menu-item { height: 34px; gap: 10px; padding: 0 10px; }
+/* 两行菜单项（名称 + 路径）：高度自适应，不能沿用固定 30px */
+.kb-vault-menu .menu-item { height: auto; min-height: 34px; gap: 10px; padding: 6px 10px; align-items: flex-start; }
+.kb-vault-menu .menu-item > svg { margin-top: 2px; }
 /* 分隔线与上下内容各留 8px，不贴字 */
 .kb-vault-menu { padding: 6px; }
 .kb-vault-menu .menu-sep { margin: 8px 4px; }

@@ -92,6 +92,7 @@ function KnowledgeWorkspace({
   const [creatingKind, setCreatingKind] = useState<'doc' | 'folder'>('doc')
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>>([])
   const [installTip, setInstallTip] = useState(false)
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
   const [documentExpanded, setDocumentExpanded] = useState(false)
@@ -579,6 +580,38 @@ function KnowledgeWorkspace({
     setCollapsed(allCollapsed ? new Set() : new Set(allDirPaths))
   }
 
+  function loadKnownVaults() {
+    if (!api) return
+    api.vault.listKnown(project.id)
+      .then((list) => setKnownVaults(list))
+      .catch(() => setKnownVaults([]))
+  }
+
+  /** 切到另一个已知 Vault：MAS 沙箱下可能没有该目录的 bookmark，先确认授权，不行就让用户重选一次 */
+  async function switchVault(target: string) {
+    if (!api) return
+    setSwitcherOpen(false)
+    if (target === project.vaultRoot) return
+    if (mode === 'edit' && !(await flushSave())) return
+    const accessible = await api.vault.ensureAccess(target).catch(() => false)
+    if (!accessible) {
+      const picked = await api.dialog.pickDirectory(target)
+      if (!picked) { setError('该目录尚未授权访问，请重新选择目录'); return }
+      acceptPickedDirectory(picked)
+      return
+    }
+    setBusy(true)
+    try {
+      await api.vault.bind(project.id, target)
+      onProjectPatch({ vaultRoot: target })
+      setError('')
+    } catch (err) {
+      setError((err as Error).message || '切换失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   /** 解绑当前项目的 Vault：只解除绑定，不动磁盘文件；解绑后这个库可以被别的项目绑定 */
   async function unbindVault() {
     if (!api || !project.vaultRoot) return
@@ -1029,6 +1062,17 @@ function KnowledgeWorkspace({
                     </>
                   )
                 })()}
+                {project.vaultRoot && (
+                  <>
+                    <div className="menu-sep" />
+                    <button
+                      className="menu-item danger"
+                      onClick={() => { setMoreOpen(false); unbindVault() }}
+                    >
+                      <span>解绑当前知识库</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1080,31 +1124,40 @@ function KnowledgeWorkspace({
 
         <div className="kb-vault-bar">
           {switcherOpen && (
-            /* 一对一绑定：菜单只放操作，不再列其他项目的库（绑不上）或 Obsidian 历史库（噪音） */
+            /* 一对一绑定：只列当前项目的库（打勾），换库走「打开本地仓库」；解绑在右上角「更多」里 */
             <div className="menu kb-vault-menu">
-              <div className="kb-vault-menu-title">
-                <span className="kb-vault-item-name">{vaultDisplayName}</span>
-                <span className="kb-vault-item-hint">{shortPath(vaultRoot ?? '')}</span>
-              </div>
-              <div className="menu-sep" />
-              <button className="menu-item" onClick={() => { setSwitcherOpen(false); pickVault() }}>
-                {folderGlyph}
-                <span className="kb-vault-item-name">打开本地仓库…</span>
-              </button>
+              {knownVaults.map((vault) => (
+                <button
+                  key={vault.path}
+                  className="menu-item"
+                  title={vault.path}
+                  onClick={() => { setSwitcherOpen(false); if (vault.path !== project.vaultRoot) switchVault(vault.path) }}
+                >
+                  {vaultGlyph}
+                  <span className="kb-vault-item-text">
+                    <span className="kb-vault-item-name">{vault.label}</span>
+                    <span className="kb-vault-item-hint">{vault.hint}</span>
+                  </span>
+                  {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
+                </button>
+              ))}
+              {knownVaults.length > 0 && <div className="menu-sep" />}
               <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
                 {plusGlyph}
-                <span className="kb-vault-item-name">在项目目录新建 Vault</span>
+                <span className="kb-vault-item-name">创建新 Vault</span>
               </button>
-              <div className="menu-sep" />
-              <button className="menu-item danger" onClick={() => { setSwitcherOpen(false); unbindVault() }}>
-                <span className="kb-vault-item-name">解绑当前知识库</span>
+              <button className="menu-item" onClick={() => { setSwitcherOpen(false); pickVault() }}>
+                {folderGlyph}
+                <span className="kb-vault-item-name">打开本地仓库</span>
               </button>
             </div>
           )}
           <button
             className="kb-vault-switch"
             onClick={() => {
-              setSwitcherOpen((open) => !open)
+              const next = !switcherOpen
+              setSwitcherOpen(next)
+              if (next) loadKnownVaults()
             }}
           >
             <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
