@@ -104,24 +104,12 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
   )
 }
 
-/** 表的中文名：优先 alias，否则用 Note 第一句（到句号 / 换行） */
+/**
+ * 表的中文名：只认 DBML 的 alias（`Table books as 书架表`）。
+ * 不从 Note 里猜——Note 是简介，不是名字。
+ */
 function displayAlias(table: DbmlTable): string | null {
-  if (table.alias && table.alias !== table.name) return table.alias
-  const first = firstSentenceOf(table.note)
-  return first || null
-}
-
-function firstSentenceOf(note: string | undefined): string {
-  if (!note) return ''
-  return note.split(/[。\n]/)[0]?.trim() ?? ''
-}
-
-/** 简介：Note 去掉首句后剩下的内容；没有就不渲染，避免和标题重复 */
-function remainingNote(table: DbmlTable): string | null {
-  if (!table.note) return null
-  const first = firstSentenceOf(table.note)
-  const rest = table.note.slice(first.length).replace(/^[。\n]+/, '').trim()
-  return rest || null
+  return table.alias && table.alias !== table.name ? table.alias : null
 }
 
 /** 左侧表清单按 TableGroup 分组（按声明顺序，未分组放最后）；库由上层筛选，单库视角不需要再分层 */
@@ -157,9 +145,9 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
     <>
       <header className="dbml-table-header">
         <div className="dbml-table-title">
-          {/* 中文名做主标题（alias，没有则用表名）；物理表名单独占一行做副标题；简介放最后一行 */}
+          {/* 中文名（alias）做主标题、物理表名做副标题；Table Note 作为简介跟在下面 */}
           <h3>
-            {/* 有中文名时它做主标题，表名做副标题；没有中文名时只显示表名，不重复 */}
+            {/* 有 alias 时它做主标题、表名做副标题；没有 alias 时只显示表名 */}
             {displayAlias(table) ? (
               <>
                 {displayAlias(table)}
@@ -169,7 +157,7 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
               <span className="dbml-table-name-main dbml-table-name-main--solo">{table.name}</span>
             )}
           </h3>
-          {remainingNote(table) && <p className="dbml-table-note">{remainingNote(table)}</p>}
+          {table.note && <p className="dbml-table-note">{table.note}</p>}
         </div>
         <span className="dbml-count">{table.columns.length} 字段</span>
       </header>

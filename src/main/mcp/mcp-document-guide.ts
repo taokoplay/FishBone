@@ -34,6 +34,7 @@ const DATABASE_DOC_TEMPLATE = [
   '- 一个库一个文件：`<分组>/schema.dbml`；多库用 `<库名>.dbml`。分组按 get_organization_rules，常见为「数据库设计」或「技术方案」。',
   '- 推荐用 sync_database_design 工具：传 `tables`（归一化后自动生成 DBML）或 `dbml` 全文（已有文件时先 read_document 再整份传回，手写 note 不丢）。',
   '- 标识符含空格或连字符时必须用双引号：`Table "db_books 书架表"`；纯中文、下划线、数字开头都可以直接写。TableGroup 成员一行一个；同一对端点只能有一条 Ref。',
+  '- **中文名用 alias**：`Table db_books as 书架表 { … }`。知识库左侧清单与表头都显示 alias，物理表名做副标题；Note 只写简介，不要拿 Note 当名字。',
   '- 类型按方言原样保留（`VARCHAR(255)`、`TEXT`、`jsonb`），只统一主键 / 外键 / 可空语义，不跨方言归一。',
   '- 一个项目多个库（主库 / 缓存 / 另一个 .sqlite）放同一个 `.dbml`：表名带库前缀 `Table cache.parsed_txt { … }`，Ref 跨库也带前缀；不要用 `Schema { }` 块（解析器不认）。单库文件不用前缀。',
   '',
