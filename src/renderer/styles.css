@@ -1699,6 +1699,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-vault-switch:hover { background: var(--fill-hover); color: var(--ink); }
 .kb-vault-switch-glyph { display: flex; color: var(--muted); flex: none; }
+/* 侧栏收起时按钮只剩图标：让它水平居中，不被 gap / padding 挤到一边 */
+.app-shell.sidebar-collapsed .kb-vault-bar .kb-vault-switch { justify-content: center; gap: 0; padding: 0; }
 .kb-vault-switch-name {
   flex: 1;
   min-width: 0;
