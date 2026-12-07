@@ -56,6 +56,9 @@ export function FolderOption({
   )
 }
 
+/** 每级缩进像素：16 偏大，子级容易顶到右边；12 刚好能看出层级又不浪费宽度 */
+const INDENT = 12
+
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
 }: {
@@ -78,7 +81,7 @@ export function TreeView({
           <div key={dir.path} className="kb-dir-group">
             <button
               className="kb-dir"
-              style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 10, width: `calc(100% + ${depth * 16}px)` }}
+              style={{ marginLeft: -depth * INDENT, paddingLeft: depth * INDENT + 10, width: `calc(100% + ${depth * INDENT}px)` }}
               onClick={() => onToggle(dir.path)}
               onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
@@ -127,7 +130,7 @@ export function TreeView({
           <button
             key={file.path}
             className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
-            style={{ marginLeft: -depth * 16, paddingLeft: depth * 16 + 29, width: `calc(100% + ${depth * 16}px)` }}
+            style={{ marginLeft: -depth * INDENT, paddingLeft: depth * INDENT + 29, width: `calc(100% + ${depth * INDENT}px)` }}
             title={file.ext ? `${file.path}（${file.ext}）` : file.path}
             onClick={() => onPickFile(file)}
             onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
