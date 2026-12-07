@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-07T12:07:13.688Z",
+  "generatedAt": "2026-12-07T12:41:38.177Z",
   "skills": [
     {
       "name": "fishbone-skills",
-      "version": 13,
-      "sha256": "f867b83426e4084420cc4c2567245c9ae69e07ffcae40818efcb764becb4bd3d"
+      "version": 14,
+      "sha256": "1485239fea85bd6e5e56bfa179c0911db4fc79aaaa1df8687b011ba20d7d3c07"
     }
   ]
 }

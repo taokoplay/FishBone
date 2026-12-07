@@ -23,26 +23,28 @@ const DOCUMENT_STYLE_GUIDE = [
 ].join('\n')
 
 /**
- * 数据库设计规范：结构用 .dbml 单文件（知识库按扩展名渲染表结构 / ER 图），说明全部写进 Note，不另建 Markdown 字段表。
+ * 数据库设计规范：结构用 .dbml 单文件（知识库按扩展名渲染表结构 / ER 图），表的说明写 Table Note；
+ * 跨表的约定 / 取舍另写 Markdown 文档——DBML 视图只渲染结构，Project Note 不进界面。
  * 解析器实测约束：标识符含空格 / 连字符时必须双引号；TableGroup 成员一行一个；同一对端点只能有一条 Ref。
  */
 const DATABASE_DOC_TEMPLATE = [
   '## 数据库设计：DBML 单文件',
-  '结构事实（表、字段、外键、索引）和设计说明（职责、取舍、规则）全部写在一个 `.dbml` 文件里，不要再写 Markdown 字段表。',
+  '结构事实（表、字段、外键、索引）写在一个 `.dbml` 文件里；**不要再写 Markdown 字段表**，但跨表的设计说明要单独写一篇 Markdown（DBML 视图只渲染结构，Project Note 不显示）。',
   '',
   '### 落盘',
   '- 一个库一个文件：`<分组>/schema.dbml`；多库用 `<库名>.dbml`。分组按 get_organization_rules，常见为「数据库设计」或「技术方案」。',
   '- 推荐用 sync_database_design 工具：传 `tables`（归一化后自动生成 DBML）或 `dbml` 全文（已有文件时先 read_document 再整份传回，手写 note 不丢）。',
   '- 标识符含空格或连字符时必须用双引号：`Table "db_books 书架表"`；纯中文、下划线、数字开头都可以直接写。TableGroup 成员一行一个；同一对端点只能有一条 Ref。',
-  '- **中文名用 alias**：`Table db_books as 书架表 { … }`。知识库左侧清单与表头都显示 alias，物理表名做副标题；Note 只写简介，不要拿 Note 当名字。',
+  '- **中文名用 alias**：`Table db_books as 书架表 { … }`。表头显示「表名 + 中文名标签」，左侧清单只显示真实表名；Note 只写简介，不要拿 Note 当名字。',
   '- 类型按方言原样保留（`VARCHAR(255)`、`TEXT`、`jsonb`），只统一主键 / 外键 / 可空语义，不跨方言归一。',
+  '- **跨表说明不进 DBML**：设计原则、身份约定、级联取舍另写一篇 `<分组>/设计原则.md` 并用 `[[schema.dbml]]` 互链；Table Note 只写这一张表的职责与字段外的取舍。',
   '- 一个项目多个库（主库 / 缓存 / 另一个 .sqlite）放同一个 `.dbml`：表名带库前缀 `Table cache.parsed_txt { … }`，Ref 跨库也带前缀；不要用 `Schema { }` 块（解析器不认）。单库文件不用前缀。',
   '',
   '### 结构模板',
   '```dbml',
   'Project <库名> {',
   "  database_type: 'SQLite'",
-  "  Note: '''整库说明：存什么、什么不存、与其他库的关系'''",
+  "  /* 不要在这里写整库说明：DBML 视图只渲染结构，跨表约定写同分组的 Markdown */",
   '}',
   '',
   'Table <表名> [headercolor: #3b9cec] {',

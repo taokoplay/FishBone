@@ -144,7 +144,7 @@ export function DbmlPreview({ content, onShowSource }: Props) {
           <button type="button" className={mode === 'er' ? 'on' : ''} aria-pressed={mode === 'er'} onClick={() => setMode('er')}>ER 关系图</button>
         </div>
       </div>
-      {schema.note && <p className="dbml-project-note">{schema.note}</p>}
+      {/* 文件级说明不进视图：DBML 只负责结构，跨表约定写 Markdown 文档 */}
       {mode === 'structure' ? (
         <DbmlStructureView schema={scopedSchema} selected={current} onSelect={setSelected} />
       ) : (
