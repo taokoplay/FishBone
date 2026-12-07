@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 14
+version: 15
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -150,9 +150,9 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
-- 数据库设计用 **DBML 单文件**（`schema.dbml`），结构 + 说明都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写 note、引用行为写 Ref 的 delete/update、跨表原则写 Table Note。
-- 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）；鉴权 / 错误格式这类跨接口约定才写 Markdown。
-- 接口文档四件套：请求参数表、响应字段表 + 脱敏示例、错误码表、副作用与幂等。
+- 数据库设计用 **DBML 单文件**（`schema.dbml`），结构调整方都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写字段 note、引用行为写 Ref 的 delete/update、单表职责与取舍写 Table Note；**跨表**的身份 / 时间 / 级联约定另写 `设计原则.md`（DBML 视图不渲染 `Project` Note）。
+- 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）：请求参数、响应结构、状态码都写在 OpenAPI 里，知识库接口视图会自己渲染成三列表格，不要再手抄一遍 Markdown。
+- 一个接口该说清的仍是四件事——请求参数、响应字段 + 脱敏示例、错误码、副作用与幂等——只是它们落在 OpenAPI 的 `parameters` / `requestBody` / `responses` / `description` 里，不是 Markdown 表格。只有鉴权、错误格式、分页这类**跨接口**约定写 `接口约定.md`。
 - 默认七类分组：产品规划 / 用户研究 / 需求说明 / 技术方案 / 设计文档 / 发布记录 / 复盘总结；Vault 里已有的分组优先。
 - `path` 必须是**相对知识库根目录**的路径；`create_document` 未带 `.md` 会自动补。
 - 读锁文件按「不存在」处理（返回找不到），不要猜路径反复重试；`writable=false` 就是当前不可写。

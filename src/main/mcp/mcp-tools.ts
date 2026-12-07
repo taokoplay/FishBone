@@ -155,7 +155,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'get_document_guide',
-    description: '写知识库文档前先调用。返回通用写作规范，以及 database（数据库设计）、api（接口文档）模板；省略 type 只返回通用规范。',
+    description: '写知识库文档前先调用。返回通用写作规范，以及 database（数据库设计，DBML + 设计原则）、api（接口约定，结构走 OpenAPI、Markdown 只记跨接口约定）模板；省略 type 只返回通用规范。',
     write: false, group: 'knowledge',
   },
   {
