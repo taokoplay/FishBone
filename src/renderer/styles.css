@@ -6939,7 +6939,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-preview, .api-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dbml-toolbar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 8px 14px; border-bottom: 1px solid var(--line);
+  /* 左右不留内边距：内容与面板边缘齐平，和上方的文件名/路径那栏对齐 */
+  padding: 8px 0; border-bottom: 1px solid var(--line);
 }
 .dbml-title { font-size: 13px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
 .dbml-dialect {
@@ -6963,14 +6964,14 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-zoom span { min-width: 38px; text-align: center; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dbml-zoom .dbml-zoom-fit { padding: 0 8px; font-size: 11.5px; }
 .dbml-project-note {
-  margin: 0; padding: 8px 14px; font-size: 12px; color: var(--muted);
+  margin: 0; padding: 8px 0; font-size: 12px; color: var(--muted);
   border-bottom: 1px solid var(--line); white-space: pre-wrap; line-height: 1.6;
 }
 .dbml-view { flex: 1; min-height: 0; display: flex; }
 .dbml-sidebar {
   width: 232px; flex-shrink: 0; overflow: auto;
-  /* 左 14px 与 .dbml-toolbar 一致：搜索框边框、组标题、表名的左缘对齐同一条竖线 */
-  border-right: 1px solid var(--line); padding: 8px 6px 8px 14px;
+  /* 左侧贴面板边缘（与工具条一致）；右侧留 14px 让分界线与内容有呼吸 */
+  border-right: 1px solid var(--line); padding: 8px 14px 8px 0;
 }
 .dbml-search {
   width: 100%; height: 28px; padding: 0 8px; margin-bottom: 6px;
@@ -6985,7 +6986,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .dbml-table-item {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  /* 与 .dbml-group-title 同为 8px 内边距：文字落在同一条竖线，hover 背景才从列宽边缘开始 */
   width: 100%; padding: 5px 8px; border: 0; border-radius: 6px;
   background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
 }
@@ -6993,7 +6993,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-table-item.active { background: var(--fill); font-weight: 600; }
 .dbml-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
 .dbml-table-meta { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
-.dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 18px 24px; }
+.dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 0 24px 14px; }
 .dbml-table-header {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px;
 }
@@ -7043,7 +7043,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-index { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 11.5px; color: var(--muted); }
 .dbml-index code { color: var(--ink); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
 .dbml-er-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.dbml-er { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 16px; position: relative; }
+.dbml-er { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 16px 14px; position: relative; }
 .dbml-er-canvas { width: max-content; transform-origin: top left; transition: transform 0.12s ease; }
 .dbml-er .mermaid-svg { min-width: max-content; }
 .dbml-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
