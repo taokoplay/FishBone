@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 20
+version: 21
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -82,8 +82,8 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 | 整理开发进度，把当前 App 的需求模块全部列出来 | list_tasks 等只读查询，按需结合项目资料，直接在对话回复 | 按项目、模块或版本查现有记录 |
 | 放进知识库 / 保存成知识库文档 / 更新指定文档 | get_organization_rules → list_documents → get_document_guide → 定位并写入对应文档 → read_document 回读 | 先看现有分组 |
 | 知识库里之前写过什么 | search_knowledge 找段落 → 按命中行号与 revision 用 read_document 回读。浏览标题用 outline_document | 先定项目 |
-| 同步表结构 / 数据库设计 / 把 schema 放进知识库 | list_documents 找已有 .dbml → 读代码整理 → sync_database_design（已有文件先 read_document 再传 dbml 全文）→ read_document 回读 | 先定项目；项目未绑知识库时说明要先绑 |
-| 同步接口 / 把 API 文档放进知识库 | 有 openapi.yaml 直接 sync_api_design 传全文；没有就读路由整理成 endpoints 推送 | 同上 |
+| 同步表结构 / 数据库设计 / 把 schema 放进知识库 | list_documents 找已有 .dbml → 读代码整理 → sync_database_design（已有文件先 read_document 再传 dbml 全文；自有端并进同一文件用表前缀分端，竞品另开文件）→ read_document 回读 | 先定项目；项目未绑知识库时说明要先绑 |
+| 同步接口 / 把 API 文档放进知识库 | 有 openapi.yaml 直接 sync_api_design 传全文；没有就读路由整理成 endpoints 推送（tag 写业务模块名、summary 写操作名） | 同上 |
 | 有哪些表 / 字段什么意思 / 这个接口怎么调 | list_documents 找 .dbml / openapi.yaml → read_document 直接读源码回答 | 没有时说明需要先同步，不擅自重跑 |
 | 版本 / 发版 / 上线 / 测试包 / 这个版本发了什么 | list_versions → get_version → list_version_scope | 无 |
 | 把这条需求挂到 0.9.2 | list_tasks → list_versions → link_build_items | 先拿到两边的 ID |
@@ -165,11 +165,23 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 `sync_database_design` `sync_api_design`，加上通用的 `read_document` / `write_document` / `delete_document`。
 
-- **结构真相只有一份**：数据库结构存 `<分组>/schema.dbml`，接口存 `<分组>/openapi.yaml`，都是知识库里的普通文件，Obsidian 可读、git 跟版本、受权限锁约束。不要再生成 Markdown 字段表或接口表格。
+**原则**：结构真相只有一份——数据库结构存 `<分组>/schema.dbml`，接口存 `<分组>/openapi.yaml`，都是知识库里的普通文件，Obsidian 可读、git 跟版本、受权限锁约束。不再生成 Markdown 字段表或接口表格。
+
+#### 数据库（DBML）
+
 - `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
 - **默认一个项目一个 `.dbml`**：自己产品的所有端、所有库全放这个文件，**用表名前缀当平台 / 库标识**——`Table backend.users`、`Table admin.users`、`Table ios.profiles`、`Table cache.parsed_txt`。同名表各占一个前缀；知识库顶部切库就能只看某一个端，各端独立成 ER 图；真实跨库引用照常画带前缀的 Ref。按端推送（tables 全在同一 schema）到已有文件是**合并**不是覆盖，可以分几次同步。
 - **竞品 / 第三方收集来的数据库单独一个文件**：`竞品-得到.dbml`、`竞品对比.dbml`。这是别人的结构、不是本项目真相，混进来会分不清哪些是自己要实现的表；绝不把自己的表和竞品的表放同一文件。
 - `@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀；单库文件不用前缀。拿不准就问「这是咱们自己的表，还是从别处收集来的」。
+- **中文名写 alias**：`Table db_books as 书架表`，表头显示为「表名 + 中文名标签」，左侧清单只显示真实表名；`Note` 只写简介，不要当名字用。
+- **表简介（Table Note）要一眼看懂**：第一句直说「这张表存什么」（「书架主记录：身份、资料、低频个人状态、封面意图」，不是「图书信息表」）；第二句起写取舍与边界（刻意不拆表的理由、与其他表的分工）；1–3 句，字段级规则不进这里。
+- **字段 note 要能直接照着写代码**：枚举列出全部取值 + 非法值处理；外键写指向哪张表 + 删父怎么办；`NULL` 的含义（不是「无」）与默认值含义；格式（UTC 毫秒 / BCP-47 / 六位色值 / JSON 校验）；回退链。主键唯一可空用 `[pk]` `[unique]` `[not null]`，别在 note 里重复。
+- **跨表说明不进 DBML**：DBML 视图只渲染结构，`Project` 的 Note 不显示；设计原则 / 身份约定 / 级联取舍另写一篇 `设计原则.md` 与 `[[schema.dbml]]` 互链。
+- **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
+- **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。
+
+#### 接口（OpenAPI）
+
 - `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
 - **接口分类：一个业务模块一个组，组里直接就是接口**。`tags: ['账号']` + `summary: '添加账号'`。知识库接口视图按 tag 渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。
   - **tag 只写业务模块名（一层）**：账号 / 书架 / 阅读 / 同步，按产品功能分，不按技术层次（不要 `v1` / `internal` / `controller`）
@@ -177,19 +189,11 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
   - **默认不要分第二层**：`tags: ['账号/添加账号']` 会让树多出一层「点开只有一个接口」的中间节点
   - 例外：模块接口超过 6 个且能自然分类时，才用两层 `tags: ['阅读/书签']`，每个子类至少 2 个接口
   - 一个接口一个 tag 就够，不要为了分类塞多个
-- `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
-- **接口分类：一个业务模块一个组，组内直接放操作**。`tags: ['账号/添加账号']`、`['账号/删除账号']`、`['书架/添加书目']`。知识库接口视图按 `/` 渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。
-  - 第一级 = 业务模块（账号 / 书架 / 阅读 / 同步），按产品功能分，不按技术层次（不要 `v1` / `internal` / `controller`）
-  - 第二级 = 接口做什么，动词+对象的中文（`添加账号`），不要只写 `添加`——多个模块都有「删除」时叶子分不清
-  - **别往下分第三级**：`书架/书目/列表` 让树变三层、每个叶子只剩一个接口，反而更难点；资源名并进操作里（`书架/添加书目`），该资源超过 3 个接口才值得单独成组
-  - 一个接口一个 tag 就够，不要为了分类塞多个
-- 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免一个库两份），没有就按 get_organization_rules 的分组新建；`name` 是文件名（不含扩展名），多库 / 多服务传不同 name。
-- **中文名写 alias**：`Table db_books as 书架表`，表头显示为「表名 + 中文名标签」，左侧清单只显示真实表名；`Note` 只写简介，不要当名字用。
-- **跨表说明不进 DBML**：DBML 视图只渲染结构，`Project` 的 Note 不显示；设计原则 / 身份约定 / 级联取舍另写一篇 `设计原则.md` 与 `[[schema.dbml]]` 互链。
-- **表简介（Table Note）要一眼看懂**：第一句直说「这张表存什么」（「书架主记录：身份、资料、低频个人状态、封面意图」，不是「图书信息表」）；第二句起写取舍与边界（刻意不拆表的理由、与其他表的分工）；1–3 句，字段级规则不进这里。
-- **字段 note 要能直接照着写代码**：枚举列出全部取值 + 非法值处理；外键写指向哪张表 + 删父怎么办；`NULL` 的含义（不是「无」）与默认值含义；格式（UTC 毫秒 / BCP-47 / 六位色值 / JSON 校验）；回退链。主键唯一可空用 `[pk]` `[unique]` `[not null]`，别在 note 里重复。
-- **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
-- **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。
+- 请求参数、响应字段、错误码、副作用与幂等都在 OpenAPI 里表达（`parameters` / `responses.schema` / response `description` / operation `description`）；只有鉴权、错误格式、分页这类**跨接口**约定才写 `接口约定.md`。
+
+#### 通用
+
+- 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免两份），没有就按 get_organization_rules 的分组新建。`name` 是文件名（不含扩展名）：本项目用默认 `schema.dbml` 即可，竞品 / 多服务才传不同 `name`。
 - 同步后返回 `path` 和表数 / 接口数，向用户报「已写入 知识库/<path>，在知识库里点开可看表结构和 ER 图」。
 - 本地 `.sqlite` / OpenAPI 文件也可以在桌面端知识库「+ → 导入数据库 / 接口文件」直接导入；MCP 不接收本机路径。
 

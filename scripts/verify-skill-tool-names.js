@@ -19,8 +19,12 @@ const known = new Set(MCP_TOOLS.map((tool) => tool.name))
 const PREFIXES = ['mcp__fishbone__', 'mcp_fishbone_']
 /* 只把「动词_宾语」形态的裸词当工具名，避免把 status / path / file_name 这类参数名误判 */
 const TOOL_SHAPE = /^(?:list|get|create|update|delete|move|reorder|add|remove|link|unlink|adopt|transfer|generate|audit|write|append|read|search|sync)_[a-z0-9_]+$/
-/** 否定句里的工具名不算漂移：技能经常写「没有 delete_project」来说明边界 */
-const NEGATIVE = /没有|不存在|不支持|已下线|不再|已删除|不要|别用|别调|未提供/
+/**
+ * 否定句里的工具名不算漂移：技能经常写「没有 delete_project」来说明边界，
+ * 或在排障章节复述失效的旧写法（「`--mcp-stdio` 已移除」「查不到 `mcp_fishbone_*`」）。
+ * 这些是在描述「不能用」，不是真的在调用。
+ */
+const NEGATIVE = /没有|不存在|不支持|已下线|不再|已删除|已移除|移除|不要|别用|别调|未提供|查不到|找不到|不可用|失效|超时|exited/
 
 const OBSOLETE = [
   { pattern: /--mcp-stdio/, message: 'stdio 入口已下线，改为本地 HTTP 端点' },

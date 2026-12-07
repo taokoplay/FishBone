@@ -31,7 +31,7 @@ const DATABASE_DOC_TEMPLATE = [
   '## 数据库设计：DBML 单文件',
   '结构事实（表、字段、外键、索引）写在一个 `.dbml` 文件里；**不要再写 Markdown 字段表**，但跨表的设计说明要单独写一篇 Markdown（DBML 视图只渲染结构，Project Note 不显示）。',
   '',
-  '### 落盘',
+  '### 落盘与写法',
   '- 分组按 get_organization_rules，常见为「数据库设计」或「技术方案」。**文件怎么切先判断项目形态**，见下一节；切错会让 ER 图混进不相干的表，也看不出谁依赖谁。',
   '- 推荐用 sync_database_design 工具：传 `tables`（归一化后自动生成 DBML）或 `dbml` 全文（已有文件时先 read_document 再整份传回，手写 note 不丢）。',
   '- 标识符含空格或连字符时必须用双引号：`Table "db_books 书架表"`；纯中文、下划线、数字开头都可以直接写。TableGroup 成员一行一个；同一对端点只能有一条 Ref。',
