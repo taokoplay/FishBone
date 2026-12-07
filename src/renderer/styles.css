@@ -7218,7 +7218,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .api-tree-folder-head {
   display: flex; align-items: center; gap: 5px; width: 100%;
-  padding: 4px 8px 4px calc(8px + var(--depth, 0) * 12px);
+  padding: 6px 8px 6px calc(8px + var(--depth, 0) * 12px);
   border: 0; border-radius: 6px; background: transparent; color: var(--ink);
   font-size: 11.5px; text-align: left; cursor: pointer;
 }
@@ -7236,7 +7236,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-tree-count { margin-left: auto; font-size: 10px; color: var(--muted); flex-shrink: 0; }
 .api-tree-leaf {
   display: flex; align-items: center; gap: 6px; width: 100%;
-  padding: 4px 8px 4px calc(8px + var(--depth, 0) * 12px);
+  /* 行高略放开：接口多时 4px 上下内边距太挤，点起来也容易误触 */
+  padding: 6px 8px 6px calc(8px + var(--depth, 0) * 12px);
   border: 0; border-radius: 6px; background: transparent; color: var(--ink);
   font-size: 11.5px; text-align: left; cursor: pointer;
 }
@@ -7246,13 +7247,26 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-tree-leaf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-tree-leaf.deprecated .api-tree-leaf-name { text-decoration: line-through; color: var(--muted); }
 
-/* 右栏接口详情 */
+/* 右栏接口详情：顶部信息块 */
 .api-endpoint-detail { padding-bottom: 8px; }
-.api-detail-head { margin-bottom: 10px; }
+.api-detail-card {
+  display: flex; flex-direction: column; gap: 10px;
+  margin-bottom: 14px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: color-mix(in srgb, var(--fill) 55%, transparent);
+}
 .api-detail-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .api-detail-title .api-path { flex: 0 1 auto; font-size: 14px; font-weight: 600; }
-.api-detail-summary { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
-.api-detail-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+/* 键值两列：左侧固定标签宽度，右侧内容对齐 */
+.api-detail-rows { display: flex; flex-direction: column; gap: 6px; }
+.api-detail-row {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr);
+  gap: 10px; align-items: baseline;
+}
+.api-detail-row--block { align-items: start; }
+.api-detail-label { font-size: 11px; color: var(--muted); }
+.api-detail-value { font-size: 12.5px; color: var(--ink); line-height: 1.6; }
+.api-detail-value--tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .api-tag {
   padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
   background: var(--fill); color: var(--muted);

@@ -107,22 +107,48 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
   const params = endpoint.params ?? []
   return (
     <div className="api-endpoint-detail">
-      <header className="api-detail-head">
+      {/* 结构化信息块：路径 + 摘要 + 标签/状态码 + 说明，收拢成一块，不再散成三行 */}
+      <header className="api-detail-card">
         <div className="api-detail-title">
           <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
           <code className="api-path">{endpoint.path}</code>
           {endpoint.deprecated && <span className="api-deprecated">已弃用</span>}
         </div>
-        {endpoint.summary && <p className="api-detail-summary">{endpoint.summary}</p>}
-        <div className="api-detail-meta">
-          {(endpoint.tags ?? []).slice(0, 1).map((tag) => <span key={tag} className="api-tag">{tag}</span>)}
-          {(endpoint.responses ?? []).slice(0, 4).map((response) => (
-            <span key={response.status} className={`api-status ${response.status < 300 ? 'ok' : response.status < 400 ? 'redirect' : 'error'}`}>{response.status}</span>
-          ))}
-        </div>
+        {(endpoint.summary || (endpoint.tags?.length ?? 0) > 0 || (endpoint.responses?.length ?? 0) > 0) && (
+          <div className="api-detail-rows">
+            {endpoint.summary && (
+              <div className="api-detail-row">
+                <span className="api-detail-label">摘要</span>
+                <span className="api-detail-value">{endpoint.summary}</span>
+              </div>
+            )}
+            {(endpoint.tags?.length ?? 0) > 0 && (
+              <div className="api-detail-row">
+                <span className="api-detail-label">分组</span>
+                <span className="api-detail-value api-detail-value--tags">
+                  {(endpoint.tags ?? []).map((tag) => <span key={tag} className="api-tag">{tag}</span>)}
+                </span>
+              </div>
+            )}
+            {(endpoint.responses?.length ?? 0) > 0 && (
+              <div className="api-detail-row">
+                <span className="api-detail-label">状态码</span>
+                <span className="api-detail-value api-detail-value--tags">
+                  {(endpoint.responses ?? []).map((response) => (
+                    <span key={response.status} className={`api-status ${response.status < 300 ? 'ok' : response.status < 400 ? 'redirect' : 'error'}`} title={response.description}>{response.status}</span>
+                  ))}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+        {endpoint.description && (
+          <div className="api-detail-row api-detail-row--block">
+            <span className="api-detail-label">说明</span>
+            <p className="api-desc">{endpoint.description}</p>
+          </div>
+        )}
       </header>
-
-      {endpoint.description && <p className="api-desc">{endpoint.description}</p>}
 
       {params.length > 0 && (
         <section className="api-section">
