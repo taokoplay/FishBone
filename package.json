@@ -30,7 +30,7 @@
     "verify:media-paths": "node scripts/verify-media-paths.js",
     "verify:release-notes": "node scripts/verify-release-notes.js",
     "verify:project-move": "node scripts/verify-project-move.js",
-    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-document-lock.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-project-icon.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-skills-resources.js && node scripts/verify-document-audit.js && node scripts/verify-mcp-http.js && node scripts/eval-search.js --permissions",
+    "verify:mcp": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-task-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-inspiration-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-version-tools.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-design-files.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-project-import.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-attachments.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-document-lock.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-project-icon.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-mcp-skills-resources.js && node scripts/verify-document-audit.js && node scripts/verify-mcp-http.js && node scripts/eval-search.js --permissions",
     "eval:search": "node scripts/eval-search.js",
     "verify:knowledge-index": "node scripts/verify-knowledge-lexical.js && ELECTRON_RUN_AS_NODE=1 electron scripts/verify-knowledge-index.js && node scripts/eval-search.js --permissions",
     "verify:vault-permissions": "ELECTRON_RUN_AS_NODE=1 electron scripts/verify-vault-permissions.js",
@@ -44,6 +44,7 @@
     "bench:lists": "node scripts/bench-lists.js"
   },
   "dependencies": {
+    "@dbml/parse": "^13.1.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@tabler/icons": "3.53.0",
     "@tabler/icons-react": "3.53.0",
@@ -51,11 +52,13 @@
     "better-sqlite3": "^13.2.0",
     "docx-preview": "^0.4.1",
     "electron-updater": "^6.8.11",
+    "mermaid": "^12.4.1",
     "pixi.js": "^8.23.0",
     "pptx-preview": "^1.0.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

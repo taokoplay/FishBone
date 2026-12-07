@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { markdownBlocks, markdownLines } from '../../shared/markdown-outline'
+import { MermaidDiagram } from './common/MermaidDiagram'
 
 interface RenderOptions {
   /** 把文档内的相对路径转成可加载的 URL（图片/视频） */
@@ -58,6 +59,11 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Rea
       const closed = block.end - 1 > i && new RegExp(`^ {0,3}${opening[0]}{${opening.length},}\\s*$`).test(lines[block.end - 1])
       const code = lines.slice(i + 1, closed ? block.end - 1 : block.end)
       i = block.end
+      /* mermaid 围栏渲染成图（ER 图 / 流程图 / 时序图）；未闭合的围栏仍按源码展示 */
+      if (lang === 'mermaid' && closed && code.join('\n').trim()) {
+        blocks.push(<MermaidDiagram key={`m${key++}`} source={code.join('\n')} />)
+        continue
+      }
       blocks.push(
         <pre key={`c${key++}`} className="md-code">
           {lang && <span className="md-code-lang">{lang}</span>}

@@ -6934,3 +6934,260 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 :root:not([data-theme='dark'])[data-platform='win32'][data-material] .app-shell {
   background: rgba(255, 255, 255, 0.52);
 }
+
+/* ── 知识库：DBML 数据库结构视图 ───────────────────────────── */
+.dbml-preview, .api-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dbml-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 14px; border-bottom: 1px solid var(--line);
+}
+.dbml-title { font-size: 13px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+.dbml-dialect {
+  font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
+  background: var(--fill); color: var(--muted); letter-spacing: 0.02em;
+}
+.dbml-stats { font-size: 11px; color: var(--muted); }
+.dbml-toolbar .kb-mode-toggle { margin-left: auto; }
+.dbml-project-note {
+  margin: 0; padding: 8px 14px; font-size: 12px; color: var(--muted);
+  border-bottom: 1px solid var(--line); white-space: pre-wrap; line-height: 1.6;
+}
+.dbml-view { flex: 1; min-height: 0; display: flex; }
+.dbml-sidebar {
+  width: 232px; flex-shrink: 0; overflow: auto;
+  /* 左 14px 与 .dbml-toolbar 一致：搜索框边框、组标题、表名的左缘对齐同一条竖线 */
+  border-right: 1px solid var(--line); padding: 8px 6px 8px 14px;
+}
+.dbml-search {
+  width: 100%; height: 28px; padding: 0 8px; margin-bottom: 6px;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--ink); font-size: 12px; outline: none;
+}
+.dbml-search:focus { border-color: var(--ink); }
+.api-search { width: 200px; margin: 0 0 0 auto; }
+.dbml-group-title {
+  padding: 6px 8px 3px; font-size: 10.5px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.dbml-table-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  /* 与 .dbml-group-title 同为 8px 内边距：文字落在同一条竖线，hover 背景才从列宽边缘开始 */
+  width: 100%; padding: 5px 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: 12px; text-align: left; cursor: pointer;
+}
+.dbml-table-item:hover { background: var(--fill); }
+.dbml-table-item.active { background: var(--fill); font-weight: 600; }
+.dbml-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
+.dbml-table-meta { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
+.dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 18px 24px; }
+.dbml-table-header {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px;
+}
+.dbml-table-header h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.dbml-physical-name { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; font-weight: 400; color: var(--muted); }
+.dbml-count { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+.dbml-table-note { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; white-space: pre-wrap; max-width: 70ch; }
+.dbml-columns { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dbml-columns th {
+  text-align: left; padding: 6px 8px; font-size: 10.5px; font-weight: 600; color: var(--muted);
+  border-bottom: 1px solid var(--line); letter-spacing: 0.02em;
+}
+.dbml-columns td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.dbml-columns tr:hover td { background: var(--panel); }
+.dbml-columns code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: var(--ink); }
+.dbml-type { color: var(--syntax-type) !important; }
+.dbml-keys { white-space: nowrap; }
+.dbml-key {
+  display: inline-block; margin-right: 3px; padding: 0 5px; border-radius: 4px;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; line-height: 16px;
+  background: var(--fill); color: var(--muted);
+}
+.dbml-key.pk { background: color-mix(in srgb, var(--type-req) 16%, transparent); color: var(--type-req); }
+.dbml-key.fk { background: color-mix(in srgb, var(--type-ins) 18%, transparent); color: var(--type-ins); }
+.dbml-key.uk { background: color-mix(in srgb, var(--type-ver) 16%, transparent); color: var(--type-ver); }
+.dbml-key.nn { background: var(--fill); color: var(--muted); }
+.dbml-key.inc { background: color-mix(in srgb, var(--type-bug) 14%, transparent); color: var(--type-bug); }
+.dbml-default { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--syntax-number); }
+.dbml-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+.dbml-relations, .dbml-indexes { margin-top: 16px; }
+.dbml-relations h4, .dbml-indexes h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.dbml-ref {
+  display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 0 6px 6px 0; padding: 5px 9px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+  color: var(--ink); font-size: 11.5px; cursor: pointer; text-align: left;
+}
+.dbml-ref:hover { border-color: var(--muted); }
+.dbml-ref.incoming { border-style: dashed; }
+.dbml-ref code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.dbml-ref-target { color: var(--type-req); font-weight: 600; }
+.dbml-ref-text { color: var(--muted); }
+.dbml-ref-action {
+  padding: 0 5px; border-radius: 4px; background: var(--fill);
+  font-size: 10px; color: var(--muted);
+}
+.dbml-index { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 11.5px; color: var(--muted); }
+.dbml-index code { color: var(--ink); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.dbml-er-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dbml-er-zoom {
+  display: flex; align-items: center; gap: 6px; padding: 4px 14px;
+  border-bottom: 1px solid var(--line); font-size: 11px; color: var(--muted);
+}
+.dbml-er-zoom .btn-ghost { padding: 1px 8px; font-size: 11px; }
+.dbml-er { flex: 1; min-height: 0; overflow: auto; padding: 16px; position: relative; }
+.dbml-er-canvas { width: max-content; transform-origin: top left; transition: transform 0.12s ease; }
+.dbml-er .mermaid-svg { min-width: max-content; }
+.dbml-hint { margin: 0 0 10px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.dbml-hint code { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.dbml-empty { flex: 1; display: flex; align-items: center; justify-content: center; padding: 32px; color: var(--muted); font-size: 12.5px; }
+.dbml-error { flex: 1; padding: 24px; overflow: auto; }
+.dbml-error h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink); }
+.dbml-error p { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; }
+.dbml-error code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: var(--type-bug); }
+.mermaid-svg.clickable [data-id] { cursor: pointer; }
+.mermaid-svg.clickable [data-id]:hover { opacity: 0.85; }
+.mermaid-loading { padding: 24px; color: var(--muted); font-size: 12px; }
+
+/* ── 知识库：OpenAPI 接口视图 ──────────────────────────────── */
+.api-base-url { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--muted); }
+.api-group { padding: 10px 14px 0; }
+.api-group h4 {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 6px;
+  font-size: 12px; font-weight: 600; color: var(--ink);
+}
+.api-endpoint { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--surface); overflow: hidden; }
+.api-endpoint-head {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 12px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
+}
+.api-endpoint-head:hover { background: var(--panel); }
+.api-method {
+  flex-shrink: 0; min-width: 54px; padding: 2px 0; border-radius: 5px; text-align: center;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
+  background: var(--fill); color: var(--muted);
+}
+.api-method.get { background: color-mix(in srgb, var(--type-req) 16%, transparent); color: var(--type-req); }
+.api-method.post { background: color-mix(in srgb, var(--type-ins) 18%, transparent); color: var(--type-ins); }
+.api-method.put, .api-method.patch { background: color-mix(in srgb, var(--type-ver) 16%, transparent); color: var(--type-ver); }
+.api-method.delete { background: color-mix(in srgb, var(--type-bug) 16%, transparent); color: var(--type-bug); }
+.api-path { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.api-summary { font-size: 11.5px; color: var(--muted); flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.api-deprecated { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--fill); color: var(--muted); text-decoration: line-through; }
+.api-chevron { color: var(--muted); font-size: 11px; flex-shrink: 0; }
+.api-detail { padding: 4px 14px 14px; border-top: 1px solid var(--line); }
+.api-detail h5 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px; }
+.api-desc { margin: 6px 0; font-size: 12px; color: var(--ink); line-height: 1.6; }
+.api-fields { width: 100%; border-collapse: collapse; font-size: 12px; }
+.api-fields th { text-align: left; padding: 4px 8px; font-size: 10.5px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); }
+.api-fields td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.api-fields code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: var(--ink); }
+.api-type { color: var(--syntax-type) !important; }
+.api-param-in {
+  display: inline-block; padding: 0 5px; border-radius: 4px;
+  font-size: 10px; background: var(--fill); color: var(--muted);
+}
+.api-param-in.path { background: color-mix(in srgb, var(--type-ver) 16%, transparent); color: var(--type-ver); }
+.api-example { display: block; font-size: 11px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.api-content-type { font-size: 10.5px; font-weight: 400; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.api-example-block {
+  margin: 6px 0 0; padding: 8px 10px; border-radius: 6px;
+  background: var(--fill); font-size: 11px; line-height: 1.5; overflow: auto; max-height: 240px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink);
+}
+.api-response { margin-top: 6px; }
+.api-response-head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.api-status {
+  display: inline-block; min-width: 32px; padding: 1px 6px; border-radius: 4px; text-align: center;
+  font-size: 10.5px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  background: var(--fill); color: var(--muted);
+}
+.api-status.ok { background: color-mix(in srgb, var(--type-ins) 18%, transparent); color: var(--type-ins); }
+.api-status.error { background: color-mix(in srgb, var(--type-bug) 16%, transparent); color: var(--type-bug); }
+.kb-onboard-path {
+  display: block; margin: 6px 0; padding: 6px 10px; border-radius: 6px;
+  background: var(--fill); font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px; color: var(--ink); word-break: break-all; text-align: left;
+}
+
+/* ── 拖入文件夹识别为项目 ─────────────────────────────────── */
+.folder-drop-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(6px); pointer-events: none;
+}
+.folder-drop-card {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 28px 40px; border: 1.5px dashed var(--muted); border-radius: 16px;
+  background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+}
+.folder-drop-icon { color: var(--type-req); }
+.folder-drop-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+.folder-drop-sub { font-size: 12px; color: var(--muted); }
+
+.folder-import { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
+.folder-import-head { display: flex; flex-direction: column; gap: 4px; }
+.folder-import-name { font-size: 15px; font-weight: 600; color: var(--ink); }
+.folder-import-path {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--muted);
+  padding: 5px 8px; border-radius: 6px; background: var(--fill); word-break: break-all;
+}
+.folder-import-evidence { margin: 0; font-size: 12px; color: var(--ink); line-height: 1.6; }
+.folder-import-evidence.muted { color: var(--muted); }
+.folder-import-restore {
+  margin: 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6;
+  background: color-mix(in srgb, var(--type-ins) 12%, transparent); color: var(--ink);
+}
+.folder-import-restore code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.folder-import-field { display: flex; flex-direction: column; gap: 6px; }
+.folder-import-field > span { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.folder-import-field > input[type='text'] {
+  height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font-size: 13px; outline: none;
+}
+.folder-import-field > input[type='text']:focus { border-color: var(--ink); }
+.folder-import-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.folder-import-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted);
+  cursor: pointer; user-select: none;
+}
+.folder-import-chip input { display: none; }
+.folder-import-chip:hover { border-color: var(--muted); }
+.folder-import-chip.on { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.folder-import-vault {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+.folder-import-vault input { margin-top: 2px; }
+.folder-import-vault span { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--ink); }
+.folder-import-vault code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
+.folder-import-vault small { font-size: 11px; color: var(--muted); }
+.dbml-schema-picker { position: relative; }
+.dbml-schema-current {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 10px;
+  border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+  /* 不论是否 hover / 展开，始终有灰底，明确这是个可点的选择器 */
+  background: var(--fill); color: var(--ink);
+}
+.dbml-schema-current:hover { background: color-mix(in srgb, var(--ink) 7%, var(--fill)); border-color: var(--muted); }
+.dbml-schema-current[aria-expanded='true'] { background: color-mix(in srgb, var(--ink) 11%, var(--fill)); border-color: var(--muted); }
+.dbml-schema-caret { font-size: 10px; color: var(--muted); margin-left: 2px; }
+.dbml-schema-menu {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 220px;
+  padding: 4px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.dbml-schema-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; padding: 6px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.dbml-schema-menu button:hover { background: color-mix(in srgb, var(--ink) 7%, var(--fill)); }
+.dbml-schema-menu button.on {
+  background: color-mix(in srgb, var(--ink) 11%, var(--fill));
+  font-weight: 600;
+}
+.dbml-schema-menu button small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.dbml-schema-menu button span { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.dbml-er-zoom-label { font-size: 11px; color: var(--muted); margin-right: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }

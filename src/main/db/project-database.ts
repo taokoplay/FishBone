@@ -33,6 +33,8 @@ import {
  * 保证客户端窗口和界面仍可正常运行，并在日志中明确提示。
  */
 export type ProjectInput = ProjectDraft
+/** 拖入文件夹恢复：允许沿用 .fishbone/project.json 里的 id（换机 / 重装后找回原项目） */
+export type ProjectImportInput = ProjectDraft & { id?: string }
 
 /** 新建项目时可关闭示例数据（MCP 建项目默认不写入示例需求/BUG/版本） */
 export interface CreateProjectOptions {
@@ -103,7 +105,9 @@ interface Storage {
   mutateAttachments(kind: AttachmentOwnerKind, projectId: string, id: string, mutate: AttachmentMutation): TaskAttachment[] | null
   readonly kind: 'sqlite' | 'memory'
   listProjects(): Project[]
-  createProject(input: ProjectInput, options?: CreateProjectOptions): Project
+  createProject(input: ProjectInput, options?: CreateProjectOptions, forcedId?: string): Project
+  /** 沿用 manifest id 导入；id 已被占用时抛错 */
+  importProject(input: ProjectImportInput): Project
   listRequirements(projectId: string): Requirement[]
   /** 任务清单（需求 / BUG）分页：排序、筛选、分页由数据层完成 */
   pageTasks(projectId: string, query: TaskPageQuery): TaskPageResult
@@ -910,11 +914,17 @@ class SqliteStorage implements Storage {
     return rows.map((row) => this.mapProject(row))
   }
 
-  createProject(input: ProjectInput, options?: CreateProjectOptions): Project {
+  importProject(input: ProjectImportInput): Project {
+    if (input.id && this.getProject(input.id)) throw new Error('该 project.json 的 id 已被另一个项目占用，无法沿用')
+    const { id, ...draft } = input
+    return this.createProject(draft, { seedSampleData: false }, id)
+  }
+
+  createProject(input: ProjectInput, options?: CreateProjectOptions, forcedId?: string): Project {
     this.assertDirectoryFree(input.directory)
     const now = new Date().toISOString()
     const project: Project = {
-      id: randomUUID(),
+      id: forcedId ?? randomUUID(),
       name: input.name ?? '',
       description: input.description ?? '',
       category: input.category?.trim() ?? '',
@@ -1799,12 +1809,18 @@ class MemoryStorage implements Storage {
     return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  createProject(input: ProjectInput, options?: CreateProjectOptions): Project {
+  importProject(input: ProjectImportInput): Project {
+    if (input.id && this.getProject(input.id)) throw new Error('该 project.json 的 id 已被另一个项目占用，无法沿用')
+    const { id, ...draft } = input
+    return this.createProject(draft, { seedSampleData: false }, id)
+  }
+
+  createProject(input: ProjectInput, options?: CreateProjectOptions, forcedId?: string): Project {
     const clash = this.findProjectByDirectory(input.directory ?? '')
     if (clash) throw new Error(`该文件夹已被项目「${clash.name}」使用`)
     const now = new Date().toISOString()
     const project: Project = {
-      id: randomUUID(),
+      id: forcedId ?? randomUUID(),
       name: input.name ?? '',
       description: input.description ?? '',
       category: input.category?.trim() ?? '',
@@ -2450,6 +2466,14 @@ export class ProjectDatabase {
     const category = categoryName(input.category ?? '', true)
     return this.storage.withTaskWrite(() => {
       const project = this.storage.createProject({ ...input, category }, options)
+      if (category) this.storage.insertCategory(category)
+      return project
+    })
+  }
+  importProject(input: ProjectImportInput): Project {
+    const category = categoryName(input.category ?? '', true)
+    return this.storage.withTaskWrite(() => {
+      const project = this.storage.importProject({ ...input, category })
       if (category) this.storage.insertCategory(category)
       return project
     })

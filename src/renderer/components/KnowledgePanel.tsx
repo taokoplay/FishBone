@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
@@ -61,6 +61,8 @@ function KnowledgeWorkspace({
 }: Props) {
   const api = window.desktopApi
   const [entries, setEntries] = useState<VaultDocEntry[]>([])
+  /* 已绑定但磁盘目录不存在（被删 / 移走 / 外置盘未挂）：回到引导页让用户重选或新建 */
+  const [vaultMissing, setVaultMissing] = useState(false)
   const [folders, setFolders] = useState<string[]>([])
   /** 知识库 MCP 访问限制记录（只存显式配置，继承在前端解析） */
   const [permissions, setPermissions] = useState<VaultPermission[]>([])
@@ -79,6 +81,7 @@ function KnowledgeWorkspace({
   const [oversize, setOversize] = useState<{ path: string; size: number } | null>(null)
   const [copied, setCopied] = useState(false)
   /** page 类型：预览视图或源码，偏好持久化（当前只有 HTML 注册了 page 预览） */
+  /* HTML 的「网页 / 源码」偏好持久化；DBML / OpenAPI 这类设计文件每次打开默认可视化视图，源码只是临时切换 */
   const [pageMode, setPageMode] = useState<'page' | 'source'>(() => (
     localStorage.getItem('fb.kbPageMode') === 'source' ? 'source' : 'page'
   ))
@@ -208,10 +211,23 @@ function KnowledgeWorkspace({
     }
   }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox, expanded])
 
+  /** 从本机 .sqlite / OpenAPI 文件生成 .dbml / openapi.yaml 到知识库 */
+  const importDesignFile = async () => {
+    if (!api) return
+    const result = await api.vault.importDesignFile(project.id)
+    if (!result.ok) {
+      if (!result.canceled) setError(result.error || '导入失败')
+      return
+    }
+    load()
+    setActivePath(result.path)
+  }
+
   const load = useCallback(() => {
     if (!api || !vaultRoot) { setEntries([]); return }
     setLoading(true)
     setError('')
+    setVaultMissing(false)
     Promise.all([
       api.vault.listDocs(project.id),
       api.vault.listFolders(project.id).catch(() => [] as string[]),
@@ -233,7 +249,11 @@ function KnowledgeWorkspace({
           return firstReadable ? { path: firstReadable.path } : null
         })
       })
-      .catch((err: Error) => { setEntries([]); setError(err.message || '读取 Vault 失败') })
+      .catch((err: Error) => {
+        setEntries([])
+        setVaultMissing(/Vault 目录不存在/.test(err.message))
+        setError(err.message || '读取 Vault 失败')
+      })
       .finally(() => setLoading(false))
   }, [api, project.id, vaultRoot])
 
@@ -294,10 +314,20 @@ function KnowledgeWorkspace({
   const docType = doc ? vaultFileTypeForPath(doc.path) : null
   /* 纯文本 / 源码文件只读预览：不参与 Markdown 标题导航与编辑态 */
   const isTextDoc = docType?.kind === 'text'
+  /* 接口文档按文件名识别：*.openapi.yaml / openapi.json 走接口视图，其余 yaml 仍是源码 */
+  const isOpenApiDoc = Boolean(docType) && (docType?.id === 'yaml' || docType?.id === 'json') && /(?:^|[./_-])openapi(?:[./_-]|$)/i.test(doc?.path.split('/').pop() ?? '')
+  const docTypeForPreview = isOpenApiDoc && docType ? { ...docType, id: 'openapi', preview: 'page' as const, source: true } : docType
   /* page 预览组件也走注册表；没有注册的类型自动退回源码视图 */
-  const pagePreview = pagePreviewForType(docType)
+  const pagePreview = pagePreviewForType(docTypeForPreview)
+  /* 从别的文档切到 DBML / OpenAPI 时回到可视化视图；HTML 沿用上次偏好 */
+  const isDesignDoc = pagePreview?.id === 'dbml' || pagePreview?.id === 'openapi'
+  useEffect(() => {
+    if (isDesignDoc) setPageMode('page')
+    // 只在切换文档时触发，不响应 pageMode 自身变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc?.path, isDesignDoc])
   const PagePreviewComponent = pagePreview?.Component ?? null
-  const pageSourceAvailable = docType?.source !== false
+  const pageSourceAvailable = docTypeForPreview?.source !== false
   /* 无源码的 page 类型（PDF/Office）始终显示预览，不受上次 HTML 源码偏好影响 */
   const shouldShowPage = Boolean(pagePreview) && (pageMode === 'page' || !pageSourceAvailable)
   const dirty = Boolean(doc) && !isTextDoc && draft !== doc?.content
@@ -311,8 +341,8 @@ function KnowledgeWorkspace({
   }, [outlineOpen])
 
   useEffect(() => {
-    localStorage.setItem('fb.kbPageMode', pageMode)
-  }, [pageMode])
+    if (docType?.id === 'html') localStorage.setItem('fb.kbPageMode', pageMode)
+  }, [pageMode, docType?.id])
 
   /* 正文滚动时高亮当前标题：取最后一个已经滚到顶部的标题 */
   useEffect(() => {
@@ -857,13 +887,14 @@ function KnowledgeWorkspace({
       .finally(() => setBusy(false))
   }
 
-  /* ── 未绑定：引导页 ── */
-  if (!vaultRoot) {
+  /* ── 未绑定 / 目录丢失：引导页 ── */
+  if (!vaultRoot || vaultMissing) {
     return (
       <KnowledgeOnboard
         project={project}
         busy={busy}
-        error={error}
+        error={vaultMissing ? '' : error}
+        missingPath={vaultMissing ? vaultRoot : undefined}
         onPickVault={pickVault}
         onCreateVault={createVaultInProject}
         onSetupFolder={onSetupFolder}
@@ -904,6 +935,11 @@ function KnowledgeWorkspace({
                 <button className="menu-item" onClick={() => { setAddMenuOpen(false); setCreatingKind('folder'); setCreating(true) }}>
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" /></svg>
                   <span>新建文件夹</span>
+                </button>
+                <div className="menu-sep" />
+                <button className="menu-item" onClick={() => { setAddMenuOpen(false); void importDesignFile() }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>
+                  <span>导入数据库 / 接口文件…</span>
                 </button>
               </div>
             )}
@@ -1289,12 +1325,15 @@ function KnowledgeWorkspace({
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </div>
             ) : PagePreviewComponent && shouldShowPage ? (
-              <PagePreviewComponent
-                path={doc.path}
-                content={doc.content}
-                url={previewUrl}
-                error={previewError}
-              />
+              <Suspense fallback={<div className="kb-hint">正在加载视图…</div>}>
+                <PagePreviewComponent
+                  path={doc.path}
+                  content={doc.content}
+                  url={previewUrl}
+                  error={previewError}
+                  onShowSource={() => setPageMode('source')}
+                />
+              </Suspense>
             ) : isTextDoc ? (
               <TextFileView path={doc.path} content={doc.content} />
             ) : (

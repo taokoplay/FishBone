@@ -103,7 +103,7 @@ async function main() {
     const { tools } = await client.listTools({}, { timeout })
     const listedNames = tools.map((tool) => tool.name).sort()
     assert.deepEqual(secondTools.tools.map((tool) => tool.name).sort(), listedNames, '第二条凭证应看到同一套工具')
-    assert.equal(listedNames.length, 49, '端点应暴露全部 49 个工具')
+    assert.equal(listedNames.length, 51, '端点应暴露全部 51 个工具')
     for (const name of ['search_knowledge', 'knowledge_index_status', 'outline_document', 'get_skill_manifest']) assert.ok(listedNames.includes(name))
     assert.ok(tools.every((tool) => tool.description?.trim()), '每个工具都要有描述')
 

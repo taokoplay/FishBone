@@ -8,6 +8,7 @@ import type { McpToolProfile } from '../shared/desktop-api'
 import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
 import { compareVersionNumbers } from '../shared/version-order'
 import { Modal } from './components/Modal'
+import { FolderDropZone } from './components/FolderDropZone'
 import { ProjectStorageList } from './components/ProjectStorageList'
 import { ProjectCategorySettings } from './components/ProjectCategorySettings'
 import { ProjectCategoryField } from './components/ProjectCategoryField'
@@ -1522,6 +1523,16 @@ function App(): React.JSX.Element {
     style={{ '--rail-w': railW, '--project-rail-width': `${projectRailWidth}px` } as React.CSSProperties}
   >
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
+    {/* 窗口级拖放：拖入目录识别为项目；拖文件交给面板内局部处理 */}
+    <FolderDropZone
+      onImported={({ project }) => {
+        setProjects((all) => all.some((p) => p.id === project.id) ? all.map((p) => p.id === project.id ? project : p) : [project, ...all])
+        if (categoryFilter !== null) setCategoryFilter(project.category || '')
+        setActiveProject(project.id)
+        setExpanded(project.id)
+        setModule('home')
+      }}
+    />
     <header
       className="topbar"
       style={{ '--task-drawer-w': `${drawerTabWidth}px` } as React.CSSProperties}

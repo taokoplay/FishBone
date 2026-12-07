@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { VaultBinding, VaultDocEntry, VaultDocument } from '../../shared/models'
-import { fileKindForExt } from '../../shared/file-types'
+import { fileKindForExt, vaultFileTypeForPath } from '../../shared/file-types'
 import type { ProjectDatabase } from '../db/project-database'
 import { appDataDir, homeDir, tempDir } from '../platform-paths'
 import { vaultIndexChanged } from '../search/changes'
@@ -322,10 +322,10 @@ export class VaultService {
     }
   }
 
-  /** 新建 Markdown 文档，返回其元数据 */
+  /** 新建文档（Markdown 或 .dbml 等已注册的文本类型），返回其元数据 */
   async createDocument(projectId: string, relativePath: string, content = ''): Promise<VaultDocEntry> {
     const root = await this.root(projectId)
-    const withExt = relativePath.toLowerCase().endsWith('.md') ? relativePath : `${relativePath}.md`
+    const withExt = relativePath.toLowerCase().endsWith('.md') || vaultFileTypeForPath(relativePath)?.kind === 'text' ? relativePath : `${relativePath}.md`
     const fullPath = this.resolveInside(root, withExt)
     await fs.access(fullPath).then(
       () => { throw new Error('同名文档已存在') },
@@ -354,13 +354,13 @@ export class VaultService {
   }
 
   /**
-   * 保存 Markdown 正文。
+   * 保存文档正文（Markdown 或 .dbml 等已注册的文本类型）。
    * @param expectedRevision 传入时先比对当前内容指纹，不一致抛 VaultConflictError，避免覆盖别人刚写入的版本
    */
   async writeDocument(projectId: string, relativePath: string, content: string, expectedRevision?: string): Promise<VaultDocEntry> {
     const root = await this.root(projectId)
     const fullPath = this.resolveInside(root, relativePath)
-    if (!fullPath.toLowerCase().endsWith('.md')) throw new Error('只能保存 Markdown 文档')
+    if (!fullPath.toLowerCase().endsWith('.md') && vaultFileTypeForPath(fullPath)?.kind !== 'text') throw new Error('只能保存 Markdown 或已注册的文本类型文档')
     if (expectedRevision !== undefined) {
       const current = await fs.readFile(fullPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
         if (error?.code === 'ENOENT') return null

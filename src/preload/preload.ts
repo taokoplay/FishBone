@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { DesktopApi } from '../shared/desktop-api'
 
 /* 窗口材质在首屏同步取一次，渲染层可在 React 挂载前写入 data-material，避免样式闪帧 */
@@ -84,6 +84,13 @@ const api: DesktopApi = {
     moveFolder: (id, targetBase) => ipcRenderer.invoke('projects:move-folder', id, targetBase),
     remove: (id) => ipcRenderer.invoke('projects:delete', id),
     checkDirectory: (directory, excludeId) => ipcRenderer.invoke('projects:check-directory', directory, excludeId),
+    /** 拖入文件夹识别：读目录特征与 .fishbone/project.json，不写盘 */
+    inspectFolder: (directory) => ipcRenderer.invoke('projects:inspect-folder', directory),
+    importFolder: (input) => ipcRenderer.invoke('projects:import-folder', input),
+  },
+  /* 拖放到窗口的 File 对象拿系统路径：Electron 32+ File.path 已移除，只能走 webUtils */
+  file: {
+    pathFor: (file: File) => { try { return webUtils.getPathForFile(file) || null } catch { return null } },
   },
   tasks: {
     page: (projectId, query) => ipcRenderer.invoke('tasks:page', projectId, query),
@@ -142,6 +149,7 @@ const api: DesktopApi = {
     previewUrl: (projectId, relativePath) => ipcRenderer.invoke('vault:preview-url', projectId, relativePath),
     createDoc: (projectId, relativePath, content) => ipcRenderer.invoke('vault:create-doc', projectId, relativePath, content),
     createFolder: (projectId, relativePath) => ipcRenderer.invoke('vault:create-folder', projectId, relativePath),
+    importDesignFile: (projectId) => ipcRenderer.invoke('vault:import-design-file', projectId),
     trash: (projectId, relativePath) => ipcRenderer.invoke('vault:trash', projectId, relativePath),
     writeDoc: (projectId, relativePath, content) => ipcRenderer.invoke('vault:write-doc', projectId, relativePath, content),
     permissions: (projectId) => ipcRenderer.invoke('vault:permissions', projectId),

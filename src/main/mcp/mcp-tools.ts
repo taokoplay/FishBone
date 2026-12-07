@@ -223,6 +223,16 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
     description: '用户明确要删文档或文件夹时使用。移入 Vault 的 .trash 可在 Finder 恢复；目标或文件夹内有受限文件时拒绝。',
     write: true, group: 'knowledge',
   },
+  {
+    name: 'sync_database_design',
+    description: '用户说「同步表结构 / 更新数据库设计 / 把 schema 同步到知识库」时使用。先在代码仓库读迁移脚本 / ORM 模型 / 建表 SQL，整理成 tables 推送；FishBone 写成知识库里的 .dbml 文件（结构真相，含字段 note 与 Ref），知识库点开可看表结构与 ER 关系图。同路径幂等覆盖，已有 .dbml 直接传 dbml 全文可保留手写内容。',
+    write: true, group: 'knowledge',
+  },
+  {
+    name: 'sync_api_design',
+    description: '用户说「同步接口 / 更新接口文档 / 把 API 同步到知识库」时使用。二选一：openapi 传 OpenAPI 3.x / Swagger 2.0 文档全文（JSON 或 YAML）；或 endpoints 传整理好的接口数组。FishBone 落成知识库里的 openapi.yaml，知识库点开可按分组看接口、参数与响应。同路径幂等覆盖。',
+    write: true, group: 'knowledge',
+  },
   { name: 'get_task_field_guide', description: '建需求或 BUG 前先调用。返回字段拆分规则、任务关系与反馈采集模板。', write: false, group: 'tasks' },
   {
     name: 'list_tasks',
@@ -413,6 +423,38 @@ function inputSchemaFor(name: string) {
       }
     case 'append_to_document':
       return { type: 'object', properties: { project: projectProp, path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'], additionalProperties: false }
+    case 'sync_database_design':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          name: { type: 'string', description: '库名，也是文件名（不含扩展名）；省略时为 schema。一个库一个 .dbml 文件，多库用不同 name' },
+          path: { type: 'string', description: '可选：相对知识库根目录的 .dbml 文件路径（如 "02 技术/schema.dbml"）；省略时按 get_organization_rules 定目录、文件名用 name' },
+          dbml: { type: 'string', description: 'DBML 全文。已有 .dbml 文件时优先传这个：先 read_document 读原文、改 Table/Ref 后整份传回，手写 note 不会丢' },
+          tables: { type: 'array', description: 'dbml 省略时必填：[{ schema?, name, alias?, note?, columns: [{ name, type, primaryKey?, notNull?, unique?, increment?, default?, note? }], indexes?: [{ name?, columns: string[], unique? }], foreignKeys?: [{ column|columns, refTable, refColumn|refColumns, onDelete?, onUpdate? }] }] }。schema 可选 = 所属库（一个文件可装多个库，如 main / cache），省略为 public。类型按方言原样保留，不跨方言归一', items: { type: 'object' } },
+          dialect: { type: 'string', description: '可选：sqlite / mysql / postgresql 等，写进 Project.database_type 仅作展示' },
+          note: { type: 'string', description: '可选：整库说明，写进 Project.Note' },
+          tableGroups: { type: 'array', description: '可选：[{ name, color?, tables: string[] }]，表组名含中文时自动加引号', items: { type: 'object' } },
+        },
+        required: [],
+        additionalProperties: false,
+      }
+    case 'sync_api_design':
+      return {
+        type: 'object',
+        properties: {
+          project: projectProp,
+          name: { type: 'string', description: '可选：文件名前缀，默认 openapi；落盘为 <name>.openapi.yaml' },
+          path: { type: 'string', description: '可选：相对知识库根目录的目标路径（.yaml / .yml / .json）；省略时按 get_organization_rules 定目录' },
+          openapi: { type: 'string', description: 'OpenAPI 3.x / Swagger 2.0 文档全文（JSON 或 YAML）。二选一；传这个时文件内容就是它本身（JSON 时序列化，YAML 时原样）' },
+          endpoints: { type: 'array', description: '没有 OpenAPI 文件时二选一：[{ method, path, summary?, description?, tags?, params?, body?, responses? }]，FishBone 转成 OpenAPI 3.0 落盘', items: { type: 'object' } },
+          title: { type: 'string', description: 'endpoints 方式时的文档标题，默认项目名' },
+          version: { type: 'string', description: 'endpoints 方式时的文档版本，默认 1.0.0' },
+          baseUrl: { type: 'string', description: 'endpoints 方式时的 servers[0].url' },
+        },
+        required: [],
+        additionalProperties: false,
+      }
     case 'get_task_field_guide':
       return { type: 'object', properties: {}, additionalProperties: false }
     case 'list_tasks':

@@ -1,10 +1,11 @@
-import type { ComponentType } from 'react'
+import { lazy, type ComponentType } from 'react'
 import type { VaultFileType } from '../../../shared/file-types'
 import { HtmlPreview } from './HtmlPreview'
 import { PdfPreview } from './PdfPreview'
 import { DocxPreview } from './DocxPreview'
 import { XlsxPreview } from './XlsxPreview'
 import { PptxPreview } from './PptxPreview'
+import { DbmlPreview } from './DbmlPreview'
 import type { PagePreviewProps } from './page-preview-props'
 
 export type { PagePreviewProps } from './page-preview-props'
@@ -52,10 +53,34 @@ export const PAGE_PREVIEWS: Record<string, PagePreviewDefinition> = {
     pageLabel: '幻灯片',
     needsPreviewUrl: true,
   },
+  /* 数据库结构：表结构 / ER 图两种视图，源码走面板统一切换；解析器在组件内懒加载 */
+  dbml: {
+    id: 'dbml',
+    Component: DbmlPreview,
+    pageLabel: '结构',
+    sourceLabel: '源码',
+    needsPreviewUrl: false,
+  },
 }
 
 /** 只有 file-types 里声明 preview: 'page' 且注册了组件时才走网页/预览视图 */
 export function pagePreviewForType(type: VaultFileType | null): PagePreviewDefinition | null {
-  if (!type || type.preview !== 'page') return null
+  if (!type) return null
+  if (type.id === 'openapi') return OPENAPI_PREVIEW
+  if (type.preview !== 'page') return null
   return PAGE_PREVIEWS[type.id] ?? null
+}
+
+/* OpenAPI 按「扩展名 + 文件名含 openapi」识别，不是单独的扩展名，所以单独注册；组件按需加载 */
+const LazyOpenApiPreview = lazy(async () => {
+  const module = await import('./OpenApiPreview')
+  return { default: module.OpenApiPreview }
+})
+
+export const OPENAPI_PREVIEW: PagePreviewDefinition = {
+  id: 'openapi',
+  Component: LazyOpenApiPreview as unknown as ComponentType<PagePreviewProps>,
+  pageLabel: '接口',
+  sourceLabel: '源码',
+  needsPreviewUrl: false,
 }

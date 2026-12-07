@@ -18,7 +18,7 @@ const roots = process.env.FISHBONE_SKILLS_DIR
 const known = new Set(MCP_TOOLS.map((tool) => tool.name))
 const PREFIXES = ['mcp__fishbone__', 'mcp_fishbone_']
 /* 只把「动词_宾语」形态的裸词当工具名，避免把 status / path / file_name 这类参数名误判 */
-const TOOL_SHAPE = /^(?:list|get|create|update|delete|move|reorder|add|remove|link|unlink|adopt|transfer|generate|audit|write|append|read|search)_[a-z0-9_]+$/
+const TOOL_SHAPE = /^(?:list|get|create|update|delete|move|reorder|add|remove|link|unlink|adopt|transfer|generate|audit|write|append|read|search|sync)_[a-z0-9_]+$/
 /** 否定句里的工具名不算漂移：技能经常写「没有 delete_project」来说明边界 */
 const NEGATIVE = /没有|不存在|不支持|已下线|不再|已删除|不要|别用|别调|未提供/
 

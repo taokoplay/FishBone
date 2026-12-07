@@ -18,17 +18,25 @@ import { measureProjectFolder } from './project-folder-size'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
+import * as dbmlParse from '@dbml/parse'
+import { createDbmlCompiler, parseDbmlWith, serializeDbml } from '../shared/dbml-model'
+import { introspectSqliteFile } from './knowledge-design/sqlite-introspect'
+import { apiDesignFromOpenApi, parseOpenApiText } from './knowledge-design/api-design-normalize'
+import { importDesignFile, designFileName, designTargetPath, endpointsToOpenApi, stringifyYaml } from './knowledge-design/design-files'
+import { type Project } from '../shared/models'
 import { VaultPermissionService } from './vault/vault-permissions'
 import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
 import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
+import { importProjectFolder, inspectProjectFolder, type ImportFolderInput } from './project-import'
 import { McpService } from './mcp/mcp-service'
 import { CORE_TOOL_NAMES, MCP_TOOLS, MCP_TOOL_GROUPS, readMcpConfig, writeMcpConfig, mcpConfigPath, createMcpAccessKey, createMcpAccessToken, type McpHttpConfig, type McpAccessKey } from './mcp/mcp-server'
 import { listBundledSkills } from './mcp/mcp-skills'
 import { applySkillUpdate, inspectSkillInstallations, skillInstallRoots } from './skills/skill-installations'
 import { startMcpHttpServer } from './mcp/mcp-http'
 import type { McpToolProfile, VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
+import type { ProjectType } from '../shared/models'
 import type { VersionPageQuery } from '../shared/version-page'
 import type { TaskKind, TaskPageQuery } from '../shared/task-page'
 import type { ReleaseVersionStatus } from '../shared/models'
@@ -223,6 +231,22 @@ function registerIpc(): void {
     const existing = database.findProjectByDirectory(directory, excludeId)
     return existing ? { ok: false as const, name: existing.name, id: existing.id } : { ok: true as const }
   })
+  /* 拖入文件夹 → 识别：读 .fishbone/project.json 与目录特征，不写任何东西 */
+  ipcMain.handle('projects:inspect-folder', (_event, directory: string) => inspectProjectFolder(directory, database))
+  /* 确认后导入：沿用 manifest id（换机恢复）或新建；可选绑定目录内的知识库 */
+  ipcMain.handle('projects:import-folder', async (event, input: ImportFolderInput) => {
+    if (event.sender !== mainWindow?.webContents) return { ok: false as const, error: '导入来源无效' }
+    const result = await importProjectFolder(
+      input,
+      database,
+      { bind: (projectId: string, rootPath: string) => vault.bind(projectId, rootPath) },
+      (directory: string, manifest: { id: string; name: string; types?: ProjectType[] }) => fsp.writeFile(path.join(directory, '.fishbone', 'project.json'), projectManifestContents(manifest), 'utf8').then(() => undefined),
+    )
+    if (!result.ok) return result
+    ensureDirectoryAccess(result.result.project.directory ?? '')
+    if (result.result.vaultBound) knowledgeSearch.schedule(result.result.project.id)
+    return result
+  })
   ipcMain.handle('requirements:list', (_event, projectId: string) => database.listRequirements(projectId))
   ipcMain.handle('requirements:create', (_event, projectId: string, input) =>
     tracked({ domain: 'task', subject: 'task', action: 'create', projectId }, () => {
@@ -318,6 +342,7 @@ function registerIpc(): void {
   ipcMain.handle('versions:transfer-items', (_event, payload: { requirementIds: string[]; bugIds: string[]; targetVersionId: string | null }) => database.transferVersionItems(payload))
   ipcMain.handle('versions:link-build-items', (_event, payload: { buildId: string | null; requirementIds: string[]; bugIds: string[] }) => database.linkBuildItems(payload))
   ipcMain.handle('versions:generate-changelog', (_event, versionId: string) => database.generateVersionChangelog(versionId))
+
   ipcMain.handle('vault:ensure-access', async (_event, rootPath: string) => {
     ensureDirectoryAccess(rootPath)
     return fsp.access(rootPath).then(() => true).catch(() => false)
@@ -363,6 +388,44 @@ function registerIpc(): void {
     vault.importAsset(projectId, input))
   ipcMain.handle('vault:create-doc', (_event, projectId: string, relativePath: string, content?: string) =>
     tracked({ domain: 'knowledge', subject: 'document', action: 'create', projectId, resource: relativePath }, () => vault.createDocument(projectId, relativePath, content)))
+  /* 知识库设计文件：从本机 .sqlite / OpenAPI 文件导入，落成 .dbml / openapi.yaml 到知识库（不保留源文件路径，MCP 不走这条） */
+  ipcMain.handle('vault:import-design-file', async (event, projectId: string): Promise<
+    { ok: true; path: string; tables?: number; endpoints?: number; merged?: boolean } | { ok: false; canceled?: boolean; error?: string }
+  > => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('导入来源无效')
+    const project = database.getProject(projectId)
+    if (!project?.vaultRoot) return { ok: false, error: '该项目未绑定知识库' }
+    const result = await dialog.showOpenDialog({
+      title: '选择数据库文件或 OpenAPI 接口文档',
+      properties: ['openFile'],
+      filters: [
+        { name: 'SQLite 数据库 / OpenAPI 文档', extensions: ['sqlite', 'sqlite3', 'db', 'json', 'yaml', 'yml'] },
+        { name: 'SQLite 数据库', extensions: ['sqlite', 'sqlite3', 'db'] },
+        { name: 'OpenAPI 文档', extensions: ['json', 'yaml', 'yml'] },
+      ],
+    })
+    const file = result.filePaths[0]
+    if (result.canceled || !file) return { ok: false, canceled: true }
+    try {
+      const target = await importDesignFile(vault, project, file)
+      return { ok: true, ...target }
+    } catch (error) {
+      return { ok: false, error: (error as Error).message }
+    }
+  })
+  ipcMain.handle('vault:import-dbml-preview', async (event, projectId: string, relativePath: string): Promise<
+    { ok: true; dbml: string; tables: number } | { ok: false; error?: string }
+  > => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('来源无效')
+    const project = database.getProject(projectId)
+    if (!project?.vaultRoot) return { ok: false, error: '该项目未绑定知识库' }
+    try {
+      const content = await vault.read(projectId, relativePath)
+      return { ok: true, dbml: content.content, tables: parseDbmlWith(createDbmlCompiler(dbmlParse), content.content).tables.length }
+    } catch (error) {
+      return { ok: false, error: (error as Error).message }
+    }
+  })
   ipcMain.handle('vault:trash', (_event, projectId: string, relativePath: string) => tracked({ domain: 'knowledge', subject: 'document', action: 'delete', projectId, resource: relativePath }, () => vault.trashPath(projectId, relativePath)))
   ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
     tracked({ domain: 'knowledge', subject: 'folder', action: 'create', projectId, resource: relativePath }, () => vault.createFolder(projectId, relativePath)))

@@ -1,7 +1,7 @@
 ---
 name: fishbone-skills
-version: 9
-updated: 2026-12-06
+version: 11
+updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
 ---
@@ -82,6 +82,9 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 | 整理开发进度，把当前 App 的需求模块全部列出来 | list_tasks 等只读查询，按需结合项目资料，直接在对话回复 | 按项目、模块或版本查现有记录 |
 | 放进知识库 / 保存成知识库文档 / 更新指定文档 | get_organization_rules → list_documents → get_document_guide → 定位并写入对应文档 → read_document 回读 | 先看现有分组 |
 | 知识库里之前写过什么 | search_knowledge 找段落 → 按命中行号与 revision 用 read_document 回读。浏览标题用 outline_document | 先定项目 |
+| 同步表结构 / 数据库设计 / 把 schema 放进知识库 | list_documents 找已有 .dbml → 读代码整理 → sync_database_design（已有文件先 read_document 再传 dbml 全文）→ read_document 回读 | 先定项目；项目未绑知识库时说明要先绑 |
+| 同步接口 / 把 API 文档放进知识库 | 有 openapi.yaml 直接 sync_api_design 传全文；没有就读路由整理成 endpoints 推送 | 同上 |
+| 有哪些表 / 字段什么意思 / 这个接口怎么调 | list_documents 找 .dbml / openapi.yaml → read_document 直接读源码回答 | 没有时说明需要先同步，不擅自重跑 |
 | 版本 / 发版 / 上线 / 测试包 / 这个版本发了什么 | list_versions → get_version → list_version_scope | 无 |
 | 把这条需求挂到 0.9.2 | list_tasks → list_versions → link_build_items | 先拿到两边的 ID |
 | 改项目名称 / 介绍 / 分类 / 图标 | update_project（只改传入字段；icon 传 data URL，空串清除，同时写库与 `.fishbone/icon.png`） | 先 list_projects 确认项目 |
@@ -140,14 +143,15 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - `icon` 传 Tabler 图标名（如 `bulb`）。
 
 ### 知识库
-`get_organization_rules` `get_document_guide` `audit_documents` `list_documents` `search_knowledge` `knowledge_index_status` `outline_document` `read_document` `search_documents` `create_folder` `create_document` `write_document` `append_to_document` `move_document` `delete_document`
+`get_organization_rules` `get_document_guide` `audit_documents` `list_documents` `search_knowledge` `knowledge_index_status` `outline_document` `read_document` `search_documents` `create_folder` `create_document` `write_document` `append_to_document` `move_document` `delete_document` `sync_database_design` `sync_api_design`
 
 - 按主题用 `search_knowledge`，按连续字面串用 `search_documents`。`knowledge_index_status` 给出当前项目在 MCP 可读范围内的索引统计。
 - `search_knowledge` 返回标题链和原文行区间 `lineRange`。例如命中第 12 至 16 行，调用 `read_document` 时沿用相同项目和路径，传 `offset=12`、`limit=5` 和 `expectedRevision=命中的 revision`。遇到 `revision_conflict` 就重新检索或用 `outline_document` 获取当前标题行号。
 
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
-- 数据库文档三个必填块：字段表（类型/可空/默认/说明）、引用行为（级联删除/置空/拒绝）、迁移与回滚。
+- 数据库设计用 **DBML 单文件**（`schema.dbml`），结构 + 说明都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写 note、引用行为写 Ref 的 delete/update、跨表原则写 Table Note。
+- 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）；鉴权 / 错误格式这类跨接口约定才写 Markdown。
 - 接口文档四件套：请求参数表、响应字段表 + 脱敏示例、错误码表、副作用与幂等。
 - 默认七类分组：产品规划 / 用户研究 / 需求说明 / 技术方案 / 设计文档 / 发布记录 / 复盘总结；Vault 里已有的分组优先。
 - `path` 必须是**相对知识库根目录**的路径；`create_document` 未带 `.md` 会自动补。
@@ -156,6 +160,20 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - 并发写：`read_document` 会返回 12 位 `revision`，`write_document` **默认带上 `expectedRevision`**；返回 `revision_conflict` 时说明别人刚改过，重读再写，不要用旧内容硬覆盖。`append_to_document` 内部做比较交换，同样可能冲突。
 - 删除是移入 Vault 的 `.trash`，可在 Finder 恢复。
 - 批量收拢多篇时，先输出「源路径 → 目标路径」计划再逐条 `move_document`。
+
+### 设计文件（.dbml / openapi.yaml）
+
+`sync_database_design` `sync_api_design`，加上通用的 `read_document` / `write_document` / `delete_document`。
+
+- **结构真相只有一份**：数据库结构存 `<分组>/schema.dbml`，接口存 `<分组>/openapi.yaml`，都是知识库里的普通文件，Obsidian 可读、git 跟版本、受权限锁约束。不要再生成 Markdown 字段表或接口表格。
+- `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
+- **一个文件可装多个库**：表加 `schema: 'cache'` 字段即属于该库（省略 = public）；DBML 里写 `Table cache.books { … }`，Ref 跨库要带前缀 `Ref: main.books.id < cache.parsed.book_id`。按库推送（tables 全在同一 schema）到已有 `schema.dbml` 时是**合并**不是覆盖；`.sqlite` 导入也并进已有文件。`@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀。
+- `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
+- 路径：省略 `path` 时先找知识库里已有的同名文件（更新它，避免一个库两份），没有就按 get_organization_rules 的分组新建；`name` 是文件名（不含扩展名），多库 / 多服务传不同 name。
+- **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
+- **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。
+- 同步后返回 `path` 和表数 / 接口数，向用户报「已写入 知识库/<path>，在知识库里点开可看表结构和 ER 图」。
+- 本地 `.sqlite` / OpenAPI 文件也可以在桌面端知识库「+ → 导入数据库 / 接口文件」直接导入；MCP 不接收本机路径。
 
 ### 需求 / BUG
 `get_task_field_guide` `list_tasks` `get_task` `create_task` `update_task` `delete_task` `add_attachment` `remove_attachment`

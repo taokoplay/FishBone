@@ -37,12 +37,20 @@ import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, 
 import { DOCUMENT_GUIDE_SUMMARY, DOCUMENT_GUIDE_TYPES, documentGuide } from './mcp-document-guide'
 import { auditDocuments, type AuditDocumentInput } from './mcp-document-audit'
 import type { CaptureInbox } from '../capture/capture-inbox'
+import * as dbmlParse from '@dbml/parse'
+import { createDbmlCompiler, parseDbmlWith, serializeDbml } from '../../shared/dbml-model'
+import { normalizeDbmlSchema } from '../knowledge-design/dbml-normalize'
+import { apiDesignFromOpenApi, normalizeApiDesign, parseOpenApiText } from '../knowledge-design/api-design-normalize'
+import { designFileName, designTargetPath, endpointsToOpenApi, normalizeDbmlText, stringifyYaml } from '../knowledge-design/design-files'
 
 export {
   DEFAULT_MCP_HTTP_PORT, createMcpAccessKey, createMcpAccessToken, currentRuntime, mcpConfigPath,
   readMcpConfig, setMcpRuntime, writeMcpConfig,
 } from './mcp-config'
 export type { McpAccessKey, McpConfig, McpHttpConfig, McpRuntime } from './mcp-config'
+
+/** DBML 编译器无状态，复用一个实例 */
+const dbmlCompiler = createDbmlCompiler(dbmlParse)
 
 const text = (value: unknown) => ({
   content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
@@ -70,7 +78,7 @@ function knowledgePath(value: unknown, options: { addMarkdownExtension?: boolean
     throw new Error('path 必须是相对知识库根目录的路径')
   }
   let clean = normalizeVaultPath(raw)
-  if (options.addMarkdownExtension && clean && !clean.toLowerCase().endsWith('.md')) clean = `${clean}.md`
+  if (options.addMarkdownExtension && clean && !/\.(md|dbml)$/i.test(clean)) clean = `${clean}.md`
   return clean
 }
 
@@ -637,6 +645,92 @@ export function createFishboneMcpServer(
           }
           resource = result.path
           return text({ path: result.path, updatedAt: result.updatedAt })
+        }
+        case 'sync_database_design': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const dbmlText = typeof args.dbml === 'string' ? args.dbml : ''
+          const hasTables = Array.isArray(args.tables) && args.tables.length > 0
+          if (!dbmlText.trim() && !hasTables) return fail('需要 dbml 全文或 tables 数组（二选一）')
+          const target = await designTargetPath(vault, project, knowledgeAccess(vaultPermissions, project), args, 'database', '.dbml', '数据库设计')
+          if (target.locked) return fail(CREATE_LOCKED)
+          if (!target.path) return fail('无法确定目标路径，请传 path（如 "数据库设计/schema.dbml"）')
+          projectId = project.id
+          begin()
+          const existing = await fs.readFile(path.join(project.vaultRoot!, target.path), 'utf8').catch(() => null)
+          let content: string
+          try {
+            if (dbmlText.trim()) {
+              content = normalizeDbmlText(dbmlText)
+            } else {
+              const incoming = normalizeDbmlSchema({ ...args, tables: args.tables })
+              /* 已有同名 .dbml 且这次只推某个库（tables 带 schema）：合并进去，不整份覆盖 */
+              const incomingSchemas = new Set(incoming.tables.map((table) => table.schema))
+              if (existing !== null && incomingSchemas.size === 1 && !incomingSchemas.has('public')) {
+                const current = parseDbmlWith(dbmlCompiler, existing)
+                const only = [...incomingSchemas][0]
+                const keptTables = current.tables.filter((table) => table.schema !== only)
+                const incomingGroupNames = new Set(incoming.tableGroups.map((group) => group.name))
+                content = serializeDbml({
+                  ...current,
+                  name: current.name ?? incoming.name,
+                  dialect: current.dialect ?? incoming.dialect,
+                  tables: [...keptTables, ...incoming.tables],
+                  refs: [...current.refs.filter((ref) => ref.from.schema !== only && ref.to.schema !== only), ...incoming.refs],
+                  /* 原有表组：重名被 incoming 覆盖，其余只留仍有表在用的 */
+                  tableGroups: [
+                    ...current.tableGroups.filter((group) => !incomingGroupNames.has(group.name) && keptTables.some((table) => table.group === group.name)),
+                    ...incoming.tableGroups,
+                  ],
+                }, { fileName: designFileName(args, 'schema') })
+              } else {
+                content = serializeDbml(incoming, { fileName: designFileName(args, 'schema') })
+              }
+            }
+            /* 落盘前自检：序列化结果必须能被再次解析 */
+            parseDbmlWith(dbmlCompiler, content)
+          } catch (error) {
+            return fail(`DBML 无效：${(error as Error).message}`)
+          }
+          const entry = await vault.writeDocument(project.id, target.path, content, existing === null ? undefined : contentRevision(existing))
+          resource = entry.path
+          committed = true
+          const tables = parseDbmlWith(dbmlCompiler, content).tables.length
+          return text({ path: entry.path, tables, updatedAt: entry.updatedAt, note: existing === null ? '已新建' : '已覆盖' })
+        }
+        case 'sync_api_design': {
+          const project = resolveProject(database, args)
+          if (!project) return fail('找不到该项目，或该项目未绑定知识库')
+          const openapiText = typeof args.openapi === 'string' ? args.openapi.trim() : ''
+          const hasEndpoints = Array.isArray(args.endpoints) && args.endpoints.length > 0
+          if (!openapiText && !hasEndpoints) return fail('需要 openapi 全文或 endpoints 数组（二选一）')
+          let content: string
+          let ext: string
+          try {
+            if (openapiText) {
+              const doc = parseOpenApiText(openapiText)
+              /* 校验能识别 */
+              apiDesignFromOpenApi(doc)
+              if (openapiText.trim().startsWith('{')) { content = JSON.stringify(doc, null, 2) + '\n'; ext = '.json' }
+              else { content = openapiText.endsWith('\n') ? openapiText : `${openapiText}\n`; ext = '.yaml' }
+            } else {
+              const design = normalizeApiDesign(args)
+              content = stringifyYaml(endpointsToOpenApi(design, { title: args.title, version: args.version, baseUrl: args.baseUrl, projectName: project.name }))
+              ext = '.yaml'
+            }
+          } catch (error) {
+            return fail(`接口文档无效：${(error as Error).message}`)
+          }
+          const target = await designTargetPath(vault, project, knowledgeAccess(vaultPermissions, project), args, 'api', ext, '接口设计')
+          if (target.locked) return fail(CREATE_LOCKED)
+          if (!target.path) return fail('无法确定目标路径，请传 path（如 "技术方案/openapi.yaml"）')
+          projectId = project.id
+          begin()
+          const existing = await fs.readFile(path.join(project.vaultRoot!, target.path), 'utf8').catch(() => null)
+          const entry = await vault.writeDocument(project.id, target.path, content, existing === null ? undefined : contentRevision(existing))
+          resource = entry.path
+          committed = true
+          return text({ path: entry.path, updatedAt: entry.updatedAt, note: existing === null ? '已新建' : '已覆盖' })
         }
         case 'get_task_field_guide':
           begin()

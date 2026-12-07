@@ -4,18 +4,28 @@ interface Props {
   project: Project
   busy: boolean
   error: string
+  /** 已绑定但磁盘上找不到的路径：文案改为「目录失联」，按钮改为重新选择 */
+  missingPath?: string
   onPickVault: () => void
   onCreateVault: () => void
   onSetupFolder?: (project: Project) => void
 }
 
-/** 未绑定 Vault 时的引导页：选择已有库或在项目目录新建 */
-export function KnowledgeOnboard({ project, busy, error, onPickVault, onCreateVault, onSetupFolder }: Props) {
+/** 未绑定 Vault 时的引导页：选择已有库或在项目目录新建；目录丢失时同一页换文案 */
+export function KnowledgeOnboard({ project, busy, error, missingPath, onPickVault, onCreateVault, onSetupFolder }: Props) {
   return (
 <div className="kb-onboard">
   <div className="kb-onboard-inner">
-    <h4 className="kb-onboard-title">连接知识库</h4>
-    <p className="kb-onboard-sub">FishBone 直接读取磁盘上的 Markdown，不复制、不上传。</p>
+    <h4 className="kb-onboard-title">{missingPath ? '知识库目录找不到' : '连接知识库'}</h4>
+    {missingPath ? (
+      <p className="kb-onboard-sub">
+        之前绑定的目录已不存在，可能被移动、重命名或所在磁盘未挂载：
+        <code className="kb-onboard-path">{missingPath}</code>
+        重新选回原目录会恢复全部文档；换目录或新建都不会删除磁盘上的文件。
+      </p>
+    ) : (
+      <p className="kb-onboard-sub">FishBone 直接读取磁盘上的 Markdown，不复制、不上传。</p>
+    )}
 
     <div className="kb-choices">
       <section className="kb-choice">
@@ -24,10 +34,10 @@ export function KnowledgeOnboard({ project, busy, error, onPickVault, onCreateVa
             <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" />
           </svg>
         </span>
-        <h5>选择已有 Vault 目录</h5>
-        <p>已经用 Obsidian 写好的库，绑定后立刻可浏览、搜索与预览。</p>
+        <h5>{missingPath ? '重新选择目录' : '选择已有 Vault 目录'}</h5>
+        <p>{missingPath ? '选回原来的目录，或指向库现在所在的位置。' : '已经用 Obsidian 写好的库，绑定后立刻可浏览、搜索与预览。'}</p>
         <button className="btn-primary kb-choice-btn" onClick={onPickVault} disabled={busy}>
-          {busy ? '处理中…' : '选择目录'}
+          {busy ? '处理中…' : missingPath ? '重新选择' : '选择目录'}
         </button>
       </section>
 

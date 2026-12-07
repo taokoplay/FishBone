@@ -1,3 +1,4 @@
+import type { DetectedProjectFolder } from './project-detect'
 import type {
   Project,
   ProjectType,
@@ -88,6 +89,23 @@ export type ProjectFolderSize =
   | { status: 'missing' | 'unavailable'; bytes: null }
 
 export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types'>>
+
+/** 拖入文件夹识别结果 */
+export type ProjectFolderInspection =
+  | { ok: true; directory: string; detected: DetectedProjectFolder; alreadyRegistered: { id: string; name: string } | null; idTaken: { id: string; name: string } | null }
+  | { ok: false; error: string }
+
+export interface ProjectImportInput {
+  directory: string
+  name?: string
+  category?: string
+  types?: ProjectType[]
+  bindVault?: boolean
+}
+
+export type ProjectImportResult =
+  | { ok: true; result: { project: Project; manifestWritten: boolean; vaultBound: boolean } }
+  | { ok: false; error: string }
 
 /** 新建/编辑版本容器的输入 */
 export interface VersionContainerInput {
@@ -209,6 +227,8 @@ export interface DesktopApi {
     moveFolder(id: string, targetBase: string): Promise<{ project: Project } | { error: string }>
     remove(id: string): Promise<void>
     checkDirectory(directory: string, excludeId?: string): Promise<{ ok: true } | { ok: false; name: string; id: string }>
+    inspectFolder(directory: string): Promise<ProjectFolderInspection>
+    importFolder(input: ProjectImportInput): Promise<ProjectImportResult>
   }
   requirements: {
     list(projectId: string): Promise<Requirement[]>
@@ -284,6 +304,8 @@ export interface DesktopApi {
     previewUrl(projectId: string, path: string): Promise<string>
     createDoc(projectId: string, path: string, content?: string): Promise<VaultDocEntry>
     createFolder(projectId: string, path: string): Promise<string>
+    /** 导入本机 .sqlite / OpenAPI 文件，落成知识库里的 .dbml / openapi.yaml */
+    importDesignFile(projectId: string): Promise<{ ok: true; path: string; tables?: number; endpoints?: number; merged?: boolean } | { ok: false; canceled?: boolean; error?: string }>
     trash(projectId: string, path: string): Promise<{ movedTo: string }>
     writeDoc(projectId: string, path: string, content: string): Promise<VaultDocEntry>
     /** 知识库 MCP 访问限制：项目当前的 Vault 根 + 全部记录（含失效记录） */
@@ -362,6 +384,10 @@ export interface DesktopApi {
       | { status: 'unreadable'; message: string }
       | { status: 'ok'; manifest: unknown }
     >
+  }
+  /** 拖入窗口的 File → 系统路径（Electron webUtils） */
+  file: {
+    pathFor(file: File): string | null
   }
   dialog: {
     pickDirectory(defaultPath?: string): Promise<string | null>
