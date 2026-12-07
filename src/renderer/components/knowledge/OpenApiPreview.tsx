@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
-import { DEV_HTTP_METHOD_LABELS } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 
 interface Props {
@@ -33,14 +32,31 @@ function FieldTable({ fields }: { fields: NonNullable<DevApiEndpoint['body']>['f
   )
 }
 
+/** 右栏：单个接口的完整说明（参数 / 请求体 / 响应） */
 function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
   const params = endpoint.params ?? []
   return (
-    <div className="api-detail">
+    <div className="api-endpoint-detail">
+      <header className="api-detail-head">
+        <div className="api-detail-title">
+          <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
+          <code className="api-path">{endpoint.path}</code>
+          {endpoint.deprecated && <span className="api-deprecated">已弃用</span>}
+        </div>
+        {endpoint.summary && <p className="api-detail-summary">{endpoint.summary}</p>}
+        <div className="api-detail-meta">
+          {(endpoint.tags ?? []).slice(0, 1).map((tag) => <span key={tag} className="api-tag">{tag}</span>)}
+          {(endpoint.responses ?? []).slice(0, 4).map((response) => (
+            <span key={response.status} className={`api-status ${response.status < 300 ? 'ok' : response.status < 400 ? 'redirect' : 'error'}`}>{response.status}</span>
+          ))}
+        </div>
+      </header>
+
       {endpoint.description && <p className="api-desc">{endpoint.description}</p>}
+
       {params.length > 0 && (
-        <section>
-          <h5>参数</h5>
+        <section className="api-section">
+          <h5>参数<span className="api-count">{params.length}</span></h5>
           <table className="api-fields">
             <thead><tr><th>字段</th><th>位置</th><th>类型</th><th>必填</th><th>说明</th></tr></thead>
             <tbody>
@@ -57,16 +73,18 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
           </table>
         </section>
       )}
+
       {endpoint.body && (
-        <section>
+        <section className="api-section">
           <h5>请求体{endpoint.body.contentType && <span className="api-content-type">{endpoint.body.contentType}</span>}</h5>
           {endpoint.body.description && <p className="api-desc">{endpoint.body.description}</p>}
           <FieldTable fields={endpoint.body.fields} />
           {endpoint.body.example && <pre className="api-example-block">{endpoint.body.example}</pre>}
         </section>
       )}
-      <section>
-        <h5>响应</h5>
+
+      <section className="api-section">
+        <h5>响应<span className="api-count">{(endpoint.responses ?? []).length}</span></h5>
         {(endpoint.responses ?? []).map((response) => (
           <div key={response.status} className="api-response">
             <div className="api-response-head">
@@ -83,10 +101,13 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
   )
 }
 
-/** 知识库里 OpenAPI 文件的页面视图：按分组列接口，展开看参数 / 请求体 / 响应 */
+/**
+ * 知识库里 OpenAPI 文件的页面视图：左侧列接口（按 tag 分组），右侧看选中接口的详情。
+ * 与 .dbml 的表结构视图同一套左右布局。
+ */
 export function OpenApiPreview({ content, onShowSource }: Props) {
   const [parsed, setParsed] = useState<Parsed | null>(null)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
 
   /* 解析：JSON 直接 parse；YAML 按需加载 yaml 包后再解析 */
@@ -98,6 +119,26 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
       .catch((error) => { if (alive) setParsed({ design: { endpoints: [] }, error: error instanceof Error ? error.message : String(error) }) })
     return () => { alive = false }
   }, [content])
+
+  const design = parsed?.design
+  const needle = query.trim().toLowerCase()
+  const filtered = useMemo(() => {
+    if (!design) return []
+    if (!needle) return design.endpoints
+    return design.endpoints.filter((endpoint) =>
+      `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''} ${endpoint.description ?? ''} ${(endpoint.tags ?? []).join(' ')}`.toLowerCase().includes(needle))
+  }, [design, needle])
+
+  const groups = useMemo(() => {
+    const map = new Map<string, DevApiEndpoint[]>()
+    for (const endpoint of filtered) {
+      const tag = (endpoint.tags && endpoint.tags[0]) || '默认'
+      const bucket = map.get(tag)
+      if (bucket) bucket.push(endpoint)
+      else map.set(tag, [endpoint])
+    }
+    return map
+  }, [filtered])
 
   if (!parsed) return <div className="dbml-empty">正在解析…</div>
   if (parsed.error) {
@@ -111,63 +152,64 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
     )
   }
 
-  const { design } = parsed
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? design.endpoints.filter((endpoint) => `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''} ${(endpoint.tags ?? []).join(' ')}`.toLowerCase().includes(needle))
-    : design.endpoints
-  const groups = new Map<string, DevApiEndpoint[]>()
-  for (const endpoint of filtered) {
-    const tag = (endpoint.tags && endpoint.tags[0]) || '默认'
-    const bucket = groups.get(tag)
-    if (bucket) bucket.push(endpoint)
-    else groups.set(tag, [endpoint])
-  }
+  const active = design!.endpoints.find((endpoint) => endpoint.id === selectedId)
+    ?? filtered[0]
+    ?? null
 
   return (
     <div className="api-preview">
       <div className="dbml-toolbar">
         <span className="dbml-title">
-          {design.title || 'OpenAPI'}
-          {design.version && <span className="dbml-dialect">{design.version}</span>}
+          {design!.title || 'OpenAPI'}
+          {design!.version && <span className="dbml-dialect">{design!.version}</span>}
         </span>
-        <span className="dbml-stats">{design.endpoints.length} 个接口</span>
-        {design.baseUrl && <code className="api-base-url">{design.baseUrl}</code>}
-        <input
-          className="dbml-search api-search"
-          type="search"
-          placeholder="搜索接口…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <span className="dbml-stats">{design!.endpoints.length} 个接口</span>
+        {design!.baseUrl && <code className="api-base-url">{design!.baseUrl}</code>}
       </div>
-      {groups.size === 0 && <div className="dbml-empty">没有匹配的接口</div>}
-      {Array.from(groups, ([tag, endpoints]) => (
-        <section key={tag} className="api-group">
-          <h4>{tag}<span className="dbml-count">{endpoints.length}</span></h4>
-          {endpoints.map((endpoint) => {
-            const isOpen = openId === endpoint.id
-            return (
-              <div key={endpoint.id} className={`api-endpoint${isOpen ? ' open' : ''}${endpoint.deprecated ? ' deprecated' : ''}`}>
-                <button
-                  type="button"
-                  className="api-endpoint-head"
-                  aria-expanded={isOpen}
-                  onClick={() => setOpenId(isOpen ? null : endpoint.id)}
-                >
-                  <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
-                  <code className="api-path">{endpoint.path}</code>
-                  <span className="api-summary">{endpoint.summary || endpoint.description || ''}</span>
-                  {endpoint.deprecated && <span className="api-deprecated">已弃用</span>}
-                  <span className="api-chevron">{isOpen ? '▾' : '▸'}</span>
-                </button>
-                {isOpen && <EndpointDetail endpoint={endpoint} />}
+
+      <div className="dbml-view">
+        <aside className="dbml-sidebar">
+          <input
+            className="dbml-search"
+            type="search"
+            placeholder="搜索接口…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {groups.size === 0 && <div className="dbml-empty">没有匹配的接口</div>}
+          {Array.from(groups, ([tag, endpoints]) => (
+            <div key={tag} className="dbml-group">
+              <div className="dbml-group-title">
+                {tag}<span className="dbml-table-meta">{endpoints.length}</span>
               </div>
-            )
-          })}
+              {endpoints.map((endpoint) => {
+                const isActive = active?.id === endpoint.id
+                return (
+                  <button
+                    key={endpoint.id}
+                    type="button"
+                    className={`api-item${isActive ? ' active' : ''}${endpoint.deprecated ? ' deprecated' : ''}`}
+                    onClick={() => setSelectedId(endpoint.id)}
+                    title={`${endpoint.method} ${endpoint.path}${endpoint.summary ? ` · ${endpoint.summary}` : ''}`}
+                  >
+                    <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
+                    <span className="api-item-text">
+                      <code className="api-path">{endpoint.path}</code>
+                      {endpoint.summary && <span className="api-summary">{endpoint.summary}</span>}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </aside>
+
+        <section className="dbml-main">
+          {active
+            ? <EndpointDetail key={active.id} endpoint={active} />
+            : <div className="dbml-empty">选择左侧接口查看参数与响应</div>}
         </section>
-      ))}
-      <span hidden>{DEV_HTTP_METHOD_LABELS.GET}</span>
+      </div>
     </div>
   )
 }

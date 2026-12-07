@@ -6979,7 +6979,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   background: var(--surface); color: var(--ink); font-size: 12px; outline: none;
 }
 .dbml-search:focus { border-color: var(--ink); }
-.api-search { width: 200px; margin: 0 0 0 auto; }
 .dbml-group-title {
   padding: 6px 8px 3px; font-size: 10.5px; font-weight: 600; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.04em;
@@ -7059,17 +7058,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 
 /* ── 知识库：OpenAPI 接口视图 ──────────────────────────────── */
 .api-base-url { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--muted); }
-.api-group { padding: 10px 14px 0; }
-.api-group h4 {
-  display: flex; align-items: center; gap: 8px; margin: 0 0 6px;
-  font-size: 12px; font-weight: 600; color: var(--ink);
-}
-.api-endpoint { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--surface); overflow: hidden; }
-.api-endpoint-head {
-  display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 8px 12px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer;
-}
-.api-endpoint-head:hover { background: var(--panel); }
 .api-method {
   flex-shrink: 0; min-width: 54px; padding: 2px 0; border-radius: 5px; text-align: center;
   font-size: 10px; font-weight: 700; letter-spacing: 0.05em;
@@ -7082,9 +7070,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-path { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-summary { font-size: 11.5px; color: var(--muted); flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-deprecated { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--fill); color: var(--muted); text-decoration: line-through; }
-.api-chevron { color: var(--muted); font-size: 11px; flex-shrink: 0; }
-.api-detail { padding: 4px 14px 14px; border-top: 1px solid var(--line); }
-.api-detail h5 { margin: 12px 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px; }
 .api-desc { margin: 6px 0; font-size: 12px; color: var(--ink); line-height: 1.6; }
 .api-fields { width: 100%; border-collapse: collapse; font-size: 12px; }
 .api-fields th { text-align: left; padding: 4px 8px; font-size: 10.5px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); }
@@ -7199,3 +7184,38 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .dbml-schema-menu button small { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .dbml-schema-menu button span { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* 左侧接口列表项：方法徽标 + 路径（下一行摘要），与 DBML 表清单同一套 hover / 选中样式 */
+.api-item {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%;
+  padding: 6px 8px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink); text-align: left; cursor: pointer;
+}
+.api-item:hover { background: var(--fill); }
+.api-item.active { background: var(--fill); }
+.api-item.deprecated .api-path { text-decoration: line-through; color: var(--muted); }
+.api-item .api-method { min-width: 40px; margin-top: 1px; padding: 1px 0; font-size: 9.5px; }
+.api-item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.api-item .api-path { font-size: 11.5px; }
+.api-item .api-summary { font-size: 10.5px; }
+
+/* 右栏接口详情 */
+.api-endpoint-detail { padding-bottom: 8px; }
+.api-detail-head { margin-bottom: 10px; }
+.api-detail-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.api-detail-title .api-path { flex: 0 1 auto; font-size: 14px; font-weight: 600; }
+.api-detail-summary { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.api-detail-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.api-tag {
+  padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
+  background: var(--fill); color: var(--muted);
+}
+.api-section { margin-top: 16px; }
+.api-section h5 {
+  margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px;
+}
+.api-count {
+  padding: 0 5px; border-radius: 4px; background: var(--fill);
+  font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
+}
