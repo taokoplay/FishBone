@@ -74,7 +74,7 @@ async function main() {
   const mine = await vault.listKnownVaults(project.id)
   assert.equal(mine.length, 1, '当前项目只返回自己那一个库')
   assert.equal(mine[0].path, path.resolve(vaultDir))
-  assert.equal(mine[0].ownerProject, null, '自己绑定的不算被占用')
+  assert.equal(mine[0].name, 'vault', '只返回文件夹名，不拼项目前缀')
   assert.equal((await vault.listKnownVaults(other.id)).length, 0, '没绑定的项目菜单为空')
   assert.equal((await vault.listKnownVaults()).length, 0, '不传项目时为空')
 

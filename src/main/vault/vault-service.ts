@@ -47,49 +47,6 @@ function sanitizeFileName(name: string): string {
 }
 
 /** 文档内容指纹（sha256 前 12 位）：写前校验与回读核对都用它 */
-/**
- * 切换菜单里的显示名：多数项目的 Vault 文件夹都叫「知识库」，光看 basename 分不清是哪个项目。
- * 通用名时用父目录名做区分（`漂亮书 › 知识库`），并把父目录路径作为提示行。
- */
-const GENERIC_VAULT_NAMES = new Set(['知识库', 'knowledge', 'docs', 'doc', 'wiki', 'vault', 'notes', 'kb', '库'])
-/** 路径里常见但不足以区分的目录名 */
-const GENERIC_DIR_NAMES = new Set([
-  ...GENERIC_VAULT_NAMES,
-  '项目', 'project', 'projects', 'documents', 'desktop', 'downloads', 'library',
-  'codesource', 'workspace', 'workspaces', 'src', 'code', 'repos',
-])
-
-/**
- * 切换菜单里的显示名：多数项目的 Vault 文件夹都叫「知识库」，光看 basename 分不清是哪个项目。
- * 从路径末尾往前找第一个有区分度的目录名做前缀（`漂亮书 › 知识库`）；
- * 找不到时退回完整路径的 `~` 缩写。
- */
-function vaultLabels(target: string): { label: string; hint: string } {
-  const base = path.basename(target)
-  const parent = path.dirname(target)
-  const hint = shortenHome(parent)
-  if (!GENERIC_DIR_NAMES.has(base.toLowerCase())) return { label: base, hint }
-
-  /* 从父目录往上找，跳过通用名，取第一个有区分度的段 */
-  let cursor = parent
-  for (let depth = 0; depth < 6; depth += 1) {
-    const segment = path.basename(cursor)
-    /* 走到文件系统根或用户主目录还没找到：用完整路径兜底 */
-    if (!segment || cursor === path.dirname(cursor) || shortenHome(cursor) === '~') break
-    if (!GENERIC_DIR_NAMES.has(segment.toLowerCase())) {
-      return { label: `${segment} › ${base}`, hint }
-    }
-    cursor = path.dirname(cursor)
-  }
-  return { label: base, hint: shortenHome(target) }
-}
-
-/** 把 `/Users/xxx` 换成 `~`，路径更短 */
-function shortenHome(target: string): string {
-  const home = homeDir()
-  return home && target.startsWith(home) ? `~${target.slice(home.length)}` : target
-}
-
 export function contentRevision(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 12)
 }
@@ -145,12 +102,12 @@ export class VaultService {
    * 也有导入设计文件时在系统 temp 下建的临时库（几十条噪音）。
    * 换库走「打开本地仓库」选目录，新建走「创建新 Vault」。
    */
-  async listKnownVaults(projectId?: string): Promise<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>> {
+  async listKnownVaults(projectId?: string): Promise<Array<{ name: string; path: string }>> {
     const current = projectId ? this.database.getProject(projectId)?.vaultRoot : undefined
     if (!current) return []
     const ok = await fs.stat(current).then((s) => s.isDirectory()).catch(() => false)
     if (!ok) return []
-    return [{ name: path.basename(current), ...vaultLabels(current), path: current, ownerProject: null }]
+    return [{ name: path.basename(current), path: current }]
   }
 
   /** 检查目录是否为 Obsidian 库（是否有 .obsidian 配置）*/

@@ -92,7 +92,7 @@ function KnowledgeWorkspace({
   const [creatingKind, setCreatingKind] = useState<'doc' | 'folder'>('doc')
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; label: string; hint: string; path: string; ownerProject: { id: string; name: string } | null }>>([])
+  const [knownVaults, setKnownVaults] = useState<Array<{ name: string; path: string }>>([])
   const [installTip, setInstallTip] = useState(false)
   const [mode, setMode] = useState<'preview' | 'edit'>('preview')
   const [documentExpanded, setDocumentExpanded] = useState(false)
@@ -125,12 +125,8 @@ function KnowledgeWorkspace({
   })
 
   const vaultRoot = project.vaultRoot
-  /** 底部栏显示「项目名 › 知识库」，避免每个项目都只写「知识库」 */
-  const vaultDisplayName = vaultRoot
-    ? (project.name && project.name !== baseName(vaultRoot) ? `${project.name} › ${baseName(vaultRoot)}` : baseName(vaultRoot))
-    : '未绑定知识库'
-  /** `~/xxx` 缩写，菜单标题用 */
-  const shortPath = (target: string) => target.replace(/^\/Users\/[^/]+/, '~')
+  /** 底部栏只显示 Vault 的文件夹名（项目已在顶栏，不需要重复） */
+  const vaultDisplayName = vaultRoot ? baseName(vaultRoot) : '未绑定知识库'
 
   // Scope every asynchronous comparison to the actual editor and trusted GUI path.
   const key = JSON.stringify([project.id, vaultRoot, activePath])
@@ -1147,7 +1143,7 @@ function KnowledgeWorkspace({
                   onClick={() => { setSwitcherOpen(false); if (vault.path !== project.vaultRoot) switchVault(vault.path) }}
                 >
                   {vaultGlyph}
-                  <span className="kb-vault-item-name">{vault.label}</span>
+                  <span className="kb-vault-item-name">{vault.name}</span>
                   {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
                 </button>
               ))}
