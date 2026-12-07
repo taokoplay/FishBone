@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
+import { folderSmall } from './icons'
 
 interface Props {
   /** openapi.yaml / json 源码 */
@@ -56,12 +57,20 @@ function TagBranch({ node, depth, activeId, collapsed, onToggle, onSelect }: Tag
               aria-expanded={isOpen}
               onClick={() => onToggle(child.path)}
             >
-              <span className={`api-tree-chevron${isOpen ? ' open' : ''}`}>›</span>
+              <svg
+                className={`api-tree-chevron${isOpen ? ' open' : ''}`}
+                width="12" height="12" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+              <span className="api-tree-folder-icon">{folderSmall}</span>
               <span className="api-tree-folder-name">{child.name}</span>
               <span className="api-tree-count">{apiTagCount(child)}</span>
             </button>
             {isOpen && (
-              <div className="api-tree-children">
+              <div className="api-tree-children" style={{ '--depth': depth } as CSSProperties}>
                 {/* 递归渲染子文件夹与本单位自己的接口，避免在父层重复输出 */}
                 <TagBranch
                   node={child}
