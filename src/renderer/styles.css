@@ -6949,6 +6949,10 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 
 /* ── 知识库：DBML 数据库结构视图 ───────────────────────────── */
 .dbml-preview, .api-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 设计视图的工具条自带上下居中留白，再叠 doc-head 的 6px margin-bottom
+ * 会让上方明显比下方空；贴紧分隔线，视觉才是上下等距 */
+.kb-main:has(> .dbml-preview) > .kb-doc-head,
+.kb-main:has(> .api-preview) > .kb-doc-head { margin-bottom: 0; }
 .dbml-toolbar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   /* 左右不留内边距：内容与面板边缘齐平，和上方的文件名/路径那栏对齐。
@@ -6959,6 +6963,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
    * 行盒受字体行高影响会整体下移几像素；显式 center 让行居中对齐。 */
   align-content: center;
 }
+.dbml-toolbar > * { flex-shrink: 0; }
 .dbml-title { font-size: 13px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
 .dbml-dialect {
   font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
@@ -7193,7 +7198,9 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .folder-import-vault span { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--ink); }
 .folder-import-vault code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
 .folder-import-vault small { font-size: 11px; color: var(--muted); }
-.dbml-schema-picker { position: relative; }
+/* 包着 button 的 div 默认按 inline 基线排，行盒会比按钮高几像素，
+ * 导致工具条里这个胶囊整体偏下；改成 flex 让高度精确等于按钮高度 */
+.dbml-schema-picker { position: relative; display: flex; align-items: center; height: 30px; }
 .dbml-schema-current {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px;
   border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
