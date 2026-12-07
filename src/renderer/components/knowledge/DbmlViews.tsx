@@ -1,4 +1,4 @@
-import { createContext, useContext, useCallback, useMemo, useRef, useState } from 'react'
+import { createContext, forwardRef, useContext, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { DbmlSchema, DbmlTable } from '../../../shared/dbml-model'
 import { dbmlToMermaid, dbmlTableKey } from '../../../shared/dbml-model'
 import { MermaidDiagram } from '../common/MermaidDiagram'
@@ -212,13 +212,28 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
 
 /* ── ER 关系图 ───────────────────────────────── */
 
-export function DbmlErView({ schema, onSelectTable }: { schema: DbmlSchema; onSelectTable?: (key: string) => void }) {
+export interface DbmlErHandle {
+  /** 按容器宽度把图缩到「整图可见」 */
+  fit: () => void
+}
+
+interface ErProps {
+  schema: DbmlSchema
+  zoom: number
+  onZoom: (zoom: number) => void
+  onSelectTable?: (key: string) => void
+}
+
+/**
+ * ER 关系图。缩放状态由父组件持有（工具条在顶部，和「字段 / ER 关系图」同一行），
+ * 通过 ref 暴露 fit：容器尺寸只有这里能量。
+ */
+export const DbmlErView = forwardRef<DbmlErHandle, ErProps>(function DbmlErView({ schema, zoom, onZoom, onSelectTable }, ref) {
   const source = useMemo(() => dbmlToMermaid(schema, { compact: true }), [schema])
-  const [zoom, setZoom] = useState(1)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   /** 按容器宽度把图缩到「整图可见」；Mermaid 异步渲染，所以要等 onRendered 回调再量 */
-  const fitToWidth = useCallback(() => {
+  const fit = useCallback(() => {
     const container = containerRef.current
     if (!container) return
     const svg = container.querySelector('svg')
@@ -226,18 +241,14 @@ export function DbmlErView({ schema, onSelectTable }: { schema: DbmlSchema; onSe
     const viewBox = svg?.getAttribute('viewBox')?.split(/[\s,]+/).map(Number)
     const width = viewBox && viewBox.length === 4 && viewBox[2] > 0 ? viewBox[2] : svg?.clientWidth ?? 0
     if (!width) return
-    const fit = Math.min(1, (container.clientWidth - 32) / width)
-    setZoom(Math.max(0.25, Number(fit.toFixed(2))))
-  }, [])
+    const next = Math.min(1, (container.clientWidth - 32) / width)
+    onZoom(Math.max(0.25, Number(next.toFixed(2))))
+  }, [onZoom])
+
+  useImperativeHandle(ref, () => ({ fit }), [fit])
 
   return (
     <div className="dbml-er-wrap">
-      <div className="dbml-er-zoom">
-        <button type="button" className="btn-ghost" onClick={() => setZoom((value) => Math.max(0.25, Number((value - 0.1).toFixed(2))))} aria-label="缩小">−</button>
-        <span>{Math.round(zoom * 100)}%</span>
-        <button type="button" className="btn-ghost" onClick={() => setZoom((value) => Math.min(2.5, Number((value + 0.1).toFixed(2))))} aria-label="放大">+</button>
-        <button type="button" className="btn-ghost" onClick={fitToWidth}>适应宽度</button>
-      </div>
       <div
         ref={containerRef}
         className="dbml-er"
@@ -245,7 +256,7 @@ export function DbmlErView({ schema, onSelectTable }: { schema: DbmlSchema; onSe
           if (!event.ctrlKey && !event.metaKey) return
           event.preventDefault()
           const delta = event.deltaY > 0 ? -0.08 : 0.08
-          setZoom((value) => Math.min(2.5, Math.max(0.25, Number((value + delta).toFixed(2)))))
+          onZoom(Math.min(2.5, Math.max(0.25, Number((zoom + delta).toFixed(2)))))
         }}
       >
         <div className="dbml-er-canvas" style={{ transform: `scale(${zoom})` }}>
@@ -256,7 +267,7 @@ export function DbmlErView({ schema, onSelectTable }: { schema: DbmlSchema; onSe
           {schema.tables.length > 0 && (
             <MermaidDiagram
               source={source}
-              onRendered={fitToWidth}
+              onRendered={fit}
               onNodeClick={onSelectTable ? (nodeId) => {
                 const key = tableKeyFromNodeId(schema, nodeId)
                 if (key) onSelectTable(key)
@@ -267,7 +278,7 @@ export function DbmlErView({ schema, onSelectTable }: { schema: DbmlSchema; onSe
       </div>
     </div>
   )
-}
+})
 
 /* ── 解析错误 ───────────────────────────────── */
 

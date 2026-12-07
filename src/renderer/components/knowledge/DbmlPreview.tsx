@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { DbmlErView, DbmlErrorView, DbmlStructureView } from './DbmlViews'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { DbmlErView, DbmlErrorView, DbmlStructureView, type DbmlErHandle } from './DbmlViews'
 import { createDbmlCompiler, DbmlSyntaxError, parseDbmlWith, dbmlTableKey, type DbmlCompilerLike, type DbmlSchema } from '../../../shared/dbml-model'
 
 type Mode = 'structure' | 'er'
@@ -23,6 +23,9 @@ export function DbmlPreview({ content, onShowSource }: Props) {
   /* 当前查看的库：数据库都是单库视角，多库文件默认第一个库；字段视图和 ER 图共用 */
   const [schemaFilter, setSchemaFilter] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
+  /* ER 图缩放：工具条在顶部，状态和 fit 触发都提到这里 */
+  const [zoom, setZoom] = useState(1)
+  const erRef = useRef<DbmlErHandle | null>(null)
   /* Esc 关闭。外部点击关闭靠容器 onBlur（焦点离开 picker 且没落回菜单内），不用全局 mousedown：合成事件顺序下会和按钮 click 互相打断 */
   useEffect(() => {
     if (!pickerOpen) return
@@ -128,6 +131,14 @@ export function DbmlPreview({ content, onShowSource }: Props) {
           </span>
         )}
         <span className="dbml-stats">{scopedTables.length} 表 · {columnCount} 字段{scopedRefs.length ? ` · ${scopedRefs.length} 关系` : ''}</span>
+        {mode === 'er' && (
+          <div className="dbml-zoom" role="group" aria-label="缩放">
+            <button type="button" onClick={() => setZoom((value) => Math.max(0.25, Number((value - 0.1).toFixed(2))))} aria-label="缩小" title="缩小">−</button>
+            <span>{Math.round(zoom * 100)}%</span>
+            <button type="button" onClick={() => setZoom((value) => Math.min(2.5, Number((value + 0.1).toFixed(2))))} aria-label="放大" title="放大">+</button>
+            <button type="button" className="dbml-zoom-fit" onClick={() => erRef.current?.fit()} title="按容器宽度缩放到整图可见">适应宽度</button>
+          </div>
+        )}
         <div className="kb-mode-toggle" role="group" aria-label="DBML 视图">
           <button type="button" className={mode === 'structure' ? 'on' : ''} aria-pressed={mode === 'structure'} onClick={() => setMode('structure')}>字段</button>
           <button type="button" className={mode === 'er' ? 'on' : ''} aria-pressed={mode === 'er'} onClick={() => setMode('er')}>ER 关系图</button>
@@ -137,7 +148,13 @@ export function DbmlPreview({ content, onShowSource }: Props) {
       {mode === 'structure' ? (
         <DbmlStructureView schema={scopedSchema} selected={current} onSelect={setSelected} />
       ) : (
-        <DbmlErView schema={scopedSchema} onSelectTable={(key) => { setSelected(key); setMode('structure') }} />
+        <DbmlErView
+          ref={erRef}
+          schema={scopedSchema}
+          zoom={zoom}
+          onZoom={setZoom}
+          onSelectTable={(key) => { setSelected(key); setMode('structure') }}
+        />
       )}
     </div>
   )
