@@ -1857,7 +1857,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .gs-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .gs-row-title { font-size: 13.5px; font-weight: 600; line-height: var(--gs-title-line); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-row-meta { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gs-row-scope { flex: none; font-size: 11px; color: var(--muted); }
+/* 来源标签：项目名 · 来源，长项目名省略号截断不挤压标题列 */
+.gs-row-scope { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
 
 /* 知识库顶部工具栏 */
 .kb-add-wrap { position: relative; }

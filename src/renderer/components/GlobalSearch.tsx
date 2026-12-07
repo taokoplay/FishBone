@@ -192,7 +192,11 @@ function SearchDialog({ project, onClose, onOpen }: Omit<Props, 'open'>) {
           {!loadingCatalog && !searchingContent && !currentContent?.failed && results.length === 0 && (
             <p className="gs-hint" role="status">{emptyHint}</p>
           )}
-          {results.map((item) => (
+          {results.map((item) => {
+            const scopeLabel = item.hit ? '知识库正文' : SCOPE_LABELS.find((s) => s.id === item.scope)?.label
+            /* 结果都来自当前项目，标签带上项目名，多项目时一眼分清来源 */
+            const origin = project?.name ? `${project.name} · ${scopeLabel}` : scopeLabel
+            return (
             <button
               key={item.hit ? JSON.stringify([item.id, item.hit.headingId, item.hit.lineRange, item.hit.matchLine]) : `${item.scope}:${item.id}`}
               className="gs-row"
@@ -207,9 +211,10 @@ function SearchDialog({ project, onClose, onOpen }: Omit<Props, 'open'>) {
                 </>}
                 <span className="gs-row-meta" title={item.meta}>{item.meta}</span>
               </span>
-              <span className="gs-row-scope">{item.hit ? '知识库正文' : SCOPE_LABELS.find((s) => s.id === item.scope)?.label}</span>
+              <span className="gs-row-scope" title={origin}>{origin}</span>
             </button>
-          ))}
+            )
+          })}
         </div>
       </div>
     </div>
