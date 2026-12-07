@@ -616,10 +616,22 @@ function KnowledgeWorkspace({
   async function unbindVault() {
     if (!api || !project.vaultRoot) return
     if (mode === 'edit' && !(await flushSave())) return
+    const root = project.vaultRoot
     const confirmed = await confirmDialog({
-      title: '解绑知识库',
-      message: `将解除与「${baseName(project.vaultRoot)}」的绑定。\n\n磁盘上的文件不会被删除；解绑后这个知识库可以被其他项目绑定。`,
-      confirmLabel: '解绑',
+      title: '解绑知识库？',
+      message: (
+        <div className="kb-unbind-confirm">
+          <p>项目「{project.name}」将不再读取这个知识库：</p>
+          <code className="kb-unbind-path">{root.replace(/^\/Users\/[^/]+/, '~')}</code>
+          <ul>
+            <li>磁盘上的文件和 Obsidian 配置<strong>不会被删除</strong></li>
+            <li>知识库页面会回到「连接知识库」引导，可重新绑定或新建</li>
+            <li>解绑后这个目录可以被其他项目绑定</li>
+          </ul>
+        </div>
+      ),
+      confirmLabel: '解绑知识库',
+      cancelLabel: '取消',
       danger: true,
     })
     if (!confirmed) return
@@ -1069,6 +1081,7 @@ function KnowledgeWorkspace({
                       className="menu-item danger"
                       onClick={() => { setMoreOpen(false); unbindVault() }}
                     >
+                      {trashGlyph}
                       <span>解绑当前知识库</span>
                     </button>
                   </>

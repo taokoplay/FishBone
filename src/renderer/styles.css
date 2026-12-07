@@ -7273,3 +7273,15 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* 分隔线与上下内容各留 8px，不贴字 */
 .kb-vault-menu { padding: 6px; }
 .kb-vault-menu .menu-sep { margin: 8px 4px; }
+
+/* 解绑确认：把「会 / 不会发生什么」列清楚 */
+.kb-unbind-confirm { display: flex; flex-direction: column; gap: 8px; }
+.kb-unbind-confirm p { margin: 0; font-size: 13px; color: var(--ink); }
+.kb-unbind-path {
+  display: block; padding: 6px 10px; border-radius: 6px; background: var(--fill);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px;
+  color: var(--muted); word-break: break-all;
+}
+.kb-unbind-confirm ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.kb-unbind-confirm li { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+.kb-unbind-confirm li strong { color: var(--ink); }
