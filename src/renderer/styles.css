@@ -3220,7 +3220,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   max-width: 100%;
 }
 
-/* 状态列 */
+/* 状态列：胶囊底色随「要不要动手」分三档（amber 待办 / blue 待验收 / 灰描边 闭环） */
 .task-status {
   display: inline-flex;
   align-items: center;
@@ -3232,6 +3232,16 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12px;
   white-space: nowrap;
 }
+/* 待你处理：琥珀——时间线上这些条目最终会走向完成或废弃 */
+.task-status.status-warn { background: rgba(214, 158, 46, 0.14); color: #a1712a; }
+/* 等你确认：蓝——别人说做完了，等验收，是第二优先的提醒 */
+.task-status.status-verify { background: rgba(59, 156, 236, 0.12); color: #2f7fc1; }
+/* 闭环：灰描边——归档信息保持安静，不与待办抢注意力 */
+.task-status.status-done { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+
+:root[data-theme='dark'] .task-status.status-warn { background: rgba(214, 158, 46, 0.18); color: #d9b678; }
+:root[data-theme='dark'] .task-status.status-verify { background: rgba(59, 156, 236, 0.16); color: #6fb3f5; }
+:root[data-theme='dark'] .task-status.status-done { background: transparent; border-color: var(--line); color: var(--muted); }
 
 /* ── 任务列表筛选条 ── */
 .task-filters {

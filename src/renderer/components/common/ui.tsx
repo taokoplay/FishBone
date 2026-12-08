@@ -226,6 +226,26 @@ export function WorkList({
   const statusPairs = kind === 'requirements' ? REQUIREMENT_STATUS : BUG_STATUS
   const statusLabelOf = (value?: string | null) =>
     statusPairs.find(([v]) => v === value)?.[1] ?? value ?? ''
+
+  /**
+   * 状态 → 颜色等级（shared/task-enums 的枚举是唯一来源）。
+   *
+   * 设计原则不是「每个状态一个颜色」，而是按「这件事要不要你动手」分三档：
+   * - warn（琥珀）：待你处理——收集箱 / 待评估 / 待排期 / 进行中（需求），
+   *   待修复 / 修复中（BUG）。时间线上这些都会变成已完成或废弃。
+   * - verify（蓝）：等你确认——待验证。别人说做完了，等你验收，是第二优先的提醒。
+   * - done（灰描边）：闭环——已完成 / 已验证 / 无法复现 / 不修复 / 已放弃。
+   *   归档信息保持安静，不与待办抢注意力。
+   */
+  const statusToneOf = (value?: string | null): 'warn' | 'verify' | 'done' | '' => {
+    const tones: Record<string, 'warn' | 'verify' | 'done'> = {
+      inbox: 'warn', evaluating: 'warn', planned: 'warn', doing: 'warn',
+      open: 'warn', in_progress: 'warn',
+      verifying: 'verify', pending_verify: 'verify',
+      done: 'done', dropped: 'done', verified: 'done', cannot_repro: 'done', wontfix: 'done',
+    }
+    return tones[value ?? ''] ?? ''
+  }
   const statusOptions = [
     { value: '', label: '全部' },
     ...statusPairs.map(([value, label]) => ({ value, label })),
@@ -277,7 +297,10 @@ export function WorkList({
     {
       className: 'task-col-status',
       label: '状态',
-      render: (row) => <span className="task-status">{statusLabelOf(row.status)}</span>,
+      render: (row) => {
+        const tone = statusToneOf(row.status)
+        return <span className={`task-status${tone ? ` status-${tone}` : ''}`}>{statusLabelOf(row.status)}</span>
+      },
     },
     { className: 'task-col-created', label: '创建时间', sortKey: 'created', render: (row) => cnDate(row.createTime) },
     { className: 'task-col-access', label: '更新时间', sortKey: 'updated', render: (row) => cnDate(row.updateTime ?? row.createTime) },
