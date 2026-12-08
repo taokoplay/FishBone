@@ -633,9 +633,9 @@ export function InspirationCard({
           {INSPIRATION_STATUS_LABELS[row.status as InspirationStatus] ?? row.status}
         </span>
       </div>
-      <div className="ins-card-body">{row.content}</div>
+      {/* 有图就把图放正文前面：卡片先看到画面，正文退为说明 */}
       {visibleAtt.length > 0 && (
-        <div className="ins-card-attach">
+        <div className="ins-card-attach ins-card-attach-lead">
           {visibleAtt.map((a) => {
             if (a.kind === 'file') return <span className="ins-attach-file" key={a.id}>{a.name}</span>
             const src = `fishbone-media://file?path=${encodeURIComponent(a.path)}`
@@ -658,6 +658,7 @@ export function InspirationCard({
           {extraAtt > 0 && <span className="ins-attach-more">+{extraAtt}</span>}
         </div>
       )}
+      <div className="ins-card-body">{row.content}</div>
       <div className="ins-card-foot">
         {cardTags.length > 0 ? (
           <div className="ins-card-tags">

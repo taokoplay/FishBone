@@ -3994,6 +3994,16 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   border-radius: 8px;
   object-fit: cover;
 }
+/* 图在正文前面（引子位置）：放大成缩略封面，与正文拉开层次 */
+.ins-card-attach-lead {
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+.ins-card-attach-lead .ins-attach-thumb {
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+}
 
 .ins-card-attach .ins-attach-file {
   font-size: 11.5px;
