@@ -133,7 +133,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 16px 0 84px;
+  /* 上 2px / 下 0：白底胶囊（抽屉标签、激活 tab）离窗口上缘只有 6px，
+   * 视觉上像被窗口边界切掉；整体下沉 2px 给圆角留出呼吸空间，
+   * 阴影（y+2 下投影）就不再顶到边界 */
+  padding: 2px 16px 0 84px;
   background: transparent;
   -webkit-app-region: drag;
 }
