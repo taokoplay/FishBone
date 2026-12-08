@@ -42,27 +42,33 @@ async function main() {
   const iconPath = path.join(projectDir, '.fishbone', 'icon.png')
   const bytes = await fs.readFile(iconPath)
   assert.deepEqual(bytes, Buffer.from(PNG, 'base64'), '目录图标内容应与 data URL 一致')
-  assert.equal(db.getProject(project.id).icon, `data:image/png;base64,${PNG}`, '数据库图标应为 data URL')
+  /* Project.icon 对外是 fishbone-icon:// URL（图标不走 IPC 传整张图）；
+   * 原始 data URL 由 projectIconData 提供，协议处理据此返回字节 */
+  const wireIcon = db.getProject(project.id).icon
+  assert(wireIcon?.startsWith('fishbone-icon://'), `Project.icon 应为协议 URL，实际 ${wireIcon}`)
+  assert.equal(db.projectIconData(project.id), `data:image/png;base64,${PNG}`, '原始图标应仍以 data URL 存库')
 
   // 清除图标：数据库与文件都要清
   const cleared = payload(await call('update_project', { project: project.id, icon: '' }))
   assert.equal(cleared.icon, null)
   assert.equal(cleared.iconFile, 'removed')
   await assert.rejects(fs.access(iconPath), '清除后图标文件应被删除')
-  assert.equal(db.getProject(project.id).icon, '', '数据库图标应清空')
+  assert.equal(db.getProject(project.id).icon, undefined, '清除后 Project.icon 应为空（协议 URL 只在有图标时生成）')
+  assert.equal(db.projectIconData(project.id), undefined, '原始图标也应清空')
 
   // 无目录项目：只写数据库，文件同步记为 skipped
   const bare = db.createProject({ name: '无目录项目' })
   const bareResult = payload(await call('update_project', { project: bare.id, icon: `data:image/png;base64,${PNG}` }))
   assert.equal(bareResult.iconFile, 'skipped')
-  assert.equal(db.getProject(bare.id).icon, `data:image/png;base64,${PNG}`)
+  assert.equal(db.projectIconData(bare.id), `data:image/png;base64,${PNG}`, '原始图标存库')
+  assert(bareResult && db.getProject(bare.id).icon?.startsWith('fishbone-icon://'), '对外应是协议 URL')
 
   await client.close()
   await server.close()
   db.close?.()
   assert.equal(path.dirname(root), path.resolve(os.tmpdir()))
   await fs.rm(root, { recursive: true, force: true })
-  console.log('project icon verified: data URL in DB, .fishbone/icon.png on disk, clear removes both, no-directory project degrades to DB-only')
+  console.log('project icon verified: data URL in DB + fishbone-icon:// on the wire, .fishbone/icon.png on disk, clear removes both, no-directory project degrades to DB-only')
 }
 
 main().catch((error) => {

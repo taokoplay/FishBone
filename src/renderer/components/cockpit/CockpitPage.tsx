@@ -1,5 +1,6 @@
 import { IconActivity, IconAlertTriangle, IconChevronRight, IconCircleCheck, IconClock, IconInbox, IconLayersIntersect, IconRefresh, IconTag } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isProjectIconUrl } from '../../../shared/models'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement } from '../../../shared/models'
 import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
@@ -413,7 +414,7 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
           <button type="button" className="cockpit-hrow" key={item.project.id} onClick={() => onOpenProject(item.project.id)}>
             <span className="hname">
               <span className="h-icon">
-                {item.project.icon?.startsWith('data:')
+                {isProjectIconUrl(item.project.icon)
                   ? <img src={item.project.icon} alt="" />
                   : ((item.project.icon?.trim() || item.project.name.slice(0, 1)) || '项')}
               </span>

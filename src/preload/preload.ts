@@ -87,6 +87,7 @@ const api: DesktopApi = {
   },
   projects: {
     list: () => ipcRenderer.invoke('projects:list'),
+    iconData: (id) => ipcRenderer.invoke('projects:icon-data', id),
     folderSize: (id) => ipcRenderer.invoke('projects:folder-size', id),
     create: (input) => ipcRenderer.invoke('projects:create', input),
     update: (id, input) => ipcRenderer.invoke('projects:update', id, input),

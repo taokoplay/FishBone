@@ -227,6 +227,8 @@ export interface DesktopApi {
   }
   projects: {
     list(): Promise<Project[]>
+    /** 原始图标 data URL（Project.icon 对外是 fishbone-icon:// URL，编辑表单要用原图） */
+    iconData(id: string): Promise<string | undefined>
     folderSize(id: string): Promise<ProjectFolderSize>
     create(input: ProjectDraft): Promise<Project>
     update(id: string, input: ProjectDraft): Promise<Project | null>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ActivityAction, ActivityPhase, ActivitySubject, CallRecord, KnowledgeOperation } from '../../shared/activity'
+import { isProjectIconUrl } from '../../shared/models'
 import type { Project } from '../../shared/models'
 import { Modal } from './Modal'
 import { Select } from './common/Select'
@@ -191,7 +192,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
               <span className="calls-project" title={project?.name}>
                 {project && (
                   <span className="p-icon" aria-hidden="true">
-                    {project.icon?.startsWith('data:')
+                    {isProjectIconUrl(project.icon)
                       ? <img src={project.icon} alt="" />
                       : project.icon?.trim() || project.name.slice(0, 1) || '项'}
                   </span>

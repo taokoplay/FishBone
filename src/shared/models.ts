@@ -14,6 +14,11 @@ export interface Project {
   description: string
   /** 项目分类；空字符串或缺省表示未分类 */
   category?: string
+  /**
+   * 项目图标：`fishbone-icon://` URL（正常形态，由主进程协议供字节，Chromium 缓存）
+   * 或 `data:` URL（旧数据 / 表单里刚选的图）。
+   * 用 `isProjectIconUrl()` 判断，不要直接比较 `data:` 前缀。
+   */
   icon?: string
   directory?: string
   /** Obsidian Vault 根目录（绑定后持久化到数据库） */
@@ -22,6 +27,11 @@ export interface Project {
   status: ProjectStatus
   createdAt: string
   updatedAt: string
+}
+
+/** 图标是否是可渲染的图片地址（fishbone-icon: 协议或 data: URL） */
+export function isProjectIconUrl(icon: string | undefined | null): boolean {
+  return Boolean(icon && (icon.startsWith('data:') || icon.startsWith('fishbone-icon:')))
 }
 
 export interface VaultBinding {

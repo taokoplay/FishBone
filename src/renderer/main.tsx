@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
-import { PROJECT_TYPES, VERSION_STATUS_LABELS, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment } from '../shared/models'
+import { PROJECT_TYPES, VERSION_STATUS_LABELS, isProjectIconUrl, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment } from '../shared/models'
 import type { InstalledSkillInfo } from '../shared/skills'
 import type { McpToolProfile } from '../shared/desktop-api'
 import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
@@ -504,6 +504,11 @@ function App(): React.JSX.Element {
   })
   const [folderIssue, setFolderIssue] = useState<{ project: Project; status: 'missing' | 'incomplete' | 'unset' | 'unreadable' } | null>(null)
   const dismissedFolders = useRef<Set<string>>(new Set())
+  /**
+   * 用户是否动过图标。编辑态下 iconImage 要异步取回原始 data URL，
+   * 取回来之前是空的——不能因为「空」就当作要清除图标，否则会误删已有文件。
+   */
+  const [iconTouched, setIconTouched] = useState(false)
   const [formError, setFormError] = useState('')
   const [projectSubmitting, setProjectSubmitting] = useState(false)
   const projectSubmittingRef = useRef(false)
@@ -1253,24 +1258,31 @@ function App(): React.JSX.Element {
 
   function openCreate() {
     setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [] })
+    setIconTouched(false)
     setFormError('')
     setEditingId(null)
     setModalMode('create')
   }
 
-  function openEdit(p: Project) {
-    const isImage = p.icon?.startsWith('data:')
+  async function openEdit(p: Project) {
+    /* Project.icon 对外是 URL（图标不走 IPC 传 650KB），表单要的是原始 data URL。
+     * 先开弹窗补文字字段，图标异步取回来再填，避免点编辑要等一下才响应。 */
     setForm({
       name: p.name,
       category: p.category ?? '',
-      iconImage: isImage ? (p.icon ?? '') : '',
+      iconImage: p.icon?.startsWith('data:') ? p.icon : '',
       desc: p.description ?? '',
       directory: p.directory ?? '',
       types: p.types ?? [],
     })
     setFormError('')
+    setIconTouched(false)
     setEditingId(p.id)
     setModalMode('edit')
+    if (p.icon?.startsWith('data:')) return
+    const raw = await window.desktopApi?.projects.iconData(p.id).catch(() => undefined)
+    /* 取回来时用户可能已经关掉弹窗：只在「仍是这个项目且还没填图标」时补上 */
+    if (raw) setForm((f) => (f.iconImage === '' ? { ...f, iconImage: raw } : f))
   }
 
   async function submitForm() {
@@ -1297,11 +1309,11 @@ function App(): React.JSX.Element {
         return
       }
       const { path: directory, selectedBase } = result
-      const icon = form.iconImage
-      if (icon?.startsWith('data:')) {
-        api.fs.saveProjectIcon(directory, icon).catch(() => undefined)
-      } else if (!icon) {
-        api.fs.removeProjectIcon(directory).catch(() => undefined)
+      /* 只在用户真的动过图标时才碰磁盘，避免「图标还没异步取回」被当成清除 */
+      if (iconTouched) {
+        const icon = form.iconImage
+        if (icon.startsWith('data:')) api.fs.saveProjectIcon(directory, icon).catch(() => undefined)
+        else api.fs.removeProjectIcon(directory).catch(() => undefined)
       }
       if (await finishSubmit(name, directory) && mode === 'create-default') {
         await rememberSelectedDefault(selectedBase, directory)
@@ -1321,7 +1333,8 @@ function App(): React.JSX.Element {
       name,
       category: form.category.trim(),
       description: form.desc.trim(),
-      icon: form.iconImage || undefined,
+      /* undefined = 保持不变；'' = 清除；data:... = 换成新图标 */
+      icon: iconTouched ? form.iconImage : undefined,
       directory: directory || undefined,
       types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
     }
@@ -1363,6 +1376,7 @@ function App(): React.JSX.Element {
       if ('error' in res && res.error) { setFormError(res.error); return }
       if ('dataUrl' in res && res.dataUrl) {
         setForm((f) => ({ ...f, iconImage: res.dataUrl! }))
+        setIconTouched(true)
         setFormError('')
       }
     }).catch(() => undefined)
@@ -1375,6 +1389,7 @@ function App(): React.JSX.Element {
     const reader = new FileReader()
     reader.onload = () => {
       setForm((f) => ({ ...f, iconImage: String(reader.result) }))
+      setIconTouched(true)
       setFormError('')
     }
     reader.readAsDataURL(file)
@@ -1747,7 +1762,7 @@ function App(): React.JSX.Element {
                 title={p.name}
                 onClick={() => selectProject(p.id)}
               >
-                {p.icon?.startsWith('data:')
+                {isProjectIconUrl(p.icon)
                   ? <img src={p.icon} alt="" />
                   : ((p.icon?.trim() || p.name.slice(0, 1)) || '项')}
               </button>
@@ -1758,7 +1773,7 @@ function App(): React.JSX.Element {
                 onClick={() => selectProject(p.id)}
               >
                 <span className="p-icon">
-                  {p.icon?.startsWith('data:')
+                  {isProjectIconUrl(p.icon)
                     ? <img src={p.icon} alt="" />
                     : ((p.icon?.trim() || p.name.slice(0, 1)) || '项')}
                 </span>
@@ -2437,8 +2452,8 @@ function App(): React.JSX.Element {
             <header className="dash-hero">
               <div className="dash-identity">
                 <div className="dash-logo">
-                  {active?.icon?.startsWith('data:')
-                    ? <img src={active.icon} alt="" />
+                  {isProjectIconUrl(active?.icon)
+                    ? <img src={active?.icon} alt="" />
                     : ((active?.icon?.trim() || active?.name.slice(0, 1)) || '项')}
                 </div>
                 <div className="dash-title">
@@ -3023,7 +3038,7 @@ function App(): React.JSX.Element {
             {form.iconImage && (
               <button
                 className="btn-soft"
-                onClick={(e) => { e.stopPropagation(); setForm((f) => ({ ...f, iconImage: '' })) }}
+                onClick={(e) => { e.stopPropagation(); setForm((f) => ({ ...f, iconImage: '' })); setIconTouched(true) }}
               >移除图片</button>
             )}
           </div>

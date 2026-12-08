@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
+import { projectIconUrl } from '../project-icon'
 import type {
   Project, ProjectType, Requirement, Bug, Inspiration,
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
@@ -105,6 +106,8 @@ interface Storage {
   mutateAttachments(kind: AttachmentOwnerKind, projectId: string, id: string, mutate: AttachmentMutation): TaskAttachment[] | null
   readonly kind: 'sqlite' | 'memory'
   listProjects(): Project[]
+  /** 原始图标 data URL（编辑项目时要给表单预览用；对外一律用 Project.icon 的 URL 形态） */
+  projectIconData(id: string): string | undefined
   createProject(input: ProjectInput, options?: CreateProjectOptions, forcedId?: string): Project
   /** 沿用 manifest id 导入；id 已被占用时抛错 */
   importProject(input: ProjectImportInput): Project
@@ -907,7 +910,8 @@ class SqliteStorage implements Storage {
       name: row.name as string,
       description: (row.description ?? '') as string,
       category: row.category ?? '',
-      icon: (row.icon ?? undefined) as string | undefined,
+      /* 出口换成图标 URL：data URL 有 650KB，列表每次全量返回就是 2MB */
+      icon: projectIconUrl(row.id as string, row.updateTime as string, (row.icon ?? undefined) as string | undefined),
       directory: (row.directory || undefined) as string | undefined,
       vaultRoot: (row.vaultRoot || undefined) as string | undefined,
       types,
@@ -922,6 +926,11 @@ class SqliteStorage implements Storage {
       .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects ORDER BY updateTime DESC')
       .all() as Array<Record<string, string | null>>
     return rows.map((row) => this.mapProject(row))
+  }
+
+  projectIconData(id: string): string | undefined {
+    const row = this.db.prepare('SELECT icon FROM db_projects WHERE id = ?').get(id) as { icon?: string | null } | undefined
+    return row?.icon || undefined
   }
 
   importProject(input: ProjectImportInput): Project {
@@ -953,7 +962,7 @@ class SqliteStorage implements Storage {
         project.status, now, now,
       )
     if (options?.seedSampleData !== false) this.seedSampleData(project.id, now)
-    return project
+    return toWireProject(project)
   }
 
   updateProject(id: string, input: ProjectInput): Project | null {
@@ -1816,7 +1825,11 @@ class MemoryStorage implements Storage {
   }
 
   listProjects(): Project[] {
-    return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(toWireProject)
+  }
+
+  projectIconData(id: string): string | undefined {
+    return this.projects.find((p) => p.id === id)?.icon || undefined
   }
 
   importProject(input: ProjectImportInput): Project {
@@ -1859,7 +1872,7 @@ class MemoryStorage implements Storage {
       }
       this.vers.push({ id: randomUUID(), projectId: project.id, version: '0.2.0', status: 'planning', notes: '计划版本。', createdAt: now, updatedAt: now })
     }
-    return project
+    return toWireProject(project)
   }
 
   updateProject(id: string, input: ProjectInput): Project | null {
@@ -1876,7 +1889,7 @@ class MemoryStorage implements Storage {
     if (input.directory !== undefined) p.directory = input.directory
     if (input.types !== undefined) p.types = input.types
     p.updatedAt = new Date().toISOString()
-    return p
+    return toWireProject(p)
   }
 
   updateProjectPath(id: string, directory: string, vaultRoot: string | null): Project | null {
@@ -1896,7 +1909,8 @@ class MemoryStorage implements Storage {
   }
 
   getProject(id: string): Project | null {
-    return this.projects.find((p) => p.id === id) ?? null
+    const found = this.projects.find((p) => p.id === id)
+    return found ? toWireProject(found) : null
   }
 
   findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null {
@@ -2428,6 +2442,14 @@ class MemoryStorage implements Storage {
   }
 }
 
+/**
+ * 内部 Project（icon 存 data URL）→ 对外形态（icon 换成 URL）。
+ * 只改出口，内部存储不动，所以读写路径都不需要额外判断。
+ */
+function toWireProject(project: Project): Project {
+  return { ...project, icon: projectIconUrl(project.id, project.updatedAt, project.icon) }
+}
+
 export class ProjectDatabase {
   private readonly storage: Storage
 
@@ -2448,6 +2470,7 @@ export class ProjectDatabase {
   get kind(): 'sqlite' | 'memory' { return this.storage.kind }
 
   listProjects(): Project[] { return this.storage.listProjects() }
+  projectIconData(id: string): string | undefined { return this.storage.projectIconData(id) }
   listProjectCategories(): string[] { return this.storage.listProjectCategories() }
 
   createProjectCategory(value: string): string[] {

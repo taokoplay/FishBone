@@ -38,6 +38,7 @@ import { startMcpHttpServer } from './mcp/mcp-http'
 import type { McpToolProfile, VersionBuildInput, VersionContainerInput, WindowMaterial } from '../shared/desktop-api'
 import type { ProjectType } from '../shared/models'
 import { DATA_CHANGED_CHANNEL, type DataChangeDomain, type DataChangedEvent } from '../shared/data-change'
+import { ICON_SCHEME, decodeDataUrl, parseIconRequest } from './project-icon'
 import type { VersionPageQuery } from '../shared/version-page'
 import type { TaskKind, TaskPageQuery } from '../shared/task-page'
 import type { ReleaseVersionStatus } from '../shared/models'
@@ -51,6 +52,9 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'fishbone-preview',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
   },
+  // 项目图标：数据库里是 650KB 的 data URL，列表全量返回就是 2MB；
+  // 换成 URL 后 <img> 用法不变，且由 Chromium 按 URL 缓存，后续渲染零 IPC
+  { scheme: ICON_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ])
 
 const RENDERER_DIR = path.join(__dirname, '../renderer')
@@ -244,6 +248,8 @@ function registerIpc(): void {
   ipcMain.handle('projectCategories:rename', (_event, oldName: string, newName: string) => database.renameProjectCategory(oldName, newName))
   ipcMain.handle('projectCategories:remove', (_event, name: string) => database.removeProjectCategory(name))
   ipcMain.handle('projects:list', () => database.listProjects())
+  /* 编辑项目要的是原始 data URL（表单预览 + 重新保存），对外 Project.icon 已换成 URL */
+  ipcMain.handle('projects:icon-data', (_event, id: string) => database.projectIconData(id))
   ipcMain.handle('projects:folder-size', (_event, id: string) => measureProjectFolder(database.getProject(id)?.directory))
   ipcMain.handle('projects:create', (_event, input) => database.createProject(input))
   ipcMain.handle('projects:update', (_event, id: string, input) => database.updateProject(id, input))
@@ -1168,6 +1174,29 @@ function registerPreviewProtocol(): void {
     '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
   }
+
+  /**
+   * 项目图标：`fishbone-icon://p/<projectId>?v=<updatedAt>`
+   * 字节取自数据库里的 data URL（唯一真相），Chromium 按完整 URL 缓存；
+   * v 变化才重取，所以改项目名会顺带刷新一次图标，代价可忽略。
+   */
+  protocol.handle(ICON_SCHEME, async (request) => {
+    const id = parseIconRequest(request.url)
+    if (!id) return new Response('Not found', { status: 404 })
+    const raw = database.projectIconData(id)
+    if (!raw) return new Response('Not found', { status: 404 })
+    const decoded = decodeDataUrl(raw)
+    if (!decoded) return new Response('Not found', { status: 404 })
+    return new Response(new Uint8Array(decoded.bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': decoded.mime,
+        'Content-Length': String(decoded.bytes.length),
+        /* URL 自带版本号，可以长缓存；immutable 让 Chromium 完全跳过重验 */
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    })
+  })
 
   protocol.handle('fishbone-preview', async (request) => {
     try {
