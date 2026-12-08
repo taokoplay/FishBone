@@ -1,4 +1,5 @@
 import type { MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { TaskAttachment } from '../../../shared/models'
 
 /** 灵感素材（待上传）：拖入或选择后先预览，保存灵感时再落盘 */
@@ -95,7 +96,9 @@ export function MediaLightbox({
   stopPropagation?: boolean
 }) {
   if (!media) return null
-  return (
+  /* 挂到 body：抽屉与卡片行都是 transform / will-change 容器（滑入动画、行内浮层隔离），
+     会成为 fixed 的包含块，再叠加 overflow: hidden，预览只能铺满容器那一块而不是整屏。 */
+  return createPortal(
     <div
       className="ins-lightbox"
       onClick={(event) => {
@@ -106,6 +109,7 @@ export function MediaLightbox({
       {media.kind === 'video'
         ? <video src={media.src} controls autoPlay playsInline onClick={(event) => event.stopPropagation()} />
         : <img src={media.src} alt={media.name} />}
-    </div>
+    </div>,
+    document.body,
   )
 }

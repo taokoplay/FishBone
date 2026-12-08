@@ -817,16 +817,20 @@ export function InspirationEditor({
   /* 点击抽屉与灵感卡片以外区域 → 关闭抽屉（点击其他卡片交给卡片 click 打开新的） */
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
+      /* 预览层开着时一律不关抽屉：遮罩 portal 到 body，不在抽屉 DOM 内，
+         靠 closest 判断在卸载时序里会漏（点遮罩关预览会连带把抽屉关掉） */
+      if (preview) return
       const t = e.target as HTMLElement
       if (t.closest('.task-drawer')) return
       if (t.closest('.ins-card')) return
       if (t.closest('.popover-layer') || t.closest('[data-popover]')) return
+      if (t.closest('.ins-lightbox')) return
       onClose()
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [preview])
 
   /* 抽屉标签菜单候选：灵感池 + 正文 # 解析，按 menuQuery 过滤（键盘选择共用） */
   const drawerTagList = useMemo(
