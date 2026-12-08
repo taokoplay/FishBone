@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { TaskAttachment } from '../../shared/models'
 import { storeAttachment } from '../attachment-storage'
@@ -62,13 +63,31 @@ function decodeUpload(args: Record<string, unknown>) {
   const extension = path.extname(fileName).slice(1).toLowerCase()
   if (!Object.hasOwn(validators, extension)) throw new Error(`不支持该附件类型。支持：${supportedExtensions}`)
   if (typeof dataBase64 !== 'string' || !dataBase64 || dataBase64.length > MAX_BASE64_LENGTH) {
-    throw new Error('dataBase64 不能为空，解码后最大 20 MiB')
+    throw new Error('必须提供 filePath（本机绝对路径）或 dataBase64；解码后最大 20 MiB')
   }
   // Buffer accepts invalid characters and even truncated data. Require canonical standard base64.
   if (dataBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(dataBase64)) throw new Error('dataBase64 必须为标准 Base64')
   const bytes = Buffer.from(dataBase64, 'base64')
   if (bytes.length > MAX_BYTES) throw new Error('附件大小不能超过 20 MiB')
   if (bytes.toString('base64') !== dataBase64) throw new Error('dataBase64 必须为标准 Base64')
+  if (!validators[extension](bytes)) throw new Error('附件文件头不符合文件扩展名')
+  return { fileName, bytes }
+}
+
+/** filePath 模式：FishBone 主进程自己读盘，Agent 只传路径，不必把文件读进上下文。 */
+async function decodeUploadFromFile(args: Record<string, unknown>) {
+  const filePath = args.filePath
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) throw new Error('filePath 必须是本机文件的绝对路径')
+  const stat = await fs.stat(filePath).catch(() => null)
+  if (!stat) throw new Error('filePath 指向的文件不存在或不可读')
+  if (!stat.isFile()) throw new Error('filePath 必须指向文件，不能是目录')
+  if (stat.size > MAX_BYTES) throw new Error('附件大小不能超过 20 MiB')
+  // fileName 省略时从路径推断；显式传入时仍走同一套文件名校验
+  const fileName = typeof args.fileName === 'string' ? args.fileName : path.basename(filePath)
+  const bytes = await fs.readFile(filePath)
+  if (bytes.length > MAX_BYTES) throw new Error('附件大小不能超过 20 MiB')
+  const extension = path.extname(fileName).slice(1).toLowerCase()
+  if (!Object.hasOwn(validators, extension)) throw new Error(`不支持该附件类型。支持：${supportedExtensions}`)
   if (!validators[extension](bytes)) throw new Error('附件文件头不符合文件扩展名')
   return { fileName, bytes }
 }
@@ -82,17 +101,18 @@ const missingRecord = '此项目下找不到对应记录，请重新查询记录
 export const attachmentTools: DomainTool[] = [
   {
     name: 'add_attachment',
-    description: '把截图、录屏、设计稿或日志存进需求、BUG 或灵感的附件时使用：先拿到记录 id 再挂，最多 20 MiB。需提供文件名与真实读取后的 Base64 内容；超过几百 KB 建议让用户在客户端拖拽。',
+    description: '把截图、录屏、设计稿或日志存进需求、BUG 或灵感的附件时使用：先拿到记录 id 再挂，最多 20 MiB。本机已有文件直接传 filePath（绝对路径，由 FishBone 主进程读取，不必把文件读进上下文，推荐）；剪贴板等拿不到路径的内容才传 dataBase64（必须真实读取后编码，超过几百 KB 建议让用户在客户端拖拽）。',
     group: 'tasks',
     write: true,
     inputSchema: {
       type: 'object',
       properties: {
         ...ownerFields,
-        fileName: { type: 'string', minLength: 1, maxLength: 180, description: `文件名，不含路径。支持 ${supportedExtensions}` },
-        dataBase64: { type: 'string', minLength: 4, maxLength: MAX_BASE64_LENGTH, description: '标准 Base64 编码的文件内容，无 data URL 前缀。单文件最大 20 MiB。' },
+        fileName: { type: 'string', maxLength: 180, description: `展示用文件名，不含路径；省略时从 filePath 推断。支持 ${supportedExtensions}` },
+        filePath: { type: 'string', description: '本机文件的绝对路径（Agent 侧可见的路径），由 FishBone 主进程直接读取；与 dataBase64 二选一' },
+        dataBase64: { type: 'string', minLength: 4, maxLength: MAX_BASE64_LENGTH, description: '标准 Base64 编码的文件内容，无 data URL 前缀，单文件最大 20 MiB；与 filePath 二选一，仅用于拿不到本机路径的内容' },
       },
-      required: ['kind', 'id', 'project', 'fileName', 'dataBase64'],
+      required: ['kind', 'id', 'project'],
       additionalProperties: false,
     },
     async run(db, args, userDataDir) {
@@ -100,7 +120,10 @@ export const attachmentTools: DomainTool[] = [
       const rows = kind === 'inspiration' ? db.listInspirations(projectId)
         : kind === 'requirement' ? db.listRequirements(projectId) : db.listBugs(projectId)
       if (!rows.some((record) => record.id === id && record.projectId === projectId)) throw new Error(missingRecord)
-      const { fileName, bytes } = decodeUpload(args)
+      if (typeof args.filePath === 'string' && typeof args.dataBase64 === 'string') throw new Error('filePath 与 dataBase64 只能传一个')
+      const { fileName, bytes } = typeof args.filePath === 'string'
+        ? await decodeUploadFromFile(args)
+        : decodeUpload(args)
       const owner = kind === 'inspiration' ? { inspirationId: id } : { projectId, taskId: id }
       const attachment = await storeAttachment(userDataDir, owner, fileName, bytes)
       // Read and update the latest attachment list in one transaction after the asynchronous save.

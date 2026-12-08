@@ -198,7 +198,7 @@ export const TASK_FIELD_GUIDE_TEXT = [
   '',
   '### 附件（截图 / 录屏 / 设计稿 / 日志）',
   '- 用户提供了图片、录屏或日志文件时：先 create_task（或 create_inspiration）拿到记录 id，再 add_attachment 挂上去；kind 传 requirement / bug / inspiration，fileName 与实际文件名一致。',
-  '- dataBase64 必须由你读取真实文件后编码，不要凭空编造；单文件 ≤20 MiB，超过就请用户把文件拖进 FishBone 客户端。',
+  '- 附件内容二选一：本机已有文件优先传 filePath（绝对路径，FishBone 主进程自己读取，不必读进上下文）；剪贴板 / 内存内容才读取后编码 dataBase64（必须真实读取，不要编造）。单文件 ≤20 MiB，超过就请用户把文件拖进 FishBone 客户端。',
   '- 挂完用 get_task（灵感用 get_inspiration）回读一次，确认附件出现在列表里。附件是只读元数据，不要试图用 update_task 改它。',
   '',
   '### 查找与维护',

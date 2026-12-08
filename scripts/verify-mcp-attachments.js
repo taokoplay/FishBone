@@ -75,6 +75,28 @@ async function main() {
     await addTo({ kind: 'inspiration', id: global.id, project: '' })
     assert.equal(db.listInspirations().find((item) => item.id === global.id).attachments.length, 1)
 
+    // filePath 模式：主进程自己读盘，Agent 只传路径
+    const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fishbone-filepath-'))
+    const mediaFile = path.join(mediaDir, '素材.png')
+    await fs.writeFile(mediaFile, Buffer.from(png, 'base64'))
+    // filePath 用例不能带 dataBase64（二者互斥），用独立 helper
+    const addPath = (args) => add.run(db, { kind: 'requirement', id: req.id, project: project.id, ...args }, userData)
+    const byPath = await addPath({ filePath: mediaFile })
+    assert.equal(byPath.attachment.name, '素材.png', '省略 fileName 应从路径推断')
+    const savedByPath = db.listRequirements(project.id).find((item) => item.id === req.id)
+    const storedByPath = savedByPath.attachments.find((file) => file.id === byPath.attachment.id)
+    assert.equal((await fs.readFile(path.join(attachmentsRoot, storedByPath.path))).toString('base64'), png, 'filePath 读入的内容应与源文件一致')
+    await assert.rejects(addPath({ filePath: mediaFile, dataBase64: png }), /只能传一个/)
+    await assert.rejects(addPath({ filePath: '相对/路径.png' }), /绝对路径/)
+    await assert.rejects(addPath({ filePath: path.join(mediaDir, 'missing.png') }), /不存在/)
+    await assert.rejects(addPath({ filePath: mediaDir }), /不能是目录/)
+    const badExt = path.join(mediaDir, 'bad.svg')
+    await fs.writeFile(badExt, Buffer.from('<svg/>'))
+    await assert.rejects(addPath({ filePath: badExt }), /不支持该附件类型/)
+    const badHead = path.join(mediaDir, '伪png.png')
+    await fs.writeFile(badHead, Buffer.from('not a png'))
+    await assert.rejects(addPath({ filePath: badHead }), /文件头/)
+
     const linked = db.createRequirement(project.id, { title: '目录链接探针' })
     const outside = path.join(userData, 'outside')
     await fs.mkdir(outside)

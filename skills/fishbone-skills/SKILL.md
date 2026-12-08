@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 24
+version: 25
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -78,7 +78,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 | 写入需求 / 提个需求 / 加到需求池 / 把这些功能逐条登记成需求 | list_projects → get_task_field_guide → list_tasks 查重 → create_task（kind=requirement）→ get_task 回读 | 定项目 |
 | 这个 BUG / 闪退 / 报错了 / 帮我提个 bug | 同上，kind=bug；复现步骤、环境、期望、实际各有专属字段 | 定项目 |
 | 有个想法 / 灵感 / 先记下来别丢 | list_projects → create_inspiration | 定项目 |
-| 用户给了截图 / 报错图 / 设计稿 / 录屏 | 先建记录（create_task 或 create_inspiration）拿 id → add_attachment（返回里带 attachment.id 即已挂上） | 别用 description 记「见附件」了事 |
+| 用户给了截图 / 报错图 / 设计稿 / 录屏 | 先建记录（create_task 或 create_inspiration）拿 id → add_attachment：本机文件传 filePath，剪贴板内容才传 dataBase64（返回里带 attachment.id 即已挂上） | 别用 description 记「见附件」了事 |
 | 整理开发进度，把当前 App 的需求模块全部列出来 | list_tasks 等只读查询，按需结合项目资料，直接在对话回复 | 按项目、模块或版本查现有记录 |
 | 放进知识库 / 保存成知识库文档 / 更新指定文档 | get_organization_rules → list_documents → get_document_guide → 定位并写入对应文档 → read_document 回读 | 先看现有分组 |
 | 知识库里之前写过什么 | search_knowledge 找段落 → 按命中行号与 revision 用 read_document 回读。浏览标题用 outline_document | 先定项目 |
@@ -130,7 +130,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - **项目图标**：`update_project` 的 `icon` 接受 `data:image/...;base64,...`，传空串清除；会同时写数据库与 `<项目目录>/.fishbone/icon.png`，不需要再走 CDP 或直接落库。灵感另有 `icon` 字段（Tabler 图标名），两者不是一回事，别混。
 - **删项目**：没有 `delete_project`；改名 / 改介绍 / 改分类 / 改类型用 `update_project`，删除只能去客户端。
 - **项目与知识库目录**：建项目时省略 `directory`，由 FishBone 使用当前「设置 → 常规 → 默认存储目录」。用户明确指定项目目录时才传 `directory`，例如要求沿用某个仓库目录。若旧版回执的 `directory` 为空，在客户端选择「创建默认文件夹」。进入目标项目的知识库页，选择「新建 Vault」，库创建在该项目目录的 `知识库/` 下。已有 Vault 沿用当前绑定，建库后用 `list_documents` 按项目名称或 ID 回读。
-- **大附件**：`add_attachment` 收 Base64、单文件 ≤20 MiB，靠模型手打不现实。超过几百 KB 让用户在客户端拖拽。
+- **附件怎么传**：`add_attachment` 二选一——本机已有文件传 `filePath`（绝对路径，FishBone 主进程自己读取，**不必把文件读进上下文**，几十 MB 录屏也只花一个参数）；剪贴板 / 内存内容才读取后编码 `dataBase64`。单文件 ≤20 MiB，拿不到路径且超几百 KB 让用户在客户端拖拽。
 - 以上统一回答「这个要在鱼骨客户端里操作」，并给入口（设置 / 项目编辑弹窗 / 知识库面板）。
 
 ## 5. 分场景速查
@@ -139,7 +139,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 `list_inspirations` `get_inspiration` `create_inspiration` `update_inspiration` `link_inspiration` `unlink_inspiration` `adopt_inspiration` `delete_inspiration`
 
 - 灵感是「还没决定做」的东西，默认**不要**直接转成需求；用户说「采纳 / 转需求」才 `adopt_inspiration`，采纳会标记并关联需求。
-- 用户给了截图 / 设计稿 / 参考链接：先 `create_inspiration` 拿 id，再 `add_attachment`（`kind=inspiration`）；来源写 `source`，灵感没有联系人字段。
+- 用户给了截图 / 设计稿 / 参考链接：先 `create_inspiration` 拿 id，再 `add_attachment`（`kind=inspiration`，本机文件传 `filePath`）；来源写 `source`，灵感没有联系人字段。
 - `icon` 传 Tabler 图标名（如 `bulb`）。
 
 ### 知识库
@@ -208,7 +208,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - 需求默认 inbox，BUG 默认 open；用户没提就**不传** status。
 - `acceptance` 写可独立验证的条件，不写「体验良好」这类空话。
 - `update_task` 只改传入字段，省略的保持原值。
-- 图片 / 录屏 / 日志：**用户提供了就要存进去** —— 先 `create_task` 拿 id，再 `add_attachment`（`kind` 传 requirement 或 bug，`dataBase64` 必须真实读取文件后编码，别凭空写）。单文件 ≤20 MiB，超过就请用户把文件拖进客户端。返回里带 `attachment.id` 说明已挂上，需要复核再 `get_task`。`remove_attachment` 在「全部」档，只解除引用，磁盘文件保留。
+- 图片 / 录屏 / 日志：**用户提供了就要存进去** —— 先 `create_task` 拿 id，再 `add_attachment`（`kind` 传 requirement 或 bug；本机文件传 `filePath`，剪贴板内容才真实读取后编码 `dataBase64`，别凭空写）。单文件 ≤20 MiB，拿不到路径且超过几百 KB 就请用户把文件拖进客户端。返回里带 `attachment.id` 说明已挂上，需要复核再 `get_task`。`remove_attachment` 在「全部」档，只解除引用，磁盘文件保留。
 - 并发改状态：先 `get_task` 拿当前状态，改时带 `expectedStatus`；被 `status_conflict` 拒绝就重新读取，不要盲改。
 
 ### 版本迭代
