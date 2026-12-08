@@ -1998,6 +1998,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-doc-actions .dbml-outline-toggle { width: 30px; height: 30px; padding: 0; }
 .kb-doc-actions .dbml-outline-toggle svg { display: block; }
 
+/* 文档导航上边距：文档头自带 6px margin-bottom（.kb-doc-head），
+ * 这里只补 4px，视觉上与分隔线的距离才是 10px，和表导航一致 */
+.kb-reader > .kb-outline { margin-top: 4px; }
+
 /* 文档导航：浅灰卡片（标题 + 数量 + 右上角收起），列表在卡片内滚动 */
 .kb-outline {
   flex: none;
@@ -2005,9 +2009,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   flex-direction: column;
   width: 232px;
-  max-height: 100%;
+  /* 上边留 10px：卡片贴着分隔线会显得被切平（max-height 同步减掉，否则会顶出容器） */
+  max-height: calc(100% - 10px);
   min-height: 0;
-  margin-left: 18px;
+  margin: 10px 0 0 18px;
   border-radius: 12px;
   background: var(--fill);
   overflow: hidden;
@@ -7089,17 +7094,14 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-zoom span { min-width: 38px; text-align: center; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dbml-zoom .dbml-zoom-fit { padding: 0 8px; font-size: 11.5px; }
 .dbml-view { flex: 1; min-height: 0; display: flex; }
-.dbml-sidebar {
-  width: 232px; flex-shrink: 0; overflow: auto;
-  /* 左侧贴面板边缘（与工具条一致）；右侧留 14px 让分界线与内容有呼吸 */
-  border-right: 1px solid var(--line); padding: 8px 14px 8px 0;
-}
 .dbml-search {
   width: 100%; height: 28px; padding: 0 8px; margin-bottom: 6px;
   border: 1px solid var(--line); border-radius: 6px;
   background: var(--surface); color: var(--ink); font-size: 12px; outline: none;
 }
-.dbml-search:focus { border-color: var(--ink); }
+/* 聚焦时不加边框也不加描边：搜索框位置固定，描边只是多一圈框，看不出状态还能变 */
+.dbml-search:focus,
+.dbml-search:focus-visible { border-color: var(--line); }
 .dbml-group-title {
   padding: 9px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.04em;
@@ -7128,9 +7130,18 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-outline-toggle:hover { background: var(--fill); color: var(--ink); }
 .dbml-outline-toggle[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
 /* 顶部与工具条的分隔线留 10px：贴着线看会像被切平；高度同步让出这段距离 */
-.dbml-outline { width: 246px; margin: 10px 0 0 14px; max-height: calc(100% - 10px); }
-.dbml-outline-search { flex: none; padding: 0 10px 8px; }
-.dbml-outline-search .dbml-search { margin-bottom: 0; }
+.dbml-outline { width: 246px; margin-left: 14px; }
+/* 导航卡片里的搜索行（目前只有表导航 / 接口导航用）：展开成一行，搜索框吃剩余宽度 */
+.kb-outline-search { flex: none; padding: 0 10px 8px; display: flex; align-items: center; gap: 6px; }
+.kb-outline-search .dbml-search { flex: 1; min-width: 0; margin-bottom: 0; }
+/* 搜索框右侧的小动作按钮（接口导航的「折叠全部分组」） */
+.kb-outline-action {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--line); border-radius: 6px;
+  background: var(--surface); color: var(--muted);
+}
+.kb-outline-action:hover { color: var(--ink); border-color: var(--muted); }
 .dbml-outline-group { display: flex; flex-direction: column; gap: 1px; }
 .dbml-outline-group-title {
   padding: 10px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
@@ -7148,6 +7159,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-nav-item:hover { background: var(--fill-hover); color: var(--ink); }
 .dbml-nav-item.active { background: var(--fill-hover); color: var(--ink); font-weight: 600; }
 .dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 0 24px 0; }
+/* 接口详情最后一格表格自带行内距，再叠 24px 底部会像末尾多一空行 */
+.api-preview .dbml-main { padding-bottom: 16px; }
 .dbml-table-header {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px;
 }
@@ -7245,15 +7258,16 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-path { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-summary { font-size: 11.5px; color: var(--muted); flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-deprecated { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--fill); color: var(--muted); text-decoration: line-through; }
-.api-desc { margin: 6px 0; font-size: 12px; color: var(--ink); line-height: 1.6; }
+.api-desc { margin: 0 0 8px; font-size: 12px; color: var(--ink); line-height: 1.6; }
 .api-fields { width: 100%; border-collapse: collapse; font-size: 12px; }
+/* 表格与整个详情共用一套节奏：表头底 6px、每行上下 6px，行与行之间不会忽紧忽松 */
 .api-fields th {
-  text-align: left; padding: 3px 8px 5px; font-size: 10px; font-weight: 600;
+  text-align: left; padding: 0 8px 6px; font-size: 10px; font-weight: 600;
   color: var(--muted); letter-spacing: 0.03em; border-bottom: 1px solid var(--line);
   /* 同 .dbml-columns th：表头文字不换行 */
   white-space: nowrap;
 }
-.api-fields td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
+.api-fields td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
 .api-fields tr:last-child td { border-bottom: 0; }
 .api-fields code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: var(--ink); }
 .api-type { color: var(--syntax-type) !important; }
@@ -7263,14 +7277,24 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .api-param-in.path { background: color-mix(in srgb, var(--type-ver) 16%, transparent); color: var(--type-ver); }
 .api-example { display: block; font-size: 11px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-.api-content-type { font-size: 10.5px; font-weight: 400; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+/* 内容类型（application/json）：跟在「请求体」「状态码」后面说明承载格式。
+ * 原来 10.5px 常规字重 + muted，在深底上几乎读不到，看着像没显示；
+ * 改成带淡底的小胶囊，和 DBML 工具条里的 SQLite 标签同一套视觉 */
+.api-content-type {
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--fill); color: var(--ink-2);
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
 .api-example-block {
-  margin: 6px 0 0; padding: 8px 10px; border-radius: 6px;
+  margin: 8px 0 0; padding: 8px 10px; border-radius: 6px;
   background: var(--fill); font-size: 11px; line-height: 1.5; overflow: auto; max-height: 240px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink);
 }
-.api-response { margin-top: 6px; }
-.api-response-head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+/* 同一个「响应」里多个状态码：第一个顶格，后面的用虚线隔开且上下各 12px */
+.api-response { margin-top: 0; }
+.api-response + .api-response { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.api-response-head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 20px; }
 .api-status {
   display: inline-block; min-width: 32px; padding: 1px 6px; border-radius: 4px; text-align: center;
   font-size: 10.5px; font-weight: 700; font-family: ui-monospace, "SF Mono", Menlo, monospace;
@@ -7354,7 +7378,19 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-schema-static:hover { background: var(--fill); border-color: var(--line); }
 /* 名字过长就省略，不把胶囊撑宽（胶囊宽度在多库切换时要稳定） */
 .dbml-schema-current .dbml-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dbml-schema-caret { font-size: 10px; color: var(--muted); margin-left: 2px; }
+.dbml-schema-caret {
+  /* 用全应用统一下拉箭头（branding/chevron-down-line.svg），不用字体里的 ▾：
+   * 字体符号在不同字号下粗细不一，且基线对齐会和胶囊里的文字错位 */
+  flex: none;
+  width: 11px; height: 11px;
+  margin-left: 2px;
+  background-color: currentColor;
+  -webkit-mask-image: url('/branding/chevron-down-line.svg');
+  mask-image: url('/branding/chevron-down-line.svg');
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  opacity: 0.7;
+}
 .dbml-schema-menu {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 220px;
   padding: 4px; border: 1px solid var(--line); border-radius: 10px;
@@ -7373,17 +7409,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-schema-menu button small { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .dbml-schema-menu button span { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
-/* 左侧接口列表项：方法徽标 + 路径（下一行摘要），与 DBML 表清单同一套 hover / 选中样式 */
-/* 搜索行：输入框占满剩余宽度，折叠按钮固定在右 */
-.dbml-sidebar-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.dbml-sidebar-row .dbml-search { flex: 1; min-width: 0; margin-bottom: 0; }
-.dbml-sidebar-action {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0;
-  border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--muted); cursor: pointer;
-}
-.dbml-sidebar-action:hover { color: var(--ink); border-color: var(--muted); }
+/* 接口列表项：方法徽标 + 摘要，与 DBML 表清单同一套 hover / 选中样式 */
 /* 层级竖线：从父级箭头中心垂下，只画有子内容的区域（与参考图一致） */
 .api-tree-children { position: relative; }
 .api-tree-children::before {
@@ -7424,36 +7450,55 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-tree-leaf .api-method { min-width: 40px; padding: 1px 0; font-size: 9px; }
 .api-tree-leaf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .api-tree-leaf.deprecated .api-tree-leaf-name { text-decoration: line-through; color: var(--muted); }
+/* 接口树搬进导航卡片后 hover / 选中要比卡片本身深一档：
+   原来的 --fill 与卡片底色相同，鼠标上去完全看不出来 */
+.dbml-outline .api-tree-folder-head:hover,
+.dbml-outline .api-tree-leaf:hover,
+.dbml-outline .api-tree-leaf.active { background: var(--fill-hover); }
 
-/* 右栏接口详情：紧凑头部（方法+路径+摘要 / 标签与状态码 / 说明） */
-.api-endpoint-detail { padding-bottom: 8px; }
+/* ── 右栏接口详情 ──
+ * 纵向节奏只有两档：表格内 6px、区块间 16px。所有间距都从这两档来，
+ * 不再各自写 margin/padding 拼凑，也就不会出现某处看着像多了一行空。 */
+.api-endpoint-detail { padding-bottom: 0; }
+/* 头部：方法行 / 标签 / 说明之间 8px，底部一条线接下面的区块 */
 .api-detail-card {
-  display: flex; flex-direction: column; gap: 7px;
-  margin-bottom: 4px; padding: 10px 0 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 0; padding: 0 0 16px;
   border-bottom: 1px solid var(--line);
 }
 .api-detail-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .api-detail-line .api-path { flex: 0 1 auto; font-size: 14px; font-weight: 600; }
 .api-detail-summary { font-size: 13px; color: var(--muted); }
-.api-detail-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .api-detail-desc { margin: 0; font-size: 12.5px; color: var(--ink-2); line-height: 1.65; }
 /* 必填标记：跟在字段名后，省掉「必填」整列 */
 .api-required { margin-left: 2px; color: var(--danger); font-weight: 700; }
-.api-tag {
-  padding: 1px 7px; border-radius: 999px; font-size: 10.5px;
-  background: var(--fill); color: var(--muted);
+/* 区块：分隔线紧贴上一块的最后一行（不留漂浮空白），线与标题之间 16px */
+.api-section {
+  margin-top: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
-.api-section { margin-top: 14px; }
+/* 第一节紧接头部那条线：不重复画线，间距由头部的 padding-bottom 给 */
+.api-section:first-of-type { padding-top: 16px; border-top: 0; }
 .api-section h5 {
-  margin: 0 0 4px; font-size: 11px; font-weight: 600; color: var(--muted);
-  text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 8px;
+  /* 标题与表头之间留 20px：标题属于区块，表头属于表格，两段要分得开 */
+  margin: 0 0 20px; font-size: 12.5px; font-weight: 600; color: var(--ink);
+  letter-spacing: 0.02em; display: flex; align-items: center; gap: 8px;
+  /* 标题前的色条：三类内容各一色，扫一眼就知道是参数 / 请求体 / 响应 */
 }
+.api-section h5::before {
+  content: ''; flex: none;
+  width: 3px; height: 13px; border-radius: 2px;
+  background: var(--muted);
+}
+.api-section h5.api-section-params::before { background: var(--type-req); }
+.api-section h5.api-section-body::before { background: var(--type-ver); }
+.api-section h5.api-section-responses::before { background: var(--type-ins); }
 .api-count {
-  padding: 0 5px; border-radius: 4px; background: var(--fill);
-  font-size: 10px; font-weight: 500; color: var(--muted); letter-spacing: 0;
+  padding: 0 6px; border-radius: 999px; background: var(--fill);
+  font-size: 10px; font-weight: 600; color: var(--muted); letter-spacing: 0;
 }
 
-/* 分隔线与上下内容各留 8px，不贴字 */
 
 /* 解绑确认：把「会 / 不会发生什么」列清楚 */
 .kb-unbind-confirm { display: flex; flex-direction: column; gap: 8px; }

@@ -22,6 +22,7 @@ import {
   denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
+import { KnowledgeOutline } from './knowledge/Outline'
 import { MediaLightbox } from './knowledge/MediaLightbox'
 import { pagePreviewForType } from './knowledge/page-previews'
 import { TextFileView } from './knowledge/TextFileView'
@@ -1309,13 +1310,15 @@ function KnowledgeWorkspace({
                     </button>
                   </>
                 ) : null}
-                {/* DBML 的「选择数据库」与「表导航」开关由视图 portal 到这里：跟标题走，不占视图工具条。
-                    只在可视化视图挂载：源码是整份文件，没有「当前库」的概念，也就没有库选择器 */}
+                {/* 设计类视图的控件由视图 portal 到这里，跟标题走：
+                    - DBML：「选择数据库」+「表导航」开关
+                    - OpenAPI：「接口导航」开关（没有库选择器）
+                    只在可视化视图挂载：源码是整份文件，不存在「当前库 / 当前表」。 */}
                 {pagePreview?.id === 'dbml' && shouldShowPage && (
-                  <>
-                    <div className="kb-doc-slot" ref={setDbmlHeaderSlot} />
-                    <div className="kb-doc-slot" ref={setDbmlActionSlot} />
-                  </>
+                  <div className="kb-doc-slot" ref={setDbmlHeaderSlot} />
+                )}
+                {(pagePreview?.id === 'dbml' || pagePreview?.id === 'openapi') && shouldShowPage && (
+                  <div className="kb-doc-slot" ref={setDbmlActionSlot} />
                 )}
                 <button
                   type="button"
@@ -1467,6 +1470,7 @@ function KnowledgeWorkspace({
                   onShowSource={() => setPageMode('source')}
                   designView={designView}
                   onDesignViewChange={(view) => setDesignView(view === 'er' ? 'er' : 'structure')}
+                  actionSlot={pagePreview?.id === 'openapi' ? dbmlActionSlot : undefined}
                   active
                 />
               </Suspense>
@@ -1510,38 +1514,21 @@ function KnowledgeWorkspace({
                 </article>
 
                 {outlineOpen && headings.length > 0 && (
-                  <aside className="kb-outline" aria-label="文档导航">
-                    <div className="kb-outline-head">
-                      <span>文档导航</span>
-                      <span className="kb-outline-count">{headings.length}</span>
+                  <KnowledgeOutline title="文档导航" count={headings.length} onCollapse={() => setOutlineOpen(false)}>
+                    {headings.map((heading) => (
                       <button
+                        key={heading.id}
                         type="button"
-                        className="kb-outline-collapse"
-                        title="隐藏文档导航"
-                        aria-label="隐藏文档导航"
-                        onClick={() => setOutlineOpen(false)}
+                        className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
+                        style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
+                        title={heading.text}
+                        aria-current={activeHeading === heading.id ? 'location' : undefined}
+                        onClick={() => jumpToHeading(heading.id)}
                       >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="m6 15 6-6 6 6" />
-                        </svg>
+                        {heading.text}
                       </button>
-                    </div>
-                    <nav className="kb-outline-list">
-                      {headings.map((heading) => (
-                        <button
-                          key={heading.id}
-                          type="button"
-                          className={`kb-outline-item kb-outline-level-${heading.level}${activeHeading === heading.id ? ' active' : ''}`}
-                          style={{ paddingLeft: `${8 + (heading.level - 1) * 10}px` }}
-                          title={heading.text}
-                          aria-current={activeHeading === heading.id ? 'location' : undefined}
-                          onClick={() => jumpToHeading(heading.id)}
-                        >
-                          {heading.text}
-                        </button>
-                      ))}
-                    </nav>
-                  </aside>
+                    ))}
+                  </KnowledgeOutline>
                 )}
               </div>
             )}

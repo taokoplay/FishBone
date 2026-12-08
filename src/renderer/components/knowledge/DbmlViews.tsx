@@ -2,6 +2,7 @@ import { createContext, forwardRef, useContext, useCallback, useImperativeHandle
 import type { DbmlSchema, DbmlTable } from '../../../shared/dbml-model'
 import { dbmlToMermaid, dbmlTableKey } from '../../../shared/dbml-model'
 import { MermaidDiagram } from '../common/MermaidDiagram'
+import { KnowledgeOutline } from './Outline'
 
 /* ── 表间跳转：Ref 行与 ER 图共用 ───────────────── */
 
@@ -76,58 +77,36 @@ export function DbmlStructureView({ schema, selected, onSelect, outlineOpen = tr
 
       {/* 收起后整张卡片不渲染（flex 容器里的 hidden 属性会被 display:flex 覆盖） */}
       {outlineOpen && (
-        <aside className="kb-outline dbml-outline" aria-label="表导航">
-          <div className="kb-outline-head">
-            <span>表导航</span>
-            <span className="kb-outline-count">{filtered.length}</span>
-            {onHideOutline && (
-              <button
-                type="button"
-                className="kb-outline-collapse"
-                title="隐藏表导航"
-                aria-label="隐藏表导航"
-                onClick={onHideOutline}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m6 15 6-6 6 6" />
-                </svg>
-              </button>
-            )}
-          </div>
-          <div className="dbml-outline-search">
-            <input
-              className="dbml-search"
-              type="search"
-              placeholder="搜索表…"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </div>
-          <nav className="kb-outline-list">
-            {grouped.map(([group, tables]) => (
-              <div key={group || '__none'} className="dbml-outline-group">
-                {group && <div className="dbml-outline-group-title">{group}</div>}
-                {tables.map((item) => {
-                  const key = dbmlTableKey(item)
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`dbml-nav-item${key === selected ? ' active' : ''}`}
-                      onClick={() => onSelect(key)}
-                      title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
-                    >
-                      {/* 清单只显示真实表名：中文名会增加一列噪音，放表头标签里就够了 */}
-                      <span className="dbml-table-name">{item.name}</span>
-                      <span className="dbml-table-meta">{item.columns.length}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            ))}
-            {filtered.length === 0 && <div className="dbml-empty">没有匹配的表</div>}
-          </nav>
-        </aside>
+        <KnowledgeOutline
+          title="表导航"
+          count={filtered.length}
+          className="dbml-outline"
+          onCollapse={onHideOutline}
+          search={{ value: query, onChange: setQuery, placeholder: '搜索表…' }}
+        >
+          {grouped.map(([group, tables]) => (
+            <div key={group || '__none'} className="dbml-outline-group">
+              {group && <div className="dbml-outline-group-title">{group}</div>}
+              {tables.map((item) => {
+                const key = dbmlTableKey(item)
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`dbml-nav-item${key === selected ? ' active' : ''}`}
+                    onClick={() => onSelect(key)}
+                    title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
+                  >
+                    {/* 清单只显示真实表名：中文名会增加一列噪音，放表头标签里就够了 */}
+                    <span className="dbml-table-name">{item.name}</span>
+                    <span className="dbml-table-meta">{item.columns.length}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+          {filtered.length === 0 && <div className="dbml-empty">没有匹配的表</div>}
+        </KnowledgeOutline>
       )}
     </div>
   )

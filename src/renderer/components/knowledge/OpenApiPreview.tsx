@@ -1,13 +1,19 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
-import { chevronGlyph, folderSmall } from './icons'
+import { chevronGlyph, folderSmall, outlineGlyph } from './icons'
+import { KnowledgeOutline } from './Outline'
 
 interface Props {
   /** openapi.yaml / json 源码 */
   content: string
   onShowSource?: () => void
+  /** 面板头部留给「接口导航」开关的位置：传了就进标题行，与全屏 / 更多同一排 */
+  actionSlot?: HTMLElement | null
+  /** 视图是否在前台：源码视图下仍挂载但隐藏，此时收起导航开关 */
+  active?: boolean
 }
 
 interface Parsed {
@@ -111,7 +117,9 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
   const responses = endpoint.responses ?? []
   return (
     <div className="api-endpoint-detail">
-      {/* 头部：一行方法+路径+摘要，一行标签/状态码，说明另起；不再用「标签 | 内容」两列占宽度 */}
+      {/* 头部：一行方法 + 路径 + 摘要，说明另起。
+          不显示 tag（分类）与状态码：分类在右侧导航的分组里已经体现，
+          状态码下面「响应」区块会逐个列出（含说明与字段），这里重复只是噪音 */}
       <header className="api-detail-card">
         <div className="api-detail-line">
           <span className={`api-method ${endpoint.method.toLowerCase()}`}>{endpoint.method}</span>
@@ -119,20 +127,12 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
           {endpoint.summary && <span className="api-detail-summary">{endpoint.summary}</span>}
           {endpoint.deprecated && <span className="api-deprecated">已弃用</span>}
         </div>
-        {((endpoint.tags?.length ?? 0) > 0 || responses.length > 0) && (
-          <div className="api-detail-meta">
-            {(endpoint.tags ?? []).map((tag) => <span key={tag} className="api-tag">{tag}</span>)}
-            {responses.map((response) => (
-              <span key={response.status} className={`api-status ${response.status < 300 ? 'ok' : response.status < 400 ? 'redirect' : 'error'}`} title={response.description}>{response.status}</span>
-            ))}
-          </div>
-        )}
         {endpoint.description && <p className="api-detail-desc">{endpoint.description}</p>}
       </header>
 
       {params.length > 0 && (
         <section className="api-section">
-          <h5>参数<span className="api-count">{params.length}</span></h5>
+          <h5 className="api-section-params">参数<span className="api-count">{params.length}</span></h5>
           <table className="api-fields">
             <thead>
               <tr><th>字段</th><th>类型</th><th>说明</th></tr>
@@ -161,7 +161,7 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
 
       {endpoint.body && (
         <section className="api-section">
-          <h5>请求体{endpoint.body.contentType && <span className="api-content-type">{endpoint.body.contentType}</span>}</h5>
+          <h5 className="api-section-body">请求体{endpoint.body.contentType && <span className="api-content-type">{endpoint.body.contentType}</span>}</h5>
           {endpoint.body.description && <p className="api-desc">{endpoint.body.description}</p>}
           <FieldTable fields={endpoint.body.fields} />
           {endpoint.body.example && <pre className="api-example-block">{endpoint.body.example}</pre>}
@@ -170,7 +170,7 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
 
       {responses.length > 0 && (
         <section className="api-section">
-          <h5>响应<span className="api-count">{responses.length}</span></h5>
+          <h5 className="api-section-responses">响应<span className="api-count">{responses.length}</span></h5>
           {responses.map((response) => (
             <div key={response.status} className="api-response">
               <div className="api-response-head">
@@ -192,12 +192,15 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
  * 知识库里 OpenAPI 文件的页面视图：左侧列接口（按 tag 分组），右侧看选中接口的详情。
  * 与 .dbml 的表结构视图同一套左右布局。
  */
-export function OpenApiPreview({ content, onShowSource }: Props) {
+export function OpenApiPreview({ content, onShowSource, actionSlot, active: isActive = true }: Props) {
   const [parsed, setParsed] = useState<Parsed | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   /** 已折叠的文件夹路径；默认全部展开 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  /* 右侧接口导航显隐：与 DBML 表导航共用「设计视图导航」偏好，两种文件行为一致 */
+  const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('fb.dbmlOutlineOpen') !== '0')
+  useEffect(() => { localStorage.setItem('fb.dbmlOutlineOpen', outlineOpen ? '1' : '0') }, [outlineOpen])
 
   /* 解析：JSON 直接 parse；YAML 按需加载 yaml 包后再解析 */
   useEffect(() => {
@@ -236,6 +239,20 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
     ?? filtered[0]
     ?? null
 
+  /* 导航开关：与 DBML 表导航同款图标与位置（标题行、全屏左侧） */
+  const outlineToggle = isActive ? (
+    <button
+      type="button"
+      className="dbml-outline-toggle"
+      title={outlineOpen ? '隐藏接口导航' : '显示接口导航'}
+      aria-label="接口导航"
+      aria-pressed={outlineOpen}
+      onClick={() => setOutlineOpen((open) => !open)}
+    >
+      {outlineGlyph}
+    </button>
+  ) : null
+
   return (
     <div className="api-preview">
       <div className="dbml-toolbar">
@@ -246,51 +263,62 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
           </span>
           <span className="dbml-stats">{design!.endpoints.length} 个接口</span>
           {design!.baseUrl && <code className="api-base-url">{design!.baseUrl}</code>}
+          {/* 导航开关：面板给了头部挂载点就抬上去，否则留在工具条 */}
+          {actionSlot !== undefined
+            ? (actionSlot ? createPortal(outlineToggle, actionSlot) : null)
+            : outlineToggle}
         </div>
       </div>
 
+      {/* 与 DBML 表结构视图同一套左右布局：主区在前，导航卡片靠右 */}
       <div className="dbml-view">
-        <aside className="dbml-sidebar">
-          {/* 搜索框与折叠按钮同一行：省掉一整行，接口多时左栏能多看几条 */}
-          <div className="dbml-sidebar-row">
-            <input
-              className="dbml-search"
-              type="search"
-              placeholder="搜索接口…"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <button
-              type="button"
-              className="dbml-sidebar-action"
-              title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
-              aria-label={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
-              onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
-            >
-              {chevronGlyph}
-            </button>
-          </div>
-          {filtered.length === 0 && <div className="dbml-empty">没有匹配的接口</div>}
-          <TagBranch
-            node={tree}
-            depth={0}
-            activeId={active?.id ?? null}
-            collapsed={collapsed}
-            onToggle={(path) => setCollapsed((current) => {
-              const next = new Set(current)
-              if (next.has(path)) next.delete(path)
-              else next.add(path)
-              return next
-            })}
-            onSelect={setSelectedId}
-          />
-        </aside>
-
         <section className="dbml-main">
           {active
             ? <EndpointDetail key={active.id} endpoint={active} />
-            : <div className="dbml-empty">选择左侧接口查看参数与响应</div>}
+            : <div className="dbml-empty">从右侧接口导航选一个接口查看参数与响应</div>}
         </section>
+
+        {/* 收起后整张卡片不渲染（flex 容器里的 hidden 属性会被 display:flex 覆盖） */}
+        {outlineOpen && (
+          <KnowledgeOutline
+            title="接口导航"
+            count={filtered.length}
+            className="dbml-outline"
+            onCollapse={() => setOutlineOpen(false)}
+            search={{
+              value: query,
+              onChange: setQuery,
+              placeholder: '搜索接口…',
+              /* 折叠 / 展开全部分组：接口多时一键收拢 */
+              trailing: (
+                <button
+                  type="button"
+                  className="kb-outline-action"
+                  title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
+                  aria-label={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
+                  onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
+                >
+                  {chevronGlyph}
+                </button>
+              ),
+            }}
+          >
+            {filtered.length === 0 && <div className="dbml-empty">没有匹配的接口</div>}
+            <TagBranch
+              node={tree}
+              depth={0}
+              activeId={active?.id ?? null}
+              collapsed={collapsed}
+              onToggle={(path) => setCollapsed((current) => {
+                const next = new Set(current)
+                if (next.has(path)) next.delete(path)
+                else next.add(path)
+                return next
+              })}
+              onSelect={setSelectedId}
+            />
+          </KnowledgeOutline>
+        )}
       </div>
     </div>
   )

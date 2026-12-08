@@ -146,7 +146,7 @@ export function DbmlPreview({
         >
           <span className="dbml-title">{activeSchema}</span>
           {schema.dialect && <span className="dbml-dialect">{schema.dialect}</span>}
-          <span className="dbml-schema-caret">▾</span>
+          <span className="dbml-schema-caret" aria-hidden="true" />
         </button>
         {pickerOpen && (
           <div className="dbml-schema-menu" role="menu">
