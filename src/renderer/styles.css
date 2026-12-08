@@ -4386,8 +4386,10 @@ font-size: 11px;
 /* 背景与项目栏（project-rail）一致：玻璃质感左列 */
 .inspiration-rail {
   min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  /* grid item 默认 min-height: auto 会被内容撑破高度，内部滚动就失效（标签行被压扁） */
+  min-height: 0;
+  /* 日历固定、只有标签列表滚：滚动发生在 .ins-tags-list，这里只做裁切 */
+  overflow: hidden;
   padding: 18px 14px 20px;
   display: flex;
   flex-direction: column;
@@ -4595,8 +4597,10 @@ font-size: 11px;
 
 .ical-clear:hover { background: var(--fill); color: var(--ink); }
 
-/* 标签分区：顶部与日历之间加分割线 */
+/* 标签分区：顶部与日历之间加分割线。占满日历下方的剩余高度，列表自己在内部滚动 */
 .ins-tags-section {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4624,9 +4628,22 @@ font-size: 11px;
   background: var(--chrome-active);
 }
 
-.ins-tags-list { display: flex; flex-direction: column; gap: 1px; }
+.ins-tags-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* 滚动条始终占位：标签多/少切换时不挤动行宽 */
+  scrollbar-gutter: stable;
+  padding-bottom: 2px;
+}
 
 .ins-tag-row {
+  /* 列向 flex 子项默认会被压缩：列表滚动时要保持 28px 行高，否则标签多了会被挤扁 */
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
