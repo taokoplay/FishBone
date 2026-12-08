@@ -212,6 +212,7 @@ export function InspirationPool({
       /* 本项目卡不重复显示 @项目名；未归属卡没有项目可显示 */
       projectName=""
       busy={false}
+      active={editorRow?.id === row.id}
       onEdit={() => setEditorRow(row)}
       onDelete={() => remove(row)}
       requirementTitleOf={requirementTitleOf}

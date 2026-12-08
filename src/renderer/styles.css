@@ -4125,6 +4125,9 @@ display: flex;
 }
 
 :root[data-theme='dark'] .ins-card:hover { background: rgba(255, 255, 255, 0.035); }
+/* 抽屉正打开着的卡片：选中底色常驻，鼠标移开也不消失 */
+:root[data-theme='dark'] .ins-card.is-active { background: var(--fill); }
+:root[data-theme='dark'] .ins-card.is-active:hover { background: var(--fill-hover); }
 .ins-card:focus-visible, .ins-card:focus { outline: none; border-color: var(--line); }
 
 .ins-card-head {
@@ -5682,6 +5685,17 @@ font-size: 11px;
   background: #f1f1f1;
 }
 
+/* 选中态要压过 hover 和上面这条淡灰底：比 hover 再深一档，鼠标移开仍保留 */
+:root:not([data-theme='dark']) .ins-card.is-active,
+:root:not([data-theme='dark']) .ins-date-group .ins-card.is-active {
+  background: #ececec;
+}
+
+:root:not([data-theme='dark']) .ins-card.is-active:hover,
+:root:not([data-theme='dark']) .ins-date-group .ins-card.is-active:hover {
+  background: #e6e6e6;
+}
+
 /* 浅色模式：概览页卡片/面板加一点点淡灰底 */
 :root:not([data-theme='dark']) .dash-kpi,
 :root:not([data-theme='dark']) .dash-panel,
@@ -7074,7 +7088,30 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-table-item.active { background: var(--fill); font-weight: 600; }
 .dbml-table-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; }
 .dbml-table-meta { font-size: 10.5px; color: var(--muted); flex-shrink: 0; }
-.dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 0 24px 14px; }
+
+/* ── 右侧表导航 ──
+   与 Markdown 的「文档导航」是同一套观感（.kb-outline 打底），
+   这里只补 DBML 需要的搜索行、分组标题与「表名 + 字段数」的行内布局 */
+.dbml-outline { width: 246px; margin-left: 14px; }
+.dbml-outline-search { flex: none; padding: 0 10px 8px; }
+.dbml-outline-search .dbml-search { margin-bottom: 0; }
+.dbml-outline-group { display: flex; flex-direction: column; gap: 1px; }
+.dbml-outline-group-title {
+  padding: 10px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+/* 表名要等宽 + 右侧字段数：不能直接用 .kb-outline-item 的 block 省略号布局 */
+.dbml-nav-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  /* 表多时交给列表滚动，行高不允许被压缩 */
+  flex: none;
+  width: 100%; padding: 5px 8px; border: 0; border-radius: 7px;
+  margin-bottom: var(--list-row-gap);
+  background: none; color: var(--ink-2); text-align: left; cursor: pointer;
+}
+.dbml-nav-item:hover { background: var(--fill-hover); color: var(--ink); }
+.dbml-nav-item.active { background: var(--fill-hover); color: var(--ink); font-weight: 600; }
+.dbml-main { flex: 1; min-width: 0; overflow: auto; padding: 14px 0 24px 0; }
 .dbml-table-header {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px;
 }

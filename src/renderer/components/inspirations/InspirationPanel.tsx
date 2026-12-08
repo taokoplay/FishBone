@@ -534,6 +534,7 @@ export function InspirationPanel({
                 row={row}
                 projectName={projectNameOf(row.projectId)}
                 busy={busy}
+                active={editor?.row?.id === row.id}
                 onEdit={() => setEditor({ row })}
                 onDelete={() => remove(row)}
                   onOpenProject={onOpenProject}
@@ -576,11 +577,13 @@ function iconTone(id: string): { color: string; backgroundColor: string } {
 }
 
 export function InspirationCard({
-  row, projectName, busy, onEdit, onDelete, onOpenProject, onOpenRequirement, requirementTitleOf,
+  row, projectName, busy, active, onEdit, onDelete, onOpenProject, onOpenRequirement, requirementTitleOf,
 }: {
   row: Inspiration
   projectName: string
   busy: boolean
+  /** 抽屉正打开着这条：卡片保持选中底色，鼠标移开也不消失 */
+  active?: boolean
   onEdit: () => void
   onDelete: () => void
   onOpenProject?: (projectId: string) => void
@@ -613,7 +616,7 @@ export function InspirationCard({
   const extraAtt = Math.max((row.attachments?.length ?? 0) - 3, 0)
   return (
     <article
-      className="ins-card"
+      className={`ins-card${active ? ' is-active' : ''}`}
       onClick={onEdit}
       role="button"
       tabIndex={0}
