@@ -8,6 +8,19 @@ type Args = Record<string, unknown>
 type ScopeItem = { id: string; projectId: string; versionId?: string; buildId?: string }
 
 const projectProp = { type: 'string', minLength: 1, description: '项目名称或 ID' }
+/**
+ * 供 Server instructions 追加的版本管理摘要。
+ * 核心是「先查后建」：Agent 容易一有改动就 create_version，把同一次开发
+ * 散成多个版本号，发版时对不上。
+ */
+export const VERSION_GUIDE_SUMMARY = [
+  '## 版本号与版本记录',
+  '- 版本号取项目自己的真相，不要自己编：FishBone 自己的版本以本段第一行的「当前 FishBone x.y.z」为准（即 desktop-client/package.json 与 git tag）；其他项目读该项目 package.json / 构建脚本里的 version。',
+  '- 写任何版本相关内容前先 list_versions：`已有这个版本号 → 复用`（update_version 追加 notes、link_build_items 关联需求与 BUG、add_version_build 加测试包 / 正式包）；`没有 → create_version 建一次，把说明一起带上`，之后一直往同一个版本里加。',
+  '- 只有 package.json 的 version 真的升了（开新一版）才 create_version。同一次开发里反复创建会把改动散到多个版本，发版时对不上。',
+  '- create_version 报「该项目已有版本 vX」是在提醒复用，不是让你换个版本号再建。',
+].join('\n')
+
 const versionIdProp = { type: 'string', minLength: 1, description: '版本容器 ID（通过 list_versions 获取）' }
 const buildIdProp = { type: 'string', minLength: 1, description: '发布记录 ID（通过 list_versions 或 get_version 获取）' }
 const nullableId = (description: string) => ({ anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }], description })
@@ -145,11 +158,13 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'create_version', description: '用户要开一个新版本时使用。新建正式版本容器，初始状态为规划中；测试包用 add_version_build。', group: 'versions', write: true,
-    inputSchema: schema({ version: versionProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['version']),
+    name: 'create_version',
+    description: '用户要开新版本、或版本号真的升了时才用。新建正式版本容器，初始状态为规划中；可同时带上版本说明。调用前必须先 list_versions：同一版本号已存在就复用它（update_version 追加说明 / link_build_items 关联条目 / add_version_build 加发布记录），不要重复创建。测试包用 add_version_build。',
+    group: 'versions', write: true,
+    inputSchema: schema({ version: versionProp, notes: notesProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['version']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
-      const created = db.createVersionContainer(project.id, { version: args.version as string, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined, channelType: args.channelType as string | undefined, deviceTypes: deviceTypesArg(args) })
+      const created = db.createVersionContainer(project.id, { version: args.version as string, notes: args.notes as string | undefined, plannedAt: dateField(args.plannedAt, 'plannedAt'), downloadUrl: args.downloadUrl as string | undefined, channelType: args.channelType as string | undefined, deviceTypes: deviceTypesArg(args) })
       return versionDetails(db, project.id, created.id)
     },
   },

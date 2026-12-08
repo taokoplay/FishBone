@@ -1559,7 +1559,10 @@ class SqliteStorage implements Storage {
     const row = this.db
       .prepare('SELECT id FROM db_versions WHERE projectId = ? AND version = ? COLLATE NOCASE AND id <> ?')
       .get(projectId, version, excludeId ?? '') as { id: string } | undefined
-    if (row) throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+    if (row) {
+      /* 这句报错是 Agent 最常撞到的地方：说清「复用哪个」，别让它换个号再建一次 */
+      throw new Error(`该项目已有版本 v${version}（versionId=${row.id}），直接复用它：追加说明用 update_version、关联需求与 BUG 用 link_build_items、加测试包用 add_version_build；不要换版本号新建`)
+    }
   }
 
   createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion {
@@ -1569,7 +1572,7 @@ class SqliteStorage implements Storage {
     const id = randomUUID()
     this.db
       .prepare('INSERT INTO db_versions (id, projectId, version, status, plannedAt, releaseAt, notes, downloadUrl, channelType, deviceType, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, null, input.downloadUrl ?? null, input.channelType?.trim() || null, serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId))), now, now)
+      .run(id, projectId, version, 'planning', input.plannedAt ?? null, null, input.notes?.trim() || null, input.downloadUrl ?? null, input.channelType?.trim() || null, serializeDeviceTypes(resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId))), now, now)
     return this.getReleaseVersion(id) as ReleaseVersion
   }
 
@@ -2237,11 +2240,12 @@ class MemoryStorage implements Storage {
 
   createVersionContainer(projectId: string, input: VersionContainerInput): ReleaseVersion {
     const version = normalizeVersionInput(input.version)
-    if (this.vers.some((v) => v.projectId === projectId && v.version.toLowerCase() === version.toLowerCase())) {
-      throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+    const clash = this.vers.find((v) => v.projectId === projectId && v.version.toLowerCase() === version.toLowerCase())
+    if (clash) {
+      throw new Error(`该项目已有版本 v${version}（versionId=${clash.id}），直接复用它：追加说明用 update_version、关联需求与 BUG 用 link_build_items、加测试包用 add_version_build；不要换版本号新建`)
     }
     const now = new Date().toISOString()
-    const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, downloadUrl: input.downloadUrl, channelType: input.channelType?.trim() || undefined,
+    const container: ReleaseVersion = { id: randomUUID(), projectId, version, status: 'planning', plannedAt: input.plannedAt, notes: input.notes?.trim() || undefined, downloadUrl: input.downloadUrl, channelType: input.channelType?.trim() || undefined,
       deviceTypes: resolveVersionDeviceTypes(input.deviceTypes, undefined, this.getProject(projectId)), createdAt: now, updatedAt: now }
     this.vers.push(container)
     return container
@@ -2252,8 +2256,11 @@ class MemoryStorage implements Storage {
     if (index < 0) return null
     const current = this.vers[index]
     const version = input.version !== undefined ? normalizeVersionInput(input.version) : current.version
-    if (version !== current.version && this.vers.some((v) => v.projectId === current.projectId && v.id !== id && v.version.toLowerCase() === version.toLowerCase())) {
-      throw new Error(`该项目已有版本 v${version}，版本号需在项目内唯一`)
+    const renamedClash = version !== current.version
+      ? this.vers.find((v) => v.projectId === current.projectId && v.id !== id && v.version.toLowerCase() === version.toLowerCase())
+      : undefined
+    if (renamedClash) {
+      throw new Error(`该项目已有版本 v${version}（versionId=${renamedClash.id}），不要改成重复版本号`)
     }
     const next: ReleaseVersion = {
       ...current,

@@ -25,7 +25,14 @@ function verify(db) {
   assert.equal(version.status, 'planning')
   assert.ok(version.createdAt, 'create_version 应返回模型字段 createdAt')
   assert.equal(call('list_versions').versions.length, initialVersions + 2)
-  assert.throws(() => call('create_version', { version: '4.2.0' }), /唯一/)
+  /* 重复版本号：报错必须说清「复用哪个」，否则 Agent 会换个号再建一次 */
+  assert.throws(() => call('create_version', { version: '4.2.0' }), /已有版本 v4\.2\.0/)
+  assert.throws(() => call('create_version', { version: '4.2.0' }), /link_build_items/)
+  assert.throws(() => call('create_version', { version: '4.2.0' }), /不要换版本号新建/)
+  assert.equal(call('list_versions').versions.length, initialVersions + 2, '重复创建不应产生新版本')
+  /* 建版本时就能带说明，免得建完再补一次 update（减少「建了又建」的诱惑） */
+  const notesVersion = call('create_version', { version: '4.4.0', notes: '一句话概述\n\n### 新增\n\n- 建版本即带说明' })
+  assert.equal(notesVersion.notes, '一句话概述\n\n### 新增\n\n- 建版本即带说明')
   assert.throws(() => call('get_version', { versionId: foreignVersion.id }), /找不到版本/)
   assert.throws(() => call('update_version', { versionId: foreignVersion.id, notes: '越界' }), /找不到版本/)
 
@@ -67,8 +74,10 @@ function verify(db) {
 
   /* 列表固定按版本号排序（不再有可编辑的排序位次与 reorder 工具） */
   assert.equal(tools.has('reorder_versions'), false, 'reorder_versions 已随排序位次一起移除')
-  assert.deepEqual(call('list_versions').versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'list_versions 默认按版本号从大到小')
-  assert.deepEqual(call('list_versions', { sort: 'version' }).versions.slice(0, 2).map(({ id }) => id), [next.id, version.id], 'sort=version 与默认一致')
+  /* 4.4.0 是后面单独建的（验证创建时带 notes），排序基准取前三 */
+  const byVersion = [notesVersion.id, next.id, version.id]
+  assert.deepEqual(call('list_versions').versions.slice(0, 3).map(({ id }) => id), byVersion, 'list_versions 默认按版本号从大到小')
+  assert.deepEqual(call('list_versions', { sort: 'version' }).versions.slice(0, 3).map(({ id }) => id), byVersion, 'sort=version 与默认一致')
 
   /* 测试包换归属正式版：update_version_build 支持 versionId（Build 号按目标版本判重） */
   const movedBuild = call('update_version_build', { buildId: nextBuild.id, versionId: version.id })
@@ -156,7 +165,8 @@ function verify(db) {
   assert.equal(bugRow().buildId ?? null, null)
   assert.throws(() => call('get_version', { versionId: version.id }), /找不到版本/)
   assert.throws(() => call('update_version_build', { buildId: build.id, notes: '已删除' }), /找不到发布记录/)
-  assert.equal(call('list_versions').versions.length, initialVersions + 1)
+  /* 删掉 4.2.0 后剩 4.3.0 与 4.4.0 */
+  assert.equal(call('list_versions').versions.length, initialVersions + 2)
 }
 
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-version-tools-'))

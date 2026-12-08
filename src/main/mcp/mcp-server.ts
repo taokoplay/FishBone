@@ -35,6 +35,7 @@ import { versionTools } from './mcp-versions'
 import { ORGANIZATION_RULES_TEXT, ORGANIZATION_RULES } from './mcp-rules'
 import { TASK_FIELD_GUIDE_TEXT, TASK_FIELD_GUIDE_SUMMARY, BUG_COLLECT_TEMPLATE, REQUIREMENT_COLLECT_TEMPLATE, TASK_FIELD_NOTES } from './mcp-task-guide'
 import { DOCUMENT_GUIDE_SUMMARY, DOCUMENT_GUIDE_TYPES, documentGuide } from './mcp-document-guide'
+import { VERSION_GUIDE_SUMMARY } from './mcp-versions'
 import { auditDocuments, type AuditDocumentInput } from './mcp-document-audit'
 import type { CaptureInbox } from '../capture/capture-inbox'
 import * as dbmlParse from '@dbml/parse'
@@ -170,7 +171,7 @@ export function createFishboneMcpServer(
       '查知识库主题先用 search_knowledge。用返回的相对路径、原文行号区间和 revision 调用 read_document：offset 从 1 起，limit 是行数，expectedRevision 用于回读校验。outline_document 可浏览标题和行号，knowledge_index_status 可查询当前项目的可读索引统计。search_documents 用于连续字面串匹配。',
       '知识库文件可能被用户设置为「禁止读取」或「禁止写入」。只检索当前项目可读的内容，读锁文件按不存在处理。不要猜测路径或反复重试。list_documents 返回的 writable=false 表示该文件不可写。',
       '技能分发：fishbone://skills/<name> 是随 FishBone 打包的 Agent 技能（SKILL.md 原文）。用户要「安装技能」时，读取对应 resource 后写入你自己的技能目录，不要修改 FishBone 数据。',
-      ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY, DOCUMENT_GUIDE_SUMMARY,
+      ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY, DOCUMENT_GUIDE_SUMMARY, VERSION_GUIDE_SUMMARY,
     ].join('\n\n') },
   )
 

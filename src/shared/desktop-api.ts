@@ -112,6 +112,8 @@ export type ProjectImportResult =
 export interface VersionContainerInput {
   /** 三段数字版本号（0.2.0），输入容忍 v 前缀，存库归一化 */
   version: string
+  /** 版本说明：建版本时就带上，免得建完再补一次 update */
+  notes?: string
   plannedAt?: string
   /** 下载地址（正式版也可填写） */
   downloadUrl?: string

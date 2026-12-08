@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 21
+version: 22
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -215,6 +215,13 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 `list_versions` `get_version` `create_version` `update_version` `delete_version` `add_version_build` `update_version_build` `delete_version_build` `list_version_scope` `link_build_items` `transfer_version_items` `generate_version_changelog`
 
 - 两层结构：版本容器（`versionId`）与发布记录（`buildId`）；测试包是 build，类型 internal / beta / production。
+- **先查后建，版本号不要自己编**：
+  - 版本号的真相在项目自己身上。FishBone 自己的版本 = MCP 连接说明第一行的「当前 FishBone x.y.z」，等于 `desktop-client/package.json` 的 `version` 与 git tag；其他项目读它们自己的 `package.json` / 构建脚本里的 version。
+  - 写任何版本相关内容（关联条目、加测试包、写更新说明）**之前先 `list_versions`**：
+    - **已有这个版本号 → 复用**：`update_version` 追加 notes、`link_build_items` 关联需求与 BUG、`add_version_build` 加发布记录
+    - **没有 → `create_version` 建一次**，把 `notes` 一起带上（支持创建时即写说明），之后一直往同一个版本里加
+  - **只有 `package.json` 的 version 真的升了（开新一版）才 `create_version`**。同一次开发里反复创建会把改动散到多个版本，之后对不上发版。
+  - `create_version` 报「该项目已有版本 vX」是在提醒复用，不是让你换个版本号再建。
 - 挂需求或 BUG 到发版用 `link_build_items`；跨版本挪动用 `transfer_version_items`；只传 `buildId` 时会自动归属对应版本。
 - 测试包挂错正式版：`update_version_build` 传 `versionId` 换到目标版本（Build 号按目标版本判重；正式包不能换）。
 - 版本顺序：`list_versions` 默认按版本号从大到小；`sort` 传 created_desc / created_asc 才按创建时间排。桌面端的拖拽排序已下线（`reorder_versions` 工具随之删除），不要再承诺能调整顺序。
