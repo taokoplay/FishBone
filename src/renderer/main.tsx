@@ -907,6 +907,26 @@ function App(): React.JSX.Element {
     })
   }, [])
 
+  /**
+   * 切换项目时关闭所有「属于某个项目」的抽屉。
+   * 任务 / 版本 / 灵感抽屉里的内容是特定项目的：切到别的项目还开着，
+   * 会显示上一项目的数据（抽屉内容跟着旧 projectId），看起来像串数据。
+   * 用 effect 而不是在每个切项目的入口里逐个清，是为了不漏（切入口有
+   * selectProject / revealProject / 甘特图 / MCP 跳转 / 刷新兜底等多处）。
+   */
+  const activeProjectForDrawerRef = useRef(activeProject)
+  useEffect(() => {
+    if (activeProjectForDrawerRef.current === activeProject) return
+    activeProjectForDrawerRef.current = activeProject
+    setTaskEditor(null)
+    setSelectedVersionId(null)
+    setInsDrawerOpen(false)
+    /* pendingTaskOpen（甘特图跳转暂存）不清：它的消费 effect 在 reqs 加载后
+     * 才开抽屉，先清掉会打断跨项目跳转；taskEditor 已在上面关闭，
+     * 消费 effect 之后会重新打开目标条目 */
+    setMenuFor(null)
+  }, [activeProject])
+
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'hidden') return
