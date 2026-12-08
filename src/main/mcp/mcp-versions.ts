@@ -19,16 +19,22 @@ export const VERSION_GUIDE_SUMMARY = [
   '- 写任何版本相关内容前先 list_versions：`已有这个版本号 → 复用`（update_version 追加 notes、link_build_items 关联需求与 BUG、add_version_build 加测试包 / 正式包）；`没有 → create_version 建一次，把说明一起带上`，之后一直往同一个版本里加。',
   '- 只有 package.json 的 version 真的升了（开新一版）才 create_version。同一次开发里反复创建会把改动散到多个版本，发版时对不上。',
   '- create_version 报「该项目已有版本 vX」是在提醒复用，不是让你换个版本号再建。',
+  '- 状态按事实推进，不要提前标已发布：planning 规划中 → developing 开发中 → testing 出测试包 → released 对外可用 → deprecated 废弃。只有用户说「发了 / 上线了 / 已发布」或存在对应正式包时，才把 status 传 released。',
+  '- 发布时间：`plannedAt` 是排期（可能变），`releaseAt` 是实际发布。用户说「已经发布了」时把 `releaseAt` 与 `status: released` 一起传（不传 releaseAt 会自动填当前时间）；已有 releaseAt 不会被覆盖，要补历史时间就显式传。有正式包时 `add_version_build` 的 `releasedAt` 也要一起填，别只改状态。',
 ].join('\n')
 
 const versionIdProp = { type: 'string', minLength: 1, description: '版本容器 ID（通过 list_versions 获取）' }
 const buildIdProp = { type: 'string', minLength: 1, description: '发布记录 ID（通过 list_versions 或 get_version 获取）' }
 const nullableId = (description: string) => ({ anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }], description })
-const statusProp = { type: 'string', enum: Object.keys(VERSION_STATUS_LABELS), description: '版本状态' }
+const statusProp = {
+  type: 'string',
+  enum: Object.keys(VERSION_STATUS_LABELS),
+  description: '版本状态：planning 规划中（还没开工）/ developing 开发中 / testing 测试中（已出测试包）/ released 已发布（对外可用）/ deprecated 已废弃。只有用户确认已发布才传 released',
+}
 const kindProp = { type: 'string', enum: Object.keys(VERSION_BUILD_KIND_LABELS), description: '发布类型：internal（内测）、beta（公测）、production（正式）' }
 const versionProp = { type: 'string', minLength: 1, description: '三段数字版本号，例如 0.2.0，可带 v 前缀' }
-const plannedAtProp = { type: 'string', description: '计划发布日期（ISO 8601）' }
-const releaseAtProp = { type: 'string', description: '实际发布日期（ISO 8601）' }
+const plannedAtProp = { type: 'string', description: '计划发布日期（ISO 8601）。排期时填，实际发布后不回填到 releaseAt' }
+const releaseAtProp = { type: 'string', description: '实际发布日期（ISO 8601）。用户说「已经发布了」时传；同一次调用把 status 一并传 released，不传则自动填当前时间。已有值不会被覆盖，要改历史时间就显式传' }
 const notesProp = {
   type: 'string',
   description: '版本内容介绍（Markdown，写给人看）：一句话概述 + 新增/优化/修复要点；不要把 Obsidian 原文、Build 表、HTML、审核核对过程整段粘进来；可传空字符串清空',
@@ -169,7 +175,9 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'update_version', description: '改版本号、状态、日期、下载地址或更新内容时使用；只更新传入的字段。', group: 'versions', write: true,
+    name: 'update_version',
+    description: '改版本号、状态、日期、下载地址或更新内容时使用；只更新传入的字段。用户说「已经发布了 / 上线了」时传 status=released，并一并传 releaseAt（实际发布时间，不传则自动填当前时间；已有值不会被覆盖）。只推进状态而不填发布时间，发布记录会缺时间。',
+    group: 'versions', write: true,
     inputSchema: schema({ versionId: versionIdProp, version: versionProp, status: statusProp, plannedAt: plannedAtProp, releaseAt: releaseAtProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
@@ -185,8 +193,7 @@ export const versionTools: DomainTool[] = [
         deviceTypes: deviceTypesArg(args),
       }
       if (Object.values(patch).every((value) => value === undefined)) throw new Error('请传入至少一个需要修改的版本字段')
-      // 与桌面端的「标记已发布」一致，保留已有发布时间。
-      if (patch.status === 'released' && patch.releaseAt === undefined && !current.releaseAt) patch.releaseAt = new Date().toISOString()
+      /* 「标 released 自动补发布时间」已下沉到数据层（桌面端与 MCP 共用），这里不再重复实现 */
       const updated = db.updateVersionContainer(current.id, patch)
       if (!updated) throw new Error('版本已被删除')
       return versionDetails(db, project.id, updated.id)
@@ -203,8 +210,10 @@ export const versionTools: DomainTool[] = [
     },
   },
   {
-    name: 'add_version_build', description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。', group: 'versions', write: true,
-    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: releaseAtProp, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
+    name: 'add_version_build',
+    description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。发布记录的时间传 releasedAt（实际发布时间）；发正式包时通常还要 update_version 把版本 status 推到 released 并填 releaseAt。',
+    group: 'versions', write: true,
+    inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: { ...releaseAtProp, description: '实际发布时间（ISO 8601）。发测试包 / 正式包时填；不传则用当前时间' }, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
     run(db, args) {
       const project = resolveDomainProject(db, args.project)
       const version = requireVersion(db, project.id, args.versionId as string)

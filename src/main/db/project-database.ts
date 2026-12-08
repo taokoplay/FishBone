@@ -1589,7 +1589,7 @@ class SqliteStorage implements Storage {
         version,
         input.status ?? current.status,
         input.plannedAt !== undefined ? input.plannedAt ?? null : current.plannedAt ?? null,
-        input.releaseAt !== undefined ? input.releaseAt ?? null : current.releaseAt ?? null,
+        resolveReleaseAt(input, current, now),
         input.notes !== undefined ? input.notes ?? null : current.notes ?? null,
         input.downloadUrl !== undefined ? input.downloadUrl ?? null : current.downloadUrl ?? null,
         input.channelType !== undefined ? input.channelType.trim() || null : current.channelType ?? null,
@@ -2267,7 +2267,7 @@ class MemoryStorage implements Storage {
       version,
       status: input.status ?? current.status,
       plannedAt: input.plannedAt !== undefined ? input.plannedAt : current.plannedAt,
-      releaseAt: input.releaseAt !== undefined ? input.releaseAt : current.releaseAt,
+      releaseAt: resolveReleaseAt(input, current, new Date().toISOString()) ?? undefined,
       notes: input.notes !== undefined ? input.notes : current.notes,
       downloadUrl: input.downloadUrl !== undefined ? input.downloadUrl : current.downloadUrl,
       channelType: input.channelType !== undefined ? input.channelType.trim() || undefined : current.channelType,
@@ -2455,6 +2455,23 @@ class MemoryStorage implements Storage {
  */
 function toWireProject(project: Project): Project {
   return { ...project, icon: projectIconUrl(project.id, project.icon) }
+}
+
+/**
+ * 实际发布时间：标 released 却没给时间时自动补当前时间，已有值不覆盖。
+ *
+ * 放在数据层而不是调用方：桌面端「标记已发布」与 MCP update_version
+ * 原来各写一遍，漏一处就会出现「状态已发布但没有发布时间」的记录。
+ */
+function resolveReleaseAt(
+  input: { status?: ReleaseVersionStatus; releaseAt?: string },
+  current: { releaseAt?: string | null },
+  now: string,
+): string | null {
+  if (input.releaseAt !== undefined) return input.releaseAt ?? null
+  if (current.releaseAt) return current.releaseAt
+  if (input.status === 'released') return now
+  return null
 }
 
 export class ProjectDatabase {

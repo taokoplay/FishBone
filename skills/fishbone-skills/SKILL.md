@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 22
+version: 23
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -222,6 +222,12 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
     - **没有 → `create_version` 建一次**，把 `notes` 一起带上（支持创建时即写说明），之后一直往同一个版本里加
   - **只有 `package.json` 的 version 真的升了（开新一版）才 `create_version`**。同一次开发里反复创建会把改动散到多个版本，之后对不上发版。
   - `create_version` 报「该项目已有版本 vX」是在提醒复用，不是让你换个版本号再建。
+- **状态按事实推进，发布时间别漏**：
+  - 状态五档：`planning` 规划中（还没开工）→ `developing` 开发中 → `testing` 测试中（已出测试包）→ `released` 已发布（对外可用）→ `deprecated` 废弃。
+  - **只有用户说「发了 / 上线了 / 已经发布了」，或存在对应正式包时，才传 `status: released`**。不要因为代码写完就标已发布。
+  - `plannedAt` 是**排期**（会变），`releaseAt` 是**实际发布**。用户说已经发布时，把 `releaseAt` 与 `status: released` **一起**传；不传 `releaseAt` 会自动填当前时间，已有值不会被覆盖——要补历史时间就显式传。
+  - 发正式包时 `add_version_build` 的 `releasedAt` 也要填；只改状态不填时间，版本列表会缺发布时间。
+  - 回填历史版本（补 `releaseAt`）用 `git tag` 的创建时间或 Release 页的发布时刻，不要用今天。
 - 挂需求或 BUG 到发版用 `link_build_items`；跨版本挪动用 `transfer_version_items`；只传 `buildId` 时会自动归属对应版本。
 - 测试包挂错正式版：`update_version_build` 传 `versionId` 换到目标版本（Build 号按目标版本判重；正式包不能换）。
 - 版本顺序：`list_versions` 默认按版本号从大到小；`sort` 传 created_desc / created_asc 才按创建时间排。桌面端的拖拽排序已下线（`reorder_versions` 工具随之删除），不要再承诺能调整顺序。

@@ -122,7 +122,15 @@ function verify(db) {
   const released = call('update_version', { versionId: version.id, notes: draft.notes, status: 'released' })
   assert.equal(released.notes, draft.notes)
   assert.ok(released.updatedAt, 'update_version 应返回模型字段 updatedAt')
-  assert.ok(call('get_version', { versionId: version.id }).releaseAt)
+  /* 只推状态不传时间：自动补当前时间（桌面端「标记已发布」同款行为） */
+  const autoReleaseAt = call('get_version', { versionId: version.id }).releaseAt
+  assert.ok(autoReleaseAt, '标 released 时应自动填 releaseAt')
+  /* 已有发布时间：再改状态或改别的字段都不能覆盖它 */
+  assert.equal(call('update_version', { versionId: version.id, status: 'released' }).releaseAt, autoReleaseAt, '重复标记已发布不应改写发布时间')
+  assert.equal(call('update_version', { versionId: version.id, downloadUrl: 'https://example.com/app' }).releaseAt || autoReleaseAt, autoReleaseAt, '改其他字段不应动发布时间')
+  /* 补历史发布时间：显式传才生效（回填旧版本用） */
+  assert.equal(call('update_version', { versionId: version.id, status: 'released', releaseAt: '2026-11-20' }).releaseAt, '2026-11-20', '显式传 releaseAt 应能回填历史时间')
+  assert.equal(call('update_version', { versionId: version.id, status: 'released', releaseAt: autoReleaseAt }).releaseAt, autoReleaseAt)
   assert.throws(() => call('create_version', { version: '4.9.0', plannedAt: '2026-02-30' }), /有效的 ISO 8601/)
   assert.throws(() => call('update_version_build', { buildId: build.id, releasedAt: 'tomorrow' }), /有效的 ISO 8601/)
   assert.equal(call('get_version', { versionId: version.id }).plannedAt, '2026-12-10')
