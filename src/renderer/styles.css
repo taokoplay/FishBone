@@ -2998,7 +2998,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   height: 26px;
   padding: 0 10px;
   border-radius: 8px;
-  background: var(--fill);
+  /* 白底：抽屉标签是当前打开内容的身份牌，用 surface 与灰顶栏拉开层次 */
+  background: var(--surface);
   color: var(--ink-2);
   font-size: 12.5px;
   transition: background-color 0.14s ease;
@@ -3574,6 +3575,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 当前打开的版本：只用浅底标记，不加左侧竖条 */
 .task-row.ver-row.is-active { background: var(--fill); }
+/* 当前打开抽屉的任务 / BUG 行：同款浅底，与版本列表一致 */
+.task-row.is-active { background: var(--fill); }
+.task-row.is-active:hover { background: var(--fill-hover); }
 /* 测试包行本身带 #fafafa 底，选中要再深一档才看得出来（否则和默认底几乎无差） */
 .task-row.ver-build-row.is-active { background: var(--fill-hover); }
 

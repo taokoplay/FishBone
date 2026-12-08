@@ -142,7 +142,7 @@ const copyText = (value?: string) => {
 
 /** 任务清单表格：标题(含描述与标签) / 状态 / 创建时间 / 更新时间 */
 export function WorkList({
-  projectId, rows, kind, onEdit, onDelete, inspirationCountOf, inspirationsOf,
+  projectId, rows, kind, onEdit, onDelete, inspirationCountOf, inspirationsOf, selectedId,
 }: {
   projectId: string
   /** 父级的全量行：分页后不再从这里取数据，只作为「外部数据变了 → 重新取页」的信号 */
@@ -156,6 +156,8 @@ export function WorkList({
   inspirationCountOf?: (requirementId: string) => number
   /** 某需求已关联的灵感列表（行菜单展示 + 预览） */
   inspirationsOf?: (requirementId: string) => Inspiration[]
+  /** 当前打开抽屉的条目 id：对应行高亮，与版本列表的 is-active 一致 */
+  selectedId?: string | null
 }) {
   /** 排序：默认更新时间倒序；公共表头负责切换列与方向 */
   const [sort, toggleSort] = useTableSort<TaskSortKey>('updated')
@@ -350,6 +352,7 @@ export function WorkList({
         sort={sort}
         onToggleSort={toggleSort}
         onRowOpen={onEdit}
+        rowClassName={(row) => (selectedId != null && row.id === selectedId ? 'is-active' : '')}
         endMarker
         toolbar={<>
           <TableSearch value={search} onChange={setSearch} placeholder="搜索标题" />

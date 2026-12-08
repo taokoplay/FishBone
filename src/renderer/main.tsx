@@ -2831,6 +2831,7 @@ function App(): React.JSX.Element {
               projectId={activeProject ?? ''}
               rows={taskTab === 'requirements' ? reqs : bugs}
               kind={taskTab}
+              selectedId={taskEditor?.row?.id ?? null}
             inspirationCountOf={(rid) => insRows.filter((item) => item.requirementId === rid).length}
             inspirationsOf={(rid) => insRows.filter((item) => item.requirementId === rid)}
               owner={localUser?.name}
