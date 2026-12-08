@@ -239,12 +239,14 @@ export function OpenApiPreview({ content, onShowSource }: Props) {
   return (
     <div className="api-preview">
       <div className="dbml-toolbar">
-        <span className="dbml-title">
-          {design!.title || 'OpenAPI'}
-          {design!.version && <span className="dbml-dialect">{design!.version}</span>}
-        </span>
-        <span className="dbml-stats">{design!.endpoints.length} 个接口</span>
-        {design!.baseUrl && <code className="api-base-url">{design!.baseUrl}</code>}
+        <div className="dbml-toolbar-row">
+          <span className="dbml-title">
+            {design!.title || 'OpenAPI'}
+            {design!.version && <span className="dbml-dialect">{design!.version}</span>}
+          </span>
+          <span className="dbml-stats">{design!.endpoints.length} 个接口</span>
+          {design!.baseUrl && <code className="api-base-url">{design!.baseUrl}</code>}
+        </div>
       </div>
 
       <div className="dbml-view">

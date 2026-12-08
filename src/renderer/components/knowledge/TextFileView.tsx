@@ -1,12 +1,15 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import {
   highlightTextLines, TEXT_PREVIEW_MAX_LINES, type TextToken,
 } from '../../../shared/text-highlight'
 import { textLanguage } from '../../../shared/file-types'
 import { extName } from './format'
 
-/** 只读文本预览：行号 + YAML/JSON 键与注释高亮，超大文本按行数截断 */
-export function TextFileView({ path, content }: { path: string; content: string }) {
+/**
+ * 只读文本预览：行号 + YAML/JSON 键与注释高亮，超大文本按行数截断。
+ * reveal：传一段文本时滚到第一次命中的行并标出来（DBML 切库时定位到该库的段落）。
+ */
+export function TextFileView({ path, content, reveal }: { path: string; content: string; reveal?: string }) {
   const view = useMemo(() => {
     const ext = extName(path)
     const language = textLanguage(ext)
@@ -24,6 +27,22 @@ export function TextFileView({ path, content }: { path: string; content: string 
   }, [path, content])
 
   const truncated = view.lines.length < view.total
+  const scrollRef = useRef<HTMLDivElement>(null)
+  /* 命中的第一行：后续切库换成新的一组行，滚动位置跟着走 */
+  const revealLine = useMemo(() => {
+    if (!reveal) return 0
+    const index = view.lines.findIndex((line) => line.includes(reveal))
+    return index < 0 ? 0 : index + 1
+  }, [reveal, view])
+
+  useEffect(() => {
+    const root = scrollRef.current
+    if (!root || !revealLine) return
+    const target = root.querySelector<HTMLElement>(`[data-line="${revealLine}"]`)
+    if (!target) return
+    /* 手动算位置而不是 scrollIntoView：后者会连带滚动外层容器，把整页跳走 */
+    root.scrollTo({ top: Math.max(target.offsetTop - root.clientHeight / 3, 0), behavior: 'smooth' })
+  }, [revealLine])
 
   return (
     <div className="kb-text">
@@ -33,10 +52,14 @@ export function TextFileView({ path, content }: { path: string; content: string 
         <span className="kb-text-readonly">只读预览</span>
       </div>
 
-      <div className="kb-text-scroll">
+      <div className="kb-text-scroll" ref={scrollRef}>
         <pre className="kb-text-code" aria-label={`${view.label} 文件内容`}>
           {view.lines.map((_, index) => (
-            <span className="kb-text-line" key={index}>
+            <span
+              className={`kb-text-line${revealLine === index + 1 ? ' is-reveal' : ''}`}
+              key={index}
+              data-line={index + 1}
+            >
               <span className="kb-text-ln" aria-hidden="true">{index + 1}</span>
               <span className="kb-text-src">
                 {renderTokens(view.tokens[index])}

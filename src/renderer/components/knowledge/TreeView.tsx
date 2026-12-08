@@ -138,7 +138,9 @@ export function TreeView({
           <button
             key={file.path}
             className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
-            style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 29, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
+            /* 26 = 文件夹行的内边距 10 + 箭头 12 + 图标 14 + 两个 4px 间距（.kb-dir 的 gap），
+               换成别的 gap 要同步这里，否则子级文件与文件夹名字对不齐 */
+            style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 26, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
             title={file.ext ? `${file.path}（${file.ext}）` : file.path}
             onClick={() => onPickFile(file)}
             onContextMenu={(event) => onContextMenu(file.path, 'file', event)}

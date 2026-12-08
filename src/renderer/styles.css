@@ -1414,7 +1414,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-hint { margin: 8px 6px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 
 .kb-dir, .kb-file {
-  display: flex; align-items: center; gap: 7px;
+  /* 图标 svg 自带左右各 3.5px 空白，gap 再大就会显得离文字很远 */
+  display: flex; align-items: center; gap: 4px;
   width: 100%; box-sizing: border-box;
   height: 29px;
   margin-bottom: var(--list-row-gap);
@@ -1697,8 +1698,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-vault-switch {
   display: flex;
   align-items: center;
-  /* 图标与文字的间距：箭头 viewBox 收紧后视觉间距才是真的 */
-  gap: 9px;
+  /* 图标与文字的间距：箭头 viewBox 收紧到 6..18，元素宽 14px 里左右各有 3.5px 空，
+   * gap 取 5px 才是约 8.5px 的视觉间距（和文档树里的图标间距对齐） */
+  gap: 5px;
   width: 100%;
   height: 36px;
   padding: 0 11px;
@@ -1710,8 +1712,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-vault-switch:hover { background: var(--fill-hover); color: var(--ink); }
 .kb-vault-switch-glyph { display: flex; color: var(--muted); flex: none; }
-/* 侧栏收起时按钮只剩图标：让它水平居中，不被 gap / padding 挤到一边 */
-.app-shell.sidebar-collapsed .kb-vault-bar .kb-vault-switch { justify-content: center; gap: 0; padding: 0; }
+/* 侧栏收起时「项目分类」按钮只剩图标：让它水平居中，不被 gap / padding 挤到一边。
+   选择器必须限定 .project-category-bar：知识库面板底部的库切换也用 .kb-vault-bar，
+   被这条规则连带清掉 padding/gap 后，图标和文字就贴在一起了 */
+.app-shell.sidebar-collapsed .kb-vault-bar.project-category-bar .kb-vault-switch { justify-content: center; gap: 0; padding: 0; }
 .kb-vault-switch-name {
   flex: 1;
   min-width: 0;
@@ -1977,6 +1981,22 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-doc-actions .kb-doc-icon[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
 .kb-doc-actions .kb-doc-icon:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; }
+/* 文档头「更多」：Dropdown 的 span 作为 flex item 参与排版，按钮本体仍用 .kb-doc-icon 的方形 */
+.kb-doc-more { display: inline-flex; flex: none; }
+/* 视图内上下文选择器的挂载点（DBML 选择数据库）：display:contents 让子节点直接参与按钮组的 gap */
+.kb-doc-slot { display: contents; }
+/* 源码视图下仍挂载设计视图（为了头部库选择器）：不占布局，也不进无障碍树 */
+.kb-view-muted { display: none; }
+/* 设计视图的容器：
+   .dbml-preview 自己是 flex:1 的子项，中间夹一层必须同样摊满高度，否则内容区会被压成 0 */
+.kb-view-live { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 标题行里的库选择器：固定宽槽位 + 靠右对齐。切库时名字长短变化只拨它自己的左缘，
+   右侧全屏 / 更多按钮永远不会被推动 */
+.kb-doc-actions .dbml-schema-picker { flex: none; width: 168px; justify-content: flex-end; }
+/* 表导航开关被 portal 抬进标题行时，要和 .kb-doc-icon 一模一样：
+   否则会继承 .kb-doc-actions button 的 padding: 0 12px，30px 宽里内容区只剩 4px，图标被挤偏 */
+.kb-doc-actions .dbml-outline-toggle { width: 30px; height: 30px; padding: 0; }
+.kb-doc-actions .dbml-outline-toggle svg { display: block; }
 
 /* 文档导航：浅灰卡片（标题 + 数量 + 右上角收起），列表在卡片内滚动 */
 .kb-outline {
@@ -2190,6 +2210,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 .kb-text-line { display: flex; align-items: flex-start; min-height: 1.72em; }
 .kb-text-line:hover { background: var(--fill); }
+/* 切库后在源码里定位到的行：左侧一道竖条 + 淡底，告诉用户这个库从这里开始 */
+.kb-text-line.is-reveal {
+  background: color-mix(in srgb, var(--type-req) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--type-req);
+}
 .kb-text-ln {
   flex: none; width: 44px; padding-right: 12px;
   color: var(--muted); opacity: .55;
@@ -7028,27 +7053,28 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* 设计视图的工具条自带上下居中留白，再叠 doc-head 的 6px margin-bottom
  * 会让上方明显比下方空；贴紧分隔线，视觉才是上下等距 */
 .kb-main:has(> .dbml-preview) > .kb-doc-head,
+/* DBML 视图包在 .kb-view-live 里（源码视图要保留实例），选择器得多走一层 */
+.kb-main:has(> .kb-view-live > .dbml-preview) > .kb-doc-head,
 .kb-main:has(> .api-preview) > .kb-doc-head { margin-bottom: 0; }
 .dbml-toolbar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  /* 左右不留内边距：内容与面板边缘齐平，和上方的文件名/路径那栏对齐。
-   * 上下用 min-height + center 而非 padding：行盒基线会把内容带偏，
-   * 固定高度居中是唯一能保证上下等距的写法。
-   * flex-wrap 下 align-content 默认 stretch，还要显式 center 才真正居中。 */
-  min-height: calc(var(--design-control-h) + 18px);
-  padding: 0; border-bottom: 1px solid var(--line);
-  align-content: center;
+  /* 工具条只负责对称留白与分隔线；横向排布交给 .dbml-toolbar-row，
+   * 两层分开后行盒基线再也影响不到上下间距 */
+  padding: 9px 0; border-bottom: 1px solid var(--line);
 }
-.dbml-toolbar > * { flex-shrink: 0; }
+.dbml-toolbar-row {
+  display: flex; align-items: center; gap: 10px;
+  min-height: var(--design-control-h);
+}
+.dbml-toolbar-row > * { flex-shrink: 0; }
 .dbml-title { font-size: 13px; font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
 .dbml-dialect {
   font-size: 10px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
   background: var(--fill); color: var(--muted); letter-spacing: 0.02em;
 }
 .dbml-stats { font-size: 11px; color: var(--muted); line-height: 1; }
-/* stats 撑开剩余空间：mode-toggle 常驻最右，ER 模式下缩放插在它左边，切模式时位置不跳 */
-.dbml-toolbar .dbml-stats { margin-right: auto; }
-.dbml-toolbar .kb-mode-toggle { margin-left: 0; }
+/* 统计靠右：工具条左侧留给视图切换（tabs），统计作为上下文信息垫底 */
+.dbml-toolbar-row .dbml-stats { margin-left: auto; }
+.dbml-toolbar-row .kb-mode-toggle { margin-left: 0; }
 /* 缩放控件与「字段 / ER 关系图」同一行右侧：省掉一整行高度 */
 .dbml-zoom {
   display: inline-flex; align-items: center; gap: 2px;
@@ -7092,7 +7118,17 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* ── 右侧表导航 ──
    与 Markdown 的「文档导航」是同一套观感（.kb-outline 打底），
    这里只补 DBML 需要的搜索行、分组标题与「表名 + 字段数」的行内布局 */
-.dbml-outline { width: 246px; margin-left: 14px; }
+/* 表导航显隐：与文档头的 .kb-doc-icon 同一套观感（圆形方按钮），高度跟工具条控件走 */
+.dbml-outline-toggle {
+  display: inline-grid; place-items: center;
+  width: var(--design-control-h, 30px); height: var(--design-control-h, 30px);
+  border: 1px solid var(--line); border-radius: 8px;
+  background: none; color: var(--ink-2);
+}
+.dbml-outline-toggle:hover { background: var(--fill); color: var(--ink); }
+.dbml-outline-toggle[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
+/* 顶部与工具条的分隔线留 10px：贴着线看会像被切平；高度同步让出这段距离 */
+.dbml-outline { width: 246px; margin: 10px 0 0 14px; max-height: calc(100% - 10px); }
 .dbml-outline-search { flex: none; padding: 0 10px 8px; }
 .dbml-outline-search .dbml-search { margin-bottom: 0; }
 .dbml-outline-group { display: flex; flex-direction: column; gap: 1px; }
@@ -7140,6 +7176,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-columns th {
   text-align: left; padding: 8px; font-size: 10.5px; font-weight: 600; color: var(--muted);
   border-bottom: 1px solid var(--line); letter-spacing: 0.02em;
+  /* 列被挤压时表头宁可撑宽表格横向滚动，也不要一字一行竖排 */
+  white-space: nowrap;
 }
 .dbml-columns td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.55; }
 .dbml-columns tr:last-child td { border-bottom: 0; }
@@ -7212,6 +7250,8 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-fields th {
   text-align: left; padding: 3px 8px 5px; font-size: 10px; font-weight: 600;
   color: var(--muted); letter-spacing: 0.03em; border-bottom: 1px solid var(--line);
+  /* 同 .dbml-columns th：表头文字不换行 */
+  white-space: nowrap;
 }
 .api-fields td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
 .api-fields tr:last-child td { border-bottom: 0; }
@@ -7300,15 +7340,20 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .folder-import-vault small { font-size: 11px; color: var(--muted); }
 /* 包着 button 的 div 默认按 inline 基线排，行盒会比按钮高几像素，
  * 导致工具条里这个胶囊整体偏下；改成 flex 让高度精确等于按钮高度 */
-.dbml-schema-picker { position: relative; display: flex; align-items: center; height: var(--design-control-h); }
+.dbml-schema-picker { position: relative; display: flex; align-items: center; height: var(--design-control-h, 30px); }
 .dbml-schema-current {
-  display: inline-flex; align-items: center; gap: 6px; height: var(--design-control-h); padding: 0 8px 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; height: var(--design-control-h, 30px); padding: 0 8px 0 10px;
   border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
   /* 不论是否 hover / 展开，始终有灰底，明确这是个可点的选择器 */
   background: var(--fill); color: var(--ink);
 }
 .dbml-schema-current:hover { background: color-mix(in srgb, var(--ink) 7%, var(--fill)); border-color: var(--muted); }
 .dbml-schema-current[aria-expanded='true'] { background: color-mix(in srgb, var(--ink) 11%, var(--fill)); border-color: var(--muted); }
+/* 单库文件：同款胶囊占位，但不可点，hover 也不变色 */
+.dbml-schema-static { cursor: default; }
+.dbml-schema-static:hover { background: var(--fill); border-color: var(--line); }
+/* 名字过长就省略，不把胶囊撑宽（胶囊宽度在多库切换时要稳定） */
+.dbml-schema-current .dbml-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbml-schema-caret { font-size: 10px; color: var(--muted); margin-left: 2px; }
 .dbml-schema-menu {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 220px;

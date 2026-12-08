@@ -28,6 +28,10 @@ interface StructureProps {
   /** 选中的表 key（`schema.name`） */
   selected: string | null
   onSelect: (key: string) => void
+  /** 右侧表导航是否展开：与 Markdown 文档导航同一套显隐开关 */
+  outlineOpen?: boolean
+  /** 点卡片右上角收起表导航 */
+  onHideOutline?: () => void
 }
 
 const foreignColumnCache = new WeakMap<DbmlSchema, Map<string, Set<string>>>()
@@ -48,7 +52,7 @@ function foreignColumnsOf(schema: DbmlSchema): Map<string, Set<string>> {
 }
 
 /** 单表字段表 + 右侧表导航（与 Markdown 文档导航同一套观感，表多时按分组滚动） */
-export function DbmlStructureView({ schema, selected, onSelect }: StructureProps) {
+export function DbmlStructureView({ schema, selected, onSelect, outlineOpen = true, onHideOutline }: StructureProps) {
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
   const filtered = needle
@@ -70,45 +74,61 @@ export function DbmlStructureView({ schema, selected, onSelect }: StructureProps
         )}
       </section>
 
-      <aside className="kb-outline dbml-outline" aria-label="表导航">
-        <div className="kb-outline-head">
-          <span>表导航</span>
-          <span className="kb-outline-count">{filtered.length}</span>
-        </div>
-        <div className="dbml-outline-search">
-          <input
-            className="dbml-search"
-            type="search"
-            placeholder="搜索表…"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-        <nav className="kb-outline-list">
-          {grouped.map(([group, tables]) => (
-            <div key={group || '__none'} className="dbml-outline-group">
-              {group && <div className="dbml-outline-group-title">{group}</div>}
-              {tables.map((item) => {
-                const key = dbmlTableKey(item)
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`dbml-nav-item${key === selected ? ' active' : ''}`}
-                    onClick={() => onSelect(key)}
-                    title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
-                  >
-                    {/* 清单只显示真实表名：中文名会增加一列噪音，放表头标签里就够了 */}
-                    <span className="dbml-table-name">{item.name}</span>
-                    <span className="dbml-table-meta">{item.columns.length}</span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-          {filtered.length === 0 && <div className="dbml-empty">没有匹配的表</div>}
-        </nav>
-      </aside>
+      {/* 收起后整张卡片不渲染（flex 容器里的 hidden 属性会被 display:flex 覆盖） */}
+      {outlineOpen && (
+        <aside className="kb-outline dbml-outline" aria-label="表导航">
+          <div className="kb-outline-head">
+            <span>表导航</span>
+            <span className="kb-outline-count">{filtered.length}</span>
+            {onHideOutline && (
+              <button
+                type="button"
+                className="kb-outline-collapse"
+                title="隐藏表导航"
+                aria-label="隐藏表导航"
+                onClick={onHideOutline}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m6 15 6-6 6 6" />
+                </svg>
+              </button>
+            )}
+          </div>
+          <div className="dbml-outline-search">
+            <input
+              className="dbml-search"
+              type="search"
+              placeholder="搜索表…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <nav className="kb-outline-list">
+            {grouped.map(([group, tables]) => (
+              <div key={group || '__none'} className="dbml-outline-group">
+                {group && <div className="dbml-outline-group-title">{group}</div>}
+                {tables.map((item) => {
+                  const key = dbmlTableKey(item)
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`dbml-nav-item${key === selected ? ' active' : ''}`}
+                      onClick={() => onSelect(key)}
+                      title={item.note || (item.alias ? `${item.name} · ${item.alias}` : item.name)}
+                    >
+                      {/* 清单只显示真实表名：中文名会增加一列噪音，放表头标签里就够了 */}
+                      <span className="dbml-table-name">{item.name}</span>
+                      <span className="dbml-table-meta">{item.columns.length}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
+            {filtered.length === 0 && <div className="dbml-empty">没有匹配的表</div>}
+          </nav>
+        </aside>
+      )}
     </div>
   )
 }

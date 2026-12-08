@@ -1,9 +1,10 @@
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
-import { IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
+import { IconDots, IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
+import { Dropdown } from './common/Dropdown'
 import { alertDialog, confirmDialog } from './common/confirm'
 import './knowledge/draft-guard.css'
 import { inspectDraft, projectMutationIds } from './knowledge/draft-guard'
@@ -85,6 +86,14 @@ function KnowledgeWorkspace({
   const [pageMode, setPageMode] = useState<'page' | 'source'>(() => (
     localStorage.getItem('fb.kbPageMode') === 'source' ? 'source' : 'page'
   ))
+  /* DBML 二级视图（字段 / ER 关系图）：切换按钮在视图工具条上，DbmlPreview 只消费当前值 */
+  const [designView, setDesignView] = useState<'structure' | 'er'>('structure')
+  /* DBML「选择数据库」的挂载点：它渲染在标题行，状态却在 DbmlPreview 里，用 portal 抬上去 */
+  const [dbmlHeaderSlot, setDbmlHeaderSlot] = useState<HTMLDivElement | null>(null)
+  /* DBML「表导航」开关的挂载点：同理，按钮进标题行（全屏左侧），工具条只剩统计与视图切换 */
+  const [dbmlActionSlot, setDbmlActionSlot] = useState<HTMLDivElement | null>(null)
+  /* 当前选中的库：源码视图没有库的概念，要靠它把正文定位到该库所在段落 */
+  const [dbmlSchema, setDbmlSchema] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewError, setPreviewError] = useState('')
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -323,15 +332,38 @@ function KnowledgeWorkspace({
   const pagePreview = pagePreviewForType(docTypeForPreview)
   /* 从别的文档切到 DBML / OpenAPI 时回到可视化视图；HTML 沿用上次偏好 */
   const isDesignDoc = pagePreview?.id === 'dbml' || pagePreview?.id === 'openapi'
+  /* 换文档时清掉上一个文件的库选择：库名是文件内的局部概念 */
+  useEffect(() => { setDbmlSchema(null) }, [doc?.path])
+
   useEffect(() => {
     if (isDesignDoc) setPageMode('page')
     // 只在切换文档时触发，不响应 pageMode 自身变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc?.path, isDesignDoc])
   const PagePreviewComponent = pagePreview?.Component ?? null
+  /* DBML 与非 DBML 分开引用：DBML 视图要常驻（源码视图只隐藏），其余预览按需渲染 */
+  const DbmlPagePreview = pagePreview?.id === 'dbml' ? PagePreviewComponent : null
+  const OtherPagePreview = pagePreview?.id === 'dbml' ? null : PagePreviewComponent
   const pageSourceAvailable = docTypeForPreview?.source !== false
   /* 无源码的 page 类型（PDF/Office）始终显示预览，不受上次 HTML 源码偏好影响 */
   const shouldShowPage = Boolean(pagePreview) && (pageMode === 'page' || !pageSourceAvailable)
+  /* 页面级「结构 / 源码」切换节点：DBML 把它放进自己的工具条，其他类型留在文档头部 */
+  const pageModeSwitch = pageSourceAvailable ? (
+    <div className="kb-mode-toggle" role="group" aria-label="文件视图">
+      <button
+        type="button"
+        className={pageMode === 'page' ? 'on' : ''}
+        aria-pressed={pageMode === 'page'}
+        onClick={() => setPageMode('page')}
+      >{pagePreview?.pageLabel ?? '预览'}</button>
+      <button
+        type="button"
+        className={pageMode === 'source' ? 'on' : ''}
+        aria-pressed={pageMode === 'source'}
+        onClick={() => setPageMode('source')}
+      >{pagePreview?.sourceLabel ?? '源码'}</button>
+    </div>
+  ) : null
   const dirty = Boolean(doc) && !isTextDoc && draft !== doc?.content
   const headings = useMemo(
     () => (doc && !docLoading && !isTextDoc ? collectMarkdownHeadings(doc.content) : []),
@@ -1240,43 +1272,10 @@ function KnowledgeWorkspace({
                       <IconEye size={16} stroke={1.7} aria-hidden="true" />
                     </button>
                   </>
-                ) : pagePreview ? (
-                  <>
-                    {pageSourceAvailable && (
-                      <div className="kb-mode-toggle" role="group" aria-label="文件视图">
-                        <button
-                          type="button"
-                          className={pageMode === 'page' ? 'on' : ''}
-                          aria-pressed={pageMode === 'page'}
-                          onClick={() => setPageMode('page')}
-                        >{pagePreview.pageLabel ?? '预览'}</button>
-                        <button
-                          type="button"
-                          className={pageMode === 'source' ? 'on' : ''}
-                          aria-pressed={pageMode === 'source'}
-                          onClick={() => setPageMode('source')}
-                        >{pagePreview.sourceLabel ?? '源码'}</button>
-                      </div>
-                    )}
-                    {pageSourceAvailable && pageMode === 'source' && (
-                      <button className="btn-ghost" onClick={() => copyContent(doc.content)}>
-                        {copied ? '已复制' : '复制全文'}
-                      </button>
-                    )}
-                    <button className="btn-ghost" onClick={() => openWithDefaultApp(doc.path)}>
-                      用默认应用打开
-                    </button>
-                  </>
-                ) : isTextDoc ? (
-                  <>
-                    <button className="btn-ghost" onClick={() => copyContent(doc.content)}>
-                      {copied ? '已复制' : '复制全文'}
-                    </button>
-                    <button className="btn-ghost" onClick={() => openWithDefaultApp(doc.path)}>
-                      用默认应用打开
-                    </button>
-                  </>
-                ) : (
+                ) : pagePreview && pageSourceAvailable && !isDesignDoc ? (
+                  /* 其余页面对预览（HTML 等）的「网页 / 源码」仍留在头部；设计类文档收进「更多」菜单 */
+                  pageModeSwitch
+                ) : !pagePreview && !isTextDoc ? (
                   <>
                     {headings.length > 0 && (
                       <button
@@ -1309,6 +1308,14 @@ function KnowledgeWorkspace({
                       <IconPencil size={16} stroke={1.7} aria-hidden="true" />
                     </button>
                   </>
+                ) : null}
+                {/* DBML 的「选择数据库」与「表导航」开关由视图 portal 到这里：跟标题走，不占视图工具条。
+                    只在可视化视图挂载：源码是整份文件，没有「当前库」的概念，也就没有库选择器 */}
+                {pagePreview?.id === 'dbml' && shouldShowPage && (
+                  <>
+                    <div className="kb-doc-slot" ref={setDbmlHeaderSlot} />
+                    <div className="kb-doc-slot" ref={setDbmlActionSlot} />
+                  </>
                 )}
                 <button
                   type="button"
@@ -1321,6 +1328,40 @@ function KnowledgeWorkspace({
                     ? <IconMinimize size={16} stroke={1.7} aria-hidden="true" />
                     : <IconMaximize size={16} stroke={1.7} aria-hidden="true" />}
                 </button>
+                {/* 文件操作收进「更多」：放最右，位置固定，不随文档类型变动的按钮数量而移动 */}
+                <Dropdown
+                  trigger={
+                    <button type="button" className="btn-ghost kb-doc-icon" title="更多" aria-label="更多">
+                      <IconDots size={16} stroke={1.7} aria-hidden="true" />
+                    </button>
+                  }
+                  triggerClassName="kb-doc-more"
+                  align="right"
+                  width={170}
+                  items={[
+                    /* 设计类文档没有 tabs 了：结构 / 源码从这里切，菜单项文案随当前视图变化 */
+                    isDesignDoc && pageSourceAvailable
+                      ? {
+                          key: 'toggle-view',
+                          label: pageMode === 'page'
+                            ? `查看${pagePreview?.sourceLabel ?? '源码'}`
+                            : `查看${pagePreview?.pageLabel ?? '预览'}`,
+                          onSelect: () => setPageMode(pageMode === 'page' ? 'source' : 'page'),
+                        }
+                      : null,
+                    /* 复制全文对 Markdown / 纯文本 / 有源码的预览都适用；PDF、Office 这类没有源码的不给这项 */
+                    isTextDoc || !pagePreview || pageSourceAvailable
+                      ? {
+                          key: 'copy',
+                          label: copied ? '已复制' : '复制全文',
+                          dividerBefore: Boolean(isDesignDoc && pageSourceAvailable),
+                          onSelect: () => copyContent(doc.content),
+                        }
+                      : null,
+                    { key: 'open-default', label: '用默认应用打开', onSelect: () => openWithDefaultApp(doc.path) },
+                    { key: 'reveal', label: '在访达显示', onSelect: () => reveal(doc.path) },
+                  ]}
+                />
               </div>
             </header>
 
@@ -1385,14 +1426,48 @@ function KnowledgeWorkspace({
                 />
                 {dropActive && <div className="kb-drop-hint">松开以插入图片 / 视频</div>}
               </div>
-            ) : PagePreviewComponent && shouldShowPage ? (
+            ) : DbmlPagePreview ? (
+              <>
+                {/* DBML 视图在非编辑状态下常驻同一实例：源码视图只是隐藏它，
+                    切来切去才不会丢「选中的库」和表导航状态 */}
+                <div className={shouldShowPage ? 'kb-view-live' : 'kb-view-muted'} aria-hidden={!shouldShowPage}>
+                  <Suspense fallback={<div className="kb-hint">正在加载视图…</div>}>
+                    <DbmlPagePreview
+                      path={doc.path}
+                      content={doc.content}
+                      url={previewUrl}
+                      error={previewError}
+                      onShowSource={() => setPageMode('source')}
+                      designView={designView}
+                      onDesignViewChange={(view) => setDesignView(view === 'er' ? 'er' : 'structure')}
+                      schemaName={dbmlSchema}
+                      onSchemaNameChange={setDbmlSchema}
+                      headerSlot={dbmlHeaderSlot}
+                      actionSlot={dbmlActionSlot}
+                      active={shouldShowPage}
+                    />
+                  </Suspense>
+                </div>
+                {/* 源码是整份文件：切库时滚到该库第一张表的定义行，否则切了也看不出变化 */}
+                {!shouldShowPage && isTextDoc && (
+                  <TextFileView
+                    path={doc.path}
+                    content={doc.content}
+                    reveal={dbmlSchema ? `Table ${dbmlSchema}.` : undefined}
+                  />
+                )}
+              </>
+            ) : OtherPagePreview && shouldShowPage ? (
               <Suspense fallback={<div className="kb-hint">正在加载视图…</div>}>
-                <PagePreviewComponent
+                <OtherPagePreview
                   path={doc.path}
                   content={doc.content}
                   url={previewUrl}
                   error={previewError}
                   onShowSource={() => setPageMode('source')}
+                  designView={designView}
+                  onDesignViewChange={(view) => setDesignView(view === 'er' ? 'er' : 'structure')}
+                  active
                 />
               </Suspense>
             ) : isTextDoc ? (

@@ -8,4 +8,22 @@ export interface PagePreviewProps {
   error: string
   /** 设计类视图（DBML / OpenAPI）解析失败时，请求面板切到源码 */
   onShowSource?: () => void
+  /**
+   * 视图当前是否在前台。DBML 在源码视图下仍保持挂载（只是隐藏），
+   * 避免来回切换时重挂载丢状态；传 false 时视图收起只属于可视视图的控件。
+   */
+  active?: boolean
+  /**
+   * 设计类视图的二级视图（目前只有 DBML 用：structure / er）。
+   * 切换按钮由面板放进视图工具条，视图只消费当前值；不传时视图用自己的本地状态。
+   */
+  designView?: string
+  onDesignViewChange?: (view: string) => void
+  /** 受控的当前库（目前只有 DBML 用）：面板拿它在源码视图里定位到该库的段落 */
+  schemaName?: string | null
+  onSchemaNameChange?: (name: string) => void
+  /** 头部留给视图内上下文选择器的挂载点（目前只有 DBML 的库选择器用） */
+  headerSlot?: HTMLElement | null
+  /** 头部留给视图内动作按钮的挂载点（目前只有 DBML 的表导航开关用） */
+  actionSlot?: HTMLElement | null
 }
