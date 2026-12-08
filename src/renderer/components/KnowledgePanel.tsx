@@ -393,11 +393,14 @@ function KnowledgeWorkspace({
 
   /* 外部写入同步：编辑中且有未保存修改时跳过，避免覆盖草稿 */
   const lastRefreshSignalRef = useRef(refreshSignal ?? 0)
+  /* 递增时连打开中的文档一起重读：MCP 更新 .dbml / openapi 等文件后，结构视图要跟着刷新 */
+  const [docReloadTick, setDocReloadTick] = useState(0)
   useEffect(() => {
     if (refreshSignal === undefined || refreshSignal === lastRefreshSignalRef.current) return
     if (mode === 'edit' && dirty) return
     lastRefreshSignalRef.current = refreshSignal
     load()
+    setDocReloadTick((tick) => tick + 1)
   }, [refreshSignal, mode, dirty, load])
 
   /* 文档内相对路径 → 自定义协议 URL：
@@ -412,7 +415,7 @@ function KnowledgeWorkspace({
     return `fishbone-media://file?path=${encodeURIComponent(`${root}/${chosen}`)}`
   }, [vaultRoot, doc?.path, knownMediaPaths])
 
-  /* 按选择读取正文。目录刷新保留同一选择，不会反复读盘。 */
+  /* 按选择读取正文。目录刷新保留同一选择，不会反复读盘；docReloadTick 让外部写入后的同路径也重读。 */
   useEffect(() => {
     setOpenedHit(null)
     if (!api || !activePath) { setDoc(null); setDocLoading(false); setOversize(null); return }
@@ -451,13 +454,23 @@ function KnowledgeWorkspace({
     api.vault.read(project.id, activePath)
       .then((content) => {
         if (cancelled) return
+        /* 外部重读同一文件且草稿未动过：直接采纳磁盘新内容，
+         * 否则编辑态下旧草稿会被当成未保存修改，自动保存反而把 MCP 写入覆盖回去。 */
+        const previous = live.current.doc
+        const draftUntouched = Boolean(previous && previous.path === content.path && draftRef.current === previous.content && previous.content !== content.content)
         setDoc(content)
+        if (draftUntouched && previous) {
+          draftRef.current = content.content
+          setDraft(content.content)
+          historyRef.current = []
+          setSaveState('idle')
+        }
         if (selection?.location && selection.path === content.path) setOpenedHit({ selection, doc: content })
       })
       .catch((err: Error) => { if (!cancelled) { setDoc(null); setError(err.message) } })
       .finally(() => { if (!cancelled) setDocLoading(false) })
     return () => { cancelled = true }
-  }, [api, project.id, selection])
+  }, [api, project.id, selection, docReloadTick])
 
   /* page 预览 URL：由主进程按项目 Vault 根生成 token，不把绝对路径交给渲染层 */
   useEffect(() => {
@@ -469,11 +482,15 @@ function KnowledgeWorkspace({
     let cancelled = false
     setPreviewUrl('')
     setPreviewError('')
+    /* URL 带 updatedAt 作版本：外部更新后地址变化，iframe 才会重新拉取（协议 handler 忽略 query） */
     api.vault.previewUrl(project.id, doc.path)
-      .then((url) => { if (!cancelled) setPreviewUrl(url) })
+      .then((url) => {
+        if (cancelled) return
+        setPreviewUrl(doc.updatedAt ? `${url}?v=${encodeURIComponent(doc.updatedAt)}` : url)
+      })
       .catch((err: Error) => { if (!cancelled) setPreviewError(err.message || '无法加载预览') })
     return () => { cancelled = true }
-  }, [api, project.id, doc?.path, pagePreview, shouldShowPage])
+  }, [api, project.id, doc?.path, doc?.updatedAt, pagePreview, shouldShowPage])
 
   /* 切换文档：正文回到顶部；双链带 #标题 时滚到对应标题 */
   useEffect(() => {
