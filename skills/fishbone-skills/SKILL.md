@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 23
+version: 24
 updated: 2026-12-07
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -228,6 +228,12 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
   - `plannedAt` 是**排期**（会变），`releaseAt` 是**实际发布**。用户说已经发布时，把 `releaseAt` 与 `status: released` **一起**传；不传 `releaseAt` 会自动填当前时间，已有值不会被覆盖——要补历史时间就显式传。
   - 发正式包时 `add_version_build` 的 `releasedAt` 也要填；只改状态不填时间，版本列表会缺发布时间。
   - 回填历史版本（补 `releaseAt`）用 `git tag` 的创建时间或 Release 页的发布时刻，不要用今天。
+- **版本要挂条目才算数**——建版本、发版、写发版说明之前都先查一遍：
+  1. `list_tasks` 看有哪些条目该属于这版：`status` 筛已完成 / 已修复；`versionId: null` 看未分配池；`versionId: <某版本>` 看已挂的。
+  2. 挑出「这一次改动带来的」已完成需求与已修 BUG，用 `link_build_items` 挂到对应发布记录；只挂版本容器时先 `list_versions` 拿 `buildId`（build 与版本会一起生效）。
+  3. 复查：`get_version` 看 `requirementCount` / `bugCount` 是否非零。**空版本发出去，之后没人知道这一版到底改了什么**。
+  - 挂错版本的用 `link_build_items` 换 buildId，跨版本整体挪动用 `transfer_version_items`。
+  - 历史版本补条目前先问一句：这些需求是不是本来就该挂在那版，避免把不同版本的工作混到一起。
 - 挂需求或 BUG 到发版用 `link_build_items`；跨版本挪动用 `transfer_version_items`；只传 `buildId` 时会自动归属对应版本。
 - 测试包挂错正式版：`update_version_build` 传 `versionId` 换到目标版本（Build 号按目标版本判重；正式包不能换）。
 - 版本顺序：`list_versions` 默认按版本号从大到小；`sort` 传 created_desc / created_asc 才按创建时间排。桌面端的拖拽排序已下线（`reorder_versions` 工具随之删除），不要再承诺能调整顺序。

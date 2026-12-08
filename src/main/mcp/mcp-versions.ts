@@ -21,6 +21,7 @@ export const VERSION_GUIDE_SUMMARY = [
   '- create_version 报「该项目已有版本 vX」是在提醒复用，不是让你换个版本号再建。',
   '- 状态按事实推进，不要提前标已发布：planning 规划中 → developing 开发中 → testing 出测试包 → released 对外可用 → deprecated 废弃。只有用户说「发了 / 上线了 / 已发布」或存在对应正式包时，才把 status 传 released。',
   '- 发布时间：`plannedAt` 是排期（可能变），`releaseAt` 是实际发布。用户说「已经发布了」时把 `releaseAt` 与 `status: released` 一起传（不传 releaseAt 会自动填当前时间）；已有 releaseAt 不会被覆盖，要补历史时间就显式传。有正式包时 `add_version_build` 的 `releasedAt` 也要一起填，别只改状态。',
+  '- **版本要挂条目才算数**。建版本、发版、写发版说明之前，先查有哪些条目该挂进来：`list_tasks`（可按 status / versionId 筛，`versionId: null` 看未分配池）→ 挑出属于这版的已完成需求与已修 BUG → `link_build_items` 挂到对应发布记录（只传版本容器时先用 `list_versions` 拿 buildId）。空版本发出去，之后没人知道这一版到底改了什么。',
 ].join('\n')
 
 const versionIdProp = { type: 'string', minLength: 1, description: '版本容器 ID（通过 list_versions 获取）' }
@@ -165,7 +166,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'create_version',
-    description: '用户要开新版本、或版本号真的升了时才用。新建正式版本容器，初始状态为规划中；可同时带上版本说明。调用前必须先 list_versions：同一版本号已存在就复用它（update_version 追加说明 / link_build_items 关联条目 / add_version_build 加发布记录），不要重复创建。测试包用 add_version_build。',
+    description: '用户要开新版本、或版本号真的升了时才用。新建正式版本容器，初始状态为规划中；可同时带上版本说明。调用前必须先 list_versions：同一版本号已存在就复用它（update_version 追加说明 / link_build_items 关联条目 / add_version_build 加发布记录），不要重复创建。建完记得 list_tasks 看有哪些已完成的需求与 BUG 属于这版，用 link_build_items 挂进来，空版本没有意义。测试包用 add_version_build。',
     group: 'versions', write: true,
     inputSchema: schema({ version: versionProp, notes: notesProp, plannedAt: plannedAtProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['version']),
     run(db, args) {
@@ -211,7 +212,7 @@ export const versionTools: DomainTool[] = [
   },
   {
     name: 'add_version_build',
-    description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。发布记录的时间传 releasedAt（实际发布时间）；发正式包时通常还要 update_version 把版本 status 推到 released 并填 releaseAt。',
+    description: '用户说「发个测试包 / 上线了」时使用。为版本新增内测、公测或正式发布记录，可填更新内容和下载地址。发布记录的时间传 releasedAt（实际发布时间）；发正式包时通常还要 update_version 把版本 status 推到 released 并填 releaseAt。发完用 list_tasks 找出属于这次发布的已完成需求与已修 BUG，link_build_items 挂到这条 buildId 上。',
     group: 'versions', write: true,
     inputSchema: schema({ versionId: versionIdProp, kind: kindProp, buildNumber: buildNumberProp, releasedAt: { ...releaseAtProp, description: '实际发布时间（ISO 8601）。发测试包 / 正式包时填；不传则用当前时间' }, status: statusProp, notes: notesProp, downloadUrl: downloadUrlProp, channelType: channelTypeProp, deviceTypes: deviceTypesProp, deviceType: deviceTypeProp }, ['versionId', 'kind']),
     run(db, args) {

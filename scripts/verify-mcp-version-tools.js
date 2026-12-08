@@ -4,7 +4,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { ProjectDatabase } = require('../dist/main/db/project-database.js')
-const { versionTools } = require('../dist/main/mcp/mcp-versions.js')
+const { versionTools, VERSION_GUIDE_SUMMARY } = require('../dist/main/mcp/mcp-versions.js')
+const { MCP_TOOLS } = require('../dist/main/mcp/mcp-tools.js')
 
 function verify(db) {
   db.resetAll()
@@ -16,6 +17,16 @@ function verify(db) {
     assert.equal(tools.get(name).write, false)
   }
   for (const tool of versionTools) assert.equal(tool.group, 'versions')
+
+  /* 版本要挂条目才算数：建版本 / 发版 / 改状态的描述都要给出「先查再挂」的路径，
+   * 否则 Agent 会发出空版本，之后没人知道这版改了什么 */
+  const desc = (name) => MCP_TOOLS.find((tool) => tool.name === name).description
+  for (const name of ['create_version', 'add_version_build']) {
+    assert.match(desc(name), /list_tasks/, `${name} 应提示先查待关联条目`)
+    assert.match(desc(name), /link_build_items/, `${name} 应提示用 link_build_items 挂条目`)
+  }
+  assert.match(VERSION_GUIDE_SUMMARY, /版本要挂条目/, 'MCP instructions 应含挂条目规则')
+  assert.match(VERSION_GUIDE_SUMMARY, /list_tasks/, 'MCP instructions 应给出查条目的工具')
 
   const initialVersions = call('list_versions').versions.length
   const version = call('create_version', { project: project.name, version: 'v4.2.0', plannedAt: '2026-12-10', channelType: ' App Store ', deviceTypes: ['iOS', 'Web'] })
