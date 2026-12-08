@@ -976,16 +976,28 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
       : entry.container.channelType
   )
 
-  /** 行修饰类：版本行带选中态，测试包行统一底色 */
+  /**
+   * 行是否处于选中态：点哪一行就高亮哪一行。
+   * 抽屉打开某个测试包时只有那一行亮，所属的正式版行不亮；
+   * 抽屉关掉后（drawer 为 null）沿用 selectedId 标记当前版本。
+   */
+  const rowActiveOf = (entry: VersionListEntry): boolean => {
+    if (entry.kind === 'version') {
+      if (drawer?.kind === 'build') return false
+      if (drawer?.kind === 'version') return drawer.containerId === entry.container.id
+      return selectedId === entry.container.id
+    }
+    return drawer?.kind === 'build' && drawer.build?.id === entry.build.id
+  }
+
+  /** 行修饰类：选中行带 is-active */
   const rowClassOf = (entry: VersionListEntry) => (
-    entry.kind === 'version'
-      ? `ver-row${selectedId === entry.container.id ? ' is-active' : ''}`
-      : 'ver-build-row'
+    `${entry.kind === 'version' ? 'ver-row' : 'ver-build-row'}${rowActiveOf(entry) ? ' is-active' : ''}`
   )
 
   const rowPropsOf = (entry: VersionListEntry) => (
     entry.kind === 'version'
-      ? { 'aria-pressed': selectedId === entry.container.id }
+      ? { 'aria-pressed': rowActiveOf(entry) }
       : { title: `所属正式版 v${entry.container.version} · ${VERSION_BUILD_KIND_LABELS[entry.build.kind]}包` }
   )
 

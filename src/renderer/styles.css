@@ -3557,6 +3557,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 当前打开的版本：只用浅底标记，不加左侧竖条 */
 .task-row.ver-row.is-active { background: var(--fill); }
+/* 测试包行本身带 #fafafa 底，选中要再深一档才看得出来（否则和默认底几乎无差） */
+.task-row.ver-build-row.is-active { background: var(--fill-hover); }
 
 /* 行内操作按钮：灰底，悬停加深 */
 .ver-build-edit {
