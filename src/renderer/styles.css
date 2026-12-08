@@ -291,7 +291,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   background: var(--surface);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+  /* 同 .topbar-task：离窗口上缘只有 7px，阴影只往下方晕开避免被裁 */
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
 }
 
 .topbar-tab.active::before { display: none; }
@@ -2998,6 +2999,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   color: var(--ink-2);
   font-size: 12.5px;
   transition: background-color 0.14s ease;
+  /* 胶囊离窗口上缘只有 7px，阴影若向上发散会被窗口边界裁掉（截断感）。
+   * 改成 y 偏移 +2 的投影：只往下方晕开，视觉上是「从顶栏浮起」而不是「贴边被切」。 */
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 
 .topbar-task:hover { background: var(--fill-hover); color: var(--ink); }
