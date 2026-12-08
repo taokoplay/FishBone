@@ -192,7 +192,7 @@ function queueDataChange(domain: DataChangeDomain): void {
     pendingChanges.clear()
     if (domains.length === 0) return
     lastChangeBroadcastAt = Date.now()
-    const event: DataChangedEvent = { domains, origin: 'mcp', at: Date.now() }
+    const event: DataChangedEvent = { domains }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(DATA_CHANGED_CHANNEL, event)
     }

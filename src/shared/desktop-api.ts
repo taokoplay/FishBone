@@ -1,4 +1,5 @@
 import type { DetectedProjectFolder } from './project-detect'
+import type { DataChangedEvent } from './data-change'
 import type {
   Project,
   ProjectType,
@@ -217,7 +218,7 @@ export interface DesktopApi {
    * 宿主已按 300ms 合并同域调用，回调里拿到的是一次去重后的结果。
    */
   dataChange: {
-    onChanged(callback: (event: import('./data-change').DataChangedEvent) => void): () => void
+    onChanged(callback: (event: DataChangedEvent) => void): () => void
   }
   projectCategories: {
     list(): Promise<string[]>

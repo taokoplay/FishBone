@@ -911,7 +911,7 @@ class SqliteStorage implements Storage {
       description: (row.description ?? '') as string,
       category: row.category ?? '',
       /* 出口换成图标 URL：data URL 有 650KB，列表每次全量返回就是 2MB */
-      icon: projectIconUrl(row.id as string, row.updateTime as string, (row.icon ?? undefined) as string | undefined),
+      icon: projectIconUrl(row.id as string, (row.icon ?? undefined) as string | undefined),
       directory: (row.directory || undefined) as string | undefined,
       vaultRoot: (row.vaultRoot || undefined) as string | undefined,
       types,
@@ -2447,7 +2447,7 @@ class MemoryStorage implements Storage {
  * 只改出口，内部存储不动，所以读写路径都不需要额外判断。
  */
 function toWireProject(project: Project): Project {
-  return { ...project, icon: projectIconUrl(project.id, project.updatedAt, project.icon) }
+  return { ...project, icon: projectIconUrl(project.id, project.icon) }
 }
 
 export class ProjectDatabase {

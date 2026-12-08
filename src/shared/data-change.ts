@@ -13,20 +13,11 @@ export type DataChangeDomain = 'projects' | 'tasks' | 'versions' | 'inspirations
 /** 主进程 → 渲染进程的频道名 */
 export const DATA_CHANGED_CHANNEL = 'data:changed'
 
-/** 一次广播携带的载荷：多个域在一次合并窗口内写成功时一起去重 */
+/**
+ * 一次广播携带的载荷：多个域在一次合并窗口内写成功时一起去重。
+ * 只有这一个字段——界面收到就按域重拉，不需要判断来源或时间先后：
+ * 数据层永远是内存在写，重拉一定拿到最新。
+ */
 export interface DataChangedEvent {
   domains: DataChangeDomain[]
-  /** 变更来源，界面可据此在提示里说明是谁改的 */
-  origin: 'mcp' | 'gui'
-  /** 写入的点，供界面判断是否比自己手里的数据新 */
-  at: number
-}
-
-/** 复数域 → 界面刷新函数用的单数键，避免两边各写一份字符串 */
-export const DATA_CHANGE_LABELS: Readonly<Record<DataChangeDomain, string>> = {
-  projects: '项目',
-  tasks: '需求与 BUG',
-  versions: '版本',
-  inspirations: '灵感',
-  knowledge: '知识库',
 }
