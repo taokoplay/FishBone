@@ -162,23 +162,37 @@ function openActivityPanel(): void {
  * MCP 写成功后通知界面重拉数据。
  *
  * Agent 一次任务往往连续调多个写工具（同步 10 张表可能分几次 push），
- * 每个都广播会让界面反复重拉；这里攒 300ms 合并成一次，同域去重。
+ * 每个都广播会让界面反复重拉；这里攒窗口合并，同域去重。
+ *
+ * 持续写入时窗口指数退避：距上次广播不足 CHANGE_BURST_IDLE 就认为还在
+ * 同一串写入里，窗口翻倍（300 → 600 → 1200 → 上限 2400）；安静下来后
+ * 下一批自动回到 300ms。否则长时间批量写入会退化成每秒 3 次全量重拉
+ * （项目列表一次就 2MB IPC）。
  */
+const CHANGE_WINDOW_MIN = 300
+const CHANGE_WINDOW_MAX = 2400
+const CHANGE_BURST_IDLE = 3000
 const pendingChanges = new Set<DataChangeDomain>()
 let changeTimer: ReturnType<typeof setTimeout> | null = null
+let changeWindow = CHANGE_WINDOW_MIN
+let lastChangeBroadcastAt = 0
 function queueDataChange(domain: DataChangeDomain): void {
   pendingChanges.add(domain)
   if (changeTimer) return
+  /* 上一轮广播之后紧跟着又写：这是一串连续写入，放宽窗口少打扰界面 */
+  const bursting = lastChangeBroadcastAt > 0 && Date.now() - lastChangeBroadcastAt < CHANGE_BURST_IDLE
+  changeWindow = bursting ? Math.min(CHANGE_WINDOW_MAX, changeWindow * 2) : CHANGE_WINDOW_MIN
   changeTimer = setTimeout(() => {
     changeTimer = null
     const domains = [...pendingChanges]
     pendingChanges.clear()
     if (domains.length === 0) return
+    lastChangeBroadcastAt = Date.now()
     const event: DataChangedEvent = { domains, origin: 'mcp', at: Date.now() }
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send(DATA_CHANGED_CHANNEL, event)
     }
-  }, 300)
+  }, changeWindow)
   changeTimer.unref?.()
 }
 

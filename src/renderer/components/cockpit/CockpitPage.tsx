@@ -1,5 +1,5 @@
 import { IconActivity, IconAlertTriangle, IconChevronRight, IconCircleCheck, IconClock, IconInbox, IconLayersIntersect, IconRefresh, IconTag } from '@tabler/icons-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement } from '../../../shared/models'
 import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
@@ -132,10 +132,14 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
+  /** 已经成功加载过：后续刷新（后台写入触发）就不再进 loading 态，避免骨架屏反复闪 */
+  const loadedOnceRef = useRef(false)
+
   const load = useCallback(async () => {
     const api = window.desktopApi
     if (!api) { setLoading(false); return }
-    setLoading(true)
+    /* 首次进页面给骨架屏；之后就地替换，用户看不到闪烁 */
+    if (!loadedOnceRef.current) setLoading(true)
     setError('')
     try {
       const results = await Promise.all(projects.map(async (project) => {
@@ -151,6 +155,7 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
         { projectId, kind: 'bugs' as TaskKind, rows: bugs },
       ]))
       setVersions(results.map(({ projectId, vers }) => ({ projectId, rows: vers })))
+      loadedOnceRef.current = true
     } catch (reason) {
       setError((reason as Error).message || '读取数据失败')
     } finally {
