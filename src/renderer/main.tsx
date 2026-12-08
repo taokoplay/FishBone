@@ -2814,11 +2814,11 @@ function App(): React.JSX.Element {
                 <button
                   className={taskTab === 'requirements' ? 'active' : ''}
                   onClick={() => { setTaskTab('requirements'); setTaskEditor(null) }}
-                >需求<span className="tab-count">{reqs.length}</span></button>
+                >需求<span className="tab-count">{reqs.filter((row) => row.status !== 'done' && row.status !== 'dropped').length}</span></button>
                 <button
                   className={taskTab === 'bugs' ? 'active' : ''}
                   onClick={() => { setTaskTab('bugs'); setTaskEditor(null) }}
-                >BUG<span className="tab-count">{bugs.length}</span></button>
+                >BUG<span className="tab-count">{bugs.filter((row) => row.status !== 'verified' && row.status !== 'cannot_repro' && row.status !== 'wontfix').length}</span></button>
               </div>
               <button
                 className="task-create"
