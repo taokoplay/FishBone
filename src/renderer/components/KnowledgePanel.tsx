@@ -60,6 +60,13 @@ interface Props {
   refreshSignal?: number
 }
 
+/**
+ * 每个项目上次打开的文档：面板随模块切换卸载，选中态会丢；
+ * 切到首页 / 灵感再回来时从这里读回。只在内存里，重启不保留；
+ * key 带知识库根目录，换库视作另一个上下文。
+ */
+const lastOpenedDoc = new Map<string, string>()
+
 export function KnowledgePanel(props: Props) {
   return <KnowledgeWorkspace key={JSON.stringify([props.project.id, props.project.vaultRoot])} {...props} />
 }
@@ -68,6 +75,7 @@ function KnowledgeWorkspace({
   project, onProjectPatch, onSetupFolder, focus, onFocusConsumed, beforeSearchLeaveRef, refreshSignal,
 }: Props) {
   const api = window.desktopApi
+  const contextKey = JSON.stringify([project.id, project.vaultRoot])
   const [entries, setEntries] = useState<VaultDocEntry[]>([])
   /* 已绑定但磁盘目录不存在（被删 / 移走 / 外置盘未挂）：回到引导页让用户重选或新建 */
   const [vaultMissing, setVaultMissing] = useState(false)
@@ -77,11 +85,19 @@ function KnowledgeWorkspace({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [query] = useState('')
-  const [selection, setSelection] = useState<DocSelection | null>(null)
+  const [selection, setSelection] = useState<DocSelection | null>(() => {
+    const remembered = lastOpenedDoc.get(contextKey)
+    return remembered ? { path: remembered } : null
+  })
   const activePath = selection?.path ?? null
   const setActivePath = useCallback((path: string | null) => {
     setSelection((current) => current?.path === path ? current : (path ? { path } : null))
   }, [])
+  /* 选中态变化就记一笔。恢复的路径若已不在树里（文件被删），load 里的回退逻辑会换成第一篇可读文档 */
+  useEffect(() => {
+    if (activePath) lastOpenedDoc.set(contextKey, activePath)
+    else lastOpenedDoc.delete(contextKey)
+  }, [contextKey, activePath])
   const [doc, setDoc] = useState<VaultDocument | null>(null)
   const [docLoading, setDocLoading] = useState(false)
   const [openedHit, setOpenedHit] = useState<{ selection: DocSelection; doc: VaultDocument } | null>(null)

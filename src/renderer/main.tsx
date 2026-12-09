@@ -196,6 +196,8 @@ if (runtimePlatform) {
 /* inspirations = 跨项目的全局灵感池；项目级灵感池已并入项目概况「灵感」页签，不再是独立模块 */
 type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
+/** 项目工作区内的子页；停在这些页时记下，点一级菜单「项目」回来时接着上次的位置 */
+const PROJECT_MODULES: ReadonlySet<ModuleId> = new Set(['home', 'knowledge', 'tasks', 'versions', 'activity'])
 
 type AppInfo = Awaited<ReturnType<Window['desktopApi']['app']['info']>>
 type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>['channel']
@@ -371,6 +373,11 @@ function App(): React.JSX.Element {
   const [module, setModule] = useState<ModuleId>(
     () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'cockpit'),
   )
+  /* 上次离开项目工作区时停在哪个子页：一级菜单「项目」回来时用它，而不是永远回概况 */
+  const lastProjectModuleRef = useRef<ModuleId>('home')
+  useEffect(() => {
+    if (PROJECT_MODULES.has(module)) lastProjectModuleRef.current = module
+  }, [module])
   /** 首页（控制舱）当前视图；目前只有「待办」= 控制舱这页，后续视图往 CockpitRail 的清单里加 */
   const [cockpitView, setCockpitView] = useState<CockpitViewId>('todos')
   const [startModule, setStartModule] = useState<'home' | 'knowledge'>(
@@ -1672,7 +1679,7 @@ function App(): React.JSX.Element {
           className={`fn-btn fn-home${isProjectWorkspace ? ' active' : ''}`}
           aria-current={isProjectWorkspace ? 'page' : undefined}
           title="项目"
-          onClick={() => { if (active) setModule('home'); else goHome() }}
+          onClick={() => { if (active) setModule(lastProjectModuleRef.current); else goHome() }}
         >
           {isProjectWorkspace
             ? <ProjectGlyphActive size={18} />
