@@ -475,6 +475,7 @@ function registerIpc(): void {
   ipcMain.handle('vault:create-folder', (_event, projectId: string, relativePath: string) =>
     tracked({ domain: 'knowledge', subject: 'folder', action: 'create', projectId, resource: relativePath }, () => vault.createFolder(projectId, relativePath)))
   ipcMain.handle('vault:reveal', (_event, projectId: string, relativePath?: string) => vault.reveal(projectId, relativePath))
+  ipcMain.handle('vault:absolute-path', (_event, projectId: string, relativePath: string) => vault.absolutePath(projectId, relativePath))
   ipcMain.handle('vault:open-obsidian', (_event, projectId: string, relativePath?: string) =>
     vault.openInObsidian(projectId, relativePath))
   ipcMain.handle('vault:permissions', (_event, projectId: string) => ({

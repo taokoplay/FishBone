@@ -58,6 +58,15 @@ export const resetSmall = (
   </svg>
 )
 
+/** 复制给 Agent：机器人 */
+export const agentGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M6 4h8a2 2 0 0 1 2 2v4H4V6a2 2 0 0 1 2-2z" />
+    <path d="M15 10h2a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h2" />
+    <path d="M9 16v1M14 16v1M9 7v1M14 7v1" />
+  </svg>
+)
+
 export const vaultGlyph = (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
     <path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" />

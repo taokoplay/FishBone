@@ -550,6 +550,16 @@ export class VaultService {
     electronShell().showItemInFolder(target)
   }
 
+  /**
+   * 库内相对路径 → 本机完整路径，供「复制文件路径」使用。
+   * 只查绑定记录并做字符串拼接，不触盘：MAS 沙箱下不会触发目录授权弹窗，目录暂不可访问时也复制得出。
+   */
+  async absolutePath(projectId: string, relativePath: string): Promise<string> {
+    const root = this.database.getProject(projectId)?.vaultRoot
+    if (!root) throw new Error('项目尚未绑定 Vault')
+    return this.resolveInside(path.resolve(root), relativePath)
+  }
+
   /** 检测本机是否安装 Obsidian（按平台选择探测方式） */
   async obsidianStatus(): Promise<{ installed: boolean; appPath?: string }> {
     const exists = async (target: string) =>

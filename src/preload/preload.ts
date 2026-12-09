@@ -168,6 +168,7 @@ const api: DesktopApi = {
     clearPermission: (projectId, relativePath) => ipcRenderer.invoke('vault:clear-permission', projectId, relativePath),
     importAsset: (projectId, input) => ipcRenderer.invoke('vault:import-asset', projectId, input),
     reveal: (projectId, relativePath) => ipcRenderer.invoke('vault:reveal', projectId, relativePath),
+    absolutePath: (projectId, relativePath) => ipcRenderer.invoke('vault:absolute-path', projectId, relativePath),
     openInObsidian: (projectId, relativePath) => ipcRenderer.invoke('vault:open-obsidian', projectId, relativePath),
   },
   mcp: {

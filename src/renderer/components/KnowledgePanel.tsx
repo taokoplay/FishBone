@@ -10,6 +10,8 @@ import './knowledge/draft-guard.css'
 import { inspectDraft, projectMutationIds } from './knowledge/draft-guard'
 import type { ActivitySnapshot } from '../../shared/activity'
 import { baseName, day, extName, formatSize } from './knowledge/format'
+import { knowledgeAgentKindFor, knowledgeAgentSnippet } from '../../shared/knowledge-agent'
+import { toast } from './common/Toast'
 import { buildTree, type TreeDir } from './knowledge/tree'
 import { buildWikiIndex, resolveWikiTarget } from './knowledge/wiki'
 import { collectMarkdownHeadings } from '../../shared/markdown-outline'
@@ -20,7 +22,7 @@ import { isOpenApiSource } from '../../shared/openapi-parse'
 import { TreeView, TREE_GUIDE } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
-  denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph,
+  denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph, agentGlyph,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { KnowledgeOutline } from './knowledge/Outline'
@@ -609,17 +611,21 @@ function KnowledgeWorkspace({
     setDocReloadTick((tick) => tick + 1)
   }, [refreshSignal, mode, dirty, load])
 
-  /* 文档内相对路径 → 自定义协议 URL：
+  /* 文档内相对路径 → Vault 相对路径：
      优先按文档所在目录解析（Obsidian 语义），再回退到 Vault 根（编辑器插入的 assets/...）。 */
   const knownMediaPaths = useMemo(() => new Set(entries.map((entry) => entry.path)), [entries])
-  const mediaUrl = useCallback((relativePath: string) => {
+  const resolveMediaPath = useCallback((reference: string): string | null => {
+    const candidates = resolveMediaCandidates(doc?.path, reference)
+    return candidates.find((candidate) => knownMediaPaths.has(candidate)) ?? candidates[0] ?? null
+  }, [doc?.path, knownMediaPaths])
+  /* Vault 相对路径 → 自定义协议 URL，预览组件按它取原始字节 */
+  const mediaUrl = useCallback((reference: string) => {
     const root = (vaultRoot ?? '').replace(/\/+$/, '')
-    if (!root) return relativePath
-    const candidates = resolveMediaCandidates(doc?.path, relativePath)
-    const chosen = candidates.find((candidate) => knownMediaPaths.has(candidate)) ?? candidates[0]
-    if (!chosen) return relativePath
+    if (!root) return reference
+    const chosen = resolveMediaPath(reference)
+    if (!chosen) return reference
     return `fishbone-media://file?path=${encodeURIComponent(`${root}/${chosen}`)}`
-  }, [vaultRoot, doc?.path, knownMediaPaths])
+  }, [vaultRoot, resolveMediaPath])
 
   /* 按选择读取正文。目录刷新保留同一选择，不会反复读盘；docReloadTick 让外部写入后的同路径也重读。 */
   useEffect(() => {
@@ -1052,6 +1058,34 @@ function KnowledgeWorkspace({
     api?.vault.reveal(project.id, target).catch(() => undefined)
   }
 
+  /** 复制库内文件的本机完整路径（分隔符由主进程按平台拼接；目录也复制其完整路径） */
+  function copyAbsolutePath(relativePath: string) {
+    api?.vault.absolutePath(project.id, relativePath)
+      .then((absolutePath) => api.copyText(absolutePath))
+      .then(() => toast('已复制完整路径'))
+      .catch((err: Error) => setError(err.message || '复制失败，请重试'))
+  }
+
+  /**
+   * 复制给 Agent：一行引用（项目 ID + 相对路径），怎么读由 MCP 连接说明与 fishbone-skills 技能定义，Agent 直接 read_document。
+   * 读锁 / 二进制文件走不通 MCP，引用改为给本机完整路径。
+   */
+  function copyForAgent(relativePath: string, isDir: boolean) {
+    const kind = isDir ? 'dir' : knowledgeAgentKindFor(vaultFileTypeForPath(relativePath)?.kind)
+    const snippet = (absolutePath?: string) => knowledgeAgentSnippet({
+      projectId: project.id,
+      path: relativePath,
+      kind,
+      absolutePath,
+      mcpReadDenied: accessFor(relativePath).denyRead,
+    })
+    api?.vault.absolutePath(project.id, relativePath)
+      .then((absolutePath) => snippet(absolutePath), () => snippet())
+      .then((text) => api?.copyText(text))
+      .then(() => toast('已复制，粘贴给 Agent 即可'))
+      .catch((err: Error) => setError(err.message || '复制失败，请重试'))
+  }
+
   /** 用系统默认应用打开非 Markdown 文件；失败时把原因显示出来 */
   function openWithDefaultApp(relativePath: string) {
     api?.fs.openPath(`${(vaultRoot ?? '').replace(/\/+$/, '')}/${relativePath}`)
@@ -1237,13 +1271,23 @@ function KnowledgeWorkspace({
                   <span>在访达显示</span>
                 </button>
                 <div className="menu-sep" />
-                <button
-                  className="menu-item"
-                  onClick={() => { setMoreOpen(false); if (doc) navigator.clipboard?.writeText(doc.path).catch(() => undefined) }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
-                  <span>复制文档路径</span>
-                </button>
+                {doc && <>
+                  <button
+                    className="menu-item"
+                    onClick={() => { setMoreOpen(false); copyAbsolutePath(doc.path) }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
+                    <span>复制文档路径</span>
+                  </button>
+                  <button
+                    className="menu-item"
+                    title="复制项目 ID 与相对路径，Agent 通过 FishBone MCP 直接读取"
+                    onClick={() => { setMoreOpen(false); copyForAgent(doc.path, false) }}
+                  >
+                    {agentGlyph}
+                    <span>复制给 Agent</span>
+                  </button>
+                </>}
                 {doc && (() => {
                   const target = doc.path
                   const own = ownPermissionFor(target)
@@ -1348,7 +1392,7 @@ function KnowledgeWorkspace({
                   kind,
                   arming: false,
                   x: Math.min(event.clientX, window.innerWidth - 220),
-                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 380)),
+                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 420)),
                 })
               }}
             />
@@ -1702,9 +1746,10 @@ function KnowledgeWorkspace({
                     onMediaContextMenu: (path, _kind, event) => {
                       event.preventDefault()
                       const width = 200
-                      const height = 150
+                      const height = 200
+                      /* 右键菜单里的「打开位置 / 复制路径 / 删除」都按 Vault 相对路径工作，与实际显示的文件保持一致 */
                       setMediaMenu({
-                        path,
+                        path: resolveMediaPath(path) ?? path,
                         x: Math.min(event.clientX, window.innerWidth - width - 12),
                         y: Math.min(event.clientY, window.innerHeight - height - 12),
                       })
@@ -1825,10 +1870,18 @@ function KnowledgeWorkspace({
           )}
           <button
             className="menu-item"
-            onClick={() => { const target = nodeMenu.path; setNodeMenu(null); navigator.clipboard?.writeText(target).catch(() => undefined) }}
+            onClick={() => { const target = nodeMenu.path; setNodeMenu(null); copyAbsolutePath(target) }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
-            <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : /\.md$/i.test(nodeMenu.path) ? '文件' : '文件'}路径</span>
+            <span>复制{nodeMenu.kind === 'dir' ? '文件夹' : '文件'}路径</span>
+          </button>
+          <button
+            className="menu-item"
+            title="复制项目 ID 与相对路径，Agent 通过 FishBone MCP 直接读取"
+            onClick={() => { const target = nodeMenu.path; setNodeMenu(null); copyForAgent(target, nodeMenu.kind === 'dir') }}
+          >
+            {agentGlyph}
+            <span>复制给 Agent</span>
           </button>
           {(() => {
             const own = ownPermissionFor(nodeMenu.path)
@@ -1930,10 +1983,18 @@ function KnowledgeWorkspace({
           <div className="menu-sep" />
           <button
             className="menu-item"
-            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); navigator.clipboard?.writeText(target).catch(() => undefined) }}
+            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); copyAbsolutePath(target) }}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
-            <span>复制相对路径</span>
+            <span>复制文件路径</span>
+          </button>
+          <button
+            className="menu-item"
+            title="复制本机路径与附件挂载方法，Agent 直接处理这个文件"
+            onClick={() => { const target = mediaMenu.path; setMediaMenu(null); copyForAgent(target, false) }}
+          >
+            {agentGlyph}
+            <span>复制给 Agent</span>
           </button>
           <div className="menu-sep" />
           <button
