@@ -39,6 +39,25 @@ const state: UpdateState = {
   status: 'idle',
 }
 
+/** 上次检查完成的时刻；定时器与首页都靠它判断要不要再查 */
+let lastCheckedAt = 0
+const CHECK_INTERVAL_MS = 60 * 60 * 1000
+let intervalTimer: NodeJS.Timeout | null = null
+
+/**
+ * 定时检查：每小时一次。
+ * - 已有新版本在下载 / 已下载时不重复检查，避免把进度或「立即更新」状态冲掉；
+ * - 正在检查时跳过；
+ * - 失败不打扰用户，下一轮再试。
+ */
+function schedulePeriodicCheck(): void {
+  if (intervalTimer) clearInterval(intervalTimer)
+  intervalTimer = setInterval(() => {
+    if (state.status === 'downloading' || state.status === 'downloaded' || state.status === 'checking') return
+    void check()
+  }, CHECK_INTERVAL_MS)
+}
+
 type AutoUpdater = typeof import('electron-updater').autoUpdater
 let engine: AutoUpdater | null = null
 
@@ -194,6 +213,12 @@ async function checkGitHubRelease(): Promise<UpdateState> {
 }
 
 async function check(): Promise<UpdateState> {
+  const result = await runCheck()
+  lastCheckedAt = Date.now()
+  return result
+}
+
+async function runCheck(): Promise<UpdateState> {
   switch (state.channel) {
     case 'auto':
       publish({ status: 'checking', message: undefined })
@@ -264,5 +289,16 @@ export function registerUpdater(): void {
     setTimeout(() => {
       if (state.status === 'idle') void check()
     }, 8000)
+    schedulePeriodicCheck()
   }
+  // 首页进入时按需检查：距上次检查不到 10 分钟就复用现有状态，不重复发请求
+  ipcMain.handle('updater:check-if-stale', () => {
+    const stale = Date.now() - lastCheckedAt > 10 * 60 * 1000
+    if (!stale) return state
+    return check()
+  })
+  app.on('before-quit', () => {
+    if (intervalTimer) clearInterval(intervalTimer)
+    intervalTimer = null
+  })
 }

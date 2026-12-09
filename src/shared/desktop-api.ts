@@ -188,6 +188,8 @@ export interface DesktopApi {
   updater: {
     get(): Promise<UpdateState>
     check(): Promise<UpdateState>
+    /** 距上次检查超过 10 分钟才真的查，否则直接回现有状态（首页进入时用） */
+    checkIfStale(): Promise<UpdateState>
     download(): Promise<UpdateState>
     install(): Promise<void>
     /** 打开发布页（手动更新渠道） */

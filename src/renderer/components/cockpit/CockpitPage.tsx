@@ -5,6 +5,7 @@ import type { Bug, Project, ReleaseVersionWithBuilds, Requirement } from '../../
 import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
 import { Empty } from '../common/ui'
+import { CockpitUpdateStatus } from './CockpitUpdateStatus'
 import type { TaskKind } from '../tasks/TaskEditor'
 
 /**
@@ -293,7 +294,10 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
             <h1>{isLoading && todos.length === 0 ? '正在汇总项目' : headline}</h1>
             <p className="cockpit-sub">{summary}</p>
           </div>
-          <button type="button" className="cockpit-refresh" onClick={load} disabled={isLoading || !firstProject}><IconRefresh size={15} aria-hidden="true" />刷新</button>
+          <div className="cockpit-head-actions">
+            <CockpitUpdateStatus />
+            <button type="button" className="cockpit-refresh" onClick={load} disabled={isLoading || !firstProject}><IconRefresh size={15} aria-hidden="true" />刷新</button>
+          </div>
         </header>
 
         <div className="cockpit-stats">

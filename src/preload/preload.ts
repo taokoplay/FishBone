@@ -35,6 +35,7 @@ const api: DesktopApi = {
   updater: {
     get: () => ipcRenderer.invoke('updater:get'),
     check: () => ipcRenderer.invoke('updater:check'),
+    checkIfStale: () => ipcRenderer.invoke('updater:check-if-stale'),
     download: () => ipcRenderer.invoke('updater:download'),
     install: () => ipcRenderer.invoke('updater:install'),
     openRelease: () => ipcRenderer.invoke('updater:open-release'),
