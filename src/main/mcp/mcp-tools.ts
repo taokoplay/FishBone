@@ -140,7 +140,7 @@ const LITERAL_TOOLS: ReadonlyArray<Omit<McpToolEntry, 'params'>> = [
   },
   {
     name: 'update_project',
-    description: '用户要改项目名称、简介、分类、支持设备或图标时使用。只更新传入的字段；icon 传 data URL 设置图标、传空串清除。项目目录与知识库绑定仍归客户端。',
+    description: '用户要改项目名称、简介、分类、支持设备、图标或项目资料时使用。只更新传入的字段；icon 传 data URL 设置图标、传空串清除；meta 传键值对对象整体替换项目资料（官网 / Bundle ID / 包名 / 仓库等），传 {} 清空，空值键自动忽略。项目目录与知识库绑定仍归客户端。',
     write: true, group: 'basic',
   },
   {
@@ -334,6 +334,7 @@ function inputSchemaFor(name: string) {
           category: { type: 'string', description: '新的项目分类（省略则不改；空串表示清空）' },
           types: { type: 'array', items: { type: 'string', enum: [...PROJECT_TYPES] }, description: '新的支持设备子集（省略则不改；[] 清空）' },
           icon: { type: 'string', description: '项目图标：data:image/...;base64,... 形式的图片数据；空串表示清除图标' },
+          meta: { type: 'object', description: '项目资料键值对，整体替换（如 {"官网": "https://…", "Bundle ID": "com.x.y"}）；传 {} 清空。空键 / 空值自动忽略', additionalProperties: { type: 'string' } },
         },
         required: ['project'],
         additionalProperties: false,

@@ -24,6 +24,11 @@ export interface Project {
   /** Obsidian Vault 根目录（绑定后持久化到数据库） */
   vaultRoot?: string
   types?: ProjectType[]
+  /**
+   * 项目资料：高频查阅的常量（官网、Bundle ID、包名、仓库……），键值对。
+   * 空值不保存；整对象替换，不做逐键合并。
+   */
+  meta?: Record<string, string>
   status: ProjectStatus
   createdAt: string
   updatedAt: string

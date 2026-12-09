@@ -89,7 +89,7 @@ export type ProjectFolderSize =
   | { status: 'ok' | 'partial'; bytes: number }
   | { status: 'missing' | 'unavailable'; bytes: null }
 
-export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types'>>
+export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types' | 'meta'>>
 
 /** 拖入文件夹识别结果 */
 export type ProjectFolderInspection =
@@ -333,6 +333,8 @@ export interface DesktopApi {
     clearPermission(projectId: string, path: string): Promise<void>
     importAsset(projectId: string, input: { fileName: string; dataBase64: string; subdir?: string }): Promise<{ path: string; kind: 'image' | 'video' | 'other' }>
     reveal(projectId: string, path?: string): Promise<void>
+    /** 库内相对路径 → 本机完整路径（按平台拼接分隔符，不触盘） */
+    absolutePath(projectId: string, path: string): Promise<string>
     openInObsidian(projectId: string, path?: string): Promise<{ url: string; needsRestart: boolean; needsInstall: boolean }>
     obsidianStatus(): Promise<{ installed: boolean; appPath?: string }>
   }

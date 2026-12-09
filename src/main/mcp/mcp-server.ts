@@ -169,6 +169,7 @@ export function createFishboneMcpServer(
         : '当前凭证是「全部」档，可以调用所有工具。',
       'list_projects 返回项目 ID。通过 list_inspirations、list_tasks 和 list_versions 查找记录；关联需求、灵感、版本和测试包时使用返回的 ID。',
       '查知识库主题先用 search_knowledge。用返回的相对路径、原文行号区间和 revision 调用 read_document：offset 从 1 起，limit 是行数，expectedRevision 用于回读校验。outline_document 可浏览标题和行号，knowledge_index_status 可查询当前项目的可读索引统计。search_documents 用于连续字面串匹配。',
+      '客户端「复制给 Agent」粘贴的是一行引用：「先读这篇 FishBone 知识库文档再继续（read_document）：project=<ID> path=<路径>」直接 read_document，不要先 list_projects / list_documents；「先看这个 FishBone 知识库目录…：project=<ID> dir=<路径>/」用 list_documents 后只看该前缀（凭证没有时用 search_knowledge）；给了本机绝对路径的是二进制文件或禁止 MCP 读取的文档，MCP 读不到，直接读本机文件，要挂附件用 add_attachment 的 filePath。',
       '知识库文件可能被用户设置为「禁止读取」或「禁止写入」。只检索当前项目可读的内容，读锁文件按不存在处理。不要猜测路径或反复重试。list_documents 返回的 writable=false 表示该文件不可写。',
       '技能分发：fishbone://skills/<name> 是随 FishBone 打包的 Agent 技能（SKILL.md 原文）。用户要「安装技能」时，读取对应 resource 后写入你自己的技能目录，不要修改 FishBone 数据。',
       ORGANIZATION_RULES_TEXT, TASK_FIELD_GUIDE_SUMMARY, DOCUMENT_GUIDE_SUMMARY, VERSION_GUIDE_SUMMARY,
@@ -271,6 +272,8 @@ export function createFishboneMcpServer(
             category: project.category || null,
             types: project.types ?? [],
             intro: project.description ?? null,
+            /* 项目资料（官网 / Bundle ID / 包名 / 仓库……）：Agent 读项目常量不用再问用户 */
+            meta: project.meta ?? null,
           })))
         }
         case 'create_project': {
@@ -328,7 +331,13 @@ export function createFishboneMcpServer(
             }
             patch.icon = icon
           }
-          if (Object.keys(patch).length === 0) return fail('没有要修改的字段：name、description、category、types、icon 至少提供一个')
+          if (args.meta !== undefined) {
+            if (!args.meta || typeof args.meta !== 'object' || Array.isArray(args.meta)) {
+              return fail('meta 需为键值对对象（如 {"官网": "https://…", "Bundle ID": "com.x.y"}），传 {} 清空')
+            }
+            patch.meta = args.meta as Record<string, string>
+          }
+          if (Object.keys(patch).length === 0) return fail('没有要修改的字段：name、description、category、types、icon、meta 至少提供一个')
           begin()
           const updated = database.updateProject(target.id, patch)
           if (!updated) return fail('找不到该项目，请先调用 list_projects 确认项目名称或 ID')
@@ -345,6 +354,7 @@ export function createFishboneMcpServer(
             types: updated.types ?? [],
             icon: updated.icon ? '已设置' : null,
             iconFile,
+            meta: updated.meta ?? null,
           })
         }
         case 'get_document_guide': {

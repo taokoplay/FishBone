@@ -128,6 +128,7 @@ import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettin
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
+import { MetaRowsEditor, ProjectMetaCard, metaToRows, rowsToMeta, type MetaRow } from './components/ProjectMetaCard'
 import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
@@ -452,7 +453,7 @@ function App(): React.JSX.Element {
 
 
   /* 项目概况：视图切换（数据 / 灵感 / 甘特图） */
-  const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt'>('data')
+  const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt' | 'meta'>('data')
   /* 离开项目概况 / 切换子页签 / 换项目时收起甘特抽屉，回来不再自动弹 */
   useEffect(() => {
     setGanttTaskDrawer(null)
@@ -491,7 +492,11 @@ function App(): React.JSX.Element {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [form, setForm] = useState({
     name: '', category: '', iconImage: '', desc: '', directory: '', types: [] as string[],
+    /* 资料行原样保存（含空行），提交时再清洗；对象形态会让刚加的空行立刻消失 */
+    metaRows: [] as MetaRow[],
   })
+  /* 弹窗内的页签：基本信息 / 项目资料；新建默认停在基本信息 */
+  const [projectModalTab, setProjectModalTab] = useState<'basic' | 'meta'>('basic')
   const [dragOver, setDragOver] = useState(false)
   const [defaultDir, setDefaultDir] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -1277,14 +1282,15 @@ function App(): React.JSX.Element {
   }
 
   function openCreate() {
-    setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [] })
+    setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [], metaRows: metaToRows({}) })
     setIconTouched(false)
     setFormError('')
     setEditingId(null)
+    setProjectModalTab('basic')
     setModalMode('create')
   }
 
-  async function openEdit(p: Project) {
+  async function openEdit(p: Project, tab: 'basic' | 'meta' = 'basic') {
     /* Project.icon 对外是 URL（图标不走 IPC 传 650KB），表单要的是原始 data URL。
      * 先开弹窗补文字字段，图标异步取回来再填，避免点编辑要等一下才响应。 */
     setForm({
@@ -1294,9 +1300,11 @@ function App(): React.JSX.Element {
       desc: p.description ?? '',
       directory: p.directory ?? '',
       types: p.types ?? [],
+      metaRows: metaToRows(p.meta),
     })
     setFormError('')
     setIconTouched(false)
+    setProjectModalTab(tab)
     setEditingId(p.id)
     setModalMode('edit')
     if (p.icon?.startsWith('data:')) return
@@ -1357,6 +1365,8 @@ function App(): React.JSX.Element {
       icon: iconTouched ? form.iconImage : undefined,
       directory: directory || undefined,
       types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
+      /* 整对象替换；空键 / 空值由数据层清理 */
+      meta: rowsToMeta(form.metaRows),
     }
     if (directory) {
       const result = await api.projects.checkDirectory(directory, editingId ?? undefined).catch(() => null)
@@ -2478,19 +2488,26 @@ function App(): React.JSX.Element {
                 </div>
                 <div className="dash-title">
                   <h2>{active?.name}</h2>
-                  <p>{active?.description?.trim() || '暂无简介'}</p>
+                  <p className="dash-path" title={active?.directory || '未设置项目路径'}>{active?.directory || '未设置项目路径'}</p>
                 </div>
               </div>
-
             </header>
 
-            {/* 视图切换 Tabs */}
-            <div className="dash-tabs">
-              <button type="button" className={homeTab === 'data' ? 'active' : ''} onClick={() => setHomeTab('data')}>数据</button>
-              <button type="button" className={homeTab === 'inspiration' ? 'active' : ''} onClick={() => setHomeTab('inspiration')}>
-                灵感
-              </button>
-              <button type="button" className={homeTab === 'gantt' ? 'active' : ''} onClick={() => setHomeTab('gantt')}>甘特图</button>
+            {/* 视图切换 Tabs：右侧「编辑项目」与 tabs 垂直居中，只在资料页签显示 */}
+            <div className="dash-bar">
+              <div className="dash-tabs">
+                <button type="button" className={homeTab === 'data' ? 'active' : ''} onClick={() => setHomeTab('data')}>数据</button>
+                <button type="button" className={homeTab === 'inspiration' ? 'active' : ''} onClick={() => setHomeTab('inspiration')}>
+                  灵感
+                </button>
+                <button type="button" className={homeTab === 'gantt' ? 'active' : ''} onClick={() => setHomeTab('gantt')}>甘特图</button>
+                <button type="button" className={homeTab === 'meta' ? 'active' : ''} onClick={() => setHomeTab('meta')}>资料</button>
+              </div>
+              {homeTab === 'meta' && active && (
+                <button type="button" className="task-create" onClick={() => { void openEdit(active, 'meta') }}>
+                  <Icon name="sliders" size={14} />编辑项目
+                </button>
+              )}
             </div>
 
             {homeTab === 'data' && (
@@ -2727,6 +2744,15 @@ function App(): React.JSX.Element {
                 </div>
               </div>
             </section>
+            )}
+
+            {/* 项目资料：官网 / Bundle ID / 包名 / 仓库这类常量，Agent 也能通过 MCP 读写；独立页签，不占数据视图的首屏 */}
+            {homeTab === 'meta' && active && (
+              <ProjectMetaCard
+                meta={active.meta}
+                description={active.description}
+                types={active.types}
+              />
             )}
 
             {/* 灵感：原独立「灵感池」并入概况页签——左栏日历/标签 + 随手记 + 状态 tabs + 全量卡片流 */}
@@ -2991,6 +3017,7 @@ function App(): React.JSX.Element {
       open={modalMode !== null}
       title={modalMode === 'edit' ? '编辑项目' : '新建项目'}
       width={640}
+      fixedHeight={700}
       className="project-modal"
       onClose={() => { if (!projectSubmittingRef.current) setModalMode(null) }}
       footer={<>
@@ -3000,6 +3027,19 @@ function App(): React.JSX.Element {
         </button>
       </>}
     >
+      <div className="project-modal-bar">
+        <div className="task-tabs project-modal-tabs" role="tablist" aria-label="项目信息">
+          <button type="button" role="tab" aria-selected={projectModalTab === 'basic'} className={projectModalTab === 'basic' ? 'active' : ''} onClick={() => setProjectModalTab('basic')}>基本信息</button>
+          <button type="button" role="tab" aria-selected={projectModalTab === 'meta'} className={projectModalTab === 'meta' ? 'active' : ''} onClick={() => setProjectModalTab('meta')}>扩展信息</button>
+        </div>
+        {projectModalTab === 'meta' && (
+          <button type="button" className="task-create" onClick={() => setForm((f) => ({ ...f, metaRows: [...f.metaRows, { key: '', value: '' }] }))}>
+            <Icon name="plus" size={14} />添加一项
+          </button>
+        )}
+      </div>
+
+      {projectModalTab === 'basic' ? (<>
       <div className="form-row form-row-2">
         <div className="field">
           <label>项目名称</label>
@@ -3104,6 +3144,15 @@ function App(): React.JSX.Element {
           })}
         </div>
       </div>
+
+      </>) : (
+        <div className="field">
+          <MetaRowsEditor
+            rows={form.metaRows}
+            onChange={(rows) => setForm((f) => ({ ...f, metaRows: rows }))}
+          />
+        </div>
+      )}
 
       {formError && <div className="form-error">{formError}</div>}
     </Modal>

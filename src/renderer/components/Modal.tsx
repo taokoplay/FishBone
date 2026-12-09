@@ -18,12 +18,17 @@ export interface ModalProps {
   className?: string
   /** 是否显示右上角关闭按钮，默认显示 */
   closable?: boolean
+  /**
+   * 固定高度（px）：传了弹窗就撑到这个高度，标题与底部按钮固定、只有中间内容区滚动。
+   * 用于两个页签内容长短不一的弹窗，切页签时高度不跳。
+   */
+  fixedHeight?: number
 }
 
 /**
  * 公共弹窗组件：玻璃质感、遮罩点击关闭、Esc 关闭、渲染到 body。
  */
-export function Modal({ open, title, onClose, footer, children, width = 520, className = '', closable = true }: ModalProps) {
+export function Modal({ open, title, onClose, footer, children, width = 520, className = '', closable = true, fixedHeight }: ModalProps) {
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -42,7 +47,7 @@ export function Modal({ open, title, onClose, footer, children, width = 520, cla
         className={`modal ${className}`.trim()}
         role="dialog"
         aria-modal="true"
-        style={width ? { width } : undefined}
+        style={{ ...(width ? { width } : {}), ...(fixedHeight ? { height: fixedHeight } : {}) }}
       >
         {closable && (
           <button className="modal-close" onClick={onClose} title="关闭" aria-label="关闭">
@@ -55,7 +60,9 @@ export function Modal({ open, title, onClose, footer, children, width = 520, cla
         {title != null && typeof title === 'string'
           ? <h3>{title}</h3>
           : title}
-        {children}
+        {fixedHeight
+          ? <div className="modal-body">{children}</div>
+          : children}
         {footer && <div className="modal-actions">{footer}</div>}
       </div>
     </div>,

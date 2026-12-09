@@ -192,6 +192,22 @@ async function main() {
     assert.equal(JSON.parse(listed.content[0].text).length, 2, '失败的目录操作不应留下项目记录')
     console.log('MCP default project storage verified: current setting, manifest, occupied folder and explicit directory')
 
+    /* ── 项目资料：update_project 写入 / 空值忽略 / 整体替换 / 清空，list_projects 读回 ── */
+    const metaWrite = await client.callTool({ name: 'update_project', arguments: { project: '显式指定目录', meta: { 官网: 'https://example.com', 'Bundle ID': 'com.x.y', 包名: '' } } }, undefined, { timeout })
+    assert.notEqual(metaWrite.isError, true, metaWrite.content[0].text)
+    const metaWriteBody = JSON.parse(metaWrite.content[0].text)
+    assert.equal(metaWriteBody.meta['Bundle ID'], 'com.x.y')
+    assert.equal('包名' in metaWriteBody.meta, false, '空值键应被忽略')
+    const metaBad = await client.callTool({ name: 'update_project', arguments: { project: '显式指定目录', meta: 'not-an-object' } }, undefined, { timeout })
+    assert.equal(metaBad.isError, true, 'meta 不是对象应被拒绝')
+    const metaReplace = await client.callTool({ name: 'update_project', arguments: { project: '显式指定目录', meta: { 仓库: 'https://github.com/x/y' } } }, undefined, { timeout })
+    assert.equal(JSON.parse(metaReplace.content[0].text).meta['官网'], undefined, 'meta 是整体替换，不是逐键合并')
+    const metaListed = await client.callTool({ name: 'list_projects', arguments: {} }, undefined, { timeout })
+    assert.equal(JSON.parse(metaListed.content[0].text).find((p) => p.name === '显式指定目录').meta['仓库'], 'https://github.com/x/y')
+    const metaClear = await client.callTool({ name: 'update_project', arguments: { project: '显式指定目录', meta: {} } }, undefined, { timeout })
+    assert.equal(JSON.parse(metaClear.content[0].text).meta, null, '传 {} 应清空')
+    console.log('MCP project meta verified: write, ignore empty values, replace, clear, list round-trip')
+
     await client.close()
     client = undefined
     console.log(`MCP HTTP verified: bearer auth, 405 for non-POST, ${tools.length} tools（核心档 ${CORE_TOOL_NAMES.length} 个）, stateless requests over ${url}`)

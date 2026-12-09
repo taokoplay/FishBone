@@ -271,6 +271,7 @@ const SCHEMA = `
     icon TEXT,
     directory TEXT,
     types TEXT,
+    meta TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     createTime TEXT NOT NULL,
     updateTime TEXT NOT NULL
@@ -496,6 +497,7 @@ class SqliteStorage implements Storage {
     if (!names.has('directory')) this.db.exec('ALTER TABLE db_projects ADD COLUMN directory TEXT')
     if (!names.has('types')) this.db.exec('ALTER TABLE db_projects ADD COLUMN types TEXT')
     if (!names.has('vaultRoot')) this.db.exec('ALTER TABLE db_projects ADD COLUMN vaultRoot TEXT')
+    if (!names.has('meta')) this.db.exec('ALTER TABLE db_projects ADD COLUMN meta TEXT')
     // 任务清单扩展字段（需求）
     this.addColumnIfMissing('db_version_builds', 'notes', 'TEXT')
     /* 正式版下载地址 */
@@ -851,7 +853,7 @@ class SqliteStorage implements Storage {
 
   getProject(id: string): Project | null {
     const row = this.db
-      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE id = ?')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, meta, status, createTime, updateTime FROM db_projects WHERE id = ?')
       .get(id) as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
@@ -860,7 +862,7 @@ class SqliteStorage implements Storage {
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     if (!directory) return null
     const row = this.db
-      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE directory = ? AND id <> ? LIMIT 1')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, meta, status, createTime, updateTime FROM db_projects WHERE directory = ? AND id <> ? LIMIT 1')
       .get(directory, excludeId ?? '') as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
@@ -868,7 +870,7 @@ class SqliteStorage implements Storage {
   findProjectByVaultRoot(vaultRoot: string, excludeId?: string): Project | null {
     if (!vaultRoot) return null
     const row = this.db
-      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects WHERE vaultRoot = ? AND id <> ? LIMIT 1')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, meta, status, createTime, updateTime FROM db_projects WHERE vaultRoot = ? AND id <> ? LIMIT 1')
       .get(vaultRoot, excludeId ?? '') as Record<string, string | null> | undefined
     return row ? this.mapProject(row) : null
   }
@@ -915,6 +917,7 @@ class SqliteStorage implements Storage {
       directory: (row.directory || undefined) as string | undefined,
       vaultRoot: (row.vaultRoot || undefined) as string | undefined,
       types,
+      meta: parseProjectMeta(row.meta),
       status: row.status as Project['status'],
       createdAt: row.createTime as string,
       updatedAt: row.updateTime as string,
@@ -923,7 +926,7 @@ class SqliteStorage implements Storage {
 
   listProjects(): Project[] {
     const rows = this.db
-      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, status, createTime, updateTime FROM db_projects ORDER BY updateTime DESC')
+      .prepare('SELECT id, name, description, category, icon, directory, vaultRoot, types, meta, status, createTime, updateTime FROM db_projects ORDER BY updateTime DESC')
       .all() as Array<Record<string, string | null>>
     return rows.map((row) => this.mapProject(row))
   }
@@ -950,16 +953,17 @@ class SqliteStorage implements Storage {
       icon: input.icon,
       directory: input.directory,
       types: input.types,
+      meta: cleanProjectMeta(input.meta),
       status: 'active',
       createdAt: now,
       updatedAt: now,
     }
     this.db
-      .prepare('INSERT INTO db_projects (id, name, description, category, icon, directory, types, status, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO db_projects (id, name, description, category, icon, directory, types, meta, status, createTime, updateTime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(
         project.id, project.name, project.description, project.category, project.icon ?? null,
         project.directory ?? null, project.types ? JSON.stringify(project.types) : null,
-        project.status, now, now,
+        serializeProjectMeta(project.meta), project.status, now, now,
       )
     if (options?.seedSampleData !== false) this.seedSampleData(project.id, now)
     return toWireProject(project)
@@ -970,11 +974,15 @@ class SqliteStorage implements Storage {
       this.assertDirectoryFree(input.directory, id)
     }
     const now = new Date().toISOString()
+    /* meta 用 CASE 而不是 COALESCE：传 {} 要清成 NULL，与「没传」区分开 */
     this.db
-      .prepare('UPDATE db_projects SET name = COALESCE(?, name), description = COALESCE(?, description), category = COALESCE(?, category), icon = COALESCE(?, icon), directory = COALESCE(?, directory), types = COALESCE(?, types), updateTime = ? WHERE id = ?')
+      .prepare(`UPDATE db_projects SET name = COALESCE(?, name), description = COALESCE(?, description), category = COALESCE(?, category), icon = COALESCE(?, icon), directory = COALESCE(?, directory), types = COALESCE(?, types),
+        meta = CASE WHEN ? THEN ? ELSE meta END,
+        updateTime = ? WHERE id = ?`)
       .run(
         input.name ?? null, input.description ?? null, input.category?.trim() ?? null, input.icon ?? null,
         input.directory ?? null, input.types ? JSON.stringify(input.types) : null,
+        input.meta !== undefined ? 1 : 0, input.meta !== undefined ? serializeProjectMeta(input.meta) : null,
         now, id,
       )
     return this.getProject(id)
@@ -1853,6 +1861,7 @@ class MemoryStorage implements Storage {
       icon: input.icon,
       directory: input.directory,
       types: input.types,
+      meta: cleanProjectMeta(input.meta),
       status: 'active',
       createdAt: now,
       updatedAt: now,
@@ -1891,6 +1900,7 @@ class MemoryStorage implements Storage {
     if (input.icon !== undefined) p.icon = input.icon
     if (input.directory !== undefined) p.directory = input.directory
     if (input.types !== undefined) p.types = input.types
+    if (input.meta !== undefined) p.meta = cleanProjectMeta(input.meta)
     p.updatedAt = new Date().toISOString()
     return toWireProject(p)
   }
@@ -2453,6 +2463,32 @@ class MemoryStorage implements Storage {
  * 内部 Project（icon 存 data URL）→ 对外形态（icon 换成 URL）。
  * 只改出口，内部存储不动，所以读写路径都不需要额外判断。
  */
+/** 项目资料入库：去掉空键 / 空值，空对象存 NULL */
+function serializeProjectMeta(meta: Project['meta']): string | null {
+  const cleaned = cleanProjectMeta(meta)
+  return cleaned && Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : null
+}
+
+/** 去掉空键与空值；结果为空时返回 undefined（不往界面上挂一个空对象） */
+function cleanProjectMeta(meta: unknown): Project['meta'] {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return undefined
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(meta as Record<string, unknown>)) {
+    const name = key.trim()
+    if (!name || typeof value !== 'string') continue
+    const text = value.trim()
+    if (!text) continue
+    out[name] = text
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** 读回时容错：坏 JSON 当没有资料，不让整个项目列表打不开 */
+function parseProjectMeta(raw: string | null): Project['meta'] {
+  if (!raw) return undefined
+  try { return cleanProjectMeta(JSON.parse(raw)) } catch { return undefined }
+}
+
 function toWireProject(project: Project): Project {
   return { ...project, icon: projectIconUrl(project.id, project.icon) }
 }

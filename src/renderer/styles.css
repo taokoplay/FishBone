@@ -1055,7 +1055,13 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   flex-direction: column;
   gap: 14px;
-  background: rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  /* 弹窗内层级（tabs 容器 / 次要按钮 / 选中态）：两个主题各自映射到规范灰度，
+     弹窗里的子元素一律引用这几个，不再手写色值。
+     浅色弹窗底落在 --surface（最亮），往下的层级只能更暗；深色弹窗底落在 --fill，往下的层级更亮 */
+  --modal-well: var(--fill-hover);
+  --modal-well-hover: color-mix(in srgb, var(--ink) 12%, var(--surface));
+  --modal-raised: var(--surface);
   backdrop-filter: blur(12px) saturate(120%);
   -webkit-backdrop-filter: blur(12px) saturate(120%);
   border: 1px solid rgba(255, 255, 255, 0.5);
@@ -1063,12 +1069,31 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 :root[data-theme='dark'] .modal {
-  background: rgba(44, 44, 47, 0.92);
+  background: color-mix(in srgb, var(--fill) 92%, transparent);
+  --modal-well: var(--surface);
+  --modal-well-hover: var(--panel);
+  --modal-raised: var(--fill-hover);
   border-color: rgba(255, 255, 255, 0.1);
   box-shadow: 0 22px 56px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .modal h3 { margin: 0; font-size: 16px; font-weight: 700; padding-right: 30px; }
+
+/* 固定高度弹窗的内容区：标题与底部按钮不动，只有这里滚动。
+   字段间距由这里给——.modal 的 gap 只到这一层，进不到里面的字段 */
+.modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 滚动条不贴着内容，右侧留一点呼吸；内容自己不再撑开弹窗 */
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+/* 子元素不被 flex 压缩高度：内容多时靠滚动，而不是把间距挤掉 */
+.modal-body > * { flex: none; }
 
 /* 弹窗内并排字段（项目名称 / 项目分类）：等宽两列，窄窗口自动改为上下排 */
 .form-row { display: grid; gap: 14px; align-items: start; }
@@ -1156,16 +1181,11 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 弹窗（玻璃底）里的次要按钮：比弹窗底色再压深一档，
    否则浅色下和弹窗白底、深色下和弹窗灰底几乎融在一起，看不出可点击区域。
    项目弹窗的图标拖拽区沿用同一档底色。 */
-:root[data-theme='light'] .project-modal .btn-soft,
-:root[data-theme='light'] .folder-issue-modal .btn-soft,
-:root[data-theme='light'] .project-modal .icon-drop { background: #e8e8e8; }
-:root[data-theme='light'] .project-modal .btn-soft:hover,
-:root[data-theme='light'] .folder-issue-modal .btn-soft:hover { background: #dedede; }
-:root[data-theme='dark'] .project-modal .btn-soft,
-:root[data-theme='dark'] .folder-issue-modal .btn-soft,
-:root[data-theme='dark'] .project-modal .icon-drop { background: #232326; }
-:root[data-theme='dark'] .project-modal .btn-soft:hover,
-:root[data-theme='dark'] .folder-issue-modal .btn-soft:hover { background: #2f2f33; }
+.project-modal .btn-soft,
+.folder-issue-modal .btn-soft,
+.project-modal .icon-drop { background: var(--modal-well); }
+.project-modal .btn-soft:hover,
+.folder-issue-modal .btn-soft:hover { background: var(--modal-well-hover); }
 
 /* 项目文件夹状态弹窗的底部按钮：次要按钮和主按钮同一个高度、字号与内边距，
    避免小一号的字和更窄的留白把它挤成「另一个层级」的按钮；
@@ -2659,6 +2679,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   font-size: 12.5px;
 }
 .task-create:hover { background: var(--fill-hover); color: var(--ink); }
+/* 带图标时（编辑项目 / 添加一项）：图标与文字垂直居中 */
+.task-create { display: inline-flex; align-items: center; gap: 6px; }
+.task-create svg { display: block; }
+
 
 .task-form { display: flex; flex-direction: column; gap: 14px; }
 .task-form-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
@@ -5079,7 +5103,14 @@ font-size: 11px;
 .dash-logo img { width: 100%; height: 100%; object-fit: cover; }
 
 .dash-title h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
-.dash-title p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); max-width: 860px; }
+/* 副标题是项目路径：等宽、单行、过长时中间省略；完整路径在 title 里 */
+.dash-title .dash-path {
+  margin: 4px 0 0; max-width: 860px;
+  font-size: 12px; color: var(--muted);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  direction: ltr; text-align: left;
+}
 
 .dash-hero-meta { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
@@ -5093,6 +5124,67 @@ font-size: 11px;
 }
 
 .dash-meta-chip.danger { color: #d14343; border-color: rgba(209, 67, 67, 0.3); }
+
+/* ── 项目资料 ──
+ * 概况页「资料」页签：独占一页，键值按两列平铺；窗口宽时自然铺开。
+ * 编辑态换成行输入（名称 + 值 + 删除），空项不保存。 */
+.dash-meta { gap: 12px; padding: 16px 20px 20px; }
+.dash-meta-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 6px 32px;
+  margin: 0;
+  padding: 4px 0;
+}
+.dash-meta-item { padding: 8px 0; }
+.dash-meta-item {
+  display: flex; align-items: baseline; gap: 10px;
+  min-width: 0; padding: 4px 0;
+  border-bottom: 1px dashed var(--line);
+}
+/* 卡片内的区块小标题（支持设备 / 键名）统一一套：11px / 600 / muted，与表结构视图的「关联」「索引」同款 */
+.dash-meta-item dt {
+  flex: none; max-width: 40%;
+  font-size: 11px; font-weight: 600; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dash-meta-item dd {
+  margin: 0; min-width: 0;
+  font-size: 12.5px; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.dash-meta-item dd a { color: var(--type-req); text-decoration: none; }
+.dash-meta-item dd a:hover { text-decoration: underline; }
+.dash-meta-empty { margin: 0; padding: 2px 0 4px; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
+/* 简介：键值表上方一段正文，与下面资料拉开一点距离 */
+.dash-meta-desc-text { margin: 0 0 14px; font-size: 12.5px; line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; }
+/* 支持设备：简介下方，小标题 + 一行图标胶囊，只展示；编辑在弹窗里 */
+.dash-meta-types-wrap { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
+.dash-meta-types-label { font-size: 11px; font-weight: 600; color: var(--muted); }
+.dash-meta-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.dash-meta-type {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface);
+  font-size: 11.5px; color: var(--ink-2); white-space: nowrap;
+}
+.dash-meta-type svg { color: var(--muted); }
+
+
+.dash-meta-edit { display: flex; flex-direction: column; gap: 8px; }
+.dash-meta-row { display: grid; grid-template-columns: 200px minmax(0, 1fr) 30px; gap: 8px; align-items: center; max-width: 720px; }
+.dash-meta-key, .dash-meta-value {
+  height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); font-size: 12.5px; outline: none;
+}
+.dash-meta-key { font-size: 12px; color: var(--ink-2); }
+.dash-meta-key:focus, .dash-meta-value:focus { border-color: var(--ink-2); }
+.dash-meta-icon {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; padding: 0; border: 0; background: none; color: var(--muted);
+}
+.dash-meta-icon:hover { color: var(--danger); background: var(--danger-soft); }
 
 /* KPI 行：固定 5 列按容器宽度缩，窄到一张卡放不下 5 个时降成 3 列 / 2 列，避免落单 */
 .dash-kpis {
@@ -5569,28 +5661,37 @@ font-size: 11px;
 .dash-legend i.ver { background: rgba(161, 113, 42, 0.7); }
 
 /* 项目概况：视图切换 Tabs */
-.dash-tabs {
+/* tabs 行：左 tabs、右动作。tabs 自身按内容宽，不跟着 flex column 的 stretch 拉满整行 */
+.dash-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+/* 概况页 tabs：与项目通用的 .task-tabs 同一套观感（灰底容器 + 白色浮起选中态 + 阴影），
+   只是把按钮高度固定、字号对齐；保留独立类名是为了 flex: none 不影响别处 */
+.dash-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  align-self: flex-start;
+  border-radius: 9px;
+  background: var(--chrome-active);
 }
 
 .dash-tabs button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  height: 30px;
+  padding: 0 14px;
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -5598,9 +5699,10 @@ font-size: 11px;
 .dash-tabs button:hover { color: var(--ink); }
 
 .dash-tabs button.active {
-  background: var(--fill);
+  background: var(--surface);
   color: var(--ink);
   font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .dash-tabs .tab-count {
@@ -6569,6 +6671,21 @@ font-size: 11px;
   color: var(--ink);
   font-weight: 600;
 }
+
+/* 编辑项目弹窗顶部的 tabs 行：左 tabs、右「添加一项」（只在扩展信息页签）。
+   .task-tabs 本身在块流里按内容宽，这里是 flex column 子项会被 stretch，要显式 flex: none */
+.project-modal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 2px 0 14px;
+}
+/* 弹窗里不走 --chrome-active / --fill（深色下等于弹窗底，会融成一片），用弹窗层级变量 */
+.project-modal-bar .task-tabs { flex: none; background: var(--modal-well); }
+.project-modal-bar .task-tabs button.active { background: var(--modal-raised); }
+.project-modal-bar .task-create { background: var(--modal-well); }
+.project-modal-bar .task-create:hover { background: var(--modal-well-hover); }
 
 /* 测试包抽屉：关联需求 / BUG 范围 */
 .ver-scope-block {

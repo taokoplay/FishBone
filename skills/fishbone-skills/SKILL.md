@@ -1,6 +1,6 @@
 ---
 name: fishbone-skills
-version: 27
+version: 29
 updated: 2026-12-09
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
@@ -82,12 +82,13 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 | 整理开发进度，把当前 App 的需求模块全部列出来 | list_tasks 等只读查询，按需结合项目资料，直接在对话回复 | 按项目、模块或版本查现有记录 |
 | 放进知识库 / 保存成知识库文档 / 更新指定文档 | get_organization_rules → list_documents → get_document_guide → 定位并写入对应文档 → read_document 回读 | 先看现有分组 |
 | 知识库里之前写过什么 | search_knowledge 找段落 → 按命中行号与 revision 用 read_document 回读。浏览标题用 outline_document | 先定项目 |
+| 粘贴「先读这篇 FishBone 知识库文档再继续（read_document）：project=… path=…」 | read_document(project, path) 直接读，再处理后面的要求 | 客户端「复制给 Agent」的一行引用：project 已是 ID，不查项目不列目录；`dir=` 用 list_documents 按前缀过滤；本机绝对路径 = 二进制或读锁文件，直接读文件 |
 | 同步表结构 / 数据库设计 / 把 schema 放进知识库 | list_documents 找已有 .dbml → 读代码整理 → sync_database_design（已有文件先 read_document 再传 dbml 全文；自有端并进同一文件用表前缀分端，竞品另开文件）→ read_document 回读 | 先定项目；项目未绑知识库时说明要先绑 |
 | 同步接口 / 把 API 文档放进知识库 | 有 openapi.yaml 直接 sync_api_design 传全文；没有就读路由整理成 endpoints 推送（tag 写业务模块名、summary 写操作名） | 同上 |
 | 有哪些表 / 字段什么意思 / 这个接口怎么调 | list_documents 找 .dbml / openapi.yaml → read_document 直接读源码回答 | 没有时说明需要先同步，不擅自重跑 |
 | 版本 / 发版 / 上线 / 测试包 / 这个版本发了什么 | list_versions → get_version → list_version_scope | 无 |
 | 把这条需求挂到 0.9.2 | list_tasks → list_versions → link_build_items | 先拿到两边的 ID |
-| 改项目名称 / 介绍 / 分类 / 图标 | update_project（只改传入字段；icon 传 data URL，空串清除，同时写库与 `.fishbone/icon.png`） | 先 list_projects 确认项目 |
+| 改项目名称 / 介绍 / 分类 / 图标 / 项目资料 | update_project（只改传入字段；icon 传 data URL，空串清除，同时写库与 `.fishbone/icon.png`；meta 传键值对整体替换项目资料，空值键自动忽略，传 {} 清空） | 先 list_projects 确认项目 |
 | 这个做完了 / 验收通过了 / 这个 BUG 修好了 | list_tasks 定位 → 按第 6 节判断能否推进 → update_task → get_task 回读 | 先拿到当前状态 |
 | 知识库有点乱 / 是不是重复了 / 对一下 | 第 7 节：审计 → 出清单 → 确认 → 执行 | 只读审计 |
 | 项目整体怎么样 / 有什么该处理的 | 第 8 节项目体检 | 只读 |
@@ -128,6 +129,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 ## 4. 能力边界（做不到就说，别编工具名）
 
 - **项目图标**：`update_project` 的 `icon` 接受 `data:image/...;base64,...`，传空串清除；会同时写数据库与 `<项目目录>/.fishbone/icon.png`，不需要再走 CDP 或直接落库。灵感另有 `icon` 字段（Tabler 图标名），两者不是一回事，别混。
+- **项目资料**（`meta`）：官网、Bundle ID、包名、仓库这类项目常量，键值对存在项目上，项目概况页有「项目资料」卡可编辑。`list_projects` 直接返回 `meta`，用户问「这个项目的 Bundle ID 是多少」先读它，有就不用问；要补就用 `update_project` 传 `meta`，注意是**整体替换**——先 `list_projects` 拿到现有值再合并，否则会把别的键冲掉。空键 / 空值自动忽略。
 - **删项目**：没有 `delete_project`；改名 / 改介绍 / 改分类 / 改类型用 `update_project`，删除只能去客户端。
 - **项目与知识库目录**：建项目时省略 `directory`，由 FishBone 使用当前「设置 → 常规 → 默认存储目录」。用户明确指定项目目录时才传 `directory`，例如要求沿用某个仓库目录。若旧版回执的 `directory` 为空，在客户端选择「创建默认文件夹」。进入目标项目的知识库页，选择「新建 Vault」，库创建在该项目目录的 `知识库/` 下。已有 Vault 沿用当前绑定，建库后用 `list_documents` 按项目名称或 ID 回读。
 - **附件怎么传**：`add_attachment` 二选一——本机已有文件传 `filePath`（绝对路径，FishBone 主进程自己读取，**不必把文件读进上下文**，几十 MB 录屏也只花一个参数）；剪贴板 / 内存内容才读取后编码 `dataBase64`。单文件 ≤20 MiB，拿不到路径且超几百 KB 让用户在客户端拖拽。
@@ -147,6 +149,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 - 按主题用 `search_knowledge`，按连续字面串用 `search_documents`。`knowledge_index_status` 给出当前项目在 MCP 可读范围内的索引统计。
 - `search_knowledge` 返回标题链和原文行区间 `lineRange`。例如命中第 12 至 16 行，调用 `read_document` 时沿用相同项目和路径，传 `offset=12`、`limit=5` 和 `expectedRevision=命中的 revision`。遇到 `revision_conflict` 就重新检索或用 `outline_document` 获取当前标题行号。
+- **「复制给 Agent」的一行引用**：客户端右键「复制给 Agent」得到 `先读这篇 FishBone 知识库文档再继续（read_document）：project=<ID> path=<路径>`，照着填 `read_document` 即可，不要先 `list_projects` / `list_documents`。`dir=<路径>/` 是目录，`list_documents` 后只看该前缀（凭证没有它就用 `search_knowledge`）。给的是本机绝对路径说明是二进制文件或读锁文档，MCP 读不到，直接读本机文件；要挂到需求 / BUG / 灵感上用 `add_attachment` 的 `filePath`。
 
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
