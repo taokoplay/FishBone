@@ -46,7 +46,7 @@ export const VAULT_FILE_TYPES: readonly VaultFileType[] = [
   textType('sql', ['.sql'], 'sql'),
   /* 数据库结构：知识库按扩展名路由到表结构 / ER 视图（PAGE_PREVIEWS.dbml）；源码高亮借 SQL */
   { ...textType('dbml', ['.dbml'], 'sql', 'page'), source: true },
-  /* 接口文档：文件名含 openapi 的 yaml/json 走接口视图（在 panel 里按文件名判断，不单列类型） */
+  /* 接口文档：yaml/json 的文件名或正文命中 OpenAPI 特征时走接口视图（在 panel 里判定，不单列类型） */
   textType('clike', [
     '.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.m', '.mm',
     '.cs', '.java', '.kt', '.kts', '.go', '.rs', '.dart', '.scala', '.groovy', '.gradle', '.php',

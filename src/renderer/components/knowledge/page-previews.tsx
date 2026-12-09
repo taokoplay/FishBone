@@ -71,7 +71,7 @@ export function pagePreviewForType(type: VaultFileType | null): PagePreviewDefin
   return PAGE_PREVIEWS[type.id] ?? null
 }
 
-/* OpenAPI 按「扩展名 + 文件名含 openapi」识别，不是单独的扩展名，所以单独注册；组件按需加载 */
+/* OpenAPI 按「扩展名 + 文件名/正文特征」识别，不是单独的扩展名，所以单独注册；组件按需加载 */
 const LazyOpenApiPreview = lazy(async () => {
   const module = await import('./OpenApiPreview')
   return { default: module.OpenApiPreview }

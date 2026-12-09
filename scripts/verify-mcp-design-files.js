@@ -70,6 +70,30 @@ async function main() {
   assert.equal(roundTrip.refs[0].onDelete, 'cascade')
   assert.equal(roundTrip.tables.find((t) => t.name === 'orders').columns.find((c) => c.name === 'user_id').notNull, true, 'not null 不能丢')
   assert.equal(roundTrip.tables.find((t) => t.name === 'orders').group, '交易')
+  /* 只给了 foreignKeys、note 没写指向：归一化时自动补 `→ 表.列`，视图才能渲染跳转链接 */
+  assert.equal(roundTrip.tables.find((t) => t.name === 'orders').columns.find((c) => c.name === 'user_id').note, '→ users.id')
+
+  /* 已有 `→` 的 note 不重复补；跨库引用带库前缀 */
+  const annotated = normalizeDbmlSchema({
+    tables: [
+      { schema: 'main', name: 'users', columns: [{ name: 'id', type: 'text', primaryKey: true }] },
+      {
+        schema: 'cache', name: 'tokens', columns: [
+          { name: 'user_id', type: 'text', notNull: true, note: '会话归属；→ main.users.id' },
+          { name: 'device_id', type: 'text' },
+        ],
+        foreignKeys: [
+          { column: 'user_id', refTable: 'main.users', refColumn: 'id' },
+          { column: 'device_id', refTable: 'devices', refColumn: 'id' },
+        ],
+      },
+      { schema: 'cache', name: 'devices', columns: [{ name: 'id', type: 'text', primaryKey: true }] },
+    ],
+  })
+  const tokenColumns = annotated.tables.find((t) => t.name === 'tokens').columns
+  assert.equal(tokenColumns.find((c) => c.name === 'user_id').note, '会话归属；→ main.users.id', '已有 → 不重复补')
+  assert.equal(tokenColumns.find((c) => c.name === 'device_id').note, '→ devices.id', '同库引用不写库前缀')
+  assert.deepEqual(annotated.refs.map((r) => `${r.from.schema}.${r.from.table}`), ['main.users', 'cache.devices'], 'refTable 带库前缀时拆开')
   assert.match(dbmlToMermaid(roundTrip), /users \|\|--o\{ orders : "user_id"/, 'ER 图父表 ||--o{ 子表')
 
   /* ── 1b. Ref 方向：父表字段是 pk/unique；两边都是时按书写顺序 ── */

@@ -1,6 +1,7 @@
-import { createContext, forwardRef, useContext, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { createContext, forwardRef, Fragment, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { DbmlSchema, DbmlTable } from '../../../shared/dbml-model'
 import { dbmlToMermaid, dbmlTableKey } from '../../../shared/dbml-model'
+import { noteTextWithoutJsonSpec, parseJsonSpec, parseNoteRefs, resolveNoteRef, type JsonSpec, type NoteRef } from '../../../shared/dbml-note'
 import { MermaidDiagram } from '../common/MermaidDiagram'
 import { KnowledgeOutline } from './Outline'
 
@@ -35,40 +36,17 @@ interface StructureProps {
   onHideOutline?: () => void
 }
 
-const foreignColumnCache = new WeakMap<DbmlSchema, Map<string, Set<string>>>()
-
-function foreignColumnsOf(schema: DbmlSchema): Map<string, Set<string>> {
-  let cache = foreignColumnCache.get(schema)
-  if (!cache) {
-    cache = new Map()
-    for (const ref of schema.refs) {
-      const key = dbmlTableKey(ref.to)
-      const set = cache.get(key) ?? new Set<string>()
-      for (const column of ref.to.columns) set.add(column)
-      cache.set(key, set)
-    }
-    foreignColumnCache.set(schema, cache)
-  }
-  return cache
-}
-
 /** 单表字段表 + 右侧表导航（与 Markdown 文档导航同一套观感，表多时按分组滚动） */
 export function DbmlStructureView({ schema, selected, onSelect, outlineOpen = true, onHideOutline }: StructureProps) {
-  const [query, setQuery] = useState('')
-  const needle = query.trim().toLowerCase()
-  const filtered = needle
-    ? schema.tables.filter((table) => `${table.schema} ${table.name} ${table.alias ?? ''} ${table.note ?? ''}`.toLowerCase().includes(needle))
-    : schema.tables
-  const grouped = useMemo(() => groupByTableGroup(schema, filtered), [schema, filtered])
+  const grouped = useMemo(() => groupByTableGroup(schema, schema.tables), [schema])
   const table = schema.tables.find((item) => dbmlTableKey(item) === selected) ?? null
-  const foreignMap = useMemo(() => foreignColumnsOf(schema), [schema])
 
   return (
     <div className="dbml-view">
       <section className="dbml-main">
         {table ? (
           <NavigateContext.Provider value={onSelect}>
-            <DbmlTableDetail schema={schema} table={table} foreign={foreignMap.get(dbmlTableKey(table)) ?? new Set()} />
+            <DbmlTableDetail schema={schema} table={table} />
           </NavigateContext.Provider>
         ) : (
           <div className="dbml-empty">{schema.tables.length === 0 ? '这个 .dbml 文件里没有表' : '从右侧表导航选一张表查看字段'}</div>
@@ -79,10 +57,9 @@ export function DbmlStructureView({ schema, selected, onSelect, outlineOpen = tr
       {outlineOpen && (
         <KnowledgeOutline
           title="表导航"
-          count={filtered.length}
+          count={schema.tables.length}
           className="dbml-outline"
           onCollapse={onHideOutline}
-          search={{ value: query, onChange: setQuery, placeholder: '搜索表…' }}
         >
           {grouped.map(([group, tables]) => (
             <div key={group || '__none'} className="dbml-outline-group">
@@ -105,7 +82,6 @@ export function DbmlStructureView({ schema, selected, onSelect, outlineOpen = tr
               })}
             </div>
           ))}
-          {filtered.length === 0 && <div className="dbml-empty">没有匹配的表</div>}
         </KnowledgeOutline>
       )}
     </div>
@@ -141,14 +117,31 @@ function groupByTableGroup(schema: DbmlSchema, tables: DbmlTable[]): Array<[stri
 interface DetailProps {
   schema: DbmlSchema
   table: DbmlTable
-  foreign: Set<string>
 }
 
-function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
+function DbmlTableDetail({ schema, table }: DetailProps) {
   const navigate = useContext(NavigateContext)
   const key = dbmlTableKey(table)
-  const outgoing = schema.refs.filter((ref) => dbmlTableKey(ref.to) === key)
-  const incoming = schema.refs.filter((ref) => dbmlTableKey(ref.from) === key)
+  const outgoing = useMemo(() => schema.refs.filter((ref) => dbmlTableKey(ref.to) === key), [schema.refs, key])
+  const incoming = useMemo(() => schema.refs.filter((ref) => dbmlTableKey(ref.from) === key), [schema.refs, key])
+  /** 说明里写出的 JSON 结构（围栏 / 花括号 / 列表三种写法） */
+  const specsByColumn = useMemo(() => {
+    const map = new Map<string, JsonSpec>()
+    for (const column of table.columns) {
+      const spec = parseJsonSpec(column.note)
+      if (spec) map.set(column.name, spec)
+    }
+    return map
+  }, [table])
+  const [openSpecs, setOpenSpecs] = useState<Set<string>>(new Set())
+  /* 换表时收起展开的结构：字段名属于当前表，带到下一张表就会张冠李戴 */
+  useEffect(() => { setOpenSpecs(new Set()) }, [key])
+  const toggleSpec = (column: string) => setOpenSpecs((current) => {
+    const next = new Set(current)
+    if (next.has(column)) next.delete(column)
+    else next.add(column)
+    return next
+  })
   return (
     <>
       <header className="dbml-table-header">
@@ -168,21 +161,48 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
           <tr><th>字段</th><th>类型</th><th>键</th><th>默认值</th><th>说明</th></tr>
         </thead>
         <tbody>
-          {table.columns.map((column) => (
-            <tr key={column.name}>
-              <td><code>{column.name}</code></td>
-              <td><code className="dbml-type">{column.type}</code></td>
-              <td className="dbml-keys">
-                {column.primaryKey && <span className="dbml-key pk">PK</span>}
-                {foreign.has(column.name) && <span className="dbml-key fk">FK</span>}
-                {column.unique && !column.primaryKey && <span className="dbml-key uk">UK</span>}
-                {column.notNull && !column.primaryKey && <span className="dbml-key nn">NN</span>}
-                {column.increment && <span className="dbml-key inc">AI</span>}
-              </td>
-              <td className="dbml-default">{column.default ?? ''}</td>
-              <td className="dbml-note">{column.note || ''}</td>
-            </tr>
-          ))}
+          {table.columns.map((column) => {
+            const spec = specsByColumn.get(column.name)
+            const specOpen = Boolean(spec && openSpecs.has(column.name))
+            return (
+              <Fragment key={column.name}>
+                <tr>
+                  <td><code>{column.name}</code></td>
+                  <td><code className="dbml-type">{column.type}</code></td>
+                  <td className="dbml-keys">
+                    {column.primaryKey && <span className="dbml-key pk">PK</span>}
+                    {column.unique && !column.primaryKey && <span className="dbml-key uk">UK</span>}
+                    {column.notNull && !column.primaryKey && <span className="dbml-key nn">NN</span>}
+                    {column.increment && <span className="dbml-key inc">AI</span>}
+                  </td>
+                  <td className="dbml-default">{column.default ?? ''}</td>
+                  <td className="dbml-note">
+                    <ColumnNote note={noteTextWithoutJsonSpec(column.note, spec)} schema={schema} onNavigate={navigate} />
+                    {spec && (
+                      <button
+                        type="button"
+                        className="dbml-json-toggle"
+                        aria-expanded={specOpen}
+                        title={specOpen ? '收起结构' : '展开字段里存的结构'}
+                        onClick={() => toggleSpec(column.name)}
+                      >
+                        <span className="dbml-json-chip">JSON</span>
+                        {spec.fields.length} 项
+                        <span className="dbml-json-caret" aria-hidden="true">{specOpen ? '收起' : '展开'}</span>
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                {specOpen && (
+                  <tr className="dbml-json-row">
+                    <td colSpan={5}>
+                      <JsonSpecTable spec={spec!} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })}
         </tbody>
       </table>
 
@@ -225,6 +245,60 @@ function DbmlTableDetail({ schema, table, foreign }: DetailProps) {
         </div>
       )}
     </>
+  )
+}
+
+/** 说明正文：`→ 表.列` 解析得到的表若真的存在，就渲染成可点链接 */
+function ColumnNote({ note, schema, onNavigate }: { note?: string; schema: DbmlSchema; onNavigate: (tableName: string) => void }) {
+  if (!note) return null
+  const segments = parseNoteRefs(note)
+  return (
+    <>
+      {segments.map((segment, index) => {
+        const target = segment.ref ? noteRefTarget(schema, segment.ref) : null
+        if (!segment.ref || !target) return <Fragment key={index}>{segment.text}</Fragment>
+        return (
+          <button
+            key={index}
+            type="button"
+            className="dbml-note-ref"
+            title={`跳到 ${target.table}${target.column ? `.${target.column}` : ''}`}
+            onClick={() => onNavigate(target.tableKey)}
+          >
+            {segment.text}
+          </button>
+        )
+      })}
+    </>
+  )
+}
+
+function noteRefTarget(schema: DbmlSchema, ref: NoteRef): { tableKey: string; table: string; column?: string } | null {
+  const resolved = resolveNoteRef(schema, ref)
+  if (!resolved) return null
+  const table = schema.tables.find((item) => item.schema === resolved.schemaName && item.name === resolved.table)
+  if (!table) return null
+  return { tableKey: dbmlTableKey(table), table: table.name, column: resolved.column }
+}
+
+/** 说明里的 JSON 结构展开后的小表：键 / 类型 / 说明 */
+function JsonSpecTable({ spec }: { spec: JsonSpec }) {
+  return (
+    <div className="dbml-json-body">
+      <span className="dbml-json-title">字段里存的结构</span>
+      <table className="dbml-json-fields">
+        <thead><tr><th>键</th><th>类型</th><th>说明</th></tr></thead>
+        <tbody>
+          {spec.fields.map((field) => (
+            <tr key={field.name}>
+              <td><code>{field.name}</code></td>
+              <td>{field.type ? <code className="dbml-type">{field.type}</code> : <span className="dbml-json-empty">未标注</span>}</td>
+              <td>{field.description || ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

@@ -62,6 +62,22 @@ function normalizeIndex(value: unknown, label: string): DbmlIndex {
 }
 
 /**
+ * tables 方式推送时外键已在 foreignKeys 声明，但字段 note 可能没写指向：
+ * 给对应字段补一句 `→ 表.列`（跨库写 `→ 库.表.列`），知识库表结构视图靠它渲染跳转链接
+ * （键列只显示 PK / UK / NN / AI，不再有 FK 徽标）。note 里已经写过 `→` 的不动，保留手写说明。
+ */
+function annotateForeignKeyNotes(table: DbmlTable, refSchema: string, refTable: string, ownColumns: string[], refColumns: string[]): void {
+  ownColumns.forEach((columnName, index) => {
+    const column = table.columns.find((item) => item.name === columnName)
+    if (!column || (column.note && column.note.includes('→'))) return
+    const refColumn = refColumns[index]
+    if (!refColumn) return
+    const target = refSchema === table.schema ? `${refTable}.${refColumn}` : `${refSchema}.${refTable}.${refColumn}`
+    column.note = column.note ? `${column.note}；→ ${target}` : `→ ${target}`
+  })
+}
+
+/**
  * 推送格式：
  * { name?, dialect?, note?, tables: [{ name, alias?, note?, columns: [...], indexes?: [...], foreignKeys?: [{ column | columns, refTable, refColumn | refColumns, onDelete?, onUpdate? }] }] }
  * 外键既可以写在表内 foreignKeys，也可以单独顶层 refs: [{ from: { table, columns }, to: { table, columns } }]。
@@ -103,13 +119,16 @@ export function normalizeDbmlSchema(input: unknown): DbmlSchema {
       const refColumns = stringList(fk.refColumns ?? fk.refColumn ?? fk.to)
       if (ownColumns.length === 0 || refColumns.length === 0) throw new Error(`${fkLabel} 需要 column(s) 与 refColumn(s)`)
       if (ownColumns.length !== refColumns.length) throw new Error(`${fkLabel} 的 column 与 refColumn 数量不一致`)
+      /* refTable 允许带库前缀（`cache.tokens`），拆开才是真实的表；同库不写前缀时用当前表的库 */
+      const [refSchema, refTableName] = refTable.includes('.') ? refTable.split('.', 2) : [table.schema, refTable]
       refs.push({
         name: text(fk.name) ?? null,
-        from: { schema: table.schema, table: refTable, columns: refColumns },
+        from: { schema: refSchema, table: refTableName, columns: refColumns },
         to: { schema: table.schema, table: name, columns: ownColumns },
         onDelete: refAction(fk.onDelete ?? fk.on_delete, `${fkLabel}.onDelete`),
         onUpdate: refAction(fk.onUpdate ?? fk.on_update, `${fkLabel}.onUpdate`),
       })
+      annotateForeignKeyNotes(table, refSchema, refTableName, ownColumns, refColumns)
     }
   }
 

@@ -146,6 +146,10 @@ async function main() {
     assert.doesNotMatch(dbText, /一个平台一个/)
     assert.match(dbText, /表的简介要一眼看懂/)
     assert.match(dbText, /字段说明要能直接用/)
+    /* 字段里存 JSON 的结构写法 + 外键靠 note 的 → 表.列（键列无 FK 徽标） */
+    assert.match(dbText, /字段里存 JSON/)
+    assert.match(dbText, /外键与字段映射/)
+    assert.match(dbText, /没有 FK 徽标/)
 
     const input = { name: 'HTTP 建档', category: '建档回归', types: ['SDK'] }
     const createProject = (args) => client.callTool({ name: 'create_project', arguments: args }, undefined, { timeout })

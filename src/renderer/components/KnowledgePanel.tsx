@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from 'react'
-import { IconDots, IconEye, IconMaximize, IconMinimize, IconPencil } from '@tabler/icons-react'
+import { IconDots, IconEye, IconMaximize, IconMinimize, IconPencil, IconSearch } from '@tabler/icons-react'
 import type { Project, VaultDocEntry, VaultDocument, VaultPermission } from '../../shared/models'
 import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
@@ -16,6 +16,7 @@ import { collectMarkdownHeadings } from '../../shared/markdown-outline'
 import { resolveMediaCandidates } from '../../shared/media-path'
 import { TEXT_PREVIEW_MAX_BYTES } from '../../shared/text-highlight'
 import { vaultFileTypeForPath } from '../../shared/file-types'
+import { isOpenApiSource } from '../../shared/openapi-parse'
 import { TreeView, TREE_GUIDE } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
@@ -25,6 +26,9 @@ import { KnowledgeOnboard } from './knowledge/Onboard'
 import { KnowledgeOutline } from './knowledge/Outline'
 import { MediaLightbox } from './knowledge/MediaLightbox'
 import { pagePreviewForType } from './knowledge/page-previews'
+import { FindBar } from './knowledge/FindBar'
+import { clearFindHighlights, collectTextMap, paintFindHighlights, rangeFromMatch, revealFindRange } from './knowledge/find-in-document'
+import { findMatchOffsets, type TextMatch } from '../../shared/text-find'
 import { TextFileView } from './knowledge/TextFileView'
 import { CreateEntryModal } from './knowledge/CreateEntryModal'
 import { Splitter } from './Splitter'
@@ -113,6 +117,19 @@ function KnowledgeWorkspace({
   const docPathRef = useRef<string | null>(null)
   /** 正文滚动容器（跳转锚点与切文档回顶用） */
   const bodyRef = useRef<HTMLElement | null>(null)
+  /** 正文区（文档内查找用它限定搜索范围，不把标题栏和左侧树算进去） */
+  const mainRef = useRef<HTMLElement | null>(null)
+  /* 单文档查找：按钮在文档头右侧，搜索条展开在头部与正文之间 */
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findMatch, setFindMatch] = useState<{ count: number; index: number }>({ count: 0, index: 0 })
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+  /** 预览态命中（CSS Highlight 用的 Range）与编辑态命中（textarea 偏移）分开存 */
+  const findRangesRef = useRef<Range[]>([])
+  const findEditHitsRef = useRef<TextMatch[]>([])
+  /** 视图懒加载还没挂上时的短重试计数 */
+  const findRetryRef = useRef(0)
+  const [findRetryTick, setFindRetryTick] = useState(0)
   /** 文档导航：按标题生成的侧栏；开关状态持久化（点卡片收起按钮即整体隐藏） */
   const [outlineOpen, setOutlineOpen] = useState(() => localStorage.getItem('fb.kbOutlineOpen') !== '0')
   const [activeHeading, setActiveHeading] = useState<string | null>(null)
@@ -188,7 +205,7 @@ function KnowledgeWorkspace({
 
   /* 所有浮层统一行为：点击外部收起、Esc 关闭 */
   useEffect(() => {
-    const anyOpen = addMenuOpen || moreOpen || switcherOpen || !!mediaMenu || !!nodeMenu || !!lightbox
+    const anyOpen = addMenuOpen || moreOpen || switcherOpen || !!mediaMenu || !!nodeMenu || !!lightbox || findOpen
     if (!anyOpen && !expanded) return
 
     const closeAll = () => {
@@ -198,6 +215,7 @@ function KnowledgeWorkspace({
       setMediaMenu(null)
       setNodeMenu(null)
       setLightbox(null)
+      setFindOpen(false)
     }
 
     const onKey = (event: KeyboardEvent) => {
@@ -221,7 +239,7 @@ function KnowledgeWorkspace({
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('mousedown', onDown)
     }
-  }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox, expanded])
+  }, [addMenuOpen, moreOpen, switcherOpen, mediaMenu, nodeMenu, lightbox, findOpen, expanded])
 
   /** 从本机 .sqlite / OpenAPI 文件生成 .dbml / openapi.yaml 到知识库 */
   const importDesignFile = async () => {
@@ -326,8 +344,12 @@ function KnowledgeWorkspace({
   const docType = doc ? vaultFileTypeForPath(doc.path) : null
   /* 纯文本 / 源码文件只读预览：不参与 Markdown 标题导航与编辑态 */
   const isTextDoc = docType?.kind === 'text'
-  /* 接口文档按文件名识别：*.openapi.yaml / openapi.json 走接口视图，其余 yaml 仍是源码 */
-  const isOpenApiDoc = Boolean(docType) && (docType?.id === 'yaml' || docType?.id === 'json') && /(?:^|[./_-])openapi(?:[./_-]|$)/i.test(doc?.path.split('/').pop() ?? '')
+  /* 接口文档按「文件名或正文」识别：*.openapi.yaml / openapi.json，或文件头就是 openapi:/swagger: 的普通命名 yaml；其余 yaml 仍是源码。
+     正文探测要看全文（JSON 会 parse 一次），用 memo 避免滚动高亮等重渲染反复计算 */
+  const isOpenApiDoc = useMemo(
+    () => Boolean(docType) && (docType?.id === 'yaml' || docType?.id === 'json') && isOpenApiSource(doc?.path ?? '', doc?.content),
+    [docType, doc?.path, doc?.content],
+  )
   const docTypeForPreview = isOpenApiDoc && docType ? { ...docType, id: 'openapi', preview: 'page' as const, source: true } : docType
   /* page 预览组件也走注册表；没有注册的类型自动退回源码视图 */
   const pagePreview = pagePreviewForType(docTypeForPreview)
@@ -423,6 +445,157 @@ function KnowledgeWorkspace({
     body.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
     setActiveHeading(id)
   }, [])
+
+  /* ── 单文档查找 ── */
+
+  /* 单文档查找的可用性：PDF / Office / 网页这类 iframe 预览没有可搜的 DOM，只能在源码视图搜 */
+  const findSupported = Boolean(doc) && !(shouldShowPage && pagePreview?.needsPreviewUrl)
+  /* 设计视图一次只渲染一个条目（接口 / 表），DOM 里搜不到别的条目：
+     查找交给视图跨全部条目搜，命中粒度是条目 */
+  const viewFindActive = findSupported && shouldShowPage && (pagePreview?.id === 'openapi' || pagePreview?.id === 'dbml')
+  /* 计数后缀：接口视图按接口数，结构视图按表数 */
+  const viewFindSuffix = pagePreview?.id === 'dbml' ? ' 张表' : ' 个接口'
+
+  /* 当前视图的可搜正文根：Markdown 阅读区、源码预览、DBML 视图；隐藏的备用视图跳过 */
+  const findBodyRoot = useCallback((): HTMLElement | null => {
+    const main = mainRef.current
+    if (!main) return null
+    const candidates = main.querySelectorAll<HTMLElement>('.md-body, .kb-text-scroll, .dbml-view')
+    for (const candidate of candidates) {
+      const visible = typeof candidate.checkVisibility === 'function'
+        ? candidate.checkVisibility()
+        : candidate.getClientRects().length > 0
+      if (visible) return candidate
+    }
+    return null
+  }, [])
+
+  /* 编辑态没有高亮能力：选中命中段落，再把焦点还给搜索框（否则连按 Enter 会丢输入焦点） */
+  const selectEditorMatch = useCallback((hit: TextMatch | undefined) => {
+    if (!hit) return
+    const editor = editorRef.current
+    if (!editor) return
+    editor.focus()
+    editor.setSelectionRange(hit.start, hit.end)
+    findInputRef.current?.focus()
+  }, [])
+
+  const openFind = useCallback(() => {
+    setFindOpen(true)
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }, [])
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false)
+    clearFindHighlights()
+  }, [])
+
+  const stepFind = useCallback((delta: number) => {
+    /* 接口视图的命中由视图自己管，面板只推进序号（它按新序号切接口） */
+    const count = viewFindActive
+      ? findMatch.count
+      : mode === 'edit' ? findEditHitsRef.current.length : findRangesRef.current.length
+    if (count === 0) return
+    const next = ((findMatch.index + delta) % count + count) % count
+    setFindMatch((current) => ({ ...current, index: next }))
+    if (viewFindActive) return
+    if (mode === 'edit') {
+      selectEditorMatch(findEditHitsRef.current[next])
+      return
+    }
+    paintFindHighlights(findRangesRef.current, next)
+    revealFindRange(findRangesRef.current[next])
+  }, [findMatch.index, findMatch.count, mode, selectEditorMatch, viewFindActive])
+
+  /* 查询词 / 文档 / 视图切换都重算命中；空查询只清高亮不写状态 */
+  useEffect(() => {
+    if (!findOpen) {
+      clearFindHighlights()
+      findRangesRef.current = []
+      findEditHitsRef.current = []
+      return
+    }
+    const needle = findQuery.trim()
+    if (!needle) {
+      clearFindHighlights()
+      findRangesRef.current = []
+      findEditHitsRef.current = []
+      setFindMatch({ count: 0, index: 0 })
+      findRetryRef.current = 0
+      return
+    }
+    /* 接口视图跨全部接口搜索：命中与高亮都由视图负责，这里不清高亮也不自己算（子组件 effect 先于父执行） */
+    if (viewFindActive) {
+      findRangesRef.current = []
+      findEditHitsRef.current = []
+      findRetryRef.current = 0
+      return
+    }
+    if (mode === 'edit') {
+      const hits = findMatchOffsets(draft, needle)
+      findEditHitsRef.current = hits
+      findRangesRef.current = []
+      clearFindHighlights()
+      setFindMatch({ count: hits.length, index: 0 })
+      if (hits[0]) selectEditorMatch(hits[0])
+      return
+    }
+    const root = findBodyRoot()
+    if (!root) {
+      /* 懒加载的接口 / 结构视图还没挂上：短重试几次，避免一打开就提示无匹配 */
+      if (findRetryRef.current < 4) {
+        findRetryRef.current += 1
+        const timer = window.setTimeout(() => setFindRetryTick((tick) => tick + 1), 160)
+        return () => window.clearTimeout(timer)
+      }
+      setFindMatch({ count: 0, index: 0 })
+      return
+    }
+    findRetryRef.current = 0
+    const map = collectTextMap(root)
+    const ranges = findMatchOffsets(map.text, needle)
+      .map((match) => rangeFromMatch(map, match))
+      .filter((range): range is Range => Boolean(range))
+    findRangesRef.current = ranges
+    findEditHitsRef.current = []
+    setFindMatch({ count: ranges.length, index: 0 })
+    paintFindHighlights(ranges, 0)
+    if (ranges[0]) revealFindRange(ranges[0])
+  }, [findOpen, findQuery, findRetryTick, mode, draft, doc?.path, doc?.content, pageMode, shouldShowPage, viewFindActive, findBodyRoot, selectEditorMatch])
+
+  /* 换文档：查找条收起、查询清空，不把上一个文件的词带过来 */
+  useEffect(() => {
+    setFindOpen(false)
+    setFindQuery('')
+    setFindMatch({ count: 0, index: 0 })
+    findRetryRef.current = 0
+    clearFindHighlights()
+  }, [doc?.path])
+
+  /* 单文档查找的可用性已在查找小节开头算好；这里只接接口视图回报的命中数 */
+  /* 设计视图回报的命中条目数：面板只管显示与上下切换，不自己搜 DOM */
+  const handleViewFindCount = useCallback((count: number) => {
+    setFindMatch((current) => {
+      const index = count === 0 ? 0 : Math.min(current.index, count - 1)
+      return current.count === count && current.index === index ? current : { count, index }
+    })
+  }, [])
+
+  /* ⌘F / Ctrl+F：打开当前文档的查找条 */
+  useEffect(() => {
+    if (!findSupported) return
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'f') return
+      event.preventDefault()
+      openFind()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [findSupported, openFind])
 
   /* 外部写入同步：编辑中且有未保存修改时跳过，避免覆盖草稿 */
   const lastRefreshSignalRef = useRef(refreshSignal ?? 0)
@@ -1223,7 +1396,7 @@ function KnowledgeWorkspace({
         </div>
       </aside>
 
-      <section className="kb-main">
+      <section className="kb-main" ref={mainRef}>
         {doc ? (
           <>
             <header className="kb-doc-head">
@@ -1320,6 +1493,18 @@ function KnowledgeWorkspace({
                 {(pagePreview?.id === 'dbml' || pagePreview?.id === 'openapi') && shouldShowPage && (
                   <div className="kb-doc-slot" ref={setDbmlActionSlot} />
                 )}
+                {findSupported && (
+                  <button
+                    type="button"
+                    className="btn-ghost kb-doc-icon"
+                    title={findOpen ? '关闭查找（Esc）' : '在当前文档中查找（⌘F）'}
+                    aria-label="在当前文档中查找"
+                    aria-pressed={findOpen}
+                    onClick={() => { if (findOpen) closeFind(); else openFind() }}
+                  >
+                    <IconSearch size={16} stroke={1.7} aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-ghost kb-doc-icon"
@@ -1367,6 +1552,19 @@ function KnowledgeWorkspace({
                 />
               </div>
             </header>
+            {findOpen && findSupported && (
+              <FindBar
+                inputRef={findInputRef}
+                query={findQuery}
+                count={findMatch.count}
+                index={findMatch.index}
+                countSuffix={viewFindActive ? viewFindSuffix : undefined}
+                onQueryChange={(value) => { setFindQuery(value); setFindMatch((current) => ({ ...current, index: 0 })) }}
+                onPrev={() => stepFind(-1)}
+                onNext={() => stepFind(1)}
+                onClose={closeFind}
+              />
+            )}
 
             {conflict && mode === 'edit' && (
               <div role="status" className="kb-draft-notice">
@@ -1448,6 +1646,7 @@ function KnowledgeWorkspace({
                       headerSlot={dbmlHeaderSlot}
                       actionSlot={dbmlActionSlot}
                       active={shouldShowPage}
+                      find={viewFindActive && pagePreview?.id === 'dbml' && findOpen ? { query: findQuery, index: findMatch.index, onMatchCount: handleViewFindCount } : undefined}
                     />
                   </Suspense>
                 </div>
@@ -1471,6 +1670,7 @@ function KnowledgeWorkspace({
                   designView={designView}
                   onDesignViewChange={(view) => setDesignView(view === 'er' ? 'er' : 'structure')}
                   actionSlot={pagePreview?.id === 'openapi' ? dbmlActionSlot : undefined}
+                  find={viewFindActive && pagePreview?.id === 'openapi' && findOpen ? { query: findQuery, index: findMatch.index, onMatchCount: handleViewFindCount } : undefined}
                   active
                 />
               </Suspense>

@@ -1,7 +1,7 @@
 ---
 name: fishbone-skills
-version: 25
-updated: 2026-12-07
+version: 27
+updated: 2026-12-09
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
 ---
@@ -150,7 +150,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
-- 数据库设计用 **DBML 单文件**（`schema.dbml`），结构调整方都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写字段 note、引用行为写 Ref 的 delete/update、单表职责与取舍写 Table Note；**跨表**的身份 / 时间 / 级联约定另写 `设计原则.md`（DBML 视图不渲染 `Project` Note）。
+- 数据库设计用 **DBML 单文件**（`schema.dbml`），结构调整方都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写字段 note、引用行为写 Ref 的 delete/update、单表职责与取舍写 Table Note；字段 note 里的 `→ 表.列` 与 JSON 结构在视图里分别是可点跳转链接和可展开字段表（写法见下）。**跨表**的身份 / 时间 / 级联约定另写 `设计原则.md`（DBML 视图不渲染 `Project` Note）。
 - 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）：请求参数、响应结构、状态码都写在 OpenAPI 里，知识库接口视图会自己渲染成三列表格，不要再手抄一遍 Markdown。
 - 一个接口该说清的仍是四件事——请求参数、响应字段 + 脱敏示例、错误码、副作用与幂等——只是它们落在 OpenAPI 的 `parameters` / `requestBody` / `responses` / `description` 里，不是 Markdown 表格。只有鉴权、错误格式、分页这类**跨接口**约定写 `接口约定.md`。
 - 默认七类分组：产品规划 / 用户研究 / 需求说明 / 技术方案 / 设计文档 / 发布记录 / 复盘总结；Vault 里已有的分组优先。
@@ -169,13 +169,16 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 #### 数据库（DBML）
 
-- `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。
+- `sync_database_design` 两种传法：① `tables` 数组（Agent 从迁移脚本 / ORM / 建表 SQL 整理，字段 `name/type/primaryKey/notNull/unique/default/note`，外键 `foreignKeys: [{ column, refTable, refColumn, onDelete }]`），FishBone 序列化成 DBML；② `dbml` 全文——**已有 .dbml 时优先这种**：先 `read_document` 读原文，改 Table / Ref 后整份传回，手写 Note 不会丢。用 `tables` 推送时，`foreignKeys` 声明过的字段会自动在 note 补 `→ 表.列`（note 里已有 `→` 的不补），省掉手写映射。
 - **默认一个项目一个 `.dbml`**：自己产品的所有端、所有库全放这个文件，**用表名前缀当平台 / 库标识**——`Table backend.users`、`Table admin.users`、`Table ios.profiles`、`Table cache.parsed_txt`。同名表各占一个前缀；知识库顶部切库就能只看某一个端，各端独立成 ER 图；真实跨库引用照常画带前缀的 Ref。按端推送（tables 全在同一 schema）到已有文件是**合并**不是覆盖，可以分几次同步。
 - **竞品 / 第三方收集来的数据库单独一个文件**：`竞品-得到.dbml`、`竞品对比.dbml`。这是别人的结构、不是本项目真相，混进来会分不清哪些是自己要实现的表；绝不把自己的表和竞品的表放同一文件。
 - `@dbml/parse` 不支持 `Schema { }` 块语法，只认前缀；单库文件不用前缀。拿不准就问「这是咱们自己的表，还是从别处收集来的」。
 - **中文名写 alias**：`Table db_books as 书架表`，表头显示为「表名 + 中文名标签」，左侧清单只显示真实表名；`Note` 只写简介，不要当名字用。
 - **表简介（Table Note）要一眼看懂**：第一句直说「这张表存什么」（「书架主记录：身份、资料、低频个人状态、封面意图」，不是「图书信息表」）；第二句起写取舍与边界（刻意不拆表的理由、与其他表的分工）；1–3 句，字段级规则不进这里。
 - **字段 note 要能直接照着写代码**：枚举列出全部取值 + 非法值处理；外键写指向哪张表 + 删父怎么办；`NULL` 的含义（不是「无」）与默认值含义；格式（UTC 毫秒 / BCP-47 / 六位色值 / JSON 校验）；回退链。主键唯一可空用 `[pk]` `[unique]` `[not null]`，别在 note 里重复。
+- **字段里存 JSON 就把结构写进 note**（视图会展开成小表）：`text` / `jsonb` 字段存对象、而 note 只写「JSON 对象」时，读的人还得回代码翻键名。三种写法都认——`- 键: 类型 // 说明` 列表（推荐，带说明）、`{cfi, chapter, offset}` 短键清单、note 里的 json 围栏代码块（允许 `//` 注释）。视图在字段说明后给「JSON n 项 展开」，点开是「键 / 类型 / 说明」三列小表；展开时原文里那段结构不再重复显示。只写真实存储的键，嵌套先写第一层。
+- **字段映射 / 外键用 `→ 表.列` 写进 note**：`→ books.id；每书一条` 里的 `→ books.id` 在视图里是可点链接，点了跳到被引用表；三段 `→ main.users.id` 按「库.表.列」解析，两段优先按「库.表」、解析不到再按「表.列」。目标表不存在时不做成链接（避免死链）。**键列只显示 PK / UK / NN / AI，没有 FK**——外键关系由 note 里的 `→` 与表下方「关联」区块（读 Ref）表达，两处都可点。
+- **note 的 `→` 与 Ref 的级联要一致**：`→ books.id；书删了跟着删` 必须对应 `Ref: books.id < reading_progress.book_id [delete: cascade]`；改级联行为时两边一起改，否则视图上一条说级联、一条说 restrict。
 - **跨表说明不进 DBML**：DBML 视图只渲染结构，`Project` 的 Note 不显示；设计原则 / 身份约定 / 级联取舍另写一篇 `设计原则.md` 与 `[[schema.dbml]]` 互链。
 - **DBML 语法硬约束**（解析器实测）：表名 / 别名 / 表组名含空格或连字符时必须双引号 `Table "db_books 书架表"`（纯中文不用）；多行 note 用 `'''...'''`；字段之间必须换行；TableGroup 成员一行一个；同一对端点只能有一条 Ref。写错会返回「DBML 无效：…」并带行号，按提示改。
 - **迁移检查**：用户说「检查一下知识库有没有旧的数据库文档」或项目里已有含字段表的 Markdown 时按 `get_document_guide(type=database)` 的「迁移检查」执行：读字段表 → 转 DBML → `sync_database_design` 落盘 → 原文档只含字段表的 `delete_document`（进 .trash），含跨表原则的删掉字段表后保留为「数据库设计原则.md」→ `list_documents` 复查同一张表没有两份。

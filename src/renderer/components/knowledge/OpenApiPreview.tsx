@@ -1,10 +1,13 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
+import { findMatchOffsets } from '../../../shared/text-find'
 import { chevronGlyph, folderSmall, outlineGlyph } from './icons'
 import { KnowledgeOutline } from './Outline'
+import { clearFindHighlights, collectTextMap, paintFindHighlights, rangeFromMatch, revealFindRange } from './find-in-document'
+import type { PagePreviewFind } from './page-preview-props'
 
 interface Props {
   /** openapi.yaml / json 源码 */
@@ -14,11 +17,34 @@ interface Props {
   actionSlot?: HTMLElement | null
   /** 视图是否在前台：源码视图下仍挂载但隐藏，此时收起导航开关 */
   active?: boolean
+  /** 面板的文档内查找：接口视图一次只渲染一个接口，跨接口搜索必须回数据层做 */
+  find?: PagePreviewFind
 }
 
 interface Parsed {
   design: DevApiDesign
   error: string | null
+}
+
+/**
+ * 跨接口搜索的文本范围：只收用户在详情里看得见的东西（摘要、参数、请求体、响应），
+ * 不要再收 schema 原文——那会把未展示的内部字段也算命中。
+ */
+function endpointSearchText(endpoint: DevApiEndpoint): string {
+  const parts: string[] = [
+    endpoint.method, endpoint.path,
+    endpoint.summary ?? '', endpoint.description ?? '',
+    ...(endpoint.tags ?? []),
+  ]
+  for (const param of endpoint.params ?? []) parts.push(param.name, param.type ?? '', param.description ?? '', param.example ?? '')
+  for (const field of endpoint.body?.fields ?? []) parts.push(field.name, field.type ?? '', field.description ?? '')
+  if (endpoint.body?.example) parts.push(endpoint.body.example)
+  for (const response of endpoint.responses ?? []) {
+    parts.push(String(response.status), response.description ?? '')
+    for (const field of response.fields ?? []) parts.push(field.name, field.type ?? '', field.description ?? '')
+    if (response.example) parts.push(response.example)
+  }
+  return parts.join('\n')
 }
 
 /** 字段表：三列，必填用字段名后的 `*` 标记，省掉一整列空白 */
@@ -192,10 +218,11 @@ function EndpointDetail({ endpoint }: { endpoint: DevApiEndpoint }) {
  * 知识库里 OpenAPI 文件的页面视图：左侧列接口（按 tag 分组），右侧看选中接口的详情。
  * 与 .dbml 的表结构视图同一套左右布局。
  */
-export function OpenApiPreview({ content, onShowSource, actionSlot, active: isActive = true }: Props) {
+export function OpenApiPreview({ content, onShowSource, actionSlot, active: isActive = true, find }: Props) {
   const [parsed, setParsed] = useState<Parsed | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
+  /** 详情区容器：跨接口搜索命中后在这里画高亮 */
+  const mainRef = useRef<HTMLElement | null>(null)
   /** 已折叠的文件夹路径；默认全部展开 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   /* 右侧接口导航显隐：与 DBML 表导航共用「设计视图导航」偏好，两种文件行为一致 */
@@ -213,15 +240,56 @@ export function OpenApiPreview({ content, onShowSource, actionSlot, active: isAc
   }, [content])
 
   const design = parsed?.design
-  const needle = query.trim().toLowerCase()
-  const filtered = useMemo(() => {
-    if (!design) return []
-    if (!needle) return design.endpoints
-    return design.endpoints.filter((endpoint) =>
-      `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''} ${endpoint.description ?? ''} ${(endpoint.tags ?? []).join(' ')}`.toLowerCase().includes(needle))
-  }, [design, needle])
+  const tree = useMemo(() => buildApiTagTree(design?.endpoints ?? []), [design])
 
-  const tree = useMemo(() => buildApiTagTree(filtered), [filtered])
+  /* 当前接口：选中的优先，否则第一条 */
+  const active = design
+    ? (design.endpoints.find((endpoint) => endpoint.id === selectedId) ?? design.endpoints[0] ?? null)
+    : null
+
+  /* ── 面板查找（⌘F）：跨全部接口搜索，命中后切到对应接口并在详情里高亮 ── */
+  const findQuery = find?.query ?? ''
+  const findActive = Boolean(findQuery.trim())
+  /* 命中的粒度是「接口」：搜索词在该接口的摘要 / 参数 / 请求体 / 响应里出现过即算一个命中 */
+  const findMatchIds = useMemo(() => {
+    const needle = findQuery.trim().toLowerCase()
+    if (!needle || !design) return []
+    return design.endpoints
+      .filter((endpoint) => endpointSearchText(endpoint).toLowerCase().includes(needle))
+      .map((endpoint) => endpoint.id)
+  }, [design, findQuery])
+
+  /* 回报命中接口数：面板靠它显示「3/7 个接口」与上下按钮状态 */
+  const reportMatchCount = find?.onMatchCount
+  useEffect(() => {
+    if (!reportMatchCount) return
+    reportMatchCount(findActive ? findMatchIds.length : 0)
+  }, [reportMatchCount, findActive, findMatchIds.length])
+
+  /* 序号变化就切接口；越界时钉在最后一个，不直接不跳 */
+  useEffect(() => {
+    if (!findActive || findMatchIds.length === 0) return
+    const target = findMatchIds[Math.min(Math.max(find?.index ?? 0, 0), findMatchIds.length - 1)]
+    setSelectedId(target)
+  }, [findActive, find?.index, findMatchIds])
+
+  /* 当前接口渲染完成后在详情区画高亮：命中可能分散在参数与响应多处，当前项滚进视区。
+     这里同步画、不排 rAF——窗口被遮挡时 rAF 会被浏览器暂停，高亮会一直不出来；
+     依赖里带 parsed：解析完成前没有 .dbml-main，解析完必须补画一次 */
+  const activeDetailId = active?.id ?? null
+  useEffect(() => {
+    const root = mainRef.current
+    if (!root || !findActive) { clearFindHighlights(); return }
+    const map = collectTextMap(root)
+    const ranges = findMatchOffsets(map.text, findQuery)
+      .map((match) => rangeFromMatch(map, match))
+      .filter((range): range is Range => Boolean(range))
+    paintFindHighlights(ranges, 0)
+    if (ranges[0]) revealFindRange(ranges[0])
+  }, [findActive, findQuery, activeDetailId, parsed])
+
+  /* 离开视图（切源码 / 换文档）时清掉高亮，避免残留到别的文件 */
+  useEffect(() => () => clearFindHighlights(), [])
 
   if (!parsed) return <div className="dbml-empty">正在解析…</div>
   if (parsed.error) {
@@ -234,10 +302,6 @@ export function OpenApiPreview({ content, onShowSource, actionSlot, active: isAc
       </div>
     )
   }
-
-  const active = design!.endpoints.find((endpoint) => endpoint.id === selectedId)
-    ?? filtered[0]
-    ?? null
 
   /* 导航开关：与 DBML 表导航同款图标与位置（标题行、全屏左侧） */
   const outlineToggle = isActive ? (
@@ -272,7 +336,7 @@ export function OpenApiPreview({ content, onShowSource, actionSlot, active: isAc
 
       {/* 与 DBML 表结构视图同一套左右布局：主区在前，导航卡片靠右 */}
       <div className="dbml-view">
-        <section className="dbml-main">
+        <section className="dbml-main" ref={mainRef}>
           {active
             ? <EndpointDetail key={active.id} endpoint={active} />
             : <div className="dbml-empty">从右侧接口导航选一个接口查看参数与响应</div>}
@@ -282,28 +346,22 @@ export function OpenApiPreview({ content, onShowSource, actionSlot, active: isAc
         {outlineOpen && (
           <KnowledgeOutline
             title="接口导航"
-            count={filtered.length}
+            count={design!.endpoints.length}
             className="dbml-outline"
             onCollapse={() => setOutlineOpen(false)}
-            search={{
-              value: query,
-              onChange: setQuery,
-              placeholder: '搜索接口…',
-              /* 折叠 / 展开全部分组：接口多时一键收拢 */
-              trailing: (
-                <button
-                  type="button"
-                  className="kb-outline-action"
-                  title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
-                  aria-label={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
-                  onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
-                >
-                  {chevronGlyph}
-                </button>
-              ),
-            }}
+            /* 折叠 / 展开全部分组：接口多时一键收拢 */
+            headAction={(
+              <button
+                type="button"
+                className="kb-outline-action"
+                title={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
+                aria-label={collapsed.size > 0 ? '展开全部分组' : '折叠全部分组'}
+                onClick={() => setCollapsed((current) => current.size > 0 ? new Set() : new Set(apiTagPaths(tree)))}
+              >
+                {chevronGlyph}
+              </button>
+            )}
           >
-            {filtered.length === 0 && <div className="dbml-empty">没有匹配的接口</div>}
             <TagBranch
               node={tree}
               depth={0}

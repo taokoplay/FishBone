@@ -1,3 +1,16 @@
+/**
+ * 设计类视图的跨条目搜索（OpenAPI 接口 / DBML 表）：
+ * 面板只负责输入框与序号，命中计算、切条目与高亮都交给视图——
+ * 这两类视图一次只渲染一个条目，DOM 里搜不到其他接口的参数或别的表的字段。
+ */
+export interface PagePreviewFind {
+  query: string
+  /** 当前命中序号（0 起） */
+  index: number
+  /** 命中条目数变化时回报（关闭查询或卸载时回报 0） */
+  onMatchCount: (count: number) => void
+}
+
 /** page 预览组件的统一入参：源码文本与二进制文件都走同一套壳 */
 export interface PagePreviewProps {
   path: string
@@ -26,4 +39,6 @@ export interface PagePreviewProps {
   headerSlot?: HTMLElement | null
   /** 头部留给视图内动作按钮的挂载点（目前只有 DBML 的表导航开关用） */
   actionSlot?: HTMLElement | null
+  /** 面板的文档内查找：传了就把跨条目搜索交给视图自己做 */
+  find?: PagePreviewFind
 }

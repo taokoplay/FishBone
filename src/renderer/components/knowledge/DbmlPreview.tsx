@@ -1,8 +1,11 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { DbmlErView, DbmlErrorView, DbmlStructureView, type DbmlErHandle } from './DbmlViews'
 import { outlineGlyph } from './icons'
-import { createDbmlCompiler, DbmlSyntaxError, parseDbmlWith, dbmlTableKey, type DbmlCompilerLike, type DbmlSchema } from '../../../shared/dbml-model'
+import { createDbmlCompiler, DbmlSyntaxError, parseDbmlWith, dbmlTableKey, type DbmlCompilerLike, type DbmlSchema, type DbmlTable } from '../../../shared/dbml-model'
+import { findMatchOffsets } from '../../../shared/text-find'
+import { clearFindHighlights, collectTextMap, paintFindHighlights, rangeFromMatch, revealFindRange } from './find-in-document'
+import type { PagePreviewFind } from './page-preview-props'
 
 type Mode = 'structure' | 'er'
 
@@ -28,6 +31,8 @@ interface Props {
   actionSlot?: HTMLElement | null
   /** 视图是否在前台：源码视图下仍挂载但隐藏，此时收起只属于可视视图的控件（表导航开关） */
   active?: boolean
+  /** 面板的文档内查找：结构视图一次只渲染一张表，跨全部库/表搜索必须回数据层做 */
+  find?: PagePreviewFind
 }
 
 /**
@@ -35,7 +40,7 @@ interface Props {
  * @dbml/parse 约 600KB，首次打开时才动态加载。
  */
 export function DbmlPreview({
-  content, onShowSource, designView, onDesignViewChange, schemaName, onSchemaNameChange, headerSlot, actionSlot, active = true,
+  content, onShowSource, designView, onDesignViewChange, schemaName, onSchemaNameChange, headerSlot, actionSlot, active = true, find,
 }: Props) {
   const [compiler, setCompiler] = useState<DbmlCompilerLike | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -53,6 +58,8 @@ export function DbmlPreview({
   /* ER 图缩放：工具条在顶部，状态和 fit 触发都提到这里 */
   const [zoom, setZoom] = useState(1)
   const erRef = useRef<DbmlErHandle | null>(null)
+  /** 视图根：跨表搜索命中后在这里找 .dbml-main 画高亮 */
+  const rootRef = useRef<HTMLDivElement | null>(null)
   /* Esc 关闭。外部点击关闭靠容器 onBlur（焦点离开 picker 且没落回菜单内），不用全局 mousedown：合成事件顺序下会和按钮 click 互相打断 */
   useEffect(() => {
     if (!pickerOpen) return
@@ -183,7 +190,7 @@ export function DbmlPreview({
     )
 
   return (
-    <div className="dbml-preview">
+    <div className="dbml-preview" ref={rootRef}>
       {/* 工具条只负责对称留白与分隔线，横向排布交给内层单行容器 */}
       <div className="dbml-toolbar">
         <div className="dbml-toolbar-row">
@@ -213,6 +220,24 @@ export function DbmlPreview({
         </div>
       </div>
       {/* 文件级说明不进视图：DBML 只负责结构，跨表约定写 Markdown 文档 */}
+      {/* 跨表搜索（⌘F）：命中在别的表时把视图切过去，并在表详情里重画高亮 */}
+      {find && (
+        <DbmlFindBridge
+          find={find}
+          tables={schema.tables}
+          current={current}
+          rootRef={rootRef}
+          onJump={(schemaOfTable, tableKey) => {
+            if (schemaOfTable !== activeSchema) {
+              setInnerSchema(schemaOfTable)
+              onSchemaNameChange?.(schemaOfTable)
+            }
+            setSelected(tableKey)
+            /* ER 图是 SVG，没有可高亮的文字层：命中后一律回到字段视图 */
+            if (mode !== 'structure') setMode('structure')
+          }}
+        />
+      )}
       {mode === 'structure' ? (
         <DbmlStructureView
           schema={scopedSchema}
@@ -232,4 +257,75 @@ export function DbmlPreview({
       )}
     </div>
   )
+}
+
+/**
+ * 跨表搜索的文本范围：用户在表详情里看得见的全部结构信息——
+ * 表名 / alias / 说明 / 字段（名、类型、默认值、注释）/ 索引，不含 Ref 原文。
+ */
+function tableSearchText(table: DbmlTable): string {
+  const parts: string[] = [table.schema, table.name, table.alias ?? '', table.note ?? '']
+  for (const column of table.columns) parts.push(column.name, column.type, column.default ?? '', column.note ?? '')
+  for (const index of table.indexes) parts.push(index.name ?? '', ...index.columns, index.note ?? '')
+  return parts.join('\n')
+}
+
+interface FindBridgeProps {
+  find: PagePreviewFind
+  /** 全部库的全部表：跨库搜索才能找到「这个字段在哪个库哪张表」 */
+  tables: DbmlTable[]
+  /** 当前展示的表 key；切表（含手动点表导航）后高亮要在新表里重画 */
+  current: string | null
+  rootRef: RefObject<HTMLDivElement | null>
+  onJump: (schemaName: string, tableKey: string) => void
+}
+
+/**
+ * 跨表搜索的桥接组件：只跑 effect，不渲染可见节点。
+ * 命中粒度是「表」——搜索词在该表任一字段 / 索引 / 说明里出现即算一个命中，
+ * 序号变化就把视图切到那张表，再在表详情里给所有文字命中上色。
+ */
+function DbmlFindBridge({ find, tables, current, rootRef, onJump }: FindBridgeProps) {
+  const query = find.query
+  const active = Boolean(query.trim())
+  const hits = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return []
+    return tables
+      .filter((table) => tableSearchText(table).toLowerCase().includes(needle))
+      .map((table) => ({ schema: table.schema, key: dbmlTableKey(table) }))
+  }, [tables, query])
+
+  /* 回报命中表数：面板靠它显示「n/N 张表」与上下按钮状态 */
+  const reportRef = useRef(find.onMatchCount)
+  reportRef.current = find.onMatchCount
+  useEffect(() => {
+    reportRef.current(active ? hits.length : 0)
+  }, [active, hits.length])
+
+  /* 序号变化就跳表；回调放 ref，避免父组件内联函数导致 effect 反复触发 */
+  const jumpRef = useRef(onJump)
+  jumpRef.current = onJump
+  useEffect(() => {
+    if (!active || hits.length === 0) return
+    const target = hits[Math.min(Math.max(find.index, 0), hits.length - 1)]
+    jumpRef.current(target.schema, target.key)
+  }, [active, find.index, hits])
+
+  /* 表详情渲染完成后同步画高亮（不排 rAF：窗口被遮挡时 rAF 会被暂停） */
+  useEffect(() => {
+    const root = rootRef.current?.querySelector<HTMLElement>('.dbml-main') ?? null
+    if (!root || !active) { clearFindHighlights(); return }
+    const map = collectTextMap(root)
+    const ranges = findMatchOffsets(map.text, query)
+      .map((match) => rangeFromMatch(map, match))
+      .filter((range): range is Range => Boolean(range))
+    paintFindHighlights(ranges, 0)
+    if (ranges[0]) revealFindRange(ranges[0])
+  }, [active, query, current, rootRef])
+
+  /* 离开视图时清掉高亮，避免残留到别的文件 */
+  useEffect(() => () => clearFindHighlights(), [])
+
+  return null
 }

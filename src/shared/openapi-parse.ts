@@ -5,6 +5,45 @@
 import type { DevApiBody, DevApiDesign, DevApiEndpoint, DevApiField, DevApiParam, DevApiResponse } from './api-design'
 import { isKnownHttpMethod } from './api-design'
 
+/* ── 识别：决定知识库把某个 yaml/json 当接口文档还是普通源码 ── */
+
+/** yaml / json 才可能是接口文档载体（其余扩展名即使正文像 OpenAPI 也不进接口视图） */
+function isApiCarrier(path: string): boolean {
+  return /\.(?:ya?ml|json)$/i.test(path.split('/').pop() ?? '')
+}
+
+/** 文件名是否像接口文档：*.openapi.yaml / openapi.json / swagger.yml */
+export function isOpenApiFilePath(path: string): boolean {
+  return isApiCarrier(path) && /(?:^|[./_-])(?:openapi|swagger)(?:[./_-]|$)/i.test(path.split('/').pop() ?? '')
+}
+
+/**
+ * 内容探测：YAML 顶层 `openapi:` / `swagger:`，或 JSON 首层键即 openapi / swagger。
+ * 只看文件头：正文里出现的同名字段（如某张表的列）不算接口文档。
+ */
+export function looksLikeOpenApiSource(source: string | null | undefined): boolean {
+  if (!source) return false
+  const head = source.slice(0, 8192).replace(/^\uFEFF/, '')
+  /* JSON 只认首层键：正文深处的同名键不算；JSON 本身不合法就不给接口视图 */
+  if (/^\s*\{/.test(head)) {
+    try {
+      const parsed: unknown = JSON.parse(source)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false
+      const spec = parsed as Record<string, unknown>
+      return typeof spec.openapi === 'string' || typeof spec.swagger === 'string'
+    } catch {
+      return false
+    }
+  }
+  /* YAML 顶层键必须顶格，版本号数字开头（3.0.3 / "2.0"）：`openapi: false` 这类开关字段不算 */
+  return /^(?:openapi|swagger)\s*:\s*['"]?\d/im.test(head)
+}
+
+/** 路径或正文任一命中即按接口文档处理：文件名不规范但内容确实是 OpenAPI 的也进接口视图 */
+export function isOpenApiSource(path: string, source: string | null | undefined): boolean {
+  return isApiCarrier(path) && (isOpenApiFilePath(path) || looksLikeOpenApiSource(source))
+}
+
 type Raw = Record<string, unknown>
 const PARAM_LOCATIONS = new Set(['path', 'query', 'header', 'cookie'])
 

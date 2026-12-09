@@ -41,7 +41,10 @@
     "verify:version-order": "node scripts/verify-version-order.js",
     "verify:version-page": "node scripts/verify-version-page.js",
     "verify:task-page": "node scripts/verify-task-page.js",
-    "bench:lists": "node scripts/bench-lists.js"
+    "bench:lists": "node scripts/bench-lists.js",
+    "verify:openapi-detect": "node scripts/verify-openapi-detect.js",
+    "verify:find": "node scripts/verify-find-offsets.js",
+    "verify:dbml-note": "node scripts/verify-dbml-note.js"
   },
   "dependencies": {
     "@dbml/parse": "^13.1.0",

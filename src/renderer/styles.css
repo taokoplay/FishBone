@@ -1998,6 +1998,69 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-doc-actions .dbml-outline-toggle { width: 30px; height: 30px; padding: 0; }
 .kb-doc-actions .dbml-outline-toggle svg { display: block; }
 
+/* ── 单文档查找 ──
+ * 搜索按钮在文档头右侧；点开后在头部与正文之间展开一行。
+ * 头部自带 6px margin-bottom，这里再补 8px，让搜索条不贴着分隔线。 */
+.kb-find-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 12px;
+}
+.kb-find-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(320px, 100%);
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.kb-find-field:focus-within { border-color: var(--ink-2); }
+.kb-find-icon { display: inline-flex; color: var(--muted); }
+.kb-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: none;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.kb-find-input::placeholder { color: var(--muted); }
+.kb-find-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.kb-find-count.is-empty { color: var(--danger); }
+.kb-find-bar .kb-find-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+}
+.kb-find-bar .kb-find-btn:hover:not(:disabled) { background: var(--fill); color: var(--ink); }
+.kb-find-bar .kb-find-btn:disabled { opacity: 0.4; }
+
+/* 命中高亮（CSS Custom Highlight API，只画不改 DOM）：全部命中淡橙底，当前命中实底白字。
+ * 用版本色（橙）而不是浏览器黄：深浅两个主题下都和项目色一致。 */
+::highlight(kb-find-all) { background-color: rgba(249, 115, 22, 0.26); }
+::highlight(kb-find-current) { background-color: var(--type-ver); color: #fff; }
+:root[data-theme='dark'] ::highlight(kb-find-all) { background-color: rgba(249, 115, 22, 0.38); }
+
 /* 文档导航上边距：文档头自带 6px margin-bottom（.kb-doc-head），
  * 这里只补 4px，视觉上与分隔线的距离才是 10px，和表导航一致 */
 .kb-reader > .kb-outline { margin-top: 4px; }
@@ -7094,14 +7157,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-zoom span { min-width: 38px; text-align: center; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dbml-zoom .dbml-zoom-fit { padding: 0 8px; font-size: 11.5px; }
 .dbml-view { flex: 1; min-height: 0; display: flex; }
-.dbml-search {
-  width: 100%; height: 28px; padding: 0 8px; margin-bottom: 6px;
-  border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--ink); font-size: 12px; outline: none;
-}
-/* 聚焦时不加边框也不加描边：搜索框位置固定，描边只是多一圈框，看不出状态还能变 */
-.dbml-search:focus,
-.dbml-search:focus-visible { border-color: var(--line); }
 .dbml-group-title {
   padding: 9px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.04em;
@@ -7131,17 +7186,16 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-outline-toggle[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
 /* 顶部与工具条的分隔线留 10px：贴着线看会像被切平；高度同步让出这段距离 */
 .dbml-outline { width: 246px; margin-left: 14px; }
-/* 导航卡片里的搜索行（目前只有表导航 / 接口导航用）：展开成一行，搜索框吃剩余宽度 */
-.kb-outline-search { flex: none; padding: 0 10px 8px; display: flex; align-items: center; gap: 6px; }
-.kb-outline-search .dbml-search { flex: 1; min-width: 0; margin-bottom: 0; }
-/* 搜索框右侧的小动作按钮（接口导航的「折叠全部分组」） */
+/* 导航卡片头部的小动作（接口导航的「折叠全部分组」）：与右上角收起按钮同一套尺寸与观感 */
 .kb-outline-action {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0;
-  border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--muted);
+  width: 22px; height: 22px; padding: 0;
+  margin-left: auto; border-radius: 6px;
+  border: 0; background: none; color: var(--muted);
 }
-.kb-outline-action:hover { color: var(--ink); border-color: var(--muted); }
+.kb-outline-action:hover { background: var(--surface); color: var(--ink); }
+/* 头部同时有动作与收起时，只有动作需要把整组推到右边，收起紧跟其后 */
+.kb-outline-action + .kb-outline-collapse { margin-left: 0; }
 .dbml-outline-group { display: flex; flex-direction: column; gap: 1px; }
 .dbml-outline-group-title {
   padding: 10px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--muted);
@@ -7209,7 +7263,43 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dbml-key.nn { background: var(--fill); color: var(--muted); }
 .dbml-key.inc { background: color-mix(in srgb, var(--type-bug) 14%, transparent); color: var(--type-bug); }
 .dbml-default { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; color: var(--syntax-number); }
-.dbml-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+/* 说明保留手写换行：多行枚举（cover_image 的 NULL / none / https:// …）挤成一行会读不出层次 */
+.dbml-note { color: var(--muted); font-size: 11.5px; line-height: 1.5; white-space: pre-line; }
+/* 说明里的 `→ 表.列` 引用：行内小链接，底线区分普通文字 */
+.dbml-note-ref {
+  padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--type-ins); font: inherit;
+  border-bottom: 1px dashed color-mix(in srgb, var(--type-ins) 55%, transparent);
+}
+.dbml-note-ref:hover { color: var(--ink); border-bottom-color: var(--ink); }
+/* JSON 结构入口：说明下方一行「JSON 3 项 展开」 */
+.dbml-json-toggle {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 5px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--muted); font-size: 11px;
+}
+.dbml-json-toggle:hover { color: var(--ink); }
+.dbml-json-chip {
+  padding: 0 5px; border-radius: 4px; line-height: 16px;
+  background: color-mix(in srgb, var(--type-ver) 15%, transparent);
+  color: var(--type-ver); font-size: 9.5px; font-weight: 600; letter-spacing: .3px;
+}
+.dbml-json-caret { color: var(--type-ins); }
+.dbml-json-toggle[aria-expanded="true"] .dbml-json-caret { color: var(--muted); }
+/* 展开后的结构表：跟着字段表走，但底色略沉以区分层级 */
+.dbml-json-row > td { padding: 0 8px 10px; background: var(--panel); }
+/* 展开的结构块只用底色区分层级，不加左侧竖线：竖线会和外层字段表的第一列错位 */
+.dbml-json-body { padding: 8px 10px; }
+.dbml-json-title { display: block; margin-bottom: 4px; font-size: 10.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.dbml-json-fields { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.dbml-json-fields th {
+  text-align: left; padding: 4px 8px; font-size: 10px; font-weight: 600; color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.dbml-json-fields td { padding: 4px 8px; border-bottom: 1px dashed var(--line); color: var(--ink-2); vertical-align: top; }
+.dbml-json-fields tr:last-child td { border-bottom: 0; }
+.dbml-json-fields code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+.dbml-json-empty { color: var(--muted); font-size: 10.5px; }
 .dbml-relations, .dbml-indexes { margin-top: 16px; }
 .dbml-relations h4, .dbml-indexes h4 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .dbml-ref {
