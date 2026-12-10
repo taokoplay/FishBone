@@ -772,6 +772,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .task-tabs {
   display: inline-flex;
+  /* 不跟随父级收缩：中栏被抽屉压窄时标签保持自然宽度，状态名不换行（放不下时由 .task-bar 横向滚动） */
+  flex: none;
   gap: 2px;
   padding: 3px;
   border-radius: 9px;
@@ -787,6 +789,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   border-radius: 7px;
   font-size: 13px;
   color: var(--ink-2);
+  /* 标签文字（全部 / 进行中 / 已发布 / 已废弃）固定单行，压缩时不再折成两行 */
+  white-space: nowrap;
 }
 
 .task-tabs button.active {
@@ -827,7 +831,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 }
 
 .module-body > * { flex: none; }
-.module-body > .home.dash { flex: 1; min-height: 0; }
+/* 概况页：内容不足时撑满、超出时自然长高交给 .module-body 滚动；底部留白让最后一块不贴窗口边 */
+.module-body > .home.dash { flex: 1 0 auto; min-height: 0; padding-bottom: 24px; }
 /* 概况页左右留白跟随窗口：窄窗收窄、宽屏放大，避免宽屏出现大片空白 */
 .module-body:has(> .home.dash) {
   padding-left: clamp(20px, 2vw, 44px);
@@ -3033,7 +3038,9 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .body-pushed .task-table:not(.ver-table) .task-row .task-col-created,
 .body-pushed .task-table:not(.ver-table) .task-row .task-col-access { display: none; }
 
-.body-pushed .task-bar { flex-wrap: wrap; gap: 10px; }
+/* 抽屉推开正文后中栏变窄：按钮换行；标签行若仍放不下则横向滚动，隐藏滚动条避免在顶栏下方压出一条灰带 */
+.body-pushed .task-bar { flex-wrap: wrap; gap: 10px; overflow-x: auto; scrollbar-width: none; }
+.body-pushed .task-bar::-webkit-scrollbar { display: none; }
 
 /* ── 任务附件放大预览 ── */
 .task-attachment-lightbox {
@@ -5259,21 +5266,25 @@ font-size: 11px;
 .dash-kpi--ins .dash-spark i { background: var(--type-ins); }
 
 /* 主工作面：新增趋势曲线独占整行（右侧栏已移除），压成矮条后把剩余高度还给下方内容 */
+/* 两张趋势图（新增 / 完成）：宽屏并排，容器窄于一档时上下 */
 .dash-main {
-  flex: 1;
-  min-height: 240px;
-  max-height: 300px;
+  /* 趋势图固定高度：不参与剩余空间分配（页面长了对 KPI 卡和时间线都不好看） */
+  flex: none;
+  height: 272px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   align-items: stretch;
+}
+@container dashboard (max-width: 860px) {
+  .dash-main { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 曲线面板比其他面板更紧凑：内边距与头图间距收一档，绘图区仍留 ~150px */
 .dash-main > .dash-panel {
   min-height: 0;
   padding: 12px 16px;
-  gap: 8px;
+  gap: 14px;
 }
 
 .dash-panel {
@@ -5366,7 +5377,9 @@ font-size: 11px;
 .dash-legend-item em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 新增趋势曲线：SVG 手绘，宽度跟随容器 */
-.dash-chart { position: relative; flex: 1; width: 100%; min-height: 150px; }
+/* 曲线区与图例上下排：图例定高，曲线区吃掉剩余高度并负责测量 */
+.dash-chart { position: relative; flex: 1; width: 100%; min-height: 0; display: flex; flex-direction: column; }
+.dash-chart-plot { position: relative; flex: 1; width: 100%; min-height: 120px; }
 .dash-chart-svg { display: block; overflow: visible; }
 
 .dash-chart-grid { stroke: var(--line); stroke-width: 1; }
@@ -5465,6 +5478,40 @@ font-size: 11px;
 .dash-chart-tip-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dash-chart-tip-row.is-zero span, .dash-chart-tip-row.is-zero b { color: var(--muted); font-weight: 400; }
 
+/* 图例在曲线下方：点一下关掉这条线。关掉的置灰，最后一条开着的禁用 */
+.dash-chart-legend {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 4px;
+  min-height: 22px;
+}
+.dash-chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0; background: none;
+  border-radius: 5px;
+  font-size: 11.5px; color: var(--ink-2);
+  cursor: pointer;
+  line-height: 1.4;
+  transition: opacity 0.12s ease;
+}
+.dash-chart-legend-item i { width: 14px; height: 2.5px; border-radius: 2px; flex: none; }
+.dash-chart-legend-item i.req { background: var(--type-req); }
+.dash-chart-legend-item i.bug { background: var(--type-bug); }
+.dash-chart-legend-item i.ins { background: var(--type-ins); }
+.dash-chart-legend-item em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dash-chart-legend-item:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
+.dash-chart-legend-item.is-off { opacity: 0.42; }
+.dash-chart-legend-item.is-off i { background: var(--muted); }
+.dash-chart-legend-item:disabled { cursor: default; }
+.dash-chart-legend-item:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
+
 .dash-chart-empty {
   display: flex;
   flex-direction: column;
@@ -5485,6 +5532,248 @@ font-size: 11px;
 }
 
 .dash-chart-empty em { font-style: normal; font-size: 11.5px; opacity: 0.85; }
+
+/* ── 发版时间线（竖排）| 最近更新 ──
+ * 两栏并排：左时间线、右最近文档；窄容器时上下。
+ * 时间线从上到下由新到旧，左侧一条竖轴贯穿圆点 */
+.dash-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+.dash-side-panel { min-height: 0; gap: 25px; }
+/* 两栏面板不随条数无限长：超出部分在面板内滚动 */
+/* 面板随内容自适应高度，不出内部滚动条；底部留白让最后一张卡不贴面板底边 */
+.dash-side-panel > .release-timeline,
+.dash-side-panel > .recent-docs {
+  padding: 0 4px 20px 0;
+}
+@container dashboard (max-width: 860px) {
+  .dash-side { grid-template-columns: minmax(0, 1fr); }
+}
+
+.release-timeline {
+  list-style: none;
+  margin: 0; padding: 0;
+  position: relative;
+}
+/* 虚线轴：与轴列（26px）同心——用 left 50% + 自身半宽回退，圆点怎么居中轴就怎么居中 */
+.release-timeline::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  transform: translateX(-50%);
+  top: 14px; bottom: 16px;
+  width: 0;
+  border-left: 1.5px dashed var(--line);
+}
+.release-timeline-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: start;
+}
+.release-timeline-dot {
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  margin-top: 4px;
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  box-sizing: border-box;
+}
+.release-timeline-entry {
+  display: flex; flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 18px 4px;
+  padding: 0;
+  border: 0; background: none;
+  text-align: left;
+  cursor: pointer;
+}
+/* 头行：发版时间 + 星期 | 右侧「N 天前 / 渠道」 */
+.release-timeline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 17px;
+}
+/* 头行日期与右侧辅助信息同一档小字 */
+.release-timeline-date {
+  font-size: 12px; font-weight: 500; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.release-timeline-date em {
+  font-style: normal;
+  margin-left: 6px;
+  font-weight: 400;
+}
+/* 距上版间隔、内测/公测数量：同一行小字，用竖线隔开 */
+.release-timeline-gap,
+.release-timeline-stages {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.release-timeline-devices {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.release-timeline-devices > svg { display: block; }
+.release-timeline-devices em { font-style: normal; font-size: 11px; font-weight: 600; }
+/* 灰底卡：版本号 + 更新说明 */
+.release-timeline-card {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--fill);
+  transition: background 0.12s ease;
+}
+.release-timeline-entry:hover .release-timeline-card { background: var(--fill-hover); }
+.release-timeline-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px; font-weight: 600; color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.release-timeline-name i {
+  font-style: normal;
+  font-size: 12px; font-weight: 400; color: var(--muted);
+  white-space: nowrap;
+}
+.release-timeline-notes {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-height: calc(3 * 12.5px * 1.6 + 2px);
+  font-size: 12.5px; line-height: 1.6; color: var(--ink-2);
+  word-break: break-word;
+}
+.release-timeline-notes.is-empty { color: var(--muted); }
+
+.release-timeline-item.is-more { align-items: center; }
+.release-timeline-item.is-more .release-timeline-dot {
+  width: 7px; height: 7px; margin-top: 0;
+  border-color: var(--line);
+}
+.release-timeline-more {
+  margin-left: 4px;
+  padding: 0;
+  border: 0; background: none;
+  font-size: 12px; color: var(--muted);
+  cursor: pointer;
+}
+.release-timeline-more:hover { color: var(--ink); text-decoration: underline; }
+
+.release-timeline-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; min-height: 150px;
+  color: var(--muted);
+  text-align: center;
+}
+.release-timeline-empty p, .recent-docs-empty p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.release-timeline-empty span, .recent-docs-empty span { font-size: 11.5px; max-width: 260px; line-height: 1.5; }
+
+/* 最近更新的文档 */
+.recent-docs {
+  list-style: none;
+  margin: 0; padding: 0;
+  display: flex; flex-direction: column;
+}
+.recent-doc-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  transition: background 0.12s ease;
+}
+/* 行悬浮：底色铺满整行（从图标到 Finder 按钮），列表两侧的 4px 内边距让背景不贴面板边 */
+.recent-doc-item:hover { background: var(--fill-hover); }
+.recent-doc-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 6px 6px;
+  border: 0; background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.recent-doc-main {
+  flex: 1;
+  min-width: 0;
+  display: flex; flex-direction: column;
+  gap: 1px;
+}
+.recent-doc-title {
+  font-size: 13px; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.4;
+}
+.recent-doc-meta {
+  font-size: 11px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.4;
+}
+/* 「在 Finder 中显示」：常显，行悬浮时加深 */
+.recent-doc-reveal {
+  flex: none;
+  display: inline-flex;
+  align-items: center; justify-content: center;
+  width: 28px; height: 28px;
+  border: 0; border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+.recent-doc-item:hover .recent-doc-reveal,
+.recent-doc-reveal:focus-visible { opacity: 1; }
+.recent-doc-reveal:hover { background: var(--fill); color: var(--ink); }
+.recent-doc-reveal:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+
+/* 文件图标：与全局搜索结果同一套 FileFormatIcon，颜色跟随主题 */
+.recent-doc-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--ink-2);
+}
+.recent-doc-icon svg { display: block; }
+
+.recent-docs-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; min-height: 150px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.dash-link {
+  border: 0; background: none;
+  padding: 0;
+  font-size: 11.5px; color: var(--muted);
+  cursor: pointer;
+}
+.dash-link:hover { color: var(--ink); text-decoration: underline; }
 
 .dash-sub-title { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
 
@@ -6672,8 +6961,7 @@ font-size: 11px;
   font-weight: 600;
 }
 
-/* 编辑项目弹窗顶部的 tabs 行：左 tabs、右「添加一项」（只在扩展信息页签）。
-   .task-tabs 本身在块流里按内容宽，这里是 flex column 子项会被 stretch，要显式 flex: none */
+/* 编辑项目弹窗顶部的 tabs 行：左 tabs、右「添加一项」（只在扩展信息页签） */
 .project-modal-bar {
   display: flex;
   align-items: center;
@@ -6682,7 +6970,7 @@ font-size: 11px;
   margin: 2px 0 14px;
 }
 /* 弹窗里不走 --chrome-active / --fill（深色下等于弹窗底，会融成一片），用弹窗层级变量 */
-.project-modal-bar .task-tabs { flex: none; background: var(--modal-well); }
+.project-modal-bar .task-tabs { background: var(--modal-well); }
 .project-modal-bar .task-tabs button.active { background: var(--modal-raised); }
 .project-modal-bar .task-create { background: var(--modal-well); }
 .project-modal-bar .task-create:hover { background: var(--modal-well-hover); }

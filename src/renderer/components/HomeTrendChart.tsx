@@ -1,7 +1,8 @@
 /**
- * 项目概况：新增趋势面积曲线（时间窗由外部切换，长区间按周聚合）。
- * 需求 / BUG / 灵感 三条曲线 + 曲线下渐变面积 + 空心数据点 + 悬停读数。
+ * 项目概况：趋势面积曲线（时间窗由外部切换，长区间按周聚合）。
+ * 若干条曲线 + 曲线下渐变面积 + 空心数据点 + 悬停读数；新增趋势与完成趋势共用。
  * 纯 SVG 手绘：尺寸跟随容器，Y 轴取整数刻度，曲线用单调三次插值（不过冲、不画到负值）。
+ * 曲线颜色靠 series key 对应的类名（req / bug / ins）绑到 CSS 变量，新 key 要补样式。
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
@@ -13,18 +14,21 @@ export interface TrendDay {
   label: string
   /** 悬浮提示用：周几 */
   weekday: string
-  req: number
-  bug: number
-  ins: number
+  /** 各序列当天的计数，key 与 series 对应 */
+  [series: string]: number | string
 }
 
-const SERIES = [
+export interface TrendSeriesDef {
+  key: string
+  label: string
+}
+
+/** 新增趋势的三条线；完成趋势只有需求与 BUG，由调用方自己传 */
+export const TREND_SERIES_CREATED: readonly TrendSeriesDef[] = [
   { key: 'req', label: '需求' },
   { key: 'bug', label: 'BUG' },
   { key: 'ins', label: '灵感' },
-] as const
-
-type SeriesKey = (typeof SERIES)[number]['key']
+]
 
 /** 面板被拉高时的最小绘图高度；实际高度由容器决定（见 .dash-chart flex:1） */
 const MIN_CHART_HEIGHT = 150
@@ -34,13 +38,12 @@ const HIT_PAD = 10
 /** 曲线下渐变面积：贴着曲线处最浓，落到底部消失（浓度按主题在 CSS 里调，按各自面积 bbox 计算） */
 const AREA_STOPS = ['0%', '55%', '100%'] as const
 
-/** 14 天合计（图例与 aria 文案共用） */
-export function trendTotals(days: TrendDay[]): Record<SeriesKey, number> {
-  return {
-    req: days.reduce((sum, day) => sum + day.req, 0),
-    bug: days.reduce((sum, day) => sum + day.bug, 0),
-    ins: days.reduce((sum, day) => sum + day.ins, 0),
-  }
+/** 时间窗内各序列合计（图例与 aria 文案共用）；不传 keys 按新增趋势的三个算 */
+export function trendTotals(days: TrendDay[], keys?: readonly string[]): Record<string, number> {
+  const list = keys ?? TREND_SERIES_CREATED.map((series) => series.key)
+  const out: Record<string, number> = {}
+  for (const key of list) out[key] = days.reduce((sum, day) => sum + (Number(day[key]) || 0), 0)
+  return out
 }
 
 /** Y 轴上界与整数刻度：取「刻度数 ≤ 4」的最小步长，避免出现 0.5 这种小数刻度 */
@@ -105,13 +108,28 @@ function areaPath(points: Array<[number, number]>, baseline: number): string {
 
 export interface HomeTrendChartProps {
   days: TrendDay[]
+  /** 画哪几条线；省略为新增趋势的三条 */
+  series?: readonly TrendSeriesDef[]
+  /** 这张图在量什么：空态、读屏与悬浮都用它组句 */
+  noun?: string
+  /** 空态下的引导语 */
+  emptyHint?: string
   /** 时间窗文案（空态与读屏提示）：如「最近 30 天」 */
   rangeLabel?: string
   /** 长区间按周聚合：读屏文案补充「按周汇总」 */
   weekly?: boolean
+  /** 被关掉的序列 key：不画线、不算刻度、不进悬浮框；图例里置灰 */
+  hiddenKeys?: readonly string[]
+  /** 点图例：传入被点序列的 key，由调用方决定开还是关 */
+  onToggleKey?: (key: string) => void
 }
 
-export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = false }: HomeTrendChartProps) {
+export function HomeTrendChart({
+  days, series = TREND_SERIES_CREATED, noun = '新增',
+  emptyHint = '新建需求 / BUG 或记录灵感后，这里会画出趋势',
+  rangeLabel = '最近 14 天', weekly = false,
+  hiddenKeys = [], onToggleKey,
+}: HomeTrendChartProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const [width, setWidth] = useState(0)
   const [height, setHeight] = useState(0)
@@ -135,13 +153,17 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
   }, [])
 
   const count = days.length
-  const totals = useMemo(() => trendTotals(days), [days])
+  /* 图例合计始终算全部序列（关掉线不影响「共多少条」）；刻度、空态与画线只看没关的 */
+  const seriesKeys = useMemo(() => series.map((item) => item.key), [series])
+  const totals = useMemo(() => trendTotals(days, seriesKeys), [days, seriesKeys])
+  const visible = useMemo(() => series.filter((item) => !hiddenKeys.includes(item.key)), [series, hiddenKeys])
+  const visibleKeys = useMemo(() => visible.map((item) => item.key), [visible])
   const max = useMemo(
-    () => days.reduce((peak, day) => Math.max(peak, day.req, day.bug, day.ins), 0),
-    [days],
+    () => days.reduce((peak, day) => visibleKeys.reduce((p, key) => Math.max(p, Number(day[key]) || 0), peak), 0),
+    [days, visibleKeys],
   )
   const scale = useMemo(() => yScale(max), [max])
-  const empty = totals.req + totals.bug + totals.ins === 0
+  const empty = visibleKeys.every((key) => totals[key] === 0)
 
   const chartHeight = Math.max(MIN_CHART_HEIGHT, height)
   const plotWidth = Math.max(1, width - MARGIN.left - MARGIN.right)
@@ -155,7 +177,7 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
   const spacing = count > 1 ? plotWidth / (count - 1) : plotWidth
   const labelStride = Math.max(1, Math.ceil(46 / Math.max(1, spacing)))
   const hasLabel = (index: number) => labelStride === 1 || (count - 1 - index) % labelStride === 0
-  const activeSeries = SERIES.filter((series) => days.some((day) => day[series.key] > 0))
+  const activeSeries = visible.filter((item) => days.some((day) => (Number(day[item.key]) || 0) > 0))
   const hoverDay = hover !== null ? days[hover] : undefined
   /* 30 天这种密点位收小圆点，避免点连成串；悬浮点始终比常态大一圈 */
   const dotRadius = count > 18 ? 2.4 : 3.2
@@ -171,12 +193,13 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
   }
 
   return (
-    <div className="dash-chart" ref={wrapRef}>
+    <div className="dash-chart">
+      <div className="dash-chart-plot" ref={wrapRef}>
       {empty ? (
         <div className="dash-chart-empty" style={{ height: chartHeight }}>
           <img className="dash-chart-empty-art" src="./branding/empty-state.png" alt="" draggable={false} />
-          <span>{rangeLabel}暂无新增</span>
-          <em>新建需求 / BUG 或记录灵感后，这里会画出趋势</em>
+          <span>{rangeLabel}暂无{noun}</span>
+          <em>{emptyHint}</em>
         </div>
       ) : width > 0 && (
         <svg
@@ -185,7 +208,7 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
           height={chartHeight}
           viewBox={`0 0 ${width} ${chartHeight}`}
           role="img"
-          aria-label={`${rangeText}新增：需求 ${totals.req} 条，BUG ${totals.bug} 条，灵感 ${totals.ins} 条`}
+          aria-label={`${rangeText}${noun}：${visible.map((item) => `${item.label} ${totals[item.key]} 条`).join('，')}`}
         >
           {/* 渐变面积：每个序列一条自上而下淡出的填充（颜色留在 CSS，主题切换不用改这里） */}
           <defs>
@@ -269,7 +292,7 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
               key={`fill-${series.key}`}
               className={`dash-chart-area ${series.key}`}
               fill={`url(#${gradientId}-${series.key})`}
-              d={areaPath(days.map((day, index) => [xAt(index), yAt(day[series.key])] as [number, number]), baseline)}
+              d={areaPath(days.map((day, index) => [xAt(index), yAt(Number(day[series.key]) || 0)] as [number, number]), baseline)}
             />
           ))}
           {/* 三条曲线 + 数据点；全 0 的序列不画线，避免三条线在基线上互相遮住 */}
@@ -277,18 +300,18 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
             <g className={`dash-chart-series ${series.key}`} key={series.key}>
               <path
                 className="dash-chart-line"
-                d={monotonePath(days.map((day, index) => [xAt(index), yAt(day[series.key])]))}
+                d={monotonePath(days.map((day, index) => [xAt(index), yAt(Number(day[series.key]) || 0)]))}
               />
               {days.map((day, index) => {
                 const focused = hover === index
                 /* 0 值不画点：三条线都贴基线时少一层彩点噪点，读数交给悬浮提示 */
-                if (!focused && day[series.key] === 0) return null
+                if (!focused && (Number(day[series.key]) || 0) === 0) return null
                 return (
                   <circle
                     key={`${series.key}-${day.key}`}
                     className={`dash-chart-dot${focused ? ' is-focus' : ''}`}
                     cx={xAt(index)}
-                    cy={yAt(day[series.key])}
+                    cy={yAt(Number(day[series.key]) || 0)}
                     r={focused ? focusRadius : dotRadius}
                   />
                 )
@@ -318,15 +341,40 @@ export function HomeTrendChart({ days, rangeLabel = '最近 14 天', weekly = fa
           <div className="dash-chart-tip-date">
             {hoverDay.label}<span>{hoverDay.weekday}</span>
           </div>
-          {SERIES.map((series) => (
-            <div className={`dash-chart-tip-row${hoverDay[series.key] === 0 ? ' is-zero' : ''}`} key={series.key}>
-              <i className={series.key} />
-              <span>{series.label}</span>
-              <b>{hoverDay[series.key]}</b>
+          {visible.map((item) => (
+            <div className={`dash-chart-tip-row${(Number(hoverDay[item.key]) || 0) === 0 ? ' is-zero' : ''}`} key={item.key}>
+              <i className={item.key} />
+              <span>{item.label}</span>
+              <b>{hoverDay[item.key]}</b>
             </div>
           ))}
         </div>
       )}
+      </div>
+
+      {/* 图例在曲线下方：点一下关掉这条线，再点恢复；至少留一条，全关掉就没图了 */}
+      <div className="dash-chart-legend" role="group" aria-label={`${noun}图例`}>
+        {series.map((item) => {
+          const off = hiddenKeys.includes(item.key)
+          /* 最后一条开着的不能再关：全关掉图就空了 */
+          const disabled = !off && visibleKeys.length === 1
+          return (
+            <button
+              type="button"
+              key={item.key}
+              className={`dash-chart-legend-item${off ? ' is-off' : ''}`}
+              aria-pressed={!off}
+              disabled={disabled}
+              title={off ? `显示${item.label}` : `隐藏${item.label}`}
+              onClick={() => onToggleKey?.(item.key)}
+            >
+              <i className={item.key} />
+              {item.label}
+              <em>{totals[item.key]}</em>
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }

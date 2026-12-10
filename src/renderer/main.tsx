@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
@@ -14,7 +14,9 @@ import { ProjectCategorySettings } from './components/ProjectCategorySettings'
 import { ProjectCategoryField } from './components/ProjectCategoryField'
 import { chevronGlyph } from './components/knowledge/icons'
 import { KnowledgePanel, type KnowledgeFocus } from './components/KnowledgePanel'
-import { HomeTrendChart, trendTotals } from './components/HomeTrendChart'
+import { HomeTrendChart, TREND_SERIES_CREATED, type TrendSeriesDef } from './components/HomeTrendChart'
+import { ReleaseTimeline, TIMELINE_KINDS, type TimelineKind } from './components/ReleaseTimeline'
+import { RecentDocs } from './components/RecentDocs'
 import { buildTrendSeries } from './trendSeries'
 
 /** MCP 凭证的客户端类型标签 */
@@ -196,6 +198,12 @@ if (runtimePlatform) {
 /* inspirations = 跨项目的全局灵感池；项目级灵感池已并入项目概况「灵感」页签，不再是独立模块 */
 type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
+/** 完成趋势只看闭环：需求 done、BUG verified；灵感没有「完成」语义，不进这张图 */
+const TREND_SERIES_DONE: readonly TrendSeriesDef[] = [
+  { key: 'req', label: '需求' },
+  { key: 'bug', label: 'BUG' },
+]
+
 /** 项目工作区内的子页；停在这些页时记下，点一级菜单「项目」回来时接着上次的位置 */
 const PROJECT_MODULES: ReadonlySet<ModuleId> = new Set(['home', 'knowledge', 'tasks', 'versions', 'activity'])
 
@@ -687,6 +695,13 @@ function App(): React.JSX.Element {
   }, [])
   /** 窗口重新获得焦点时递增：知识库面板据此静默重载（编辑中且未保存则跳过） */
   const [knowledgeRefreshTick, setKnowledgeRefreshTick] = useState(0)
+  /* 趋势图图例：两张图各自记关掉的序列（点图例开关，重启不保留） */
+  const [trendHidden, setTrendHidden] = useState<readonly string[]>([])
+  const [doneHidden, setDoneHidden] = useState<readonly string[]>([])
+  /* 发版时间线看哪类发布记录（正式 / 公测 / 内测） */
+  const [timelineKind, setTimelineKind] = useState<TimelineKind>('production')
+  const toggleHidden = (setter: Dispatch<SetStateAction<readonly string[]>>) => (key: string) =>
+    setter((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]))
   /** 后台写入后的全局信号：给「自有一份数据加载」的页面（控制舱）用来重拉 */
   const [dataChangeTick, setDataChangeTick] = useState(0)
   /** 项目概况「知识库」卡片：文档数与文件夹数；null = 尚未绑定知识库 */
@@ -1022,12 +1037,24 @@ function App(): React.JSX.Element {
     const severities = BUG_SEVERITY_OPTIONS.map(([value, label]) => ({
       label, count: bugs.filter((b) => b.severity === value).length,
     }))
-    /* 新增趋势（需求/BUG/灵感）：按所选时间窗聚合；KPI 迷你柱固定近 7 天 */
+    /* 趋势按所选时间窗聚合；KPI 迷你柱固定近 7 天。
+     * 新增看创建时间；完成看推进到闭环的那一刻（updateTime），不是创建时间——
+     * 一条上月建、今天做完的需求算在今天的完成里 */
+    const windowDays = Number(trendRange)
     const { trend, spark7 } = buildTrendSeries({
-      reqTimes: reqs.map((r) => r.createTime),
-      bugTimes: bugs.map((b) => b.createTime),
-      insTimes: projectIns.map((x) => x.createdAt),
-      windowDays: Number(trendRange),
+      series: {
+        req: reqs.map((r) => r.createTime),
+        bug: bugs.map((b) => b.createTime),
+        ins: projectIns.map((x) => x.createdAt),
+      },
+      windowDays,
+    })
+    const { trend: doneTrend } = buildTrendSeries({
+      series: {
+        req: reqs.filter((r) => r.status === 'done').map((r) => r.updateTime),
+        bug: bugs.filter((b) => b.status === 'verified').map((b) => b.updateTime),
+      },
+      windowDays,
     })
 
     return {
@@ -1036,7 +1063,8 @@ function App(): React.JSX.Element {
       reqTotal: reqs.length, reqDone,
       bugTotal: bugs.length, bugFixed,
       insTotal: projectIns.length, insAdopted,
-      reqStatus, priorities, bugStatus, severities, trend, trendTotals: trendTotals(trend),
+      reqStatus, priorities, bugStatus, severities, trend,
+      doneTrend,
       reqRate: reqs.length ? Math.round((reqDone / reqs.length) * 100) : 0,
       bugRate: bugs.length ? Math.round((bugFixed / bugs.length) * 100) : 0,
       insRate: projectIns.length ? Math.round((insAdopted / projectIns.length) * 100) : 0,
@@ -2522,10 +2550,11 @@ function App(): React.JSX.Element {
             {/* KPI 行：大数字 + 副文案 + 7 天迷你柱 */}
             <section className="dash-kpis">
               {[
-                { key: 'req', label: '需求', total: homeStats.reqTotal, sub: `${homeStats.reqTotal - homeStats.reqDone} 条待处理`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
-                { key: 'bug', label: 'BUG', total: homeStats.bugTotal, sub: `${homeStats.bugTotal - homeStats.bugFixed} 条未解决`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
+                /* 需求 / BUG / 灵感：大数字是「还要动手的」，总数放小字——用户关心的是没做完多少，不是一共多少 */
+                { key: 'req', label: '需求', total: homeStats.reqTotal - homeStats.reqDone, sub: `共 ${homeStats.reqTotal} 条`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
+                { key: 'bug', label: 'BUG', total: homeStats.bugTotal - homeStats.bugFixed, sub: `共 ${homeStats.bugTotal} 条`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
                 { key: 'ver', label: '版本', total: vers.length, sub: latestVersion ? `最新 v${latestVersion.version}` : '尚未创建', spark: null, go: () => setModule('versions') },
-                { key: 'ins', label: '灵感', total: homeStats.insTotal, sub: `${homeStats.insAdopted} 条已采纳`, spark: homeStats.spark7.ins, go: () => setHomeTab('inspiration') },
+                { key: 'ins', label: '灵感', total: homeStats.insTotal - homeStats.insAdopted, sub: `共 ${homeStats.insTotal} 条`, spark: homeStats.spark7.ins, go: () => setHomeTab('inspiration') },
                 { key: 'kb', label: '知识库', total: activeVaultStats?.docs ?? 0, sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', spark: null, go: () => setModule('knowledge') },
               ].map((kpi) => (
                 <button className={`dash-kpi dash-kpi--${kpi.key}`} key={kpi.key} onClick={kpi.go}>
@@ -2543,7 +2572,7 @@ function App(): React.JSX.Element {
               ))}
             </section>
 
-            {/* 主工作面：新增趋势曲线（时间窗切换 + X 轴日期 + Y 轴条数） */}
+            {/* 主工作面：新增 / 完成两张趋势图共用一个时间窗；时间窗切换放在第一张的头部 */}
             <section className="dash-main">
               <div className="dash-panel dash-panel--wide">
                 <div className="dash-panel-head">
@@ -2563,19 +2592,83 @@ function App(): React.JSX.Element {
                         >{label}</button>
                       ))}
                     </span>
-                    <span className="dash-legend">
-                      <span className="dash-legend-item"><i className="req" />需求<em>{homeStats.trendTotals.req}</em></span>
-                      <span className="dash-legend-item"><i className="bug" />BUG<em>{homeStats.trendTotals.bug}</em></span>
-                      <span className="dash-legend-item"><i className="ins" />灵感<em>{homeStats.trendTotals.ins}</em></span>
-                    </span>
                   </span>
                 </div>
                 <HomeTrendChart
                   days={homeStats.trend}
                   rangeLabel={`最近 ${trendRange} 天`}
                   weekly={trendRange === '90'}
+                  hiddenKeys={trendHidden}
+                  onToggleKey={toggleHidden(setTrendHidden)}
                 />
               </div>
+
+              <div className="dash-panel dash-panel--wide">
+                <div className="dash-panel-head">
+                  <span className="dash-panel-title">
+                    完成趋势
+                    {trendRange === '90' && <em className="dash-panel-note">按周汇总</em>}
+                  </span>
+                </div>
+                <HomeTrendChart
+                  days={homeStats.doneTrend}
+                  series={TREND_SERIES_DONE}
+                  noun="完成"
+                  emptyHint="需求标记已完成、BUG 标记已验证后，这里会画出趋势"
+                  rangeLabel={`最近 ${trendRange} 天`}
+                  weekly={trendRange === '90'}
+                  hiddenKeys={doneHidden}
+                  onToggleKey={toggleHidden(setDoneHidden)}
+                />
+              </div>
+            </section>
+
+            {/* 发版时间线（竖排，最新在上）| 最近更新的知识库文档 */}
+            <section className="dash-side">
+              <div className="dash-panel dash-side-panel">
+                <div className="dash-panel-head">
+                  <span className="dash-panel-title">发版时间线</span>
+                  <span className="dash-panel-tools">
+                    <span className="dash-range" role="group" aria-label="发布类型">
+                      {TIMELINE_KINDS.map(([value, label]) => (
+                        <button
+                          type="button"
+                          key={value}
+                          className={timelineKind === value ? 'active' : ''}
+                          aria-pressed={timelineKind === value}
+                          onClick={() => setTimelineKind(value)}
+                        >{label}</button>
+                      ))}
+                    </span>
+                  </span>
+                </div>
+                <ReleaseTimeline
+                  versions={vers}
+                  kind={timelineKind}
+                  onSelect={(id) => { setSelectedVersionId(id); setModule('versions') }}
+                />
+              </div>
+
+              {/* 只有绑定了知识库才显示这一栏 */}
+              {active && activeVaultRoot && (
+                <div className="dash-panel dash-side-panel">
+                  <div className="dash-panel-head">
+                    <span className="dash-panel-title">最近更新</span>
+                    <span className="dash-panel-tools">
+                      <button
+                        type="button"
+                        className="dash-link"
+                        onClick={() => setModule('knowledge')}
+                      >全部文档</button>
+                    </span>
+                  </div>
+                  <RecentDocs
+                    projectId={active.id}
+                    refreshTick={knowledgeRefreshTick}
+                    onOpen={(doc) => { setDocFocus({ projectId: active.id, vaultRoot: activeVaultRoot, path: doc.path }); setModule('knowledge') }}
+                  />
+                </div>
+              )}
             </section>
               </>
             )}
