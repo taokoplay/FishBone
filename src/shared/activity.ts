@@ -46,6 +46,45 @@ export interface CallRecordQuery {
   projectId?: string | null
 }
 
+/** 调用统计的筛选条件；都省略 = 全部 */
+export interface CallStatsQuery {
+  /** 起止时间（毫秒时间戳），按本地日历日包含 */
+  since?: number
+  until?: number
+  /** 省略查全部；null 只查没关联项目的 */
+  projectId?: string | null
+  client?: string
+  /** day（默认）= 天表；hour = 小时表，用于「今天」的 24 小时曲线 */
+  granularity?: 'day' | 'hour'
+}
+
+export interface CallStatsTotals {
+  total: number
+  ok: number
+  failed: number
+  partial: number
+  durationMs: number
+}
+
+export interface CallStats extends CallStatsTotals {
+  /** 出现过几个不同凭证（不含桌面端空值） */
+  clients: number
+  byDomain: Array<CallStatsTotals & { key: string }>
+  byAction: Array<CallStatsTotals & { key: string }>
+  /** 按本地日，key = YYYY-MM-DD，升序 */
+  byDay: Array<CallStatsTotals & { key: string }>
+  /** 按「日 × 领域」，用于曲线图；key = YYYY-MM-DD */
+  byDayDomain: Array<CallStatsTotals & { key: string; domain: string }>
+  /** 按「日 × 动作」，用于曲线图；key = YYYY-MM-DD */
+  byDayAction: Array<CallStatsTotals & { key: string; action: string }>
+  /** 按项目，key = projectId（空串表示没关联项目的记录），按次数降序 */
+  byProject: Array<CallStatsTotals & { key: string }>
+  /** 按「项目 × 领域」，用于项目表的领域列；key = projectId */
+  byProjectDomain: Array<CallStatsTotals & { key: string; domain: string }>
+  /** 按「项目 × 动作」，用于项目表的动作列；key = projectId */
+  byProjectAction: Array<CallStatsTotals & { key: string; action: string }>
+}
+
 export interface ActivitySnapshot {
   cursor: number
   active: ActivityItem[]

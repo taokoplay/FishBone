@@ -55,6 +55,7 @@ const api: DesktopApi = {
   activity: {
     get: () => ipcRenderer.invoke('activity:get'),
     list: (query) => ipcRenderer.invoke('activity:list', query),
+    stats: (query) => ipcRenderer.invoke('activity:stats', query),
     clear: () => ipcRenderer.invoke('activity:clear'),
     onChanged: (callback) => {
       const listener = (_event: unknown, snapshot: Parameters<typeof callback>[0]) => callback(snapshot)

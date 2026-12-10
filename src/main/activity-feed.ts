@@ -13,6 +13,9 @@ import type {
   CallRecord,
   CallRecordDetails,
   CallRecordQuery,
+  CallStats,
+  CallStatsQuery,
+  CallStatsTotals,
 } from '../shared/activity'
 
 export interface ActivityDescriptor {
@@ -27,6 +30,19 @@ export interface ActivityDescriptor {
 }
 export type ActivityOutcome = Exclude<ActivityPhase, 'started' | 'unknown'>
 const LEASE_MS = 60_000
+
+/** 本地日历日的 YYYY-MM-DD（统计按本地天分桶，不是 UTC） */
+/** 本地小时的 YYYY-MM-DD HH（两位小时，便于字符串排序） */
+export function hourKey(time: number): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${dayKey(time)} ${pad(new Date(time).getHours())}`
+}
+
+export function dayKey(time: number): string {
+  const date = new Date(time)
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
 const RECENT_LIMIT = 200
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const itemColumns =
@@ -64,6 +80,20 @@ export class ActivityFeed {
       CREATE UNIQUE INDEX IF NOT EXISTS changes_cursor ON activity_changes(seq);
       CREATE TABLE IF NOT EXISTS version_notices(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, version TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS call_record_details(id TEXT PRIMARY KEY NOT NULL, knowledgeOperation TEXT NOT NULL, documentPath TEXT);
+      CREATE TABLE IF NOT EXISTS activity_daily_stats(
+        day TEXT NOT NULL, source TEXT NOT NULL, client TEXT, projectId TEXT,
+        domain TEXT NOT NULL, action TEXT NOT NULL,
+        total INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, partial INTEGER NOT NULL DEFAULT 0,
+        durationMs INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(day, source, client, projectId, domain, action));
+      CREATE INDEX IF NOT EXISTS activity_daily_stats_day ON activity_daily_stats(day);
+      CREATE TABLE IF NOT EXISTS activity_hourly_stats(
+        hour TEXT NOT NULL, source TEXT NOT NULL, client TEXT, projectId TEXT,
+        domain TEXT NOT NULL, action TEXT NOT NULL,
+        total INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, partial INTEGER NOT NULL DEFAULT 0,
+        durationMs INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(hour, source, client, projectId, domain, action));
+      CREATE INDEX IF NOT EXISTS activity_hourly_stats_hour ON activity_hourly_stats(hour);
       CREATE TRIGGER IF NOT EXISTS purge_call_record_details AFTER DELETE ON operations BEGIN
         DELETE FROM call_record_details WHERE id=OLD.id;
       END;
@@ -92,6 +122,25 @@ export class ActivityFeed {
       END;`)
     this.db.prepare('INSERT OR IGNORE INTO feed_meta VALUES(1,0,?)').run(randomBytes(32))
     this.key = (this.db.prepare('SELECT secret FROM feed_meta').get() as { secret: Buffer }).secret
+    this.backfillDailyStats()
+  }
+  /**
+   * 统计表上线时把现存明细回填进去（只做一次：feed_meta 记了标记就不再跑）。
+   * 之后新记录由 finish() 实时累加；明细被滚动删除 / 手动清理都不影响统计。
+   * 用 SUM 聚合 + INSERT OR IGNORE，多进程同时启动也不会重复计。
+   */
+  private backfillDailyStats(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS stats_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), backfilled INTEGER NOT NULL)`)
+    const done = (this.db.prepare('SELECT backfilled FROM stats_meta WHERE singleton=1').get() as { backfilled: number } | undefined)?.backfilled
+    if (done) return
+    this.db
+      .exec(`INSERT OR IGNORE INTO activity_daily_stats
+        (day,source,client,projectId,domain,action,total,ok,failed,partial,durationMs)
+        SELECT strftime('%Y-%m-%d', updatedAt/1000, 'unixepoch', 'localtime'), source, client, projectId, domain, action,
+          COUNT(*), SUM(phase='succeeded'), SUM(phase='failed'), SUM(phase='partial'), SUM(MAX(0, updatedAt-startedAt))
+        FROM operations WHERE phase<>'started'
+        GROUP BY 1,2,3,4,5,6`)
+    this.db.prepare('INSERT OR REPLACE INTO stats_meta VALUES(1,1)').run()
   }
   private seq(): number {
     return (
@@ -171,9 +220,11 @@ export class ActivityFeed {
       .transaction(() => {
         const row = this.db
           .prepare(
-            "SELECT projectId,domain,subject,action FROM operations WHERE id=? AND sessionId=? AND phase IN ('started','unknown')",
+            "SELECT projectId,domain,subject,action,startedAt,client FROM operations WHERE id=? AND sessionId=? AND phase IN ('started','unknown')",
           )
-          .get(id, this.sessionId) as Pick<ActivityItem, 'projectId' | 'domain' | 'subject' | 'action'> | undefined
+          .get(id, this.sessionId) as
+            | (Pick<ActivityItem, 'projectId' | 'domain' | 'subject' | 'action'> & { startedAt: number; client: string | null })
+            | undefined
         if (!row) return
         const projectId = project && UUID.test(project) ? project : row.projectId
         const seq = this.seq()
@@ -193,8 +244,41 @@ export class ActivityFeed {
           const version = petVersionLabel(committedVersion)
           if (version) this.db.prepare('INSERT INTO version_notices(seq,id,version) VALUES(?,?,?)').run(seq, id, version)
         }
+        /* 预聚合进日统计：和明细同一事务写入，但明细被清理 / 滚动删除时统计不受影响 */
+        this.bumpDailyStats({
+          at: now,
+          projectId,
+          domain: row.domain,
+          action: row.action,
+          phase,
+          durationMs: Math.max(0, now - row.startedAt),
+          client: row.client,
+        })
       })
       .immediate()
+  }
+  /**
+   * 一行 upsert，MCP / 桌面端两个进程并发写也不会丢数。
+   * 同时写天与小时两张表：天表给 7 天 / 全部视图，小时表给「今天」的 24 小时曲线。
+   */
+  private bumpDailyStats(input: {
+    at: number; projectId: string | null; domain: string; action: string; phase: string; durationMs: number; client: string | null
+  }): void {
+    const ok = input.phase === 'succeeded' ? 1 : 0
+    const failed = input.phase === 'failed' ? 1 : 0
+    const partial = input.phase === 'partial' ? 1 : 0
+    const columns = 'source,client,projectId,domain,action,total,ok,failed,partial,durationMs'
+    const bump = (table: 'activity_daily_stats' | 'activity_hourly_stats', bucket: string, column: 'day' | 'hour') =>
+      this.db
+        .prepare(
+          `INSERT INTO ${table}(${column},${columns})
+           VALUES(?,?,?,?,?,1,?,?,?,?)
+           ON CONFLICT(${column},source,client,projectId,domain,action) DO UPDATE SET
+             total=total+1, ok=ok+excluded.ok, failed=failed+excluded.failed, partial=partial+excluded.partial, durationMs=durationMs+excluded.durationMs`,
+        )
+        .run(bucket, this.source, input.client, input.projectId, input.domain, input.action, ok, failed, partial, input.durationMs)
+    bump('activity_daily_stats', dayKey(input.at), 'day')
+    bump('activity_hourly_stats', hourKey(input.at), 'hour')
   }
   private expire(now: number): void {
     const stale = this.db
@@ -246,6 +330,80 @@ export class ActivityFeed {
       .all(after, through) as PetVersionCreated[]
   }
   /** 调用记录列表：先按项目、凭证和起始时间筛选，再取最新的已结束操作。 */
+  /**
+   * 调用统计：读预聚合的日统计表，不依赖明细是否还在。
+   * 可按时间（since/until）、项目、凭证筛；返回总量、成功率、耗时和按领域 / 动作 / 日期的分布。
+   */
+  stats(options: CallStatsQuery = {}): CallStats {
+    /* hourly：查小时表（「今天」的 24 小时曲线）；否则查天表 */
+    const byHour = options.granularity === 'hour'
+    const table = byHour ? 'activity_hourly_stats' : 'activity_daily_stats'
+    const bucket = byHour ? 'hour' : 'day'
+    const where: string[] = []
+    const params: Array<string | number> = []
+    const { since, until, projectId, client } = options
+    if (since !== undefined) { where.push(`${bucket} >= ?`); params.push(byHour ? hourKey(since) : dayKey(since)) }
+    if (until !== undefined) { where.push(`${bucket} <= ?`); params.push(byHour ? `${hourKey(until)}~` : dayKey(until)) }
+    if (projectId === null) where.push('projectId IS NULL')
+    else if (projectId !== undefined) { where.push('projectId = ?'); params.push(projectId) }
+    if (client) { where.push('client = ?'); params.push(client) }
+    const filter = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    const sum = (rows: Array<Record<string, number>>) => rows.reduce<CallStatsTotals>((acc, row) => ({
+      total: acc.total + row.total,
+      ok: acc.ok + row.ok,
+      failed: acc.failed + row.failed,
+      partial: acc.partial + row.partial,
+      durationMs: acc.durationMs + row.durationMs,
+    }), { total: 0, ok: 0, failed: 0, partial: 0, durationMs: 0 })
+    /* GROUP BY 的列必须用聚合函数求和，否则 SQLite 只返回组内任意一行 */
+    const aggregate = 'SUM(total) AS total, SUM(ok) AS ok, SUM(failed) AS failed, SUM(partial) AS partial, SUM(durationMs) AS durationMs'
+    const byDimension = (column: 'domain' | 'action' | 'day' | 'hour') =>
+      (this.db
+        .prepare(`SELECT ${column} AS key, ${aggregate} FROM ${table} ${filter} GROUP BY ${column} ORDER BY total DESC`)
+        .all(...params) as Array<Record<string, number>>)
+      .map((row) => ({ key: String(row.key), ...sum([row]) }))
+    const clients = (this.db
+      .prepare(`SELECT DISTINCT client FROM ${table} ${filter ? `${filter} AND` : 'WHERE'} client IS NOT NULL AND client <> ''`)
+      .all(...params) as Array<{ client: string }>).length
+    const total = sum(this.db
+      .prepare(`SELECT total, ok, failed, partial, durationMs FROM ${table} ${filter}`)
+      .all(...params) as Array<Record<string, number>>)
+    return {
+      ...total,
+      clients,
+      byDomain: byDimension('domain'),
+      byAction: byDimension('action'),
+      byDay: byDimension(byHour ? 'hour' : 'day').sort((a, b) => a.key.localeCompare(b.key)),
+      byDayDomain: (this.db
+        .prepare(`SELECT ${bucket} AS key, domain, ${aggregate} FROM ${table} ${filter} GROUP BY ${bucket}, domain ORDER BY ${bucket}`)
+        .all(...params) as Array<Record<string, string | number>>)
+        .map((row) => ({ key: String(row.key), domain: String(row.domain), ...sum([row as Record<string, number>]) })),
+      byDayAction: (this.db
+        .prepare(`SELECT ${bucket} AS key, action, ${aggregate} FROM ${table} ${filter} GROUP BY ${bucket}, action ORDER BY ${bucket}`)
+        .all(...params) as Array<Record<string, string | number>>)
+        .map((row) => ({ key: String(row.key), action: String(row.action), ...sum([row as Record<string, number>]) })),
+      byProjectDomain: (this.db
+        .prepare(`SELECT COALESCE(projectId,'') AS key, domain, ${aggregate} FROM ${table} ${filter} GROUP BY COALESCE(projectId,''), domain`)
+        .all(...params) as Array<Record<string, string | number>>)
+        .map((row) => ({ key: String(row.key), domain: String(row.domain), ...sum([row as Record<string, number>]) })),
+      byProjectAction: (this.db
+        .prepare(`SELECT COALESCE(projectId,'') AS key, action, ${aggregate} FROM ${table} ${filter} GROUP BY COALESCE(projectId,''), action`)
+        .all(...params) as Array<Record<string, string | number>>)
+        .map((row) => ({ key: String(row.key), action: String(row.action), ...sum([row as Record<string, number>]) })),
+      byProject: (this.db
+        .prepare(`SELECT COALESCE(projectId,'') AS key, ${aggregate} FROM ${table} ${filter} GROUP BY COALESCE(projectId,'') ORDER BY total DESC`)
+        .all(...params) as Array<Record<string, number | string>>)
+        .map((row) => ({ key: String(row.key), ...sum([row as Record<string, number>]) })),
+    }
+  }
+
+  /** 统计表里出现过的凭证名，按最近使用排序 */
+  statsClients(): string[] {
+    return (this.db
+      .prepare("SELECT client FROM activity_daily_stats WHERE client IS NOT NULL AND client <> '' GROUP BY client ORDER BY MAX(day) DESC")
+      .all() as Array<{ client: string }>).map((row) => row.client)
+  }
+
   list(options: CallRecordQuery & { limit?: number } = {}): CallRecord[] {
     const where = ["phase <> 'started'"]
     const params: Array<string | number> = []
@@ -349,6 +507,20 @@ export class ActivityRecorder {
   list(options: Parameters<ActivityFeed['list']>[0] = {}): CallRecord[] {
     try {
       return this.store()?.list(options) ?? []
+    } catch {
+      return []
+    }
+  }
+  stats(options: CallStatsQuery = {}): CallStats | null {
+    try {
+      return this.store()?.stats(options) ?? null
+    } catch {
+      return null
+    }
+  }
+  statsClients(): string[] {
+    try {
+      return this.store()?.statsClients() ?? []
     } catch {
       return []
     }

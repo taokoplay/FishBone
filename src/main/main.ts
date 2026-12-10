@@ -9,7 +9,8 @@ import os from 'node:os'
 import { registerTaokoPlay } from './taokoplay'
 import { registerUpdater } from './updater'
 import { ActivityRecorder, emptyActivitySnapshot, type ActivityDescriptor } from './activity-feed'
-import type { ActivitySnapshot, CallRecordQuery } from '../shared/activity'
+import type { ActivitySnapshot, CallRecordQuery,
+  CallStatsQuery } from '../shared/activity'
 import { DesktopPet } from './desktop-pet'
 import { CaptureInbox } from './capture/capture-inbox'
 import { CaptureWindow } from './capture/capture-window'
@@ -236,6 +237,10 @@ function registerIpc(): void {
       items: guiActivity.list({ client: query?.client, since: query?.since, projectId: query?.projectId }),
       clients: guiActivity.clients(),
     }
+  })
+  ipcMain.handle('activity:stats', (event, query?: CallStatsQuery) => {
+    authorizeActivity(event)
+    return { stats: guiActivity.stats(query), clients: guiActivity.statsClients() }
   })
   ipcMain.handle('activity:clear', (event) => { authorizeActivity(event); return { removed: guiActivity.clear() } })
   ipcMain.handle('pet:get', () => pet.enabled)
