@@ -214,7 +214,7 @@ type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>
 const SET_NAV_GROUPS = [
   { label: '个人', items: [['general', '常规', 'sliders'], ['appearance', '外观', 'sun'], ['storage', '存储', 'database']] },
   { label: '项目', items: [['categories', '项目分类', 'folder']] },
-  { label: '集成', items: [['mcp', 'MCP 与技能', 'mcp'], ['calls', '调用记录', 'clock'], ['vault-permissions', '知识库权限', 'lock']] },
+  { label: '集成', items: [['mcp', 'MCP 与技能', 'mcp'], ['vault-permissions', '知识库权限', 'lock']] },
   { label: '其他', items: [['update', '更新', 'refresh'], ['about', '关于', 'info']] },
 ] as const
 
@@ -543,10 +543,10 @@ function App(): React.JSX.Element {
   )
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
 
-  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 设置 → 集成 → 调用记录 */
+  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 首页 → 记录（MCP 调用记录） */
   useEffect(() => window.desktopApi?.activity?.onOpenPanel(() => {
-    setModule('settings')
-    setSetSection('calls')
+    setCockpitView('calls')
+    setModule('cockpit')
   }), [])
   const [mcpInfo, setMcpInfo] = useState<{
     enabled: boolean
@@ -2432,10 +2432,6 @@ function App(): React.JSX.Element {
                 </>
               )}
 
-              {setSection === 'calls' && (
-                <CallRecordsSettings projects={projects} />
-              )}
-
               {setSection === 'vault-permissions' && (
                 <VaultPermissionSettings projects={projects} />
               )}
@@ -2488,6 +2484,8 @@ function App(): React.JSX.Element {
             </div>
         ) : needProject ? (
           <Empty title={categoryFilter === null ? "还没有项目" : "此分类还没有项目"} hint="点击左侧「＋ 新项目」开始" />
+        ) : module === 'cockpit' && cockpitView === 'calls' ? (
+          <CallRecordsSettings projects={projects} />
         ) : module === 'cockpit' ? (
           <CockpitPage
             projects={projects}

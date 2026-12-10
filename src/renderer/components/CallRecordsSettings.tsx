@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ActivityAction, ActivityPhase, ActivitySubject, CallRecord, KnowledgeOperation } from '../../shared/activity'
+import type { ActivityPhase, ActivitySubject, CallRecord, CallStats, KnowledgeOperation } from '../../shared/activity'
 import { isProjectIconUrl } from '../../shared/models'
 import type { Project } from '../../shared/models'
 import { Modal } from './Modal'
 import { Select } from './common/Select'
 import { toast } from './common/Toast'
 import { CallRecordDetailDrawer } from './CallRecordDetailDrawer'
+import { CallRecordStats } from './CallRecordStats'
+import { CallRecordProjectStats } from './CallRecordProjectStats'
+import { ACTION_LABELS } from './CallRecordStats.labels'
 import './CallRecordsSettings.css'
 
 type Range = 'today' | '7d' | 'all'
@@ -16,9 +19,6 @@ const RANGES: Array<{ id: Range; label: string }> = [
   { id: 'all', label: '全部' },
 ]
 
-const ACTION_LABELS: Record<ActivityAction, string> = {
-  read: '读取', create: '新建', bind: '关联', update: '修改', append: '追加', move: '移动', delete: '删除',
-}
 
 const SUBJECT_LABELS: Record<ActivitySubject, string> = {
   vault: '知识库', folder: '文件夹', document: '文档', version: '版本', build: '测试包',
@@ -56,17 +56,17 @@ function formatTime(timestamp: number): string {
 export function CallRecordsSettings({ projects }: { projects: Project[] }): React.JSX.Element {
   const [range, setRange] = useState<Range>('7d')
   const [client, setClient] = useState('all')
-  const [projectSelection, setProjectSelection] = useState('all')
   const [items, setItems] = useState<CallRecord[]>([])
   const [clients, setClients] = useState<string[]>([])
+  const [stats, setStats] = useState<CallStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [clearOpen, setClearOpen] = useState(false)
+  /* 页面分段：概况 = 指标 + 曲线 + 项目统计，明细 = 流水 */
+  const [tab, setTab] = useState<'overview' | 'records'>('overview')
   const [detail, setDetail] = useState<CallRecord | null>(null)
   const latestRequest = useRef(0)
 
   const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
-  const projectFilter = projectSelection === 'unlinked' || projectsById.has(projectSelection) ? projectSelection : 'all'
-  const projectId = projectFilter === 'unlinked' ? null : projectFilter === 'all' ? undefined : projectFilter
 
   const since = useMemo(() => {
     if (range === 'today') return new Date().setHours(0, 0, 0, 0)
@@ -77,7 +77,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   const load = useCallback(() => {
     const request = ++latestRequest.current
     setLoading(true)
-    window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since, projectId })
+    window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since })
       .then((data) => {
         if (request !== latestRequest.current) return
         setItems(data.items)
@@ -93,7 +93,17 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
       .finally(() => {
         if (request === latestRequest.current) setLoading(false)
       })
-  }, [client, projectId, since])
+    /* 统计独立加载：读预聚合表，列表被清理后数字仍在 */
+    const statsRequest = request
+    window.desktopApi?.activity.stats({
+      client: client === 'all' ? undefined : client,
+      since,
+      /* 选「今天」时按小时看 24 小时曲线；其余按天 */
+      granularity: range === 'today' ? 'hour' : 'day',
+    })
+      .then((data) => { if (statsRequest === latestRequest.current) setStats(data.stats) })
+      .catch(() => undefined)
+  }, [client, since, range])
 
   useEffect(() => { load() }, [load])
   useEffect(() => window.desktopApi?.activity.onChanged(load), [load])
@@ -107,12 +117,25 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   }
 
   return (
-    <>
-      <h4>调用记录</h4>
-      <p className="set-hint">
-        Agent（MCP）与桌面端对项目的操作流水，按凭证区分来源。记录只存在本机，最近的记录会自动清理；
-        成功读取单篇文档时会记录知识库内的相对路径。这里可以按项目、凭证和时间筛选，也可以手动清空。
-      </p>
+    <div className="cockpit calls-page">
+      <header className="calls-head">
+        <h1>调用记录</h1>
+        <p className="cockpit-sub">
+          Agent（MCP）与桌面端对项目的操作流水，按凭证区分来源。明细只保留最近几天，清理明细不影响统计数据。
+        </p>
+      </header>
+
+      <div className="task-tabs calls-tabs" role="group" aria-label="记录视图">
+        {([['overview', '概况'], ['records', '明细']] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={tab === id ? 'active' : undefined}
+            aria-pressed={tab === id}
+            onClick={() => setTab(id)}
+          >{label}</button>
+        ))}
+      </div>
 
       <div className="calls-toolbar">
         <div className="set-tabs calls-range">
@@ -127,20 +150,6 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
         </div>
         <div className="calls-actions">
           <Select
-            value={projectFilter}
-            options={[
-              { value: 'all', label: '全部项目' },
-              { value: 'unlinked', label: '无关联项目' },
-              ...projects.map(({ id, name }) => ({ value: id, label: name })),
-            ]}
-            onChange={(value) => {
-              setProjectSelection(value)
-              setDetail(null)
-            }}
-            menuMaxWidth={224}
-            searchable
-          />
-          <Select
             value={client}
             options={[{ value: 'all', label: '全部凭证' }, ...clients.map((name) => ({ value: name, label: name }))]}
             onChange={setClient}
@@ -151,7 +160,18 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
         </div>
       </div>
 
-      <div className="calls-list" role="list">
+      {tab === 'overview' && (
+        <>
+          <CallRecordStats
+            stats={stats}
+            granularity={range === 'today' ? 'hour' : 'day'}
+            rangeLabel={RANGES.find((item) => item.id === range)?.label ?? ''}
+          />
+          <CallRecordProjectStats stats={stats} projects={projects} />
+        </>
+      )}
+
+      {tab === 'records' && <div className="calls-list" role="list">
         {loading && items.length === 0 ? (
           <p className="calls-empty" role="status">正在读取调用记录…</p>
         ) : items.length === 0 ? (
@@ -202,7 +222,7 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
             </div>
           )
         })}
-      </div>
+      </div>}
 
       {detail && <CallRecordDetailDrawer record={detail} projects={projects} onClose={() => setDetail(null)} />}
 
@@ -215,8 +235,8 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
           <button className="btn-primary" onClick={clearAll}>清理</button>
         </>}
       >
-        <p className="modal-text">将删除本机保存的全部调用记录，操作不可撤销。桌面端和 Agent 的项目数据不受影响。</p>
+        <p className="modal-text">将删除本机保存的全部调用记录明细，操作不可撤销；上方统计不会受影响。桌面端和 Agent 的项目数据不受影响。</p>
       </Modal>
-    </>
+    </div>
   )
 }

@@ -1,4 +1,4 @@
-/* 设置 → 集成 → 调用记录 */
+/* 首页 → 记录：调用统计与流水 */
 .calls-toolbar {
   display: flex;
   align-items: center;
@@ -203,3 +203,148 @@
 .calls-detail-md .md-hr { margin: 12px 0; }
 .calls-detail-md .md-image { max-width: 100%; border-radius: 8px; }
 .calls-detail-error { margin: 0; color: var(--danger); font-size: 13px; }
+
+/* ── 调用统计 ──
+ * 4 张指标卡 + 领域/动作两张横向占比条；筛选器与列表共用，数据不随明细清理变化 */
+.calls-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.calls-stat-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.calls-stat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.calls-stat-label { font-size: 11.5px; color: var(--muted); }
+.calls-stat-value { font-size: 22px; font-weight: 600; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.calls-stat-value.is-warn { color: var(--type-bug); }
+.calls-stat-sub { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.calls-stat-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+/* 曲线图容器：卡片内留出绘图高度，HomeTrendChart 自己按容器尺寸画 */
+.calls-stat-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.calls-stat-chart-title { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+.calls-stat-plot { height: 170px; display: flex; }
+
+@container (max-width: 720px) {
+  .calls-stat-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calls-stat-charts { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── 记录页外壳 ──
+ * 沿用 .cockpit 的左右留白（24px clamp(16px, 2.7vw, 40px) 32px），标题字号与待办页同级 */
+.calls-page { gap: 16px; }
+.calls-head h1 {
+  margin: 0 0 6px;
+  font-size: clamp(22px, 2.8vw, 34px);
+  line-height: 1.18;
+  font-weight: 720;
+}
+.calls-head .cockpit-sub { max-width: 720px; }
+/* 标题下的分段 tabs：与项目里的 .task-tabs 同款，靠左不撑满 */
+.calls-tabs { align-self: flex-start; }
+
+.calls-toolbar { margin: 0 0 4px; }
+
+/* 分析页只要分布图时，让两张图占满整宽 */
+.calls-stats.is-charts .calls-stat-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* 项目表顶部：按领域 / 按动作全部项的次数，一行一个维度 */
+.calls-project-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.calls-project-total-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.calls-project-total-label {
+  flex: none;
+  width: 48px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ── 按项目统计：套用控制舱「项目进度」表的视觉 ──
+ * .cockpit-hrow 自带行分隔线 / 悬浮底色 / 最小高度，这里只补列数可变后的对齐 */
+.calls-project-card { margin-top: 4px; }
+.calls-project-grid {
+  display: grid;
+  gap: 10px;
+  padding: 9px 16px;
+  min-height: 48px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+}
+.calls-project-grid.head {
+  /* 表头比数据行高一点：分组边界更清楚 */
+  min-height: 42px;
+  color: var(--muted);
+  font-size: 11.5px;
+  background: var(--cockpit-header);
+  border-bottom: 1px solid var(--line);
+}
+.calls-project-grid:last-child { border-bottom: 0; }
+/* 数字列：右对齐 + 等宽数字；0 值淡出 */
+.calls-project-grid > .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.calls-project-grid > .num.strong { color: var(--ink); font-weight: 600; }
+.calls-project-grid > .num.is-warn { color: var(--type-bug); }
+.calls-project-grid > .num.is-zero { color: var(--muted); opacity: 0.45; }
+/* 维度列（领域 / 动作）数字居中：到两侧分隔线的距离对称 */
+.calls-project-grid > .num.center { text-align: center; }
+/* 分组竖线：40px 空列，1px 线画在列正中，两侧各约 20px；撑满行高贯穿整行 */
+.calls-project-grid > .col-sep {
+  position: relative;
+  align-self: stretch;
+  justify-self: stretch;
+}
+.calls-project-grid > .col-sep::before {
+  content: '';
+  position: absolute;
+  /* 线画在分隔列（36px）内部正中 */
+  left: calc(18px - 0.5px);
+  width: 1px;
+  /* 向上下各多画 10px（= 行间 gap），相邻行的线首尾相接，整列连续 */
+  top: -19px;
+  bottom: -20px;
+  background: var(--line);
+}
+/* 首行（表头）：只向下延伸，不越过卡片顶 */
+.calls-project-grid.head > .col-sep::before { top: 0; }
+/* 最后一行：不越过卡片底 */
+.calls-project-grid:last-child > .col-sep::before { bottom: 0; }
+/* 列数随维度项变化：窄容器不藏列，横向滚动 */
+.calls-project-card { overflow-x: auto; }
+.calls-project-grid { min-width: fit-content; }
