@@ -448,7 +448,7 @@ function inputSchemaFor(name: string) {
           name: { type: 'string', description: '可选：文件名前缀，默认 openapi；落盘为 <name>.openapi.yaml' },
           path: { type: 'string', description: '可选：相对知识库根目录的目标路径（.yaml / .yml / .json）；省略时按 get_organization_rules 定目录' },
           openapi: { type: 'string', description: 'OpenAPI 3.x / Swagger 2.0 文档全文（JSON 或 YAML）。二选一；传这个时文件内容就是它本身（JSON 时序列化，YAML 时原样）' },
-          endpoints: { type: 'array', description: '没有 OpenAPI 文件时二选一：[{ method, path, summary?, description?, tags?, params?, body?, responses? }]，FishBone 转成 OpenAPI 3.0 落盘', items: { type: 'object' } },
+          endpoints: { type: 'array', description: '没有 OpenAPI 文件时二选一：[{ method, path, summary?, description?, tags?, params?, body?, responses? }]，FishBone 转成 OpenAPI 3.0 落盘。body.fields / responses[].fields 每项 { name, type?, required?, description?, children? }；object / array<object> 字段可用 children 传子字段（同结构递归），接口视图里渲染成可逐级展开的层级', items: { type: 'object' } },
           title: { type: 'string', description: 'endpoints 方式时的文档标题，默认项目名' },
           version: { type: 'string', description: 'endpoints 方式时的文档版本，默认 1.0.0' },
           baseUrl: { type: 'string', description: 'endpoints 方式时的 servers[0].url' },

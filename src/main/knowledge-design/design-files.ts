@@ -5,7 +5,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Project } from '../../shared/models'
-import type { DevApiDesign } from '../../shared/api-design'
+import type { DevApiDesign, DevApiField } from '../../shared/api-design'
 import { createDbmlCompiler, parseDbmlWith, serializeDbml } from '../../shared/dbml-model'
 import * as dbmlParse from '@dbml/parse'
 import { introspectSqliteFile } from './sqlite-introspect'
@@ -87,6 +87,25 @@ export async function designTargetPath(
   return { path: target, locked: access.writeDenied(target) }
 }
 
+/** 字段 → OpenAPI schema 节点：children 写成嵌套 properties（array<…> 把子结构放进 items），与解析层的展开规则互逆 */
+function fieldToSchema(field: DevApiField): Record<string, unknown> {
+  const node: Record<string, unknown> = {}
+  if (field.children?.length) {
+    const properties = Object.fromEntries(field.children.map((child) => [child.name, fieldToSchema(child)]))
+    if ((field.type ?? '').startsWith('array<')) {
+      node.type = 'array'
+      node.items = { type: 'object', properties }
+    } else {
+      node.type = 'object'
+      node.properties = properties
+    }
+  } else {
+    node.type = field.type || 'string'
+  }
+  if (field.description !== undefined) node.description = field.description
+  return node
+}
+
 /** 把 Agent 推送的 endpoints 摊成 OpenAPI 3.0 文档对象 */
 export function endpointsToOpenApi(design: DevApiDesign, options: { title?: unknown; version?: unknown; baseUrl?: unknown; projectName: string }): Record<string, unknown> {
   const paths: Record<string, Record<string, unknown>> = {}
@@ -105,7 +124,7 @@ export function endpointsToOpenApi(design: DevApiDesign, options: { title?: unkn
           ? {
             content: {
               [response.contentType || 'application/json']: {
-                ...(response.fields?.length ? { schema: { type: 'object', properties: Object.fromEntries(response.fields.map((field) => [field.name, { type: field.type || 'string', description: field.description }])) } } : {}),
+                ...(response.fields?.length ? { schema: { type: 'object', properties: Object.fromEntries(response.fields.map((field) => [field.name, fieldToSchema(field)])) } } : {}),
                 ...(response.example ? { example: safeJson(response.example) } : {}),
               },
             },
@@ -123,7 +142,7 @@ export function endpointsToOpenApi(design: DevApiDesign, options: { title?: unkn
       requestBody: endpoint.body ? {
         description: endpoint.body.description,
         content: { [endpoint.body.contentType || 'application/json']: {
-          ...(endpoint.body.fields?.length ? { schema: { type: 'object', properties: Object.fromEntries(endpoint.body!.fields!.map((field) => [field.name, { type: field.type || 'string', description: field.description }])) } } : {}),
+          ...(endpoint.body.fields?.length ? { schema: { type: 'object', properties: Object.fromEntries(endpoint.body!.fields!.map((field) => [field.name, fieldToSchema(field)])) } } : {}),
           ...(endpoint.body.example ? { example: safeJson(endpoint.body.example) } : {}),
         } },
       } : undefined,

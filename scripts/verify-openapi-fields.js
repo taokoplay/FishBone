@@ -234,3 +234,38 @@ const mapFields = apiDesignFromOpenApi({
 assert.strictEqual(mapFields.find((f) => f.name === 'extra').children, undefined, '无 properties 的自由对象没有 children')
 
 console.log('verify-openapi-fields: OK')
+
+/* ── 场景六：MCP endpoints 推送 → normalize 收 children → 序列化嵌套 schema → 解析回 children 闭环 ── */
+const { normalizeApiDesign } = require('../dist/main/knowledge-design/api-design-normalize.js')
+const { endpointsToOpenApi } = require('../dist/main/knowledge-design/design-files.js')
+const pushed = {
+  endpoints: [{
+    method: 'GET',
+    path: '/orders',
+    summary: '订单列表',
+    tags: ['订单'],
+    responses: [{
+      status: 200,
+      description: 'OK',
+      contentType: 'application/json',
+      fields: [
+        { name: 'code', type: 'integer', description: '业务码' },
+        {
+          name: 'data', type: 'object', description: '分页数据',
+          children: [
+            { name: 'total', type: 'integer' },
+            {
+              name: 'items', type: 'array<object>',
+              children: [{ name: 'id', type: 'string' }],
+            },
+          ],
+        },
+      ],
+    }],
+  }],
+}
+const roundtrip = apiDesignFromOpenApi(endpointsToOpenApi(normalizeApiDesign(pushed), { projectName: '闭环' }))
+const rtData = roundtrip.endpoints[0].responses[0].fields.find((f) => f.name === 'data')
+assert.ok(rtData?.children?.length === 2, 'endpoints 推送的嵌套 children 应在落盘-解析后保留')
+assert.strictEqual(rtData.children.find((f) => f.name === 'items').children[0].name, 'id', '两层 children 闭环保留')
+console.log('verify-openapi-fields: endpoints roundtrip OK')

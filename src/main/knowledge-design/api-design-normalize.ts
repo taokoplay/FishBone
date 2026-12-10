@@ -32,14 +32,21 @@ function bool(value: unknown): boolean | undefined {
 
 const PARAM_LOCATIONS = new Set(['path', 'query', 'header', 'cookie'])
 
-function normalizeFields(value: unknown): DevApiField[] | undefined {
+function normalizeFields(value: unknown, label = 'fields', depth = 0): DevApiField[] | undefined {
   if (!Array.isArray(value)) return undefined
+  if (depth > 5) return undefined
   const fields: DevApiField[] = []
   for (const [index, entry] of value.entries()) {
-    const item = raw(entry, `fields[${index}]`)
+    const item = raw(entry, `${label}[${index}]`)
     const name = text(item.name)
     if (!name) continue
-    fields.push({ name, type: text(item.type), required: bool(item.required), description: text(item.description) })
+    fields.push({
+      name,
+      type: text(item.type),
+      required: bool(item.required),
+      description: text(item.description),
+      children: normalizeFields(item.children, `${label}[${index}].children`, depth + 1),
+    })
   }
   return fields.length ? fields : undefined
 }

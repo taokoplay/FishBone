@@ -1,7 +1,7 @@
 ---
 name: fishbone-skills
-version: 29
-updated: 2026-12-09
+version: 30
+updated: 2026-12-10
 minApp: 0.7.0
 description: FishBone MCP 使用地图。用于登记需求/BUG、盘点项目模块与开发进度、发现功能缺口、完善已有需求、记录灵感、维护版本或操作知识库。按上下文拆解复合请求，盘点默认只读，登记需求进需求池，明确要求存档才写知识库。
 ---
@@ -154,7 +154,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 - **分工**：`get_organization_rules` 管「放哪里」，`get_document_guide` 管「怎么写」。写任何文档前先取规范：`type=general` 通用 10 条，`database` 数据库设计模板，`api` 接口文档模板。
 - 文档开头固定两行：一行「适用范围」，一行「适用版本 · 最后核验 YYYY-MM-DD」；事实带证据，未核实的写「待确认」。
 - 数据库设计用 **DBML 单文件**（`schema.dbml`），结构调整方都在里面，不再写 Markdown 字段表；知识库点开按扩展名渲染表结构 / ER 图。字段语义写字段 note、引用行为写 Ref 的 delete/update、单表职责与取舍写 Table Note；字段 note 里的 `→ 表.列` 与 JSON 结构在视图里分别是可点跳转链接和可展开字段表（写法见下）。**跨表**的身份 / 时间 / 级联约定另写 `设计原则.md`（DBML 视图不渲染 `Project` Note）。
-- 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）：请求参数、响应结构、状态码都写在 OpenAPI 里，知识库接口视图会自己渲染成三列表格，不要再手抄一遍 Markdown。
+- 接口文档优先 **OpenAPI 文件**（`openapi.yaml`）：请求参数、响应结构、状态码都写在 OpenAPI 里，知识库接口视图会自己渲染成三列表格，不要再手抄一遍 Markdown。嵌套 object / array<object> 字段在视图里是可逐级展开的层级（OpenAPI schema 嵌套 properties 自动展开；endpoints 方式用 fields[].children 传子字段）。
 - 一个接口该说清的仍是四件事——请求参数、响应字段 + 脱敏示例、错误码、副作用与幂等——只是它们落在 OpenAPI 的 `parameters` / `requestBody` / `responses` / `description` 里，不是 Markdown 表格。只有鉴权、错误格式、分页这类**跨接口**约定写 `接口约定.md`。
 - 默认七类分组：产品规划 / 用户研究 / 需求说明 / 技术方案 / 设计文档 / 发布记录 / 复盘总结；Vault 里已有的分组优先。
 - `path` 必须是**相对知识库根目录**的路径；`create_document` 未带 `.md` 会自动补。
@@ -188,7 +188,7 @@ FishBone 相关技能不止这一个。按意图选，**专项技能优先于本
 
 #### 接口（OpenAPI）
 
-- `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。
+- `sync_api_design` 二选一：`openapi` 全文（JSON 或 YAML 原样落盘）；或 `endpoints` 数组（method / path / summary / tags / params / body / responses），FishBone 转成 OpenAPI 3.0。body.fields / responses[].fields 每项 `{ name, type?, required?, description?, children? }`，复杂结构优先用 openapi 全文。
 - **接口分类：一个业务模块一个组，组里直接就是接口**。`tags: ['账号']` + `summary: '添加账号'`。知识库接口视图按 tag 渲染成可折叠的树（只取第一个 tag，无 tag 归「默认」）。
   - **tag 只写业务模块名（一层）**：账号 / 书架 / 阅读 / 同步，按产品功能分，不按技术层次（不要 `v1` / `internal` / `controller`）
   - **操作名写 `summary`**，动词+对象（`添加账号` / `删除账号` / `编辑账号`）；不要只写 `添加`、`删除`，否则列表里分不清删的是什么；同模块下 summary 不要重名
