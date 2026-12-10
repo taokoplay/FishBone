@@ -156,11 +156,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .collapse-btn:hover { background: var(--rail-hover); color: var(--ink); }
 
 /* 顶栏更新指示：固定在收起按钮右侧，不参与标题的流式定位 */
+/* 顶栏流式排列：跟随收起侧栏占位按钮之后，不再写死像素定位（旧布局遗留，会盖到交通灯区） */
 .topbar-update-badge {
-  position: absolute;
-  left: 118px;
-  top: 50%;
-  transform: translateY(-50%);
+  position: static;
+  flex: none;
   z-index: 5;
   display: inline-flex;
   align-items: center;

@@ -123,12 +123,33 @@ export class ActivityFeed {
     this.db.prepare('INSERT OR IGNORE INTO feed_meta VALUES(1,0,?)').run(randomBytes(32))
     this.key = (this.db.prepare('SELECT secret FROM feed_meta').get() as { secret: Buffer }).secret
     this.backfillDailyStats()
+    this.backfillHourlyStats()
   }
   /**
    * 统计表上线时把现存明细回填进去（只做一次：feed_meta 记了标记就不再跑）。
    * 之后新记录由 finish() 实时累加；明细被滚动删除 / 手动清理都不影响统计。
    * 用 SUM 聚合 + INSERT OR IGNORE，多进程同时启动也不会重复计。
    */
+  /**
+   * 小时表上线时把今天以前的现存明细回填进去（stats_meta 记了标记就不再跑）。
+   * 今天 0 点之后的记录由 finish() 实时累加，不动，避免与并发写入重复计。
+   */
+  private backfillHourlyStats(): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS stats_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), backfilled INTEGER NOT NULL)`)
+    const startOfDay = new Date()
+    startOfDay.setHours(0, 0, 0, 0)
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO activity_hourly_stats
+          (hour,source,client,projectId,domain,action,total,ok,failed,partial,durationMs)
+         SELECT strftime('%Y-%m-%d %H', updatedAt/1000, 'unixepoch', 'localtime'), source, client, projectId, domain, action,
+           COUNT(*), SUM(phase='succeeded'), SUM(phase='failed'), SUM(phase='partial'), SUM(MAX(0, updatedAt-startedAt))
+         FROM operations WHERE phase<>'started' AND updatedAt < ?
+         GROUP BY 1,2,3,4,5,6`,
+      )
+      .run(startOfDay.getTime())
+  }
+
   private backfillDailyStats(): void {
     this.db.exec(`CREATE TABLE IF NOT EXISTS stats_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), backfilled INTEGER NOT NULL)`)
     const done = (this.db.prepare('SELECT backfilled FROM stats_meta WHERE singleton=1').get() as { backfilled: number } | undefined)?.backfilled

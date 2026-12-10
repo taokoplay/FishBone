@@ -378,8 +378,19 @@ function App(): React.JSX.Element {
     }
   }
   const [expanded, setExpanded] = useState<string | null>(null)
+  /** 设置「进入项目」的当前值；改动写 localStorage，selectProject 每次现读，所以这里只驱动 Select 重渲染 */
+  const [startModulePref, setStartModulePref] = useState<'home' | 'knowledge' | 'tasks' | 'versions'>(
+    () => {
+      const saved = localStorage.getItem('fb.startModule')
+      return saved === 'knowledge' || saved === 'tasks' || saved === 'versions' ? saved : 'home'
+    },
+  )
+  /* 应用启动进入的模块 = 设置里的「进入项目」（选中项目时默认跳的界面）；无记录时进首页控制舱 */
   const [module, setModule] = useState<ModuleId>(
-    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'cockpit'),
+    () => {
+      const saved = localStorage.getItem('fb.startModule')
+      return saved === 'knowledge' || saved === 'tasks' || saved === 'versions' ? saved : 'cockpit'
+    },
   )
   /* 上次离开项目工作区时停在哪个子页：一级菜单「项目」回来时用它，而不是永远回概况 */
   const lastProjectModuleRef = useRef<ModuleId>('home')
@@ -388,9 +399,6 @@ function App(): React.JSX.Element {
   }, [module])
   /** 首页（控制舱）当前视图；目前只有「待办」= 控制舱这页，后续视图往 CockpitRail 的清单里加 */
   const [cockpitView, setCockpitView] = useState<CockpitViewId>('todos')
-  const [startModule, setStartModule] = useState<'home' | 'knowledge'>(
-    () => (localStorage.getItem('fb.startModule') === 'knowledge' ? 'knowledge' : 'home'),
-  )
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
@@ -978,11 +986,19 @@ function App(): React.JSX.Element {
     setExpanded(id)
   }
 
+  /** 设置「进入项目」：选中项目时默认跳的界面（home / knowledge / tasks / versions） */
+  const enterModuleOf = (): ModuleId => {
+    const saved = localStorage.getItem('fb.startModule')
+    return saved === 'knowledge' || saved === 'tasks' || saved === 'versions' ? saved : 'home'
+  }
+
   function selectProject(id: string) {
     if (activeProject === id && expanded === id) { setExpanded(null); return }
+    const switching = activeProject !== null && activeProject !== id
     setActiveProject(id)
     setExpanded(id)
-    setModule('home')
+    /* 点击项目 = 回上次停留的板块（缓存）；从项目 A 切到项目 B = 按「进入项目」设置跳转 */
+    setModule(switching ? enterModuleOf() : lastProjectModuleRef.current)
   }
 
   function loadTasks(projectId: string) {
@@ -1957,17 +1973,19 @@ function App(): React.JSX.Element {
                   <div className="set-caption">启动</div>
                   <div className="set-group">
                     <div className="set-item">
-                      <div><div className="t">启动时打开</div><div className="d">应用启动后默认进入的模块</div></div>
+                      <div><div className="t">进入项目</div><div className="d">选中项目时默认进入的界面，应用启动后也进入这里</div></div>
                       <Select
-                        value={startModule}
+                        value={startModulePref}
                         options={[
-                          { value: 'home', label: '项目首页' },
+                          { value: 'home', label: '项目概况' },
                           { value: 'knowledge', label: '知识库' },
+                          { value: 'tasks', label: '任务清单' },
+                          { value: 'versions', label: '版本迭代' },
                         ]}
                         onChange={(next) => {
-                          const value = next === 'knowledge' ? 'knowledge' : 'home'
-                          setStartModule(value)
+                          const value = next
                           localStorage.setItem('fb.startModule', value)
+                          setStartModulePref(value as typeof startModulePref)
                         }}
                       />
                     </div>
