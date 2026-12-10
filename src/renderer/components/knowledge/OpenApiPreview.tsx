@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { DevApiDesign, DevApiEndpoint } from '../../../shared/api-design'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import type { DevApiDesign, DevApiEndpoint, DevApiField } from '../../../shared/api-design'
 import { apiDesignFromOpenApi } from '../../../shared/openapi-parse'
 import { apiTagCount, apiTagPaths, buildApiTagTree, type DevApiTagNode } from '../../../shared/api-design'
 import { findMatchOffsets } from '../../../shared/text-find'
@@ -36,34 +36,82 @@ function endpointSearchText(endpoint: DevApiEndpoint): string {
     endpoint.summary ?? '', endpoint.description ?? '',
     ...(endpoint.tags ?? []),
   ]
+  /* 嵌套子字段也算命中：搜 data.userId 能定位到响应里展开 data 后可见的那个接口 */
+  const collectFields = (fields: DevApiField[]) => {
+    for (const field of fields) {
+      parts.push(field.name, field.type ?? '', field.description ?? '')
+      if (field.children) collectFields(field.children)
+    }
+  }
   for (const param of endpoint.params ?? []) parts.push(param.name, param.type ?? '', param.description ?? '', param.example ?? '')
-  for (const field of endpoint.body?.fields ?? []) parts.push(field.name, field.type ?? '', field.description ?? '')
+  if (endpoint.body?.fields) collectFields(endpoint.body.fields)
   if (endpoint.body?.example) parts.push(endpoint.body.example)
   for (const response of endpoint.responses ?? []) {
     parts.push(String(response.status), response.description ?? '')
-    for (const field of response.fields ?? []) parts.push(field.name, field.type ?? '', field.description ?? '')
+    if (response.fields) collectFields(response.fields)
     if (response.example) parts.push(response.example)
   }
   return parts.join('\n')
 }
 
-/** 字段表：三列，必填用字段名后的 `*` 标记，省掉一整列空白 */
+const FIELD_CHEVRON = (
+  <svg
+    width="10" height="10" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+)
+
+/** 字段表：三列，必填用字段名后的 `*` 标记，省掉一整列空白。
+    object / array<object> 的嵌套子字段默认收起，点字段名前的箭头逐级展开，缩进区分层级 */
 function FieldTable({ fields }: { fields: NonNullable<DevApiEndpoint['body']>['fields'] }) {
+  /* 展开状态键用字段的完整路径（data.items.book），同级重名或跨层同名互不影响 */
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   if (!fields || fields.length === 0) return null
+  const toggle = (key: string) => setExpanded((current) => {
+    const next = new Set(current)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    return next
+  })
+  const renderRows = (items: DevApiField[], depth: number, prefix: string): ReactElement[] =>
+    items.flatMap((field) => {
+      const key = prefix ? `${prefix}.${field.name}` : field.name
+      const hasChildren = Boolean(field.children?.length)
+      const isOpen = hasChildren && expanded.has(key)
+      const row = (
+        <tr key={key} className={`api-field-row${hasChildren ? ' has-children' : ''}`}>
+          <td style={{ '--depth': depth } as CSSProperties}>
+            {hasChildren ? (
+              <button
+                type="button"
+                className={`api-field-chevron${isOpen ? ' open' : ''}`}
+                aria-expanded={isOpen}
+                aria-label={isOpen ? `收起 ${field.name} 的子字段` : `展开 ${field.name} 的子字段`}
+                onClick={() => toggle(key)}
+              >
+                {FIELD_CHEVRON}
+              </button>
+            ) : (
+              <span className="api-field-spacer" aria-hidden="true" />
+            )}
+            <code>{field.name}</code>
+            {field.required && <span className="api-required" title="必填">*</span>}
+          </td>
+          <td><code className="api-type">{field.type || 'string'}</code></td>
+          <td>{field.description || ''}</td>
+        </tr>
+      )
+      const childRows = isOpen && field.children ? renderRows(field.children, depth + 1, key) : []
+      return [row, ...childRows]
+    })
   return (
     <table className="api-fields">
       <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
       <tbody>
-        {fields.map((field) => (
-          <tr key={field.name}>
-            <td>
-              <code>{field.name}</code>
-              {field.required && <span className="api-required" title="必填">*</span>}
-            </td>
-            <td><code className="api-type">{field.type || 'string'}</code></td>
-            <td>{field.description || ''}</td>
-          </tr>
-        ))}
+        {renderRows(fields, 0, '')}
       </tbody>
     </table>
   )

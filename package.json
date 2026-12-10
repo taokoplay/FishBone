@@ -44,6 +44,7 @@
     "verify:task-page": "node scripts/verify-task-page.js",
     "bench:lists": "node scripts/bench-lists.js",
     "verify:openapi-detect": "node scripts/verify-openapi-detect.js",
+    "verify:openapi-fields": "node scripts/verify-openapi-fields.js",
     "verify:find": "node scripts/verify-find-offsets.js",
     "verify:dbml-note": "node scripts/verify-dbml-note.js"
   },

@@ -20,6 +20,8 @@ export interface DevApiField {
   type?: string
   required?: boolean
   description?: string
+  /** object / array<object> 的子字段（递归摊平），视图可展开；循环引用按深度上限截断 */
+  children?: DevApiField[]
 }
 
 export interface DevApiBody {

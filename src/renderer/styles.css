@@ -7501,6 +7501,18 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .api-fields td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
 .api-fields tr:last-child td { border-bottom: 0; }
 .api-fields code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; color: var(--ink); }
+/* 字段行嵌套展开：object / array<object> 默认收起，子行按 --depth 缩进（与接口导航树同节奏的 12px） */
+.api-fields td:first-child { padding-left: calc(8px + var(--depth, 0) * 12px); white-space: nowrap; }
+.api-field-chevron {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin: -3px 4px -3px -4px; vertical-align: middle;
+  border: 0; border-radius: 4px; padding: 0; background: transparent; color: var(--muted); cursor: pointer;
+}
+.api-field-chevron svg { transition: transform 0.14s ease; }
+.api-field-chevron:hover { background: var(--fill); color: var(--ink); }
+.api-field-chevron.open svg { transform: rotate(90deg); }
+/* 无子字段的行用同宽占位，字段名与有展开按钮的行左对齐 */
+.api-field-spacer { display: inline-block; width: 12px; }
 .api-type { color: var(--syntax-type) !important; }
 .api-param-in {
   display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px;

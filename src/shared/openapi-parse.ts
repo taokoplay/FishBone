@@ -97,18 +97,48 @@ function schemaType(schema: unknown, doc: Doc, depth = 0): string | undefined {
   return format && ['integer', 'number', 'string'].includes(String(node.type)) ? `${node.type}(${format})` : typeof node.type === 'string' ? node.type : 'object'
 }
 
-/** 把 JSON Schema 的 properties 摊平成一层字段表；嵌套对象只标 object，不递归展开 */
-export function flattenSchema(schema: unknown, doc: Doc): DevApiField[] | undefined {
-  const node = resolveRef<Raw | undefined>(schema, doc)
-  if (!node || !node.properties || typeof node.properties !== 'object') return undefined
-  const required = new Set(Array.isArray(node.required) ? node.required.filter((item): item is string => typeof item === 'string') : [])
-  const fields = Object.entries(node.properties as Record<string, unknown>).map(([name, property]) => {
-    const resolved = resolveRef<Raw | undefined>(property, doc) ?? {}
+/** 字段展开的最大嵌套层数：与 $ref 解析深度上限同级，也防自引用 schema 无限递归 */
+const MAX_FIELD_DEPTH = 5
+
+/** 收集一个 schema 的对象形状：本层与 allOf 各项的 properties 合并、required 取并集（继承基类字段的常见写法） */
+function schemaShape(schema: unknown, doc: Doc, depth: number): { properties: Record<string, unknown>; required: Set<string> } | undefined {
+  const node = resolveRef<Raw | undefined>(schema, doc, depth)
+  if (!node) return undefined
+  const properties: Record<string, unknown> = {}
+  const required = new Set<string>()
+  const absorb = (part: unknown) => {
+    const resolved = resolveRef<Raw | undefined>(part, doc, depth)
+    if (!resolved) return
+    if (resolved.properties && typeof resolved.properties === 'object') Object.assign(properties, resolved.properties as Record<string, unknown>)
+    if (Array.isArray(resolved.required)) for (const item of resolved.required) if (typeof item === 'string') required.add(item)
+  }
+  absorb(node)
+  if (Array.isArray(node.allOf)) for (const part of node.allOf) absorb(part)
+  return Object.keys(properties).length ? { properties, required } : undefined
+}
+
+/** 字段的子字段：array 取 items 的对象形状；显式 properties 或 allOf 合并出的对象递归摊平，没有就不展开 */
+function fieldChildren(property: unknown, doc: Doc, depth: number): DevApiField[] | undefined {
+  const node = resolveRef<Raw | undefined>(property, doc, depth)
+  if (!node) return undefined
+  if (node.type === 'array') return flattenSchema(node.items, doc, depth + 1)
+  if (node.type === 'object' || node.properties || Array.isArray(node.allOf)) return flattenSchema(node, doc, depth + 1)
+  return undefined
+}
+
+/** 把 JSON Schema 的 properties 摊平成字段表；object / array<object> 的嵌套结构递归进 children，视图可展开 */
+export function flattenSchema(schema: unknown, doc: Doc, depth = 0): DevApiField[] | undefined {
+  if (depth > MAX_FIELD_DEPTH) return undefined
+  const shape = schemaShape(schema, doc, depth)
+  if (!shape) return undefined
+  const fields = Object.entries(shape.properties).map(([name, property]): DevApiField => {
+    const resolved = resolveRef<Raw | undefined>(property, doc, depth) ?? {}
     return {
       name,
-      type: schemaType(property, doc),
-      required: required.has(name) || undefined,
+      type: schemaType(property, doc, depth),
+      required: shape.required.has(name) || undefined,
       description: text(resolved.description) ?? text(resolved.title),
+      children: fieldChildren(property, doc, depth),
     }
   })
   return fields.length ? fields : undefined
