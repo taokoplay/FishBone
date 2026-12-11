@@ -209,8 +209,8 @@ export interface DesktopApi {
   }
   activity: {
     get(): Promise<ActivitySnapshot>
-    /** 调用记录：按项目、凭证与起始时间筛选，附带出现过的凭证名 */
-    list(query?: CallRecordQuery): Promise<{ items: CallRecord[]; clients: string[] }>
+    /** 调用记录：按项目、凭证与起始时间筛选，分页返回（items 当前页 + total 同条件总数），附带出现过的凭证名 */
+    list(query?: CallRecordQuery): Promise<{ items: CallRecord[]; total: number; clients: string[] }>
     /** 调用统计：读预聚合日统计，明细被清理后仍保留 */
     stats(query?: CallStatsQuery): Promise<{ stats: CallStats | null; clients: string[] }>
     clear(): Promise<{ removed: number }>

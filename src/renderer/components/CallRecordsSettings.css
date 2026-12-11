@@ -19,6 +19,19 @@
 
 .calls-actions .set-select { max-width: 164px; }
 
+/* 明细分页底部：已显示条数 + 加载更多 */
+.calls-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.calls-more .set-btn { height: 26px; padding: 0 12px; font-size: 12px; }
+
 .calls-list {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -39,6 +52,13 @@
 .calls-row:last-child { border-bottom: 0; }
 
 .calls-row:hover { background: var(--fill); }
+
+/* 明细列表表头：复用 calls-row 的 grid（含窄版变体），压掉胶囊/链接色改为纯文字列名。
+ * 类名带 table 以免与页头 .calls-head 撞名 */
+.calls-table-head { background: var(--fill); color: var(--muted); font-size: 11.5px; }
+.calls-table-head:hover { background: var(--fill); }
+.calls-table-head > span { color: var(--muted); }
+.calls-table-head .calls-phase { justify-self: start; padding: 0; background: none; font-size: inherit; }
 
 .calls-time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -348,3 +368,190 @@
 /* 列数随维度项变化：窄容器不藏列，横向滚动 */
 .calls-project-card { overflow-x: auto; }
 .calls-project-grid { min-width: fit-content; }
+
+/* 排序表头：与版本列表 table-sort 同视觉（文字 + 三态箭头，激活不变色只出箭头） */
+.calls-sort-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.calls-sort-head:hover { color: var(--ink); }
+.calls-sort-head:hover .table-sort-icon { opacity: 0.7; }
+.calls-sort-head .table-sort-icon { opacity: 0.35; }
+.calls-sort-head.active .table-sort-icon { opacity: 1; color: var(--ink); }
+
+/* 项目抽屉里的流水：复用明细列表行；抽屉行不可开对象时去 pointer */
+.calls-project-drawer-list .calls-row { cursor: default; }
+.calls-project-drawer-list .calls-action .calls-open { display: none; }
+.calls-project-drawer .calls-detail-kind { display: flex; align-items: center; gap: 8px; }
+.calls-project-drawer .calls-detail-kind .h-icon { font-size: 12px; font-weight: 650; }
+
+/* 项目抽屉里的流水行：窄版布局（时间 | 状态 | 凭证 | 动作），动作文字不再竖排 */
+.calls-project-drawer-list .calls-row {
+  grid-template-columns: 86px 52px minmax(64px, auto) minmax(0, 1fr);
+  gap: 8px;
+}
+.calls-project-drawer-list .calls-client {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.calls-project-drawer-list .calls-action {
+  min-width: 0;
+}
+.calls-project-drawer-list .calls-document {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 项目抽屉的流水：任务清单行视觉 ──
+ * 左侧类型徽标 + 动作/元信息两行 + 右侧状态胶囊与时间；整行可点（可打开的条目悬浮变底色） */
+.calls-todo-list { display: flex; flex-direction: column; }
+.calls-todo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+.calls-todo:last-child { border-bottom: 0; }
+.calls-todo.openable { cursor: pointer; }
+.calls-todo.openable:hover { background: var(--fill); }
+.calls-todo.openable:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+
+.calls-todo-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 650;
+}
+.calls-todo-icon.knowledge { background: rgba(59, 156, 236, 0.12); color: #2b7cc0; }
+.calls-todo-icon.version { background: rgba(249, 115, 22, 0.14); color: #c26a12; }
+.calls-todo-icon.task { background: rgba(214, 158, 46, 0.16); color: #a1712a; }
+.calls-todo-icon.inspiration { background: rgba(87, 199, 212, 0.16); color: #23919e; }
+.calls-todo-icon.project { background: rgba(140, 140, 150, 0.14); color: var(--ink-2); }
+:root[data-theme='dark'] .calls-todo-icon.knowledge { color: #7ab8f0; }
+:root[data-theme='dark'] .calls-todo-icon.version { color: #f0a35e; }
+:root[data-theme='dark'] .calls-todo-icon.task { color: #e0bd6a; }
+:root[data-theme='dark'] .calls-todo-icon.inspiration { color: #7ad4e0; }
+
+.calls-todo-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.calls-todo-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.calls-todo-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.calls-todo-meta .pdot { width: 6px; height: 6px; border-radius: 50%; background: var(--fill-hover); flex: none; }
+.calls-todo-doc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calls-todo-right {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.calls-todo-status {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.calls-todo-status.succeeded { background: rgba(31, 166, 74, 0.12); color: #1a7f45; }
+.calls-todo-status.failed { background: rgba(217, 70, 59, 0.12); color: #c8402f; }
+.calls-todo-status.partial { background: rgba(214, 158, 46, 0.16); color: #a1712a; }
+:root[data-theme='dark'] .calls-todo-status.succeeded { color: #57c788; }
+:root[data-theme='dark'] .calls-todo-status.failed { color: #e88; }
+.calls-todo-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ── 项目抽屉：筛选 + 表格化流水（时间 / 状态 / 凭证 / 动作） ── */
+.calls-pdrawer-filter { display: flex; align-items: center; gap: 10px; }
+.calls-pdrawer-filter .set-tabs { margin: 0; }
+.calls-pdrawer-table {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.calls-pdrawer-head,
+.calls-pdrawer-row {
+  display: grid;
+  grid-template-columns: 88px 64px minmax(80px, auto) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  width: 100%;
+}
+.calls-pdrawer-head {
+  min-height: 36px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--line);
+}
+.calls-pdrawer-row {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.calls-pdrawer-row:last-child { border-bottom: 0; }
+.calls-pdrawer-row:hover { background: var(--fill-hover); }
+.calls-pdrawer-row:focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+.calls-pdrawer-row .c-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.calls-pdrawer-row .c-phase { font-size: 12px; }
+.calls-pdrawer-row .c-phase.succeeded { color: #1a7f45; }
+.calls-pdrawer-row .c-phase.failed { color: #c8402f; }
+.calls-pdrawer-row .c-phase.partial { color: #a1712a; }
+:root[data-theme='dark'] .calls-pdrawer-row .c-phase.succeeded { color: #57c788; }
+:root[data-theme='dark'] .calls-pdrawer-row .c-phase.failed { color: #e88; }
+.calls-pdrawer-row .c-client {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calls-pdrawer-row .c-action { color: var(--ink); }

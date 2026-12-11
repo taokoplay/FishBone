@@ -8,10 +8,15 @@ import { toast } from './common/Toast'
 import { CallRecordDetailDrawer } from './CallRecordDetailDrawer'
 import { CallRecordStats } from './CallRecordStats'
 import { CallRecordProjectStats } from './CallRecordProjectStats'
+import { CallRecordProjectDrawer } from './CallRecordProjectDrawer'
+import { CallsRecordList } from './CallsRecordList'
 import { ACTION_LABELS } from './CallRecordStats.labels'
 import './CallRecordsSettings.css'
 
 type Range = 'today' | '7d' | 'all'
+
+/** 明细分页：每次触底追加的条数（与主进程单页上限 500 保持距离） */
+const PAGE_SIZE = 100
 
 const RANGES: Array<{ id: Range; label: string }> = [
   { id: 'today', label: '今天' },
@@ -20,35 +25,6 @@ const RANGES: Array<{ id: Range; label: string }> = [
 ]
 
 
-const SUBJECT_LABELS: Record<ActivitySubject, string> = {
-  vault: '知识库', folder: '文件夹', document: '文档', version: '版本', build: '测试包',
-  task: '需求 / BUG', inspiration: '灵感', project: '项目', other: '其他',
-}
-
-const PHASE_LABELS: Record<ActivityPhase, string> = {
-  started: '进行中', succeeded: '成功', failed: '失败', partial: '部分成功', unknown: '已中断',
-}
-
-function canOpenRecord(item: CallRecord): boolean {
-  if (item.phase !== 'succeeded' || item.action === 'delete') return false
-  if (item.subject === 'project') return Boolean(item.projectId)
-  if (item.subject === 'task' || item.subject === 'inspiration' || item.subject === 'version') return Boolean(item.resourceId)
-  if (item.subject === 'document') return Boolean(item.documentPath || item.resourceId)
-  return false
-}
-
-const KNOWLEDGE_LABELS: Record<KnowledgeOperation, string> = {
-  read_document: '读取文档',
-  list_documents: '列出文档',
-  search_documents: '搜索文档',
-}
-
-function formatTime(timestamp: number): string {
-  const date = new Date(timestamp)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
 /**
  * 设置 → 集成 → 调用记录。
  * 列出桌面端与各 MCP 凭证对项目的操作，可按项目、凭证和时间筛选。
@@ -56,6 +32,15 @@ function formatTime(timestamp: number): string {
 export function CallRecordsSettings({ projects }: { projects: Project[] }): React.JSX.Element {
   const [range, setRange] = useState<Range>('7d')
   const [client, setClient] = useState('all')
+  /** 明细分页：已加载的偏移量与同条件总条数（触底追加，筛选或时间变化时重置） */
+  const [offset, setOffset] = useState(0)
+  const [total, setTotal] = useState(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const offsetRef = useRef(0)
+  /** 明细页的项目筛选：'all' 或项目 id；概况页不用（项目表已按项目统计） */
+  const [projectId, setProjectId] = useState('all')
+  /** 明细页的动作类型筛选：'all' 或 action 键（read / create / update / delete 等） */
+  const [action, setAction] = useState('all')
   const [items, setItems] = useState<CallRecord[]>([])
   const [clients, setClients] = useState<string[]>([])
   const [stats, setStats] = useState<CallStats | null>(null)
@@ -63,6 +48,8 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   const [clearOpen, setClearOpen] = useState(false)
   /* 页面分段：概况 = 指标 + 曲线 + 项目统计，明细 = 流水 */
   const [tab, setTab] = useState<'overview' | 'records'>('overview')
+  /** 点项目统计表行：打开该项目调用明细抽屉 */
+  const [projectStatDrawer, setProjectStatDrawer] = useState<Project | null>(null)
   const [detail, setDetail] = useState<CallRecord | null>(null)
   const latestRequest = useRef(0)
 
@@ -77,17 +64,25 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
   const load = useCallback(() => {
     const request = ++latestRequest.current
     setLoading(true)
-    window.desktopApi?.activity.list({ client: client === 'all' ? null : client, since })
+    offsetRef.current = 0
+    const query = { client: client === 'all' ? null : client, since, /* 项目/动作筛选只作用于明细流水；概况的项目统计抽屉要拿全量 */ projectId: tab === 'records' && projectId !== 'all' ? projectId : undefined, action: tab === 'records' && action !== 'all' ? action : undefined, limit: PAGE_SIZE, offset: 0 }
+    window.desktopApi?.activity.list(query)
       .then((data) => {
         if (request !== latestRequest.current) return
         setItems(data.items)
         setClients(data.clients)
+        setTotal(data.total)
+        setOffset(data.items.length)
+        offsetRef.current = data.items.length
         // 选中的凭证被清理后回退到全部
         setClient((current) => (current !== 'all' && !data.clients.includes(current) ? 'all' : current))
       })
       .catch(() => {
         if (request !== latestRequest.current) return
         setItems([])
+        setTotal(0)
+        setOffset(0)
+        offsetRef.current = 0
         toast('读取调用记录失败，请刷新重试')
       })
       .finally(() => {
@@ -103,10 +98,49 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
     })
       .then((data) => { if (statsRequest === latestRequest.current) setStats(data.stats) })
       .catch(() => undefined)
-  }, [client, since, range])
+  }, [client, since, range, tab, projectId, action])
 
   useEffect(() => { load() }, [load])
   useEffect(() => window.desktopApi?.activity.onChanged(load), [load])
+
+  /** 滚动触底追加下一页：沿用灵感页的滚动容器探测（.module-body） */
+  const loadMore = useCallback(() => {
+    const api = window.desktopApi
+    if (!api || loadingMore || loading || offsetRef.current >= total) return
+    const request = latestRequest.current
+    setLoadingMore(true)
+    api.activity.list({ client: client === 'all' ? null : client, since, projectId: tab === 'records' && projectId !== 'all' ? projectId : undefined, action: tab === 'records' && action !== 'all' ? action : undefined, limit: PAGE_SIZE, offset: offsetRef.current })
+      .then((data) => {
+        if (request !== latestRequest.current) return
+        setItems((prev) => {
+          const known = new Set(prev.map((item) => item.id))
+          return [...prev, ...data.items.filter((item) => !known.has(item.id))]
+        })
+        setTotal(data.total)
+        offsetRef.current += data.items.length
+        setOffset(offsetRef.current)
+      })
+      .catch(() => toast('加载更多失败，请重试'))
+      .finally(() => {
+        if (request === latestRequest.current) setLoadingMore(false)
+      })
+  }, [client, since, tab, projectId, action, loadingMore, loading, total])
+
+  useEffect(() => {
+    if (tab !== 'records') return
+    const scroller = document.querySelector('.module-body') as HTMLElement | null
+    if (!scroller) return
+    const onScroll = () => {
+      if (!loadingMore && offset < total && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 400) loadMore()
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [tab, loadingMore, offset, total, loadMore])
+
+  /* 选中的项目被删除后回退到全部 */
+  useEffect(() => {
+    if (projectId !== 'all' && !projects.some((project) => project.id === projectId)) setProjectId('all')
+  }, [projects, projectId])
 
   const clearAll = () => {
     window.desktopApi?.activity.clear().then(({ removed }) => {
@@ -149,6 +183,24 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
           ))}
         </div>
         <div className="calls-actions">
+          {tab === 'records' && projects.length > 0 && (
+            <Select
+              value={projectId}
+              options={[{ value: 'all', label: '全部项目' }, ...projects.map((project) => ({ value: project.id, label: project.name }))]}
+              onChange={setProjectId}
+              menuWidth={200}
+              align="left"
+            />
+          )}
+          {tab === 'records' && (
+            <Select
+              value={action}
+              options={[{ value: 'all', label: '全部动作' }, ...Object.entries(ACTION_LABELS).map(([value, label]) => ({ value, label })) ]}
+              onChange={setAction}
+              menuWidth={160}
+              align="left"
+            />
+          )}
           <Select
             value={client}
             options={[{ value: 'all', label: '全部凭证' }, ...clients.map((name) => ({ value: name, label: name }))]}
@@ -167,64 +219,41 @@ export function CallRecordsSettings({ projects }: { projects: Project[] }): Reac
             granularity={range === 'today' ? 'hour' : 'day'}
             rangeLabel={RANGES.find((item) => item.id === range)?.label ?? ''}
           />
-          <CallRecordProjectStats stats={stats} projects={projects} />
+          <CallRecordProjectStats
+            stats={stats}
+            projects={projects}
+            onOpen={setProjectStatDrawer}
+          />
         </>
       )}
 
-      {tab === 'records' && <div className="calls-list" role="list">
-        {loading && items.length === 0 ? (
-          <p className="calls-empty" role="status">正在读取调用记录…</p>
-        ) : items.length === 0 ? (
-          <p className="calls-empty">当前筛选条件下没有调用记录。</p>
-        ) : items.map((item) => {
-          const project = item.projectId ? projectsById.get(item.projectId) : undefined
-          return (
-            <div className="calls-row" role="listitem" key={item.id}>
-              <span className="calls-time">{formatTime(item.updatedAt)}</span>
-              <span className={`calls-phase ${item.phase}`}>{PHASE_LABELS[item.phase]}</span>
-              <span className="calls-client" title={item.client ?? '未知来源'}>{item.client ?? (item.source === 'gui' ? '桌面端' : '未知来源')}</span>
-              {(() => {
-                const label = item.knowledgeOperation
-                  ? KNOWLEDGE_LABELS[item.knowledgeOperation]
-                  : `${ACTION_LABELS[item.action]}${SUBJECT_LABELS[item.subject]}`
-                const openable = canOpenRecord(item)
-                if (!openable) {
-                  return (
-                    <span className="calls-action">
-                      {label}
-                      {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
-                    </span>
-                  )
-                }
-                return (
-                  <button
-                    type="button"
-                    className="calls-action calls-action-link"
-                    title="打开这条记录对应的对象"
-                    aria-label={`打开${label}`}
-                    onClick={() => setDetail(item)}
-                  >
-                    <span className="calls-action-label">{label}<span className="calls-open" aria-hidden="true">↗</span></span>
-                    {item.documentPath && <span className="calls-document" title={item.documentPath}>{item.documentPath}</span>}
-                  </button>
-                )
-              })()}
-              <span className="calls-project" title={project?.name}>
-                {project && (
-                  <span className="p-icon" aria-hidden="true">
-                    {isProjectIconUrl(project.icon)
-                      ? <img src={project.icon} alt="" />
-                      : project.icon?.trim() || project.name.slice(0, 1) || '项'}
-                  </span>
-                )}
-                <span className="calls-project-name">{project?.name || '—'}</span>
-              </span>
+      {tab === 'records' && (
+        <CallsRecordList
+          items={items}
+          projects={projects}
+          loading={loading}
+          onOpenRecord={setDetail}
+          footer={offset < total ? (
+            <div className="calls-more" role="status">
+              <span>已显示 {offset} / {total} 条</span>
+              <button type="button" className="set-btn" onClick={loadMore} disabled={loadingMore}>{loadingMore ? '加载中…' : '加载更多'}</button>
             </div>
-          )
-        })}
-      </div>}
+          ) : items.length > 0 ? (
+            <div className="calls-more" role="status"><span>共 {total} 条</span></div>
+          ) : undefined}
+        />
+      )}
 
       {detail && <CallRecordDetailDrawer record={detail} projects={projects} onClose={() => setDetail(null)} />}
+
+      {projectStatDrawer && (
+        <CallRecordProjectDrawer
+          project={projectStatDrawer}
+          records={items}
+          onClose={() => setProjectStatDrawer(null)}
+          onOpenRecord={(record) => setDetail(record)}
+        />
+      )}
 
       <Modal
         open={clearOpen}

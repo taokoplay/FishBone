@@ -399,6 +399,7 @@ function App(): React.JSX.Element {
   }, [module])
   /** 首页（控制舱）当前视图；目前只有「待办」= 控制舱这页，后续视图往 CockpitRail 的清单里加 */
   const [cockpitView, setCockpitView] = useState<CockpitViewId>('todos')
+
   const [taskTab, setTaskTab] = useState<TaskTab>('requirements')
   const [localUser, setLocalUser] = useState<{ name: string; initial: string } | null>(null)
   const [taskEditor, setTaskEditor] = useState<{ kind: TaskKind; row: TaskRow | null } | null>(null)
@@ -551,7 +552,7 @@ function App(): React.JSX.Element {
   )
   const [setSection, setSetSection] = useState<(typeof SET_NAV_GROUPS)[number]['items'][number][0]>('general')
 
-  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 首页 → 记录（MCP 调用记录） */
+  /* 托盘 / 桌宠的「活动中心」入口：统一跳到 首页 → 调用（MCP 调用记录） */
   useEffect(() => window.desktopApi?.activity?.onOpenPanel(() => {
     setCockpitView('calls')
     setModule('cockpit')

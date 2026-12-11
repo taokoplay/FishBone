@@ -233,10 +233,8 @@ function registerIpc(): void {
   ipcMain.handle('activity:open', event => { authorizeActivity(event); openActivityPanel() })
   ipcMain.handle('activity:list', (event, query?: CallRecordQuery) => {
     authorizeActivity(event)
-    return {
-      items: guiActivity.list({ client: query?.client, since: query?.since, projectId: query?.projectId }),
-      clients: guiActivity.clients(),
-    }
+    const page = guiActivity.list({ client: query?.client, since: query?.since, projectId: query?.projectId, action: query?.action, limit: query?.limit, offset: query?.offset })
+    return { ...page, clients: guiActivity.clients() }
   })
   ipcMain.handle('activity:stats', (event, query?: CallStatsQuery) => {
     authorizeActivity(event)

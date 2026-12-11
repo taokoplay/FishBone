@@ -44,6 +44,17 @@ export interface CallRecordQuery {
   since?: number
   /** 省略时查询全部项目，null 查询没有关联项目的记录。 */
   projectId?: string | null
+  /** 按动作类型筛选（read / create / update / delete 等），省略查全部 */
+  action?: string
+  /** 分页：每页条数（默认 200，上限 500）与偏移量；省略 offset = 从头取 */
+  limit?: number
+  offset?: number
+}
+
+/** 明细分页查询结果：items 为当前页，total 为同条件总条数（用于滚动加载判断） */
+export interface CallRecordPage {
+  items: CallRecord[]
+  total: number
 }
 
 /** 调用统计的筛选条件；都省略 = 全部 */

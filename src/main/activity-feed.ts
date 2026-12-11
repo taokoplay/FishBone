@@ -425,11 +425,12 @@ export class ActivityFeed {
       .all() as Array<{ client: string }>).map((row) => row.client)
   }
 
-  list(options: CallRecordQuery & { limit?: number } = {}): CallRecord[] {
+  list(options: CallRecordQuery & { limit?: number; offset?: number } = {}): { items: CallRecord[]; total: number } {
     const where = ["phase <> 'started'"]
     const params: Array<string | number> = []
     if (options.client) { where.push('client = ?'); params.push(options.client) }
     if (options.since) { where.push('updatedAt >= ?'); params.push(options.since) }
+    if (options.action) { where.push('action = ?'); params.push(options.action) }
     const { projectId } = options
     if (projectId === null) {
       where.push('projectId IS NULL')
@@ -437,12 +438,17 @@ export class ActivityFeed {
       where.push('projectId = ?')
       params.push(projectId)
     }
+    const whereSql = where.join(' AND ')
     const limit = Math.min(500, Math.max(1, options.limit ?? 200))
-    return this.db
+    const offset = Math.min(100_000, Math.max(0, options.offset ?? 0))
+    /* 总数只用同条件的轻量 COUNT，保证分页进度条准确 */
+    const total = (this.db.prepare(`SELECT COUNT(*) AS n FROM operations WHERE ${whereSql}`).get(...params) as { n: number }).n
+    const items = this.db
       .prepare(`SELECT ${itemColumns}, knowledgeOperation, documentPath, resourceId
         FROM operations LEFT JOIN call_record_details USING (id)
-        WHERE ${where.join(' AND ')} ORDER BY updatedAt DESC, seq DESC LIMIT ?`)
-      .all(...params, limit) as CallRecord[]
+        WHERE ${whereSql} ORDER BY updatedAt DESC, seq DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as CallRecord[]
+    return { items, total }
   }
 
   /** 出现过的凭证名（含桌面端），按最近使用排序 */
@@ -525,11 +531,11 @@ export class ActivityRecorder {
       return null
     }
   }
-  list(options: Parameters<ActivityFeed['list']>[0] = {}): CallRecord[] {
+  list(options: Parameters<ActivityFeed['list']>[0] = {}): { items: CallRecord[]; total: number } {
     try {
-      return this.store()?.list(options) ?? []
+      return this.store()?.list(options) ?? { items: [], total: 0 }
     } catch {
-      return []
+      return { items: [], total: 0 }
     }
   }
   stats(options: CallStatsQuery = {}): CallStats | null {

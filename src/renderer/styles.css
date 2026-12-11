@@ -7340,30 +7340,37 @@ body.reduce-effects .modal {
   background: color-mix(in srgb, var(--surface), var(--fill) 28%);
 }
 
-.cockpit-overview {
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  overflow: hidden;
-  background: var(--cockpit-panel);
-}
-.cockpit-head {
-  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-  padding: 24px 22px 22px;
-  background: var(--cockpit-panel);
-}
-.cockpit-date { color: var(--cockpit-blue); font-size: 12px; font-weight: 600; margin-bottom: 8px; }
-.cockpit-head h1 { margin: 0 0 7px; font-size: clamp(22px, 2.8vw, 34px); line-height: 1.18; font-weight: 720; }
+/* 待办页头部：沿用调用页 .calls-head（flat 标题 + 工具条），不再用大面板包裹 */
 .cockpit-sub { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
-.cockpit-refresh {
-  display: inline-flex; align-items: center; gap: 6px; flex: none;
-  min-height: 32px; padding: 0 10px; border-radius: 8px;
+.cockpit-date { color: var(--muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; margin-bottom: 10px; }
+
+/* 标题行：左侧眉题+标题+副标题，右侧动作组（刷新），动作组顶部对齐标题 */
+.cockpit-head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.cockpit-head-text { min-width: 0; }
+.cockpit-head-row .calls-actions { margin-top: 6px; }
+
+/* 聚焦项目 chips：让当前聚焦了哪几个项目一眼可见，点 chip 快速取消该项目 */
+.cockpit-focus-chips { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cockpit-focus-chip {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 32px; padding: 0 12px 0 5px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--surface);
-  font-size: 12px; color: var(--ink-2);
+  font-size: 12.5px; font-weight: 600; color: var(--ink-2);
 }
-.cockpit-refresh:hover:not(:disabled) { background: var(--fill); color: var(--ink); }
-.cockpit-refresh:disabled { color: var(--muted); cursor: default; }
-/* 标题行右侧的动作组：更新状态 + 刷新，更新状态靠左、刷新位置固定 */
-.cockpit-head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.cockpit-focus-chip:hover { background: var(--fill); color: var(--ink); }
+.cockpit-focus-chip .p-icon { width: 22px; height: 22px; font-size: 11px; border-radius: 5px; }
+
+/* 待办页：chips 行贴着标题区，不要额外上边距 */
+.cockpit .calls-toolbar { margin-top: 0; }
+
+/* 虚线「添加项目」按钮：与 chips 同行同高，往聚焦里加项目 */
+.cockpit-focus-add {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 32px; padding: 0 12px; border-radius: 8px;
+  border: 1.5px dashed var(--line-strong, var(--line)); background: transparent;
+  font-size: 12.5px; font-weight: 500; color: var(--muted);
+}
+.cockpit-focus-add:hover { border-color: var(--ink-3, var(--ink-2)); color: var(--ink); background: var(--fill); }
 
 /* ── 首页更新入口 ──
  * 与顶栏「新版本」共用状态源，但放在首页标题行，用户停在首页就能看到。
@@ -7388,17 +7395,18 @@ body.reduce-effects .modal {
 .cockpit-update.ready:hover { background: var(--ink); filter: brightness(1.15); }
 .cockpit-error { font-size: 13px; color: var(--danger); }
 
-.cockpit-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; border-top: 1px solid var(--line); background: var(--line); }
-.cockpit-stat { background: var(--cockpit-panel); padding: 14px 20px; min-width: 0; --tone: var(--muted); }
+/* 统计卡：与调用页 .calls-stat-card 同款——独立浅底圆角卡 */
+.cockpit-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.cockpit-stat { background: var(--fill); border-radius: 10px; padding: 12px 14px; min-width: 0; --tone: var(--muted); }
 .cockpit-stat.blue { --tone: var(--cockpit-blue); }
 .cockpit-stat.yellow { --tone: var(--cockpit-amber); }
 .cockpit-stat.green { --tone: var(--cockpit-green); }
 .cockpit-stat.red { --tone: var(--cockpit-red); }
-.cockpit-stat .k { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.cockpit-stat .k { font-size: 11.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
 .cockpit-stat .k svg { color: var(--tone); flex: none; }
-.cockpit-stat .v { font-size: 29px; line-height: 1; font-weight: 700; margin: 8px 0 5px; }
+.cockpit-stat .v { font-size: 22px; line-height: 1.2; font-weight: 600; margin: 6px 0 4px; }
 .cockpit-stat.red .v { color: var(--tone); }
-.cockpit-stat .h { font-size: 11.5px; color: var(--muted); }
+.cockpit-stat .h { font-size: 11px; color: var(--muted); }
 .cockpit-stat .v, .cockpit-hrow .stat-value { font-variant-numeric: tabular-nums; }
 
 .cockpit-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 18px; align-items: start; }

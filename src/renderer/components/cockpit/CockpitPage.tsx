@@ -1,9 +1,10 @@
-import { IconActivity, IconAlertTriangle, IconChevronRight, IconCircleCheck, IconClock, IconInbox, IconLayersIntersect, IconRefresh, IconTag } from '@tabler/icons-react'
+import { IconActivity, IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconClock, IconInbox, IconLayersIntersect, IconPlus, IconRefresh, IconTag } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isProjectIconUrl } from '../../../shared/models'
 import type { Bug, Project, ReleaseVersionWithBuilds, Requirement } from '../../../shared/models'
 import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
+import { Dropdown } from '../common/Dropdown'
 import { Empty } from '../common/ui'
 import { CockpitUpdateStatus } from './CockpitUpdateStatus'
 import type { TaskKind } from '../tasks/TaskEditor'
@@ -137,6 +138,22 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
   /** 已经成功加载过：后续刷新（后台写入触发）就不再进 loading 态，避免骨架屏反复闪 */
   const loadedOnceRef = useRef(false)
 
+  /** 聚焦项目：非空时整个控制舱只看这几个项目（主力攻坚场景）；写入 localStorage，跨启动保留 */
+  const [focusIds, setFocusIds] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('fb.cockpitFocus') ?? '[]')
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []
+    } catch { return [] }
+  })
+  useEffect(() => { localStorage.setItem('fb.cockpitFocus', JSON.stringify(focusIds)) }, [focusIds])
+  /* 聚焦里已删除的项目自动移出，避免残留死 id 导致空态 */
+  useEffect(() => {
+    setFocusIds((current) => {
+      const valid = current.filter((id) => projects.some((project) => project.id === id))
+      return valid.length === current.length ? current : valid
+    })
+  }, [projects])
+
   const load = useCallback(async () => {
     const api = window.desktopApi
     if (!api) { setLoading(false); return }
@@ -179,6 +196,17 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
     projectId: group.projectId, kind: group.kind, row,
   }))), [tasks])
 
+  /** 聚焦后的项目子集：不勾 = 全部；统计、待办、雷达、项目进度都只算这几个 */
+  const focusSet = useMemo(() => new Set(focusIds), [focusIds])
+  const scopeProjects = useMemo(
+    () => (focusIds.length ? projects.filter((project) => focusSet.has(project.id)) : projects),
+    [projects, focusIds.length, focusSet],
+  )
+  const scopedAll = useMemo(
+    () => (focusIds.length ? all.filter((item) => focusSet.has(item.projectId)) : all),
+    [all, focusIds.length, focusSet],
+  )
+
   /** 阻断发布：blocker/critical 的 BUG，挂了版本且版本还没发布 */
   const isBlocking = (kind: TaskKind, row: Requirement | Bug) => {
     if (kind !== 'bugs') return false
@@ -190,14 +218,14 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
   }
 
   const counts = useMemo(() => ({
-    todo: all.filter(({ kind, row }) => isTodo(kind, row)).length,
-    doing: all.filter(({ kind, row }) => isDoing(kind, row)).length,
-    verify: all.filter(({ kind, row }) => isVerifying(kind, row)).length,
-    blocked: all.filter(({ kind, row }) => isBlocking(kind, row)).length,
-  }), [all, versionById])
+    todo: scopedAll.filter(({ kind, row }) => isTodo(kind, row)).length,
+    doing: scopedAll.filter(({ kind, row }) => isDoing(kind, row)).length,
+    verify: scopedAll.filter(({ kind, row }) => isVerifying(kind, row)).length,
+    blocked: scopedAll.filter(({ kind, row }) => isBlocking(kind, row)).length,
+  }), [scopedAll, versionById])
 
   const todos = useMemo<TodoItem[]>(() => {
-    const items = all
+    const items = scopedAll
       .filter(({ kind, row }) => !isClosed(kind, row))
       .map(({ projectId, kind, row }) => {
         const blocked = isBlocking(kind, row)
@@ -221,10 +249,10 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
       return (b.row.updatedAt ?? '').localeCompare(a.row.updatedAt ?? '')
     })
     return items.slice(0, 8)
-  }, [all, versionById, projectNameById])
+  }, [scopedAll, versionById, projectNameById])
 
   const health = useMemo<ProjectHealth[]>(() => {
-    return projects.map((project) => {
+    return scopeProjects.map((project) => {
       const projectTasks = all.filter((item) => item.projectId === project.id)
       const requirements = projectTasks.filter((item) => item.kind === 'requirements')
       const bugs = projectTasks.filter((item) => item.kind === 'bugs')
@@ -248,19 +276,19 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
         : null
       return { project, requirementsDone, requirementsTotal, bugsDone, bugsTotal, doneRequirementsToday, doneBugsToday, version: latest, lastChangeDays }
     }).sort((a, b) => (b.lastChangeDays ?? 999) - (a.lastChangeDays ?? 999))
-  }, [projects, all, versions, versionById])
+  }, [scopeProjects, all, versions, versionById])
 
   const staleCount = useMemo(
-    () => all.filter(({ kind, row }) => !isClosed(kind, row) && daysSince(row.updatedAt) >= STALE_DAYS).length,
-    [all],
+    () => scopedAll.filter(({ kind, row }) => !isClosed(kind, row) && daysSince(row.updatedAt) >= STALE_DAYS).length,
+    [scopedAll],
   )
   const unassignedCount = useMemo(
-    () => all.filter(({ kind, row }) => kind === 'requirements' && !isClosed(kind, row) && !row.versionId).length,
-    [all],
+    () => scopedAll.filter(({ kind, row }) => kind === 'requirements' && !isClosed(kind, row) && !row.versionId).length,
+    [scopedAll],
   )
   const verifyOld = useMemo(
-    () => all.filter(({ kind, row }) => isVerifying(kind, row) && daysSince(row.updatedAt) >= VERIFY_WARN_DAYS).length,
-    [all],
+    () => scopedAll.filter(({ kind, row }) => isVerifying(kind, row) && daysSince(row.updatedAt) >= VERIFY_WARN_DAYS).length,
+    [scopedAll],
   )
 
   const staleProject = health.find((item) => (item.lastChangeDays ?? 0) >= STALE_DAYS)
@@ -276,7 +304,7 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
 
   const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
 
-  const firstProject = projects[0]
+  const firstProject = scopeProjects[0]
   const isLoading = Boolean(firstProject) && loading
   const hasRisks = Boolean(firstProject) && (counts.blocked + staleCount + staleProjects + unassignedCount + counts.verify > 0)
   const summary = isLoading
@@ -287,21 +315,75 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
 
   return (
     <div className="cockpit">
-      <div className="cockpit-overview">
-        <header className="cockpit-head">
-          <div>
-            <div className="cockpit-date">{dateLabel}</div>
-            <h1>{isLoading && todos.length === 0 ? '正在汇总项目' : headline}</h1>
-            <p className="cockpit-sub">{summary}</p>
-          </div>
-          <div className="cockpit-head-actions">
-            <CockpitUpdateStatus />
-            <button type="button" className="cockpit-refresh" onClick={load} disabled={isLoading || !firstProject}><IconRefresh size={15} aria-hidden="true" />刷新</button>
-          </div>
-        </header>
+      <header className="calls-head cockpit-head-row">
+        <div className="cockpit-head-text">
+          <div className="cockpit-date">{dateLabel}</div>
+          <h1>{isLoading && todos.length === 0 ? '正在汇总项目' : headline}</h1>
+          <p className="cockpit-sub">{summary}</p>
+        </div>
+        <div className="calls-actions">
+          <CockpitUpdateStatus />
+          <button type="button" className="set-btn" onClick={load} disabled={isLoading || !firstProject}><IconRefresh size={14} aria-hidden="true" />刷新</button>
+        </div>
+      </header>
 
-        <div className="cockpit-stats">
-          {[
+      {/* 工具条：聚焦项目 chips + 虚线添加按钮（加项目进聚焦） */}
+      <div className="calls-toolbar">
+        <div className="cockpit-focus-chips" role="list" aria-label="当前聚焦的项目">
+          {scopeProjects.map((project) => (
+              <button
+                type="button"
+                className="cockpit-focus-chip"
+                key={project.id}
+                title="点击取消聚焦该项目"
+                onClick={() => setFocusIds((current) => current.filter((id) => id !== project.id))}
+              >
+                <span className="p-icon" aria-hidden="true">
+                  {isProjectIconUrl(project.icon)
+                    ? <img src={project.icon} alt="" />
+                    : (project.icon?.trim() || project.name.slice(0, 1) || '项')}
+                </span>
+                <span>{project.name}</span>
+              </button>
+            ))}
+            <Dropdown
+              align="left"
+              width={230}
+              maxHeight={320}
+              triggerTitle="勾选要专注的项目，统计、待办与风险雷达只看这几个；不勾看全部"
+              trigger={(
+                <button type="button" className="cockpit-focus-add">
+                  <IconPlus size={14} aria-hidden="true" />添加项目
+                </button>
+              )}
+              items={[
+                ...(focusIds.length > 0 ? [{
+                  key: '__all__', label: '全部项目', checked: false,
+                  icon: <IconCheck size={14} style={{ opacity: 0 }} aria-hidden="true" />,
+                  onSelect: () => setFocusIds([]),
+                }] : []),
+                ...projects.map((project) => {
+                  const picked = focusSet.has(project.id)
+                  return {
+                    key: project.id,
+                    label: project.name,
+                    checked: picked,
+                    keepOpen: true,
+                    icon: picked ? <IconCheck size={14} aria-hidden="true" /> : <IconCheck size={14} style={{ opacity: 0 }} aria-hidden="true" />,
+                    onSelect: () => setFocusIds((current) => (
+                      current.includes(project.id) ? current.filter((id) => id !== project.id) : [...current, project.id]
+                    )),
+                  }
+                }),
+              ]}
+            />
+        </div>
+      </div>
+
+      {error && <div className="cockpit-error" role="alert">{error}</div>}
+
+      <div className="cockpit-stats">
+        {[
             { key: 'todo', label: '待我处理', value: counts.todo, hint: '收集箱 / 待评估 / 已排期', tone: 'blue', Icon: IconInbox },
             { key: 'doing', label: '进行中', value: counts.doing, hint: '修复中 / 开发中', tone: 'yellow', Icon: IconActivity },
             { key: 'verify', label: '待验证', value: counts.verify, hint: `${verifyOld} 条超过 ${VERIFY_WARN_DAYS} 天`, tone: 'green', Icon: IconCircleCheck },
@@ -313,10 +395,7 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
               <div className="h">{item.hint}</div>
             </div>
           ))}
-        </div>
-
       </div>
-      {error && <div className="cockpit-error" role="alert">{error}</div>}
 
       <div className="cockpit-grid">
         <section className="cockpit-card">

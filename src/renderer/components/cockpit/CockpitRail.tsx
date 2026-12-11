@@ -4,12 +4,12 @@ import { Icon } from '../common/ui'
 export const COCKPIT_RAIL_WIDTH = 120
 
 /**
- * 首页（控制舱）的视图清单：「待办」= 控制舱，「记录」= MCP 调用记录（从设置挪过来，首页直接看）。
+ * 首页（控制舱）的视图清单：「待办」= 控制舱，「调用」= MCP 调用记录（从设置挪过来，首页直接看）。
  * 新增视图时往这里追加，图标、激活态与布局都会自动跟随。
  */
 export const COCKPIT_VIEWS = [
   { id: 'todos', label: '待办', icon: 'check' },
-  { id: 'calls', label: '记录', icon: 'clock' },
+  { id: 'calls', label: '调用', icon: 'mcp-hex' },
 ] as const
 
 export type CockpitViewId = (typeof COCKPIT_VIEWS)[number]['id']
