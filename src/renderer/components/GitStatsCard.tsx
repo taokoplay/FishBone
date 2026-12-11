@@ -25,8 +25,6 @@ interface MultiStats {
 interface Props {
   /** 项目绑定的仓库列表；空 = 未绑定 */
   repos: ProjectRepo[]
-  /** 未绑定时点「去绑定」：打开编辑弹窗的开发配置 tab */
-  onBind: () => void
 }
 
 const fmtLines = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
@@ -68,7 +66,7 @@ function toTrendDays(days: DayStats[]): TrendDay[] {
  * KPI 行（今日提交/新增/删除、近 30 天、仓库数）→ 主工作面（7 天代码趋势 | 各仓库表 + 未提交改动）
  * → 页尾统计说明。未绑定时收起为一行引导；仓库失效时给出重新绑定入口。
  */
-export function CodeStatsPage({ repos, onBind }: Props) {
+export function CodeStatsPage({ repos }: Props) {
   const [stats, setStats] = useState<MultiStats | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(repos.length > 0)
@@ -101,8 +99,7 @@ export function CodeStatsPage({ repos, onBind }: Props) {
     return (
       <section className="dash-panel dash-code-empty">
         <div className="dash-git-bind">
-          <span>绑定本地 Git 仓库后，这里显示今日提交与代码量；支持一个项目多个仓库。</span>
-          <button type="button" className="btn-soft" onClick={onBind}>去绑定</button>
+          <span>绑定本地 Git 仓库后，这里显示今日提交与代码量；支持一个项目多个仓库。点右上角「去绑定仓库」添加。</span>
         </div>
       </section>
     )
@@ -117,7 +114,7 @@ export function CodeStatsPage({ repos, onBind }: Props) {
       <section className="dash-panel">
         <div className="dash-git-bind">
           <span className="dash-git-error">{error || '仓库不可用'}</span>
-          <button type="button" className="btn-soft" onClick={onBind}>重新绑定</button>
+          <span>点右上角「管理仓库」检查绑定路径。</span>
         </div>
       </section>
     )
@@ -182,7 +179,6 @@ export function CodeStatsPage({ repos, onBind }: Props) {
       <section className="dash-panel dash-code-repos">
           <div className="dash-panel-head">
             <span className="dash-panel-title">各仓库</span>
-            <button type="button" className="dash-panel-link" onClick={onBind}>管理仓库</button>
           </div>
           {/* 表格化：已提交与未提交合并在同一张表——未提交列展开为「文件数 · 增删行」，一仓一行看全状态 */}
           <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">

@@ -2570,6 +2570,11 @@ function App(): React.JSX.Element {
                   <Icon name="sliders" size={14} />编辑项目
                 </button>
               )}
+              {homeTab === 'code' && active && (
+                <button type="button" className="task-create" onClick={() => { void openEdit(active, 'dev') }}>
+                  <Icon name="mcp" size={14} />{active.gitRepos?.length ? '管理仓库' : '去绑定仓库'}
+                </button>
+              )}
             </div>
 
             {homeTab === 'data' && (
@@ -2873,9 +2878,9 @@ function App(): React.JSX.Element {
             </section>
             )}
 
-            {/* 代码页签：git 仓库统计（与数据模块同构布局），放在资料前 */}
+            {/* 代码页签：git 仓库统计（与数据模块同构布局），放在资料前；绑定入口在 dash-bar 右侧 */}
             {homeTab === 'code' && active && (
-              <CodeStatsPage repos={active.gitRepos ?? []} onBind={() => { void openEdit(active, 'dev') }} />
+              <CodeStatsPage repos={active.gitRepos ?? []} />
             )}
 
             {/* 项目资料：官网 / Bundle ID / 包名 / 仓库这类常量，Agent 也能通过 MCP 读写；独立页签，不占数据视图的首屏 */}
