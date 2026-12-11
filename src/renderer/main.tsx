@@ -131,6 +131,9 @@ import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
 import { MetaRowsEditor, ProjectMetaCard, metaToRows, rowsToMeta, type MetaRow } from './components/ProjectMetaCard'
+import { CodeStatsPage } from './components/GitStatsCard'
+import { ProjectReposEditor } from './components/ProjectReposEditor'
+import type { ProjectRepo } from '../shared/models'
 import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
@@ -477,7 +480,7 @@ function App(): React.JSX.Element {
 
 
   /* 项目概况：视图切换（数据 / 灵感 / 甘特图） */
-  const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt' | 'meta'>('data')
+  const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt' | 'code' | 'meta'>('data')
   /* 离开项目概况 / 切换子页签 / 换项目时收起甘特抽屉，回来不再自动弹 */
   useEffect(() => {
     setGanttTaskDrawer(null)
@@ -518,9 +521,12 @@ function App(): React.JSX.Element {
     name: '', category: '', iconImage: '', desc: '', directory: '', types: [] as string[],
     /* 资料行原样保存（含空行），提交时再清洗；对象形态会让刚加的空行立刻消失 */
     metaRows: [] as MetaRow[],
+    /* Git 仓库列表（开发配置 tab，可多仓） */
+    gitRepos: [] as ProjectRepo[],
   })
+  /* 开发配置 tab：探测状态由 ProjectReposEditor 内聚，这里不再持有 */
   /* 弹窗内的页签：基本信息 / 项目资料；新建默认停在基本信息 */
-  const [projectModalTab, setProjectModalTab] = useState<'basic' | 'meta'>('basic')
+  const [projectModalTab, setProjectModalTab] = useState<'basic' | 'meta' | 'dev'>('basic')
   const [dragOver, setDragOver] = useState(false)
   const [defaultDir, setDefaultDir] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -1334,7 +1340,7 @@ function App(): React.JSX.Element {
   }
 
   function openCreate() {
-    setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [], metaRows: metaToRows({}) })
+    setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [], metaRows: metaToRows({}), gitRepos: [] })
     setIconTouched(false)
     setFormError('')
     setEditingId(null)
@@ -1342,7 +1348,7 @@ function App(): React.JSX.Element {
     setModalMode('create')
   }
 
-  async function openEdit(p: Project, tab: 'basic' | 'meta' = 'basic') {
+  async function openEdit(p: Project, tab: 'basic' | 'meta' | 'dev' = 'basic') {
     /* Project.icon 对外是 URL（图标不走 IPC 传 650KB），表单要的是原始 data URL。
      * 先开弹窗补文字字段，图标异步取回来再填，避免点编辑要等一下才响应。 */
     setForm({
@@ -1353,6 +1359,7 @@ function App(): React.JSX.Element {
       directory: p.directory ?? '',
       types: p.types ?? [],
       metaRows: metaToRows(p.meta),
+      gitRepos: (p.gitRepos ?? []).map((repo) => ({ ...repo })),
     })
     setFormError('')
     setIconTouched(false)
@@ -1419,6 +1426,8 @@ function App(): React.JSX.Element {
       types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
       /* 整对象替换；空键 / 空值由数据层清理 */
       meta: rowsToMeta(form.metaRows),
+      /* 多仓整组替换；空数组 = 清空绑定 */
+      gitRepos: form.gitRepos,
     }
     if (directory) {
       const result = await api.projects.checkDirectory(directory, editingId ?? undefined).catch(() => null)
@@ -2553,6 +2562,7 @@ function App(): React.JSX.Element {
                   灵感
                 </button>
                 <button type="button" className={homeTab === 'gantt' ? 'active' : ''} onClick={() => setHomeTab('gantt')}>甘特图</button>
+                <button type="button" className={homeTab === 'code' ? 'active' : ''} onClick={() => setHomeTab('code')}>代码</button>
                 <button type="button" className={homeTab === 'meta' ? 'active' : ''} onClick={() => setHomeTab('meta')}>资料</button>
               </div>
               {homeTab === 'meta' && active && (
@@ -2863,6 +2873,11 @@ function App(): React.JSX.Element {
             </section>
             )}
 
+            {/* 代码页签：git 仓库统计（与数据模块同构布局），放在资料前 */}
+            {homeTab === 'code' && active && (
+              <CodeStatsPage repos={active.gitRepos ?? []} onBind={() => { void openEdit(active, 'dev') }} />
+            )}
+
             {/* 项目资料：官网 / Bundle ID / 包名 / 仓库这类常量，Agent 也能通过 MCP 读写；独立页签，不占数据视图的首屏 */}
             {homeTab === 'meta' && active && (
               <ProjectMetaCard
@@ -3148,6 +3163,7 @@ function App(): React.JSX.Element {
         <div className="task-tabs project-modal-tabs" role="tablist" aria-label="项目信息">
           <button type="button" role="tab" aria-selected={projectModalTab === 'basic'} className={projectModalTab === 'basic' ? 'active' : ''} onClick={() => setProjectModalTab('basic')}>基本信息</button>
           <button type="button" role="tab" aria-selected={projectModalTab === 'meta'} className={projectModalTab === 'meta' ? 'active' : ''} onClick={() => setProjectModalTab('meta')}>扩展信息</button>
+          <button type="button" role="tab" aria-selected={projectModalTab === 'dev'} className={projectModalTab === 'dev' ? 'active' : ''} onClick={() => setProjectModalTab('dev')}>开发配置</button>
         </div>
         {projectModalTab === 'meta' && (
           <button type="button" className="task-create" onClick={() => setForm((f) => ({ ...f, metaRows: [...f.metaRows, { key: '', value: '' }] }))}>
@@ -3262,13 +3278,18 @@ function App(): React.JSX.Element {
         </div>
       </div>
 
-      </>) : (
+      </>) : projectModalTab === 'meta' ? (
         <div className="field">
           <MetaRowsEditor
             rows={form.metaRows}
             onChange={(rows) => setForm((f) => ({ ...f, metaRows: rows }))}
           />
         </div>
+      ) : (
+        <ProjectReposEditor
+          repos={form.gitRepos}
+          onChange={(repos) => setForm((f) => ({ ...f, gitRepos: repos }))}
+        />
       )}
 
       {formError && <div className="form-error">{formError}</div>}

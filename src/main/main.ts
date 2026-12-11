@@ -16,6 +16,7 @@ import { CaptureInbox } from './capture/capture-inbox'
 import { CaptureWindow } from './capture/capture-window'
 import { createCapturedItem } from './capture/capture-actions'
 import { measureProjectFolder } from './project-folder-size'
+import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos } from './git-repo'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
@@ -810,6 +811,15 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('dialog:pick-directory', (_event, defaultPath?: string) => pickProjectDirectory(defaultPath))
+
+  /* Git 统计绑定：探测所选目录是否为 git 仓库，并读 remote / 分支用于确认展示 */
+  ipcMain.handle('git:probe-repo', (_event, directory: string) => probeGitRepo(directory))
+
+  /* 目录自动发现：所选目录下递归找 .git（monorepo 多仓场景），限深限数 */
+  ipcMain.handle('git:discover', (_event, directory: string) => discoverGitRepos(directory))
+
+  /* Git 代码统计：多仓聚合（今日提交/增删行、7 天趋势、未提交改动、分仓列表） */
+  ipcMain.handle('git:stats', (_event, repoPaths: string[]) => gitMultiStats(repoPaths))
 
   ipcMain.handle('dialog:pick-image', async () => {
     const result = await dialog.showOpenDialog({

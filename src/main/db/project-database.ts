@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
 import { projectIconUrl } from '../project-icon'
 import type {
-  Project, ProjectType, Requirement, Bug, Inspiration,
+  Project, ProjectType, ProjectRepo, Requirement, Bug, Inspiration,
   ReleaseVersion, ReleaseVersionStatus, ReleaseVersionWithBuilds,
   VersionBuild, VersionBuildKind, TaskAttachment, VaultPermission,
 } from '../../shared/models'
@@ -379,6 +379,14 @@ const SCHEMA = `
     updateTime TEXT NOT NULL,
     PRIMARY KEY (projectId, path)
   );
+  CREATE TABLE IF NOT EXISTS db_project_repos (
+    projectId TEXT NOT NULL,
+    path TEXT NOT NULL,
+    /* 用户手动添加的标 manual，目录自动发现的标 auto；删除策略不同 */
+    source TEXT NOT NULL DEFAULT 'manual',
+    updateTime TEXT NOT NULL,
+    PRIMARY KEY (projectId, path)
+  );
 `
 
 class SqliteStorage implements Storage {
@@ -498,6 +506,13 @@ class SqliteStorage implements Storage {
     if (!names.has('types')) this.db.exec('ALTER TABLE db_projects ADD COLUMN types TEXT')
     if (!names.has('vaultRoot')) this.db.exec('ALTER TABLE db_projects ADD COLUMN vaultRoot TEXT')
     if (!names.has('meta')) this.db.exec('ALTER TABLE db_projects ADD COLUMN meta TEXT')
+    /* Git 统计绑定的本地仓库路径（机器相关，不进 project.json） */
+    if (!names.has('gitRepoPath')) this.db.exec('ALTER TABLE db_projects ADD COLUMN gitRepoPath TEXT')
+    /* 老数据迁移：单列 gitRepoPath 升级为多仓表（一个项目多仓库很常见）。
+     * 迁完清空旧列，只迁一次——否则用户删掉的仓库会在下次启动又被加回来。 */
+    this.db.exec(`INSERT OR IGNORE INTO db_project_repos (projectId, path, source, updateTime)
+      SELECT id, gitRepoPath, 'manual', updateTime FROM db_projects WHERE gitRepoPath IS NOT NULL AND gitRepoPath <> ''`)
+    this.db.exec('UPDATE db_projects SET gitRepoPath = NULL WHERE gitRepoPath IS NOT NULL')
     // 任务清单扩展字段（需求）
     this.addColumnIfMissing('db_version_builds', 'notes', 'TEXT')
     /* 正式版下载地址 */
@@ -858,6 +873,23 @@ class SqliteStorage implements Storage {
     return row ? this.mapProject(row) : null
   }
 
+  /** 项目的 git 仓库列表（多仓）；路径按添加顺序 */
+  listProjectRepos(projectId: string): ProjectRepo[] {
+    return this.db
+      .prepare('SELECT path, source FROM db_project_repos WHERE projectId = ? ORDER BY rowid')
+      .all(projectId) as ProjectRepo[]
+  }
+
+  /** 整组替换项目的仓库列表（删除 + 重建，条数很少无所谓） */
+  setProjectRepos(projectId: string, repos: ProjectRepo[]): void {
+    const now = new Date().toISOString()
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM db_project_repos WHERE projectId = ?').run(projectId)
+      const insert = this.db.prepare('INSERT OR IGNORE INTO db_project_repos (projectId, path, source, updateTime) VALUES (?, ?, ?, ?)')
+      for (const repo of repos) insert.run(projectId, repo.path, repo.source ?? 'manual', now)
+    })()
+  }
+
   /** 按目录查找已占用该文件夹的项目 */
   findProjectByDirectory(directory: string, excludeId?: string): Project | null {
     if (!directory) return null
@@ -918,6 +950,7 @@ class SqliteStorage implements Storage {
       vaultRoot: (row.vaultRoot || undefined) as string | undefined,
       types,
       meta: parseProjectMeta(row.meta),
+      gitRepos: this.listProjectRepos(row.id as string),
       status: row.status as Project['status'],
       createdAt: row.createTime as string,
       updatedAt: row.updateTime as string,
@@ -966,6 +999,8 @@ class SqliteStorage implements Storage {
         serializeProjectMeta(project.meta), project.status, now, now,
       )
     if (options?.seedSampleData !== false) this.seedSampleData(project.id, now)
+    /* 新建时带了仓库列表（开发配置 tab 里选的）则一并写入 */
+    if (input.gitRepos !== undefined && input.gitRepos.length > 0) this.setProjectRepos(project.id, input.gitRepos)
     return toWireProject(project)
   }
 
@@ -985,6 +1020,8 @@ class SqliteStorage implements Storage {
         input.meta !== undefined ? 1 : 0, input.meta !== undefined ? serializeProjectMeta(input.meta) : null,
         now, id,
       )
+    /* 多仓整组替换：传了才动（与 meta 同语义），不传保持原列表 */
+    if (input.gitRepos !== undefined) this.setProjectRepos(id, input.gitRepos)
     return this.getProject(id)
   }
 

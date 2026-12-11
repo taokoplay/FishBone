@@ -91,7 +91,7 @@ export type ProjectFolderSize =
   | { status: 'ok' | 'partial'; bytes: number }
   | { status: 'missing' | 'unavailable'; bytes: null }
 
-export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types' | 'meta'>>
+export type ProjectDraft = Partial<Pick<Project, 'name' | 'description' | 'category' | 'icon' | 'directory' | 'types' | 'meta' | 'gitRepos'>>
 
 /** 拖入文件夹识别结果 */
 export type ProjectFolderInspection =
@@ -412,6 +412,37 @@ export interface DesktopApi {
   dialog: {
     pickDirectory(defaultPath?: string): Promise<string | null>
     pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
+  }
+  /** Git 统计：探测/发现本地仓库与多仓聚合统计 */
+  git: {
+    probeRepo(directory: string): Promise<{
+      ok: boolean
+      info?: { root: string; remoteUrl: string | null; branch: string | null }
+      error?: string
+    }>
+    /** 所选目录下自动发现 git 仓库（限深 4 层、跳过 node_modules 等） */
+    discover(directory: string): Promise<string[]>
+    stats(repoPaths: string[]): Promise<{
+      ok: boolean
+      stats?: {
+        today: { commits: number; additions: number; deletions: number }
+        days: Array<{ day: string; commits: number; additions: number; deletions: number }>
+        commits30d: number
+        uncommitted: { additions: number; deletions: number; files: number }
+        lastCommitAt: number | null
+        repos: Array<{
+          path: string
+          name: string
+          branch: string | null
+          today: { commits: number; additions: number; deletions: number }
+          commits30d: number
+          lastCommitAt: number | null
+          uncommitted: { additions: number; deletions: number; files: number }
+        }>
+        errors: Array<{ path: string; error: string }>
+      }
+      error?: string
+    }>
   }
   capture: {
     getSettings(): Promise<CaptureAutoConfirm>

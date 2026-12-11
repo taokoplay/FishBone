@@ -8,6 +8,14 @@ export const PROJECT_TYPES = [
 ] as const
 export type ProjectType = (typeof PROJECT_TYPES)[number]
 
+/** 项目绑定的 git 仓库（一个项目可多仓） */
+export interface ProjectRepo {
+  /** 本地仓库根目录（机器相关绝对路径，不进同步的 project.json） */
+  path: string
+  /** manual = 用户手动添加；auto = 目录自动发现 */
+  source: 'manual' | 'auto'
+}
+
 export interface Project {
   id: string
   name: string
@@ -23,6 +31,8 @@ export interface Project {
   directory?: string
   /** Obsidian Vault 根目录（绑定后持久化到数据库） */
   vaultRoot?: string
+  /** Git 统计绑定的本地仓库列表（多仓；路径机器相关，不进同步的 project.json） */
+  gitRepos?: ProjectRepo[]
   types?: ProjectType[]
   /**
    * 项目资料：高频查阅的常量（官网、Bundle ID、包名、仓库……），键值对。

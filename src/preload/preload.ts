@@ -204,6 +204,11 @@ const api: DesktopApi = {
     pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', defaultPath),
     pickImage: () => ipcRenderer.invoke('dialog:pick-image'),
   },
+  git: {
+    probeRepo: (directory) => ipcRenderer.invoke('git:probe-repo', directory),
+    discover: (directory) => ipcRenderer.invoke('git:discover', directory),
+    stats: (repoPaths) => ipcRenderer.invoke('git:stats', repoPaths),
+  },
   capture: {
     getSettings: () => ipcRenderer.invoke('capture:settings:get'),
     setSettings: (patch) => ipcRenderer.invoke('capture:settings:set', patch),

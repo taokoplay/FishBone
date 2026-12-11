@@ -8049,3 +8049,152 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .kb-unbind-confirm ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .kb-unbind-confirm li { font-size: 12.5px; color: var(--muted); line-height: 1.6; }
 .kb-unbind-confirm li strong { color: var(--ink); }
+
+/* ── 项目概况：代码统计卡 ──
+ * 绑定 git 仓库后显示今日提交/增删行、7 天提交柱、未提交改动；
+ * 未绑定收起为一行引导。 */
+.dash-git-bind {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 12.5px; color: var(--muted);
+}
+.dash-git-error { color: var(--danger); }
+.dash-git-hint { margin: 0; font-size: 12.5px; color: var(--muted); }
+.dash-git-branch {
+  margin-left: 8px; padding: 1px 7px; border-radius: 999px;
+  background: var(--fill); font-style: normal;
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+}
+.dash-git-sync { margin-left: 6px; font-style: normal; font-size: 11px; color: var(--type-bug); }
+.dash-git-meta { font-size: 11.5px; color: var(--muted); }
+.dash-git-body { display: flex; align-items: stretch; gap: 20px; }
+.dash-git-nums { display: grid; grid-template-columns: repeat(2, minmax(72px, 1fr)); gap: 10px 18px; flex: none; }
+.dash-git-num { display: flex; flex-direction: column; gap: 2px; }
+.dash-git-num strong { font-size: 20px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dash-git-num strong.add { color: var(--type-ok, #217551); }
+.dash-git-num strong.del { color: var(--type-bug); }
+.dash-git-num span { font-size: 11px; color: var(--muted); }
+.dash-git-chart { flex: 1; display: flex; align-items: flex-end; gap: 8px; min-height: 76px; }
+.dash-git-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+.dash-git-col i {
+  width: 100%; max-width: 26px; border-radius: 4px 4px 2px 2px;
+  background: var(--accent, #2f6feb); min-height: 3px;
+}
+.dash-git-col span { font-size: 10px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dash-git-uncommitted {
+  margin-top: 10px; padding: 6px 10px; border-radius: 8px;
+  background: var(--fill); font-size: 11.5px; color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 开发配置 tab：仓库列表 ── */
+.repo-list {
+  list-style: none; margin: 0 0 10px; padding: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.repo-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface);
+}
+.repo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; opacity: .45; }
+.repo-dot.ok { background: var(--type-ok, #217551); opacity: 1; }
+.repo-dot.bad { background: var(--type-bug); opacity: 1; }
+.repo-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.repo-path {
+  font-family: var(--mono, ui-monospace, monospace); font-size: 12px; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+}
+.repo-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-source {
+  font-style: normal; padding: 0 6px; border-radius: 999px;
+  background: var(--fill); color: var(--ink-2); font-size: 10.5px; font-weight: 600;
+}
+.repo-error { color: var(--type-bug); }
+.repo-remove { flex: none; padding: 4px; color: var(--muted); }
+.repo-remove:hover { color: var(--type-bug); }
+.repo-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+
+/* 统计卡：分仓摘要行 */
+.dash-git-repos {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+}
+.dash-git-repo {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); font-size: 11.5px; color: var(--ink-2);
+}
+.dash-git-repo:hover { background: var(--fill); }
+.dash-git-repo-name { font-weight: 600; color: var(--ink); }
+.dash-git-repo em { font-style: normal; color: var(--muted); font-size: 10.5px; }
+.dash-git-repo-meta { color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.dash-git-uncommitted.is-error { color: var(--type-bug); }
+
+/* ── 项目概况「代码」页签：与数据模块同构 ──
+ * KPI 卡复用 .dash-kpi（is-static 去掉按钮感），主工作面 7 天图 | 分仓列表。 */
+.dash-kpi.is-static { cursor: default; }
+.dash-kpi.is-static:hover { background: var(--surface); transform: none; }
+.dash-kpi-num.is-add { color: var(--type-ok, #217551); }
+.dash-kpi-num.is-del { color: var(--type-bug); }
+.dash-kpi--commit .dash-spark i { background: var(--accent, #2f6feb); }
+
+/* 7 天图：主工作面里更高，柱顶标数值 */
+.dash-git-chart.is-large { min-height: 170px; gap: 12px; padding-top: 14px; }
+.dash-git-chart.is-large .dash-git-col { gap: 6px; }
+.dash-git-chart.is-large .dash-git-col i { max-width: 44px; border-radius: 5px 5px 2px 2px; }
+.dash-git-chart.is-large .dash-git-col span { font-size: 11px; }
+.dash-git-col-num {
+  font-style: normal; font-size: 11px; font-weight: 600;
+  color: var(--ink-2); font-variant-numeric: tabular-nums;
+  min-height: 14px;
+}
+
+/* 分仓列表：每行仓库名 + 分支 + 今日/30 天，超出在面板内滚动 */
+.dash-code-main { height: 300px; }
+.dash-code-repos { min-height: 0; overflow-y: auto; gap: 8px; }
+.dash-code-repo {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px; border-radius: 8px; background: var(--fill);
+  min-width: 0;
+}
+.dash-code-repo.is-error { background: color-mix(in srgb, var(--type-bug) 10%, transparent); }
+.dash-code-repo-name {
+  font-size: 12.5px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dash-code-repo-branch {
+  font-style: normal; font-size: 10.5px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dash-code-repo-nums { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.dash-code-repo-nums b { color: var(--type-ok, #217551); font-weight: 600; }
+.dash-code-repo-nums b.del { color: var(--type-bug); }
+.dash-code-repo-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dash-code-repo-dirty { color: var(--type-bug); }
+
+/* 未提交改动面板 */
+.dash-code-uncommitted { display: flex; flex-direction: column; gap: 10px; }
+.dash-code-uncommitted-nums {
+  display: flex; align-items: baseline; gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.dash-code-uncommitted-nums strong { font-size: 22px; font-weight: 650; }
+.dash-code-uncommitted-nums strong.is-add { color: var(--type-ok, #217551); }
+.dash-code-uncommitted-nums strong.is-del { color: var(--type-bug); }
+.dash-code-uncommitted-nums span { font-size: 11.5px; color: var(--muted); }
+.dash-code-uncommitted-repos { display: flex; flex-wrap: wrap; gap: 6px; }
+.dash-code-uncommitted-repos span {
+  padding: 2px 8px; border-radius: 999px; background: var(--fill);
+  font-size: 11px; color: var(--ink-2);
+}
+
+/* 统计说明 */
+.dash-code-notes {
+  margin: 0; padding-left: 18px;
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 11.5px; line-height: 1.6; color: var(--muted);
+}
+.dash-code-empty { min-height: 0; }
+.dash-panel-link {
+  border: 0; background: none; padding: 0;
+  font-size: 11.5px; color: var(--accent, #2f6feb); cursor: pointer;
+}
