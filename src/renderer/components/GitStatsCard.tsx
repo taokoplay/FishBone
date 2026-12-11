@@ -177,14 +177,13 @@ export function CodeStatsPage({ repos, onBind }: Props) {
           />
         </div>
 
-        <div className="dash-code-side">
-          <div className="dash-panel dash-code-repos">
+        <div className="dash-panel dash-code-repos">
           <div className="dash-panel-head">
             <span className="dash-panel-title">各仓库</span>
             <button type="button" className="dash-panel-link" onClick={onBind}>管理仓库</button>
           </div>
-          {/* 表格化：表头列名 + 每仓一行，数字列右对齐便于扫读 */}
-          <div className="dash-code-table is-repos" role="table" aria-label="各仓库今日与累计代码统计">
+          {/* 表格化：已提交与未提交合并在同一张表——未提交列展开为「文件数 · 增删行」，一仓一行看全状态 */}
+          <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">
             <div className="dash-code-tr is-head" role="row">
               <span role="columnheader">仓库</span>
               <span role="columnheader">今日</span>
@@ -193,63 +192,34 @@ export function CodeStatsPage({ repos, onBind }: Props) {
               <span role="columnheader">未提交</span>
               <span role="columnheader">最近</span>
             </div>
-            {stats.repos.map((repo) => (
-              <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
-                <span className="dash-code-cell-name" role="cell">
-                  <b>{repo.name}</b>
-                  {repo.branch && <em>{repo.branch}</em>}
-                </span>
-                <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
-                <span className="dash-code-lines" role="cell">
-                  <b>+{fmtLines(repo.today.additions)}</b><span>/</span><b className="del">−{fmtLines(repo.today.deletions)}</b>
-                </span>
-                <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
-                <span className={`dash-code-num${repo.uncommitted.files > 0 ? ' is-dirty' : ''}`} role="cell">
-                  {repo.uncommitted.files > 0 ? repo.uncommitted.files : '—'}
-                </span>
-                <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>
-              </div>
-            ))}
+            {stats.repos.map((repo) => {
+              const dirty = repo.uncommitted.files > 0
+              return (
+                <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
+                  <span className="dash-code-cell-name" role="cell">
+                    <b>{repo.name}</b>
+                    {repo.branch && <em>{repo.branch}</em>}
+                  </span>
+                  <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
+                  <span className="dash-code-lines" role="cell">
+                    <b>+{fmtLines(repo.today.additions)}</b><span>/</span><b className="del">−{fmtLines(repo.today.deletions)}</b>
+                  </span>
+                  <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
+                  <span className={`dash-code-dirty-cell${dirty ? ' is-dirty' : ''}`} role="cell">
+                    {dirty
+                      ? <>{repo.uncommitted.files}<em>文件</em><i>·</i><b>+{fmtLines(repo.uncommitted.additions)}</b><i>/</i><b className="del">−{fmtLines(repo.uncommitted.deletions)}</b></>
+                      : <span className="dash-code-clean">干净</span>}
+                  </span>
+                  <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>
+                </div>
+              )
+            })}
             {stats.errors.map((item) => (
               <div className="dash-code-tr is-error" key={item.path} role="row" title={item.path}>
                 <span className="dash-code-cell-name" role="cell"><b>{item.path.split('/').pop() || item.path}</b><em>不可用</em></span>
                 <span className="dash-code-err" role="cell">{item.error}</span>
               </div>
             ))}
-          </div>
-        </div>
-
-          {/* 未提交改动贴着各仓库表放在同一列：两者都是按仓拆的明细 */}
-          <div className="dash-panel dash-code-dirty">
-            <div className="dash-panel-head">
-              <span className="dash-panel-title">未提交改动</span>
-              {hasUncommitted && (
-                <span className="dash-panel-tools dash-code-dirty-sum">
-                  <b className="is-add">+{fmtLines(stats.uncommitted.additions)}</b>
-                  <b className="is-del">−{fmtLines(stats.uncommitted.deletions)}</b>
-                </span>
-              )}
-            </div>
-            {hasUncommitted ? (
-              <div className="dash-code-table is-dirty" role="table" aria-label="未提交改动按仓库拆分">
-                <div className="dash-code-tr is-head" role="row">
-                  <span role="columnheader">仓库</span>
-                  <span role="columnheader">文件</span>
-                  <span role="columnheader">新增</span>
-                  <span role="columnheader">删除</span>
-                </div>
-                {uncommittedRepos.map((repo) => (
-                  <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
-                    <span className="dash-code-cell-name" role="cell"><b>{repo.name}</b></span>
-                    <span className="dash-code-num" role="cell">{repo.uncommitted.files}</span>
-                    <span className="dash-code-num is-add" role="cell">+{fmtLines(repo.uncommitted.additions)}</span>
-                    <span className="dash-code-num is-del" role="cell">−{fmtLines(repo.uncommitted.deletions)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="dash-git-hint">工作区干净，没有未提交的改动。</p>
-            )}
           </div>
         </div>
       </section>

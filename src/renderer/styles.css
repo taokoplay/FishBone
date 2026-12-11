@@ -8174,18 +8174,23 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 /* ── 代码页签：仓库与未提交改成表格结构 ──
  * 表头列名 + 每仓一行、列对齐；不再用一张张浮块，避免多仓时纵向散开。 */
 .dash-code-main { height: auto; align-items: start; }
-/* 右列：各仓库表 + 未提交改动上下堆叠，两段都是按仓明细，不再各占一块空地 */
-.dash-code-side {
-  display: flex; flex-direction: column; gap: 14px;
-  min-width: 0; min-height: 0; align-self: stretch;
+/* 仓库表：一仓一行看全状态（已提交 + 未提交合并），未提交列最宽 */
+.dash-code-repos { min-height: 0; gap: 6px; padding-top: 0; }
+.dash-code-table .dash-code-tr {
+  grid-template-columns: minmax(0, 1fr) 40px 92px 48px 124px 56px;
 }
-.dash-code-repos { min-height: 0; overflow-y: auto; gap: 6px; padding-top: 0; }
-.dash-code-dirty { min-height: 0; overflow-y: auto; gap: 6px; }
-/* 未提交标题右侧的增删合计 */
-.dash-code-dirty-sum { display: inline-flex; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.dash-code-dirty-sum b { font-weight: 600; }
-.dash-code-dirty-sum b.is-add { color: var(--type-ok, #217551); }
-.dash-code-dirty-sum b.is-del { color: var(--type-bug); }
+/* 未提交列：文件数 · 增删行，右对齐；有未提交时整格强调，干净时灰字 */
+.dash-code-dirty-cell {
+  font-size: 11.5px; text-align: right; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: var(--ink-2);
+  overflow: hidden; text-overflow: ellipsis;
+}
+.dash-code-dirty-cell em { font-style: normal; font-size: 10px; color: var(--muted); }
+.dash-code-dirty-cell i { font-style: normal; color: var(--muted); margin: 0 2px; }
+.dash-code-dirty-cell b { font-weight: 600; color: var(--type-ok, #217551); }
+.dash-code-dirty-cell b.del { color: var(--type-bug); }
+.dash-code-dirty-cell.is-dirty { color: var(--type-bug); font-weight: 600; }
+.dash-code-clean { color: var(--muted); font-size: 11px; }
 
 .dash-code-table { display: flex; flex-direction: column; min-width: 0; }
 /* 列宽：仓库名吃剩余宽度，其余数字列固定，右侧对齐便于纵向比对 */
