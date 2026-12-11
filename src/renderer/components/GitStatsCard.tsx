@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ProjectRepo } from '../../shared/models'
-import { HomeTrendChart, type TrendDay } from './HomeTrendChart'
+import { HomeTrendChart, type TrendDay, type TrendSeriesDef } from './HomeTrendChart'
 
 interface DayStats { day: string; commits: number; additions: number; deletions: number }
 interface RepoSummary {
@@ -41,8 +41,12 @@ function relativeTime(ts: number | null): string {
 }
 
 const DAY_LABEL = ['日', '一', '二', '三', '四', '五', '六']
-/* 代码曲线的序列定义：只画提交数（单序列，图例仍显示合计） */
-const COMMIT_SERIES = [{ key: 'commits', label: '提交' }] as const
+/* 代码曲线的三维度：提交次数量纲小走左轴，新增/删除行数走右轴 */
+const CODE_SERIES: readonly TrendSeriesDef[] = [
+  { key: 'commits', label: '提交', unit: '次' },
+  { key: 'additions', label: '新增', unit: '行', axis: 'right' },
+  { key: 'deletions', label: '删除', unit: '行', axis: 'right' },
+]
 
 /** 把 git 日统计转成 HomeTrendChart 需要的行：label 月/日、weekday 周几 */
 function toTrendDays(days: DayStats[]): TrendDay[] {
@@ -53,19 +57,26 @@ function toTrendDays(days: DayStats[]): TrendDay[] {
       label: d.day.slice(5).replace('-', '/'),
       weekday: `周${DAY_LABEL[date.getDay()]}`,
       commits: d.commits,
+      additions: d.additions,
+      deletions: d.deletions,
     }
   })
 }
 
 /**
  * 项目概况「代码」页签：布局与「数据」模块同构——
- * KPI 行（今日提交/新增/删除、近 30 天、仓库数）→ 主工作面（7 天提交图 | 分仓列表）→ 侧栏（未提交改动 | 仓库健康）。
- * 未绑定时收起为一行引导；仓库失效时给出重新绑定入口。
+ * KPI 行（今日提交/新增/删除、近 30 天、仓库数）→ 主工作面（7 天代码趋势 | 各仓库表 + 未提交改动）
+ * → 页尾统计说明。未绑定时收起为一行引导；仓库失效时给出重新绑定入口。
  */
 export function CodeStatsPage({ repos, onBind }: Props) {
   const [stats, setStats] = useState<MultiStats | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(repos.length > 0)
+  /* 曲线图例开关：默认三维度全显示；「至少留一条」由图例自身禁用最后一条保证 */
+  const [hiddenSeries, setHiddenSeries] = useState<readonly string[]>([])
+  const toggleSeries = (key: string) => setHiddenSeries((prev) => (
+    prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+  ))
   /* repoPaths 拼成 key：列表变了才重拉，避免每次渲染重算 */
   const repoKey = repos.map((repo) => repo.path).join('\n')
 
@@ -150,80 +161,108 @@ export function CodeStatsPage({ repos, onBind }: Props) {
         <div className="dash-panel">
           <div className="dash-panel-head">
             <span className="dash-panel-title">
-              近 7 天提交（次）
+              近 7 天代码趋势
+              <em className="dash-panel-note">左轴提交 · 右轴行数</em>
             </span>
             <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
           </div>
           <HomeTrendChart
             days={toTrendDays(stats.days)}
-            series={COMMIT_SERIES}
-            noun="提交"
+            series={CODE_SERIES}
+            noun="代码活动"
             rangeLabel="最近 7 天"
             emptyHint="近 7 天没有提交，提交后这里会画出曲线"
+            hiddenKeys={hiddenSeries}
+            onToggleKey={toggleSeries}
           />
         </div>
 
-        <div className="dash-panel dash-code-repos">
+        <div className="dash-code-side">
+          <div className="dash-panel dash-code-repos">
           <div className="dash-panel-head">
             <span className="dash-panel-title">各仓库</span>
             <button type="button" className="dash-panel-link" onClick={onBind}>管理仓库</button>
           </div>
-          {stats.repos.map((repo) => (
-            <div className="dash-code-repo" key={repo.path} title={repo.path}>
-              <span className="dash-code-repo-name">{repo.name}</span>
-              {repo.branch && <em className="dash-code-repo-branch">{repo.branch}</em>}
-              <span className="dash-code-repo-nums">
-                今日 {repo.today.commits} 次 · <b>+{fmtLines(repo.today.additions)}</b> / <b className="del">−{fmtLines(repo.today.deletions)}</b> <em className="dash-code-unit">行</em>
-              </span>
-              <span className="dash-code-repo-meta">
-                30 天 {repo.commits30d} 次
-                {repo.uncommitted.files > 0 && <span className="dash-code-repo-dirty"> · {repo.uncommitted.files} 个未提交</span>}
-              </span>
+          {/* 表格化：表头列名 + 每仓一行，数字列右对齐便于扫读 */}
+          <div className="dash-code-table is-repos" role="table" aria-label="各仓库今日与累计代码统计">
+            <div className="dash-code-tr is-head" role="row">
+              <span role="columnheader">仓库</span>
+              <span role="columnheader">今日</span>
+              <span role="columnheader">增删</span>
+              <span role="columnheader">30 天</span>
+              <span role="columnheader">未提交</span>
+              <span role="columnheader">最近</span>
             </div>
-          ))}
-          {stats.errors.map((item) => (
-            <div className="dash-code-repo is-error" key={item.path} title={item.path}>
-              <span className="dash-code-repo-name">{item.path.split('/').pop() || item.path}</span>
-              <span className="dash-code-repo-meta">{item.error}</span>
+            {stats.repos.map((repo) => (
+              <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
+                <span className="dash-code-cell-name" role="cell">
+                  <b>{repo.name}</b>
+                  {repo.branch && <em>{repo.branch}</em>}
+                </span>
+                <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
+                <span className="dash-code-lines" role="cell">
+                  <b>+{fmtLines(repo.today.additions)}</b><span>/</span><b className="del">−{fmtLines(repo.today.deletions)}</b>
+                </span>
+                <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
+                <span className={`dash-code-num${repo.uncommitted.files > 0 ? ' is-dirty' : ''}`} role="cell">
+                  {repo.uncommitted.files > 0 ? repo.uncommitted.files : '—'}
+                </span>
+                <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>
+              </div>
+            ))}
+            {stats.errors.map((item) => (
+              <div className="dash-code-tr is-error" key={item.path} role="row" title={item.path}>
+                <span className="dash-code-cell-name" role="cell"><b>{item.path.split('/').pop() || item.path}</b><em>不可用</em></span>
+                <span className="dash-code-err" role="cell">{item.error}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+          {/* 未提交改动贴着各仓库表放在同一列：两者都是按仓拆的明细 */}
+          <div className="dash-panel dash-code-dirty">
+            <div className="dash-panel-head">
+              <span className="dash-panel-title">未提交改动</span>
+              {hasUncommitted && (
+                <span className="dash-panel-tools dash-code-dirty-sum">
+                  <b className="is-add">+{fmtLines(stats.uncommitted.additions)}</b>
+                  <b className="is-del">−{fmtLines(stats.uncommitted.deletions)}</b>
+                </span>
+              )}
             </div>
-          ))}
+            {hasUncommitted ? (
+              <div className="dash-code-table is-dirty" role="table" aria-label="未提交改动按仓库拆分">
+                <div className="dash-code-tr is-head" role="row">
+                  <span role="columnheader">仓库</span>
+                  <span role="columnheader">文件</span>
+                  <span role="columnheader">新增</span>
+                  <span role="columnheader">删除</span>
+                </div>
+                {uncommittedRepos.map((repo) => (
+                  <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
+                    <span className="dash-code-cell-name" role="cell"><b>{repo.name}</b></span>
+                    <span className="dash-code-num" role="cell">{repo.uncommitted.files}</span>
+                    <span className="dash-code-num is-add" role="cell">+{fmtLines(repo.uncommitted.additions)}</span>
+                    <span className="dash-code-num is-del" role="cell">−{fmtLines(repo.uncommitted.deletions)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="dash-git-hint">工作区干净，没有未提交的改动。</p>
+            )}
+          </div>
         </div>
       </section>
 
-      {/* 侧栏：未提交改动 | 说明与入口 */}
-      <section className="dash-side">
-        <div className="dash-panel dash-side-panel">
-          <div className="dash-panel-head"><span className="dash-panel-title">未提交改动</span></div>
-          {hasUncommitted ? (
-            <div className="dash-code-uncommitted">
-              <div className="dash-code-uncommitted-nums">
-                <strong>{stats.uncommitted.files}</strong><span>个文件</span>
-                <strong className="is-add">+{fmtLines(stats.uncommitted.additions)}</strong>
-                <strong className="is-del">−{fmtLines(stats.uncommitted.deletions)}</strong>
-                <span>行</span>
-              </div>
-              {uncommittedRepos.length > 0 && (
-                <div className="dash-code-uncommitted-repos">
-                  {uncommittedRepos.map((repo) => (
-                    <span key={repo.path}>{repo.name} {repo.uncommitted.files} 个</span>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="dash-git-hint">工作区干净，没有未提交的改动。</p>
-          )}
-        </div>
-
-        <div className="dash-panel dash-side-panel">
-          <div className="dash-panel-head"><span className="dash-panel-title">统计说明</span></div>
-          <ul className="dash-code-notes">
-            <li>按本机时区划分自然日，只统计近 30 天内的非合并提交。</li>
-            <li>增删行取自 git numstat，二进制文件不计入。</li>
-            <li>仓库路径只存在于本机，不随项目文件夹同步。</li>
-            <li>一个项目可绑定多个仓库，上方数字为全部仓库汇总。</li>
-          </ul>
-        </div>
+      {/* 统计说明：口径说明放页尾整宽一行，两列排开后不占高度 */}
+      <section className="dash-panel dash-code-notes-panel">
+        <div className="dash-panel-head"><span className="dash-panel-title">统计说明</span></div>
+        <ul className="dash-code-notes">
+          <li>按本机时区划分自然日，只统计近 30 天内的非合并提交。</li>
+          <li>增删行取自 git numstat，二进制文件不计入。</li>
+          <li>仓库路径只存在于本机，不随项目文件夹同步。</li>
+          <li>一个项目可绑定多个仓库，上方数字为全部仓库汇总。</li>
+        </ul>
       </section>
     </>
   )

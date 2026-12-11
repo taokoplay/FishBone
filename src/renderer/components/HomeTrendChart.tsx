@@ -1,8 +1,10 @@
 /**
  * 项目概况：趋势面积曲线（时间窗由外部切换，长区间按周聚合）。
- * 若干条曲线 + 曲线下渐变面积 + 空心数据点 + 悬停读数；新增趋势与完成趋势共用。
+ * 若干条曲线 + 曲线下渐变面积 + 空心数据点 + 悬停读数；新增 / 完成趋势与代码趋势共用。
  * 纯 SVG 手绘：尺寸跟随容器，Y 轴取整数刻度，曲线用单调三次插值（不过冲、不画到负值）。
- * 曲线颜色靠 series key 对应的类名（req / bug / ins）绑到 CSS 变量，新 key 要补样式。
+ * 序列可用 axis 指定右轴（量纲不同的第二条线），面积只画左轴序列。
+ * 曲线颜色靠 series key 对应的类名（req / bug / ins / commits / additions / deletions）
+ * 绑到 CSS 变量，新 key 要补样式。
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
@@ -21,6 +23,13 @@ export interface TrendDay {
 export interface TrendSeriesDef {
   key: string
   label: string
+  /**
+   * 归哪个 Y 轴，缺省 left。量纲不同的序列（代码行 vs 提交次数）放右轴，
+   * 否则几千行会把几十次提交压平在基线附近。
+   */
+  axis?: 'left' | 'right'
+  /** 读数单位：悬浮框与读屏朗读用 */
+  unit?: string
 }
 
 /** 新增趋势的三条线；完成趋势只有需求与 BUG，由调用方自己传 */
@@ -35,6 +44,8 @@ const MIN_CHART_HEIGHT = 150
 const MARGIN = { top: 10, right: 16, bottom: 24, left: 38 }
 /** 命中区左右各外扩，补上点位于边缘时的手感 */
 const HIT_PAD = 10
+/** 有右轴序列时右侧要多留出刻度数字的宽度 */
+const RIGHT_AXIS_PAD = 44
 /** 曲线下渐变面积：贴着曲线处最浓，落到底部消失（浓度按主题在 CSS 里调，按各自面积 bbox 计算） */
 const AREA_STOPS = ['0%', '55%', '100%'] as const
 
@@ -46,14 +57,30 @@ export function trendTotals(days: TrendDay[], keys?: readonly string[]): Record<
   return out
 }
 
-/** Y 轴上界与整数刻度：取「刻度数 ≤ 4」的最小步长，避免出现 0.5 这种小数刻度 */
+/** 一组序列在时间窗内的单日峰值：左右轴各自算刻度上界 */
+function peakOf(days: TrendDay[], list: readonly TrendSeriesDef[]): number {
+  return days.reduce(
+    (peak, day) => list.reduce((p, item) => Math.max(p, Number(day[item.key]) || 0), peak),
+    0,
+  )
+}
+
+/**
+ * Y 轴上界与整数刻度：取「刻度段数 ≤ 4」的最小整步长。
+ * 步长按 1 / 2 / 2.5 / 5 / 10 的十进制档位算，不写死上限——
+ * 代码行数会到几千上万，固定候选表末尾会让右轴变成 0 到 7000 每 1000 一格。
+ */
 function yScale(max: number): { top: number; ticks: number[] } {
   const target = Math.max(1, max)
-  let step = 1
-  for (const candidate of [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]) {
-    step = candidate
-    if (Math.ceil(target / candidate) <= 4) break
+  const rough = target / 4
+  const magnitude = 10 ** Math.floor(Math.log10(rough))
+  let step = magnitude
+  for (const factor of [1, 2, 2.5, 5, 10]) {
+    step = magnitude * factor
+    if (step >= rough) break
   }
+  /* 计数类数据不出小数刻度 */
+  step = Math.max(1, Math.round(step))
   const top = step * Math.max(1, Math.ceil(max / step))
   const ticks: number[] = []
   for (let value = 0; value <= top; value += step) ticks.push(value)
@@ -158,26 +185,34 @@ export function HomeTrendChart({
   const totals = useMemo(() => trendTotals(days, seriesKeys), [days, seriesKeys])
   const visible = useMemo(() => series.filter((item) => !hiddenKeys.includes(item.key)), [series, hiddenKeys])
   const visibleKeys = useMemo(() => visible.map((item) => item.key), [visible])
-  const max = useMemo(
-    () => days.reduce((peak, day) => visibleKeys.reduce((p, key) => Math.max(p, Number(day[key]) || 0), peak), 0),
-    [days, visibleKeys],
-  )
-  const scale = useMemo(() => yScale(max), [max])
+  /* 左右轴各自取值域：右轴只在确实有序列时才占宽度 */
+  const leftSeries = visible.filter((item) => (item.axis ?? 'left') !== 'right')
+  const rightSeries = visible.filter((item) => item.axis === 'right')
+  const leftScale = yScale(peakOf(days, leftSeries))
+  const rightScale = yScale(peakOf(days, rightSeries))
   const empty = visibleKeys.every((key) => totals[key] === 0)
 
   const chartHeight = Math.max(MIN_CHART_HEIGHT, height)
-  const plotWidth = Math.max(1, width - MARGIN.left - MARGIN.right)
+  const rightPad = rightSeries.length > 0 ? RIGHT_AXIS_PAD : MARGIN.right
+  const plotWidth = Math.max(1, width - MARGIN.left - rightPad)
   const plotHeight = chartHeight - MARGIN.top - MARGIN.bottom
   const baseline = MARGIN.top + plotHeight
   const xAt = (index: number) => (
     count <= 1 ? MARGIN.left + plotWidth / 2 : MARGIN.left + (plotWidth * index) / (count - 1)
   )
-  const yAt = (value: number) => baseline - (Math.max(0, value) / scale.top) * plotHeight
+  const yAt = (value: number, axis: 'left' | 'right' = 'left') => (
+    baseline - (Math.max(0, value) / (axis === 'right' ? rightScale.top : leftScale.top)) * plotHeight
+  )
+  /* 网格跟随左轴；左轴序列全关掉时改用右轴刻度，免得网格和读数脱节 */
+  const gridAxis: 'left' | 'right' = leftSeries.length > 0 || rightSeries.length === 0 ? 'left' : 'right'
+  const gridScale = gridAxis === 'right' ? rightScale : leftScale
   /** 窄窗口时隔几个点标一次日期，保证日期不叠字；始终保留最后一天（今天） */
   const spacing = count > 1 ? plotWidth / (count - 1) : plotWidth
   const labelStride = Math.max(1, Math.ceil(46 / Math.max(1, spacing)))
   const hasLabel = (index: number) => labelStride === 1 || (count - 1 - index) % labelStride === 0
   const activeSeries = visible.filter((item) => days.some((day) => (Number(day[item.key]) || 0) > 0))
+  /* 面积只给左轴序列：两组量纲的面积叠在一起会糊成一片 */
+  const areaSeries = activeSeries.filter((item) => (item.axis ?? 'left') !== 'right')
   const hoverDay = hover !== null ? days[hover] : undefined
   /* 30 天这种密点位收小圆点，避免点连成串；悬浮点始终比常态大一圈 */
   const dotRadius = count > 18 ? 2.4 : 3.2
@@ -208,11 +243,11 @@ export function HomeTrendChart({
           height={chartHeight}
           viewBox={`0 0 ${width} ${chartHeight}`}
           role="img"
-          aria-label={`${rangeText}${noun}：${visible.map((item) => `${item.label} ${totals[item.key]} 条`).join('，')}`}
+          aria-label={`${rangeText}${noun}：${visible.map((item) => `${item.label} ${totals[item.key]} ${item.unit ?? '条'}`).join('，')}`}
         >
           {/* 渐变面积：每个序列一条自上而下淡出的填充（颜色留在 CSS，主题切换不用改这里） */}
           <defs>
-            {activeSeries.map((series) => (
+            {areaSeries.map((series) => (
               <linearGradient
                 id={`${gradientId}-${series.key}`}
                 key={`area-${series.key}`}
@@ -233,14 +268,14 @@ export function HomeTrendChart({
           </defs>
 
           {/* 网格：只有淡横线与日期对齐的竖线，不画坐标轴线与刻度短线 */}
-          {scale.ticks.map((tick) => (
+          {gridScale.ticks.map((tick) => (
             <line
               key={`y-${tick}`}
               className="dash-chart-grid"
               x1={MARGIN.left}
-              x2={width - MARGIN.right}
-              y1={yAt(tick)}
-              y2={yAt(tick)}
+              x2={width - rightPad}
+              y1={yAt(tick, gridAxis)}
+              y2={yAt(tick, gridAxis)}
             />
           ))}
           {days.map((day, index) => (
@@ -255,13 +290,24 @@ export function HomeTrendChart({
               />
             ) : null
           ))}
-          {scale.ticks.map((tick) => (
+          {leftSeries.length > 0 && leftScale.ticks.map((tick) => (
             <text
               key={`tick-${tick}`}
               className="dash-chart-axis"
               x={MARGIN.left - 10}
               y={yAt(tick)}
               textAnchor="end"
+              dominantBaseline="middle"
+            >{tick}</text>
+          ))}
+          {/* 右轴刻度：量纲与左轴不同，单独标注，不参与网格 */}
+          {rightSeries.length > 0 && rightScale.ticks.map((tick) => (
+            <text
+              key={`rtick-${tick}`}
+              className="dash-chart-axis"
+              x={width - rightPad + 12}
+              y={yAt(tick, 'right')}
+              textAnchor="start"
               dominantBaseline="middle"
             >{tick}</text>
           ))}
@@ -287,7 +333,7 @@ export function HomeTrendChart({
           )}
 
           {/* 先铺所有面积，再画曲线与数据点：后画的面积不会盖住前一条曲线 */}
-          {activeSeries.map((series) => (
+          {areaSeries.map((series) => (
             <path
               key={`fill-${series.key}`}
               className={`dash-chart-area ${series.key}`}
@@ -295,29 +341,32 @@ export function HomeTrendChart({
               d={areaPath(days.map((day, index) => [xAt(index), yAt(Number(day[series.key]) || 0)] as [number, number]), baseline)}
             />
           ))}
-          {/* 三条曲线 + 数据点；全 0 的序列不画线，避免三条线在基线上互相遮住 */}
-          {activeSeries.map((series) => (
-            <g className={`dash-chart-series ${series.key}`} key={series.key}>
-              <path
-                className="dash-chart-line"
-                d={monotonePath(days.map((day, index) => [xAt(index), yAt(Number(day[series.key]) || 0)]))}
-              />
-              {days.map((day, index) => {
-                const focused = hover === index
-                /* 0 值不画点：三条线都贴基线时少一层彩点噪点，读数交给悬浮提示 */
-                if (!focused && (Number(day[series.key]) || 0) === 0) return null
-                return (
-                  <circle
-                    key={`${series.key}-${day.key}`}
-                    className={`dash-chart-dot${focused ? ' is-focus' : ''}`}
-                    cx={xAt(index)}
-                    cy={yAt(Number(day[series.key]) || 0)}
-                    r={focused ? focusRadius : dotRadius}
-                  />
-                )
-              })}
-            </g>
-          ))}
+          {/* 各序列曲线 + 数据点：全 0 的序列不画线，避免都贴基线时互相遮住 */}
+          {activeSeries.map((series) => {
+            const axis = series.axis ?? 'left'
+            return (
+              <g className={`dash-chart-series ${series.key}`} key={series.key}>
+                <path
+                  className="dash-chart-line"
+                  d={monotonePath(days.map((day, index) => [xAt(index), yAt(Number(day[series.key]) || 0, axis)]))}
+                />
+                {days.map((day, index) => {
+                  const focused = hover === index
+                  /* 0 值不画点：少一层贴基线的彩点噪点，读数交给悬浮提示 */
+                  if (!focused && (Number(day[series.key]) || 0) === 0) return null
+                  return (
+                    <circle
+                      key={`${series.key}-${day.key}`}
+                      className={`dash-chart-dot${focused ? ' is-focus' : ''}`}
+                      cx={xAt(index)}
+                      cy={yAt(Number(day[series.key]) || 0, axis)}
+                      r={focused ? focusRadius : dotRadius}
+                    />
+                  )
+                })}
+              </g>
+            )
+          })}
 
           {/* 命中区盖在最上层：指针移动只改 hover，不做坐标点击 */}
           <rect
@@ -345,7 +394,10 @@ export function HomeTrendChart({
             <div className={`dash-chart-tip-row${(Number(hoverDay[item.key]) || 0) === 0 ? ' is-zero' : ''}`} key={item.key}>
               <i className={item.key} />
               <span>{item.label}</span>
-              <b>{hoverDay[item.key]}</b>
+              <b>
+                {(Number(hoverDay[item.key]) || 0).toLocaleString('zh-CN')}
+                {item.unit && <em className="dash-chart-tip-unit">{item.unit}</em>}
+              </b>
             </div>
           ))}
         </div>
@@ -370,7 +422,9 @@ export function HomeTrendChart({
             >
               <i className={item.key} />
               {item.label}
-              <em>{totals[item.key]}</em>
+              <em title={item.unit ? `${totals[item.key]} ${item.unit}` : undefined}>
+                {totals[item.key].toLocaleString('zh-CN')}
+              </em>
             </button>
           )
         })}

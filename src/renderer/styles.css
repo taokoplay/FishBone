@@ -30,6 +30,9 @@
   --type-ins: #57c7d4;
   --type-bug: #e57373;
   --type-ver: #f97316;
+  /* 代码趋势的增删行色：与 KPI 的 +绿 / −红同一语义，曲线需要略实一点 */
+  --code-add: #279a63;
+  --code-del: #d05757;
   /* 开关打开色：取 iOS 系统绿的浅色值 */
   --switch-on: #34c759;
   --danger-soft: rgba(201, 58, 58, 0.12);
@@ -69,6 +72,8 @@
   --type-req-soft: #6fb3f5;
   --type-bug-soft: #f29a9a;
   --type-ins-soft: #7fd9e6;
+  --code-add: #4ed18b;
+  --code-del: #ff8585;
   --rail-icon: #b0b0b4;          /* 左侧功能图标：深色模式 */
   --rail-icon-active: #f2f2f2;
   --divider: rgba(255, 255, 255, 0.16); /* 顶栏分割线：深色模式 */
@@ -5409,10 +5414,15 @@ font-size: 11px;
 .dash-chart-series.req .dash-chart-line { stroke: var(--type-req); }
 .dash-chart-series.bug .dash-chart-line { stroke: var(--type-bug); }
 .dash-chart-series.ins .dash-chart-line { stroke: var(--type-ins); }
+.dash-chart-series.commits .dash-chart-line { stroke: var(--type-req); }
+.dash-chart-series.additions .dash-chart-line { stroke: var(--code-add); }
+/* 删除线与新增常在同一区间起伏：虚线区分，交叉处不糊在一起 */
+.dash-chart-series.deletions .dash-chart-line { stroke: var(--code-del); stroke-dasharray: 4 3; }
 
 /* 曲线下的渐变面积：颜色与曲线同源，浓度按主题给定（深色底面积叠加容易发浑，整体再压淡） */
 .dash-chart-area { stroke: none; }
-.dash-chart-area-stop.req { stop-color: var(--type-req); }
+.dash-chart-area-stop.req,
+.dash-chart-area-stop.commits { stop-color: var(--type-req); }
 .dash-chart-area-stop.bug { stop-color: var(--type-bug); }
 .dash-chart-area-stop.ins { stop-color: var(--type-ins); }
 .dash-chart-area-stop.s0 { stop-opacity: 0.34; }
@@ -5434,6 +5444,12 @@ font-size: 11px;
 .dash-chart-series.req .dash-chart-dot.is-focus { fill: var(--type-req); }
 .dash-chart-series.bug .dash-chart-dot.is-focus { fill: var(--type-bug); }
 .dash-chart-series.ins .dash-chart-dot.is-focus { fill: var(--type-ins); }
+.dash-chart-series.commits .dash-chart-dot { stroke: var(--type-req); }
+.dash-chart-series.commits .dash-chart-dot.is-focus { fill: var(--type-req); }
+.dash-chart-series.additions .dash-chart-dot { stroke: var(--code-add); }
+.dash-chart-series.additions .dash-chart-dot.is-focus { fill: var(--code-add); }
+.dash-chart-series.deletions .dash-chart-dot { stroke: var(--code-del); }
+.dash-chart-series.deletions .dash-chart-dot.is-focus { fill: var(--code-del); }
 
 .dash-chart-hit { cursor: crosshair; }
 
@@ -5473,6 +5489,10 @@ font-size: 11px;
 .dash-chart-tip-row i.req { background: var(--type-req); }
 .dash-chart-tip-row i.bug { background: var(--type-bug); }
 .dash-chart-tip-row i.ins { background: var(--type-ins); }
+.dash-chart-tip-row i.commits { background: var(--type-req); }
+.dash-chart-tip-row i.additions { background: var(--code-add); }
+.dash-chart-tip-row i.deletions { background: var(--code-del); }
+.dash-chart-tip-unit { font-style: normal; margin-left: 3px; font-weight: 400; font-size: 10.5px; color: var(--muted); }
 .dash-chart-tip-row span { flex: 1; }
 .dash-chart-tip-row b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dash-chart-tip-row.is-zero span, .dash-chart-tip-row.is-zero b { color: var(--muted); font-weight: 400; }
@@ -5504,6 +5524,9 @@ font-size: 11px;
 .dash-chart-legend-item i.req { background: var(--type-req); }
 .dash-chart-legend-item i.bug { background: var(--type-bug); }
 .dash-chart-legend-item i.ins { background: var(--type-ins); }
+.dash-chart-legend-item i.commits { background: var(--type-req); }
+.dash-chart-legend-item i.additions { background: var(--code-add); }
+.dash-chart-legend-item i.deletions { background: var(--code-del); }
 .dash-chart-legend-item em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dash-chart-legend-item:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); }
 .dash-chart-legend-item.is-off { opacity: 0.42; }
@@ -8148,50 +8171,91 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   min-height: 14px;
 }
 
-/* 分仓列表：每行仓库名 + 分支 + 今日/30 天，超出在面板内滚动 */
-.dash-code-main { height: 300px; }
-.dash-code-repos { min-height: 0; overflow-y: auto; gap: 8px; }
-.dash-code-repo {
-  display: flex; flex-direction: column; gap: 2px;
-  padding: 8px 10px; border-radius: 8px; background: var(--fill);
-  min-width: 0;
+/* ── 代码页签：仓库与未提交改成表格结构 ──
+ * 表头列名 + 每仓一行、列对齐；不再用一张张浮块，避免多仓时纵向散开。 */
+.dash-code-main { height: auto; align-items: start; }
+/* 右列：各仓库表 + 未提交改动上下堆叠，两段都是按仓明细，不再各占一块空地 */
+.dash-code-side {
+  display: flex; flex-direction: column; gap: 14px;
+  min-width: 0; min-height: 0; align-self: stretch;
 }
-.dash-code-repo.is-error { background: color-mix(in srgb, var(--type-bug) 10%, transparent); }
-.dash-code-repo-name {
+.dash-code-repos { min-height: 0; overflow-y: auto; gap: 6px; padding-top: 0; }
+.dash-code-dirty { min-height: 0; overflow-y: auto; gap: 6px; }
+/* 未提交标题右侧的增删合计 */
+.dash-code-dirty-sum { display: inline-flex; gap: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dash-code-dirty-sum b { font-weight: 600; }
+.dash-code-dirty-sum b.is-add { color: var(--type-ok, #217551); }
+.dash-code-dirty-sum b.is-del { color: var(--type-bug); }
+
+.dash-code-table { display: flex; flex-direction: column; min-width: 0; }
+/* 列宽：仓库名吃剩余宽度，其余数字列固定，右侧对齐便于纵向比对 */
+.dash-code-table.is-repos .dash-code-tr {
+  grid-template-columns: minmax(0, 1fr) 40px 86px 48px 44px 54px;
+}
+.dash-code-table.is-dirty .dash-code-tr {
+  grid-template-columns: minmax(0, 1fr) 44px 60px 60px;
+}
+.dash-code-tr {
+  display: grid; align-items: center; gap: 8px;
+  padding: 7px 2px; min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+.dash-code-tr:last-child { border-bottom: 0; }
+.dash-code-tr.is-head {
+  padding: 0 2px 6px;
+  font-size: 11px; color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.dash-code-tr.is-head > span:not(:first-child) { text-align: right; }
+.dash-code-tr.is-error {
+  background: color-mix(in srgb, var(--type-bug) 8%, transparent);
+  border-radius: 6px;
+}
+
+/* 仓库名：上名下分支，两行都截断 */
+.dash-code-cell-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dash-code-cell-name b {
   font-size: 12.5px; font-weight: 600; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.dash-code-repo-branch {
+.dash-code-cell-name em {
   font-style: normal; font-size: 10.5px; color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.dash-code-repo-nums { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.dash-code-repo-nums b { color: var(--type-ok, #217551); font-weight: 600; }
-.dash-code-repo-nums b.del { color: var(--type-bug); }
-.dash-code-repo-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.dash-code-repo-dirty { color: var(--type-bug); }
 
-/* 未提交改动面板 */
-.dash-code-uncommitted { display: flex; flex-direction: column; gap: 10px; }
-.dash-code-uncommitted-nums {
-  display: flex; align-items: baseline; gap: 8px;
-  font-variant-numeric: tabular-nums;
+/* 数字列：等宽数字右对齐；单位小一号灰字 */
+.dash-code-num {
+  font-size: 12px; color: var(--ink-2); text-align: right;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
 }
-.dash-code-uncommitted-nums strong { font-size: 22px; font-weight: 650; }
-.dash-code-uncommitted-nums strong.is-add { color: var(--type-ok, #217551); }
-.dash-code-uncommitted-nums strong.is-del { color: var(--type-bug); }
-.dash-code-uncommitted-nums span { font-size: 11.5px; color: var(--muted); }
-.dash-code-uncommitted-repos { display: flex; flex-wrap: wrap; gap: 6px; }
-.dash-code-uncommitted-repos span {
-  padding: 2px 8px; border-radius: 999px; background: var(--fill);
-  font-size: 11px; color: var(--ink-2);
+.dash-code-num em { font-style: normal; font-size: 10px; color: var(--muted); margin-left: 1px; }
+.dash-code-num.is-muted { font-size: 11px; color: var(--muted); }
+.dash-code-num.is-dirty { color: var(--type-bug); font-weight: 600; }
+.dash-code-num.is-add { color: var(--type-ok, #217551); }
+.dash-code-num.is-del { color: var(--type-bug); }
+.dash-code-lines {
+  font-size: 11.5px; text-align: right; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: var(--muted);
+}
+.dash-code-lines b { font-weight: 600; color: var(--type-ok, #217551); }
+.dash-code-lines b.del { color: var(--type-bug); }
+.dash-code-lines span { margin: 0 2px; }
+.dash-code-err {
+  grid-column: 2 / -1; font-size: 11px; color: var(--type-bug);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* 统计说明 */
+/* 统计说明：页尾整宽，两列排开 */
+.dash-code-notes-panel { gap: 8px; }
 .dash-code-notes {
   margin: 0; padding-left: 18px;
-  display: flex; flex-direction: column; gap: 6px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 32px;
   font-size: 11.5px; line-height: 1.6; color: var(--muted);
+}
+@container dashboard (max-width: 720px) {
+  .dash-code-notes { grid-template-columns: minmax(0, 1fr); }
 }
 .dash-code-empty { min-height: 0; }
 .dash-panel-link {
@@ -8214,5 +8278,3 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   font-style: normal; color: var(--muted);
 }
 
-/* 各仓库行内的行数单位：与仓库名同一梯级，不抢 +X/−Y 的强调色 */
-.dash-code-unit { font-style: normal; font-size: 10.5px; color: var(--muted); }
