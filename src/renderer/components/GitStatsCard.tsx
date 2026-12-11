@@ -176,15 +176,19 @@ export function CodeStatsPage({ repos }: Props) {
 
       {/* 仓库分析：一仓一行看全状态（已提交 + 未提交合并），整行 */}
       <section className="dash-panel dash-code-repos">
-          {/* 表格化：已提交与未提交合并在同一张表——未提交列展开为「文件数 · 增删行」，一仓一行看全状态 */}
+          {/* 表格按模块分组：仓库 |（分割线）| 已提交（今日 · 增删 · 30 天）|（分割线）| 未提交 | 最近
+              分割线是 36px 空列里居中的 1px 竖线，贯穿整行高度（学习调用记录的项目统计表） */}
           <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">
             <div className="dash-code-tr is-head" role="row">
               <span role="columnheader">仓库</span>
+              <span className="col-sep" aria-hidden="true" />
               <span role="columnheader">今日</span>
               <span role="columnheader">增删</span>
               <span role="columnheader">30 天</span>
+              <span className="col-sep" aria-hidden="true" />
               <span role="columnheader">未提交</span>
-              <span role="columnheader">最近</span>
+              <span className="col-sep" aria-hidden="true" />
+              <span role="columnheader">最近提交</span>
             </div>
             {stats.repos.map((repo) => {
               const dirty = repo.uncommitted.files > 0
@@ -198,16 +202,19 @@ export function CodeStatsPage({ repos }: Props) {
                       {repo.behind != null && repo.behind > 0 && <i className="down" title={`上游有 ${repo.behind} 个提交未拉取`}>↓{repo.behind}</i>}
                     </span>
                   </span>
+                  <span className="col-sep" aria-hidden="true" />
                   <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
                   <span className="dash-code-lines" role="cell">
                     <b>+{fmtLines(repo.today.additions)}</b><span>/</span><b className="del">−{fmtLines(repo.today.deletions)}</b>
                   </span>
                   <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
+                  <span className="col-sep" aria-hidden="true" />
                   <span className={`dash-code-dirty-cell${dirty ? ' is-dirty' : ''}`} role="cell">
                     {dirty
                       ? <>{repo.uncommitted.files}<em>文件</em><i>·</i><b>+{fmtLines(repo.uncommitted.additions)}</b><i>/</i><b className="del">−{fmtLines(repo.uncommitted.deletions)}</b></>
                       : <span className="dash-code-clean">干净</span>}
                   </span>
+                  <span className="col-sep" aria-hidden="true" />
                   <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>
                 </div>
               )
@@ -215,6 +222,7 @@ export function CodeStatsPage({ repos }: Props) {
             {stats.errors.map((item) => (
               <div className="dash-code-tr is-error" key={item.path} role="row" title={item.path}>
                 <span className="dash-code-cell-name" role="cell"><b>{item.path.split('/').pop() || item.path}</b><em>不可用</em></span>
+                <span className="col-sep" aria-hidden="true" />
                 <span className="dash-code-err" role="cell">{item.error}</span>
               </div>
             ))}

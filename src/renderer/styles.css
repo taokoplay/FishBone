@@ -8177,11 +8177,12 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dash-code-main { grid-template-columns: minmax(0, 1fr); }
 /* 仓库表：整行铺满，一仓一行看全状态（已提交 + 未提交合并） */
 .dash-code-repos { min-height: 0; gap: 6px; padding-top: 0; }
-/* 列布局：六列按比例铺满整行，数字列在各自列内右对齐。
- * 之前数字列固定像素全堆右侧、间距 8px 显得挤；现在每列有弹性空间 + 24px 列距 */
+/* 列布局：仓库 |（分割线）| 今日 增删 30天 |（分割线）| 未提交 |（分割线）| 最近。
+ * 分割列固定 36px，线画在列正中贯穿整行（学习调用记录项目统计表）；
+ * 数据列按比例铺满，数字在各自列内右对齐 */
 .dash-code-table .dash-code-tr {
-  grid-template-columns: minmax(200px, 1.4fr) minmax(90px, 1fr) minmax(140px, 1.2fr) minmax(90px, 1fr) minmax(170px, 1.4fr) minmax(110px, 1fr);
-  column-gap: 24px;
+  grid-template-columns: minmax(200px, 1.4fr) 36px minmax(80px, 1fr) minmax(130px, 1.2fr) minmax(80px, 1fr) 36px minmax(170px, 1.4fr) 36px minmax(110px, 1fr);
+  column-gap: 16px;
 }
 /* 未提交列：文件数 · 增删行，右对齐；有未提交时整格强调，干净时灰字 */
 .dash-code-dirty-cell {
@@ -8220,6 +8221,23 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dash-code-tr.is-error {
   background: color-mix(in srgb, var(--type-bug) 8%, transparent);
   border-radius: 6px;
+}
+
+/* 分组竖线：36px 空列，1px 线画在列正中，撑满行高贯穿整行；
+ * 首行（表头）从顶部开始，末行到卡片底收 */
+.dash-code-tr > .col-sep {
+  position: relative;
+  align-self: stretch;
+  justify-self: stretch;
+}
+.dash-code-tr > .col-sep::before {
+  content: '';
+  position: absolute;
+  left: calc(18px - 0.5px);
+  width: 1px;
+  top: 0;
+  bottom: 0;
+  background: var(--line);
 }
 
 /* 仓库名：上名下分支，两行都截断 */
