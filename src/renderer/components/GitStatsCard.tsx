@@ -182,11 +182,14 @@ export function CodeStatsPage({ repos }: Props) {
             <div className="dash-code-tr is-head" role="row">
               <span role="columnheader">仓库</span>
               <span className="col-sep" aria-hidden="true" />
-              <span role="columnheader">今日</span>
-              <span role="columnheader">增删</span>
-              <span role="columnheader">30 天</span>
+              <span role="columnheader">今日提交</span>
+              <span role="columnheader">今日新增</span>
+              <span role="columnheader">今日删除</span>
+              <span role="columnheader">30 天提交</span>
               <span className="col-sep" aria-hidden="true" />
-              <span role="columnheader">未提交</span>
+              <span role="columnheader">未提交文件</span>
+              <span role="columnheader">其中新增</span>
+              <span role="columnheader">其中删除</span>
               <span className="col-sep" aria-hidden="true" />
               <span role="columnheader">最近提交</span>
             </div>
@@ -204,15 +207,18 @@ export function CodeStatsPage({ repos }: Props) {
                   </span>
                   <span className="col-sep" aria-hidden="true" />
                   <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
-                  <span className="dash-code-lines" role="cell">
-                    <b>+{fmtLines(repo.today.additions)}</b><span>/</span><b className="del">−{fmtLines(repo.today.deletions)}</b>
-                  </span>
+                  <span className="dash-code-num is-add" role="cell">+{fmtLines(repo.today.additions)}<em>行</em></span>
+                  <span className="dash-code-num is-del" role="cell">−{fmtLines(repo.today.deletions)}<em>行</em></span>
                   <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
                   <span className="col-sep" aria-hidden="true" />
-                  <span className={`dash-code-dirty-cell${dirty ? ' is-dirty' : ''}`} role="cell">
-                    {dirty
-                      ? <>{repo.uncommitted.files}<em>文件</em><i>·</i><b>+{fmtLines(repo.uncommitted.additions)}</b><i>/</i><b className="del">−{fmtLines(repo.uncommitted.deletions)}</b></>
-                      : <span className="dash-code-clean">干净</span>}
+                  <span className={`dash-code-num${dirty ? ' is-dirty' : ''}`} role="cell">
+                    {dirty ? repo.uncommitted.files : '—'}
+                  </span>
+                  <span className={`dash-code-num is-add${dirty ? '' : ' is-zero'}`} role="cell">
+                    {dirty ? `+${fmtLines(repo.uncommitted.additions)}` : '—'}
+                  </span>
+                  <span className={`dash-code-num is-del${dirty ? '' : ' is-zero'}`} role="cell">
+                    {dirty ? `−${fmtLines(repo.uncommitted.deletions)}` : '—'}
                   </span>
                   <span className="col-sep" aria-hidden="true" />
                   <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>

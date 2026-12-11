@@ -8181,21 +8181,15 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
  * 分割列固定 36px，线画在列正中贯穿整行（学习调用记录项目统计表）；
  * 数据列按比例铺满，数字在各自列内右对齐 */
 .dash-code-table .dash-code-tr {
-  grid-template-columns: minmax(200px, 1.4fr) 36px minmax(80px, 1fr) minmax(130px, 1.2fr) minmax(80px, 1fr) 36px minmax(170px, 1.4fr) 36px minmax(110px, 1fr);
-  column-gap: 16px;
+  grid-template-columns:
+    minmax(180px, 1.3fr) 36px
+    minmax(76px, 1fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(76px, 1fr) 36px
+    minmax(80px, 1fr) minmax(84px, 1fr) minmax(84px, 1fr) 36px
+    minmax(96px, 1fr);
+  column-gap: 14px;
 }
-/* 未提交列：文件数 · 增删行，右对齐；有未提交时整格强调，干净时灰字 */
-.dash-code-dirty-cell {
-  font-size: 11.5px; text-align: right; white-space: nowrap;
-  font-variant-numeric: tabular-nums; color: var(--ink-2);
-  overflow: hidden; text-overflow: ellipsis;
-}
-.dash-code-dirty-cell em { font-style: normal; font-size: 10px; color: var(--muted); }
-.dash-code-dirty-cell i { font-style: normal; color: var(--muted); margin: 0 2px; }
-.dash-code-dirty-cell b { font-weight: 600; color: var(--type-ok, #217551); }
-.dash-code-dirty-cell b.del { color: var(--type-bug); }
-.dash-code-dirty-cell.is-dirty { color: var(--type-bug); font-weight: 600; }
-.dash-code-clean { color: var(--muted); font-size: 11px; }
+/* 未提交拆成 文件/新增/删除 三列后，0 值统一显示 —；is-zero 压暗占位 */
+.dash-code-num.is-zero { color: var(--muted); opacity: 0.55; }
 
 .dash-code-table { display: flex; flex-direction: column; min-width: 0; }
 /* 列宽：仓库名吃剩余宽度，其余数字列固定，右侧对齐便于纵向比对 */
