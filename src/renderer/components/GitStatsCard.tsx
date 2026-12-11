@@ -173,7 +173,7 @@ export function CodeStatsPage({ repos, onBind }: Props) {
               <span className="dash-code-repo-name">{repo.name}</span>
               {repo.branch && <em className="dash-code-repo-branch">{repo.branch}</em>}
               <span className="dash-code-repo-nums">
-                今日 {repo.today.commits} 次 · <b>+{fmtLines(repo.today.additions)}</b> / <b className="del">−{fmtLines(repo.today.deletions)}</b>
+                今日 {repo.today.commits} 次 · <b>+{fmtLines(repo.today.additions)}</b> / <b className="del">−{fmtLines(repo.today.deletions)}</b> <em className="dash-code-unit">行</em>
               </span>
               <span className="dash-code-repo-meta">
                 30 天 {repo.commits30d} 次
@@ -200,6 +200,7 @@ export function CodeStatsPage({ repos, onBind }: Props) {
                 <strong>{stats.uncommitted.files}</strong><span>个文件</span>
                 <strong className="is-add">+{fmtLines(stats.uncommitted.additions)}</strong>
                 <strong className="is-del">−{fmtLines(stats.uncommitted.deletions)}</strong>
+                <span>行</span>
               </div>
               {uncommittedRepos.length > 0 && (
                 <div className="dash-code-uncommitted-repos">

@@ -62,10 +62,10 @@ export function FolderOption({
  */
 export const TREE_GUIDE = 16
 /**
- * 内容每级实际缩进。与 TREE_GUIDE 分开：竖线可以留在 16px 处不动，
- * 文字只轻微错位，长文件名不容易被挤窄。
+ * 内容每级实际缩进，必须与 TREE_GUIDE 相等：箭头中心随 paddingLeft 每级右移，
+ * 引导线随 TREE_GUIDE 每级右移，两者不等就会让竖线偏离上一级箭头。
  */
-export const TREE_INDENT = 5
+export const TREE_INDENT = TREE_GUIDE
 
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,

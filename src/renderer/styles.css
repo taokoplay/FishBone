@@ -1461,7 +1461,7 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 层级引导线：子级用左边框表示归属 */
 .kb-children {
   /* 引导线位置：值来自 TreeView 的 TREE_GUIDE（KnowledgePanel 注入 CSS 变量）。
-   * 只决定竖线在哪，文字缩进由按钮的 paddingLeft 单独控制。 */
+   * 文字缩进由按钮的 paddingLeft 控制，它与 TREE_GUIDE 必须同值，竖线才落在箭头中心下方。 */
   margin-left: var(--kb-tree-guide, 16px);
   border-left: 1px solid var(--line);
 }
@@ -8213,3 +8213,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   margin-left: 3px; font-size: 12px; font-weight: 500;
   font-style: normal; color: var(--muted);
 }
+
+/* 各仓库行内的行数单位：与仓库名同一梯级，不抢 +X/−Y 的强调色 */
+.dash-code-unit { font-style: normal; font-size: 10.5px; color: var(--muted); }
