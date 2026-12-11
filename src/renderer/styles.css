@@ -8229,11 +8229,15 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
 .grouped-cell.is-zero { color: var(--muted); opacity: 0.45; }
 .grouped-cell.is-add { color: var(--type-ok, #217551); }
 .grouped-cell.is-del { color: var(--type-bug); }
-/* 分隔竖线：36px 空列正中 1px，贯穿行高；行间无缝相接 */
+/* 分隔竖线：36px 空列正中 1px，贯穿行高；行间无缝相接。
+   行 gap 会让线到两侧内容的距离不等（左贴文字、右飘数字），分隔列用
+   负 margin 抵消两侧 gap，距离全由 36px 列宽提供：线居中，两侧各 18px。 */
 .grouped-stats-grid > .col-sep {
   position: relative;
   align-self: stretch;
   justify-self: stretch;
+  /* 抵消左右各 10px 的 grid gap（与 .grouped-stats-grid 的 gap 保持一致） */
+  margin: 0 -10px;
 }
 .grouped-stats-grid > .col-sep::before {
   content: '';
@@ -8264,6 +8268,9 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
   font-size: 12.5px; font-weight: 600; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* 代码趋势整行铺满：覆盖 .dash-main 默认两列 grid，单面板独占一排 */
+.dash-code-main { grid-template-columns: minmax(0, 1fr); }
 
 /* 通用分组表里的「图标 + 名称」单元格（项目行 / 仓库行共用 .hname 视觉） */
 .grouped-stats-grid .hname { display: flex; align-items: center; gap: 9px; color: var(--ink); min-width: 0; font-weight: 560; }
