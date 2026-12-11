@@ -157,10 +157,7 @@ export function CodeStatsPage({ repos }: Props) {
       <section className="dash-main dash-code-main">
         <div className="dash-panel dash-panel--wide">
           <div className="dash-panel-head">
-            <span className="dash-panel-title">
-              代码趋势
-              <em className="dash-panel-note">左轴提交 · 右轴行数 · 近 7 天</em>
-            </span>
+            <span className="dash-panel-title">代码趋势</span>
             <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
           </div>
           <HomeTrendChart
@@ -177,9 +174,6 @@ export function CodeStatsPage({ repos }: Props) {
 
       {/* 仓库分析：一仓一行看全状态（已提交 + 未提交合并），整行 */}
       <section className="dash-panel dash-code-repos">
-          <div className="dash-panel-head">
-            <span className="dash-panel-title">仓库分析</span>
-          </div>
           {/* 表格化：已提交与未提交合并在同一张表——未提交列展开为「文件数 · 增删行」，一仓一行看全状态 */}
           <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">
             <div className="dash-code-tr is-head" role="row">
