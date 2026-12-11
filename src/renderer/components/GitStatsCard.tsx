@@ -156,9 +156,9 @@ export function CodeStatsPage({ repos, onBind }: Props) {
         ))}
       </section>
 
-      {/* 主工作面：7 天提交曲线（与数据页趋势图同款）| 各仓库 */}
+      {/* 代码趋势：整行铺满，与数据页新增/完成趋势同构 */}
       <section className="dash-main dash-code-main">
-        <div className="dash-panel">
+        <div className="dash-panel dash-panel--wide">
           <div className="dash-panel-head">
             <span className="dash-panel-title">
               近 7 天代码趋势
@@ -176,8 +176,10 @@ export function CodeStatsPage({ repos, onBind }: Props) {
             onToggleKey={toggleSeries}
           />
         </div>
+      </section>
 
-        <div className="dash-panel dash-code-repos">
+      {/* 各仓库：一仓一行看全状态（已提交 + 未提交合并），整行 */}
+      <section className="dash-panel dash-code-repos">
           <div className="dash-panel-head">
             <span className="dash-panel-title">各仓库</span>
             <button type="button" className="dash-panel-link" onClick={onBind}>管理仓库</button>
@@ -221,7 +223,6 @@ export function CodeStatsPage({ repos, onBind }: Props) {
               </div>
             ))}
           </div>
-        </div>
       </section>
 
       {/* 统计说明：口径说明放页尾整宽一行，两列排开后不占高度 */}

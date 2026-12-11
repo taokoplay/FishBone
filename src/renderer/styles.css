@@ -8173,11 +8173,12 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 
 /* ── 代码页签：仓库与未提交改成表格结构 ──
  * 表头列名 + 每仓一行、列对齐；不再用一张张浮块，避免多仓时纵向散开。 */
-.dash-code-main { height: auto; align-items: start; }
-/* 仓库表：一仓一行看全状态（已提交 + 未提交合并），未提交列最宽 */
+/* 代码趋势整行铺满：覆盖 .dash-main 默认两列 grid，单面板独占一排 */
+.dash-code-main { grid-template-columns: minmax(0, 1fr); }
+/* 仓库表：整行铺满，一仓一行看全状态（已提交 + 未提交合并） */
 .dash-code-repos { min-height: 0; gap: 6px; padding-top: 0; }
 .dash-code-table .dash-code-tr {
-  grid-template-columns: minmax(0, 1fr) 40px 92px 48px 124px 56px;
+  grid-template-columns: minmax(120px, 1.2fr) 52px 110px 64px 168px 72px;
 }
 /* 未提交列：文件数 · 增删行，右对齐；有未提交时整格强调，干净时灰字 */
 .dash-code-dirty-cell {
