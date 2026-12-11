@@ -8181,13 +8181,17 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
  * 分割列固定 36px，线画在列正中贯穿整行（学习调用记录项目统计表）；
  * 数据列按比例铺满，数字在各自列内右对齐 */
 .dash-code-table .dash-code-tr {
+  /* 最小宽度合计 ≈ 880px，窄于面板时整表横向滚动（不挤压换行） */
   grid-template-columns:
-    minmax(180px, 1.3fr) 36px
-    minmax(76px, 1fr) minmax(80px, 1fr) minmax(80px, 1fr) minmax(76px, 1fr) 36px
-    minmax(80px, 1fr) minmax(84px, 1fr) minmax(84px, 1fr) 36px
-    minmax(96px, 1fr);
-  column-gap: 14px;
+    minmax(150px, 1.3fr) 32px
+    minmax(64px, 0.9fr) minmax(70px, 1fr) minmax(70px, 1fr) minmax(64px, 0.9fr) 32px
+    minmax(70px, 0.9fr) minmax(70px, 0.9fr) minmax(70px, 0.9fr) 32px
+    minmax(80px, 1fr);
+  column-gap: 12px;
 }
+/* 窄面板兜底：表格横向滚动，行保持单行不换 */
+.dash-code-table { overflow-x: auto; }
+.dash-code-tr { min-width: 880px; }
 /* 未提交拆成 文件/新增/删除 三列后，0 值统一显示 —；is-zero 压暗占位 */
 .dash-code-num.is-zero { color: var(--muted); opacity: 0.55; }
 
