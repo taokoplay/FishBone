@@ -122,15 +122,17 @@ export function CodeStatsPage({ repos, onBind }: Props) {
       {/* KPI 行：与数据页同款大数字卡；纯展示因此不带点击 */}
       <section className="dash-kpis">
         {[
-          { key: 'commit', label: '今日提交', num: String(stats.today.commits), sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark },
-          { key: 'add', label: '今日新增', num: `+${fmtLines(stats.today.additions)}`, sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}`, spark: null },
-          { key: 'del', label: '今日删除', num: `−${fmtLines(stats.today.deletions)}`, sub: '按行统计，不含二进制', spark: null },
-          { key: '30d', label: '近 30 天提交', num: String(stats.commits30d), sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天`, spark: null },
-          { key: 'repo', label: '仓库', num: String(stats.repos.length), sub: stats.errors.length ? `${stats.errors.length} 个不可用` : '全部可用', spark: null },
+          { key: 'commit', label: '今日提交', num: String(stats.today.commits), unit: '次', sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark },
+          { key: 'add', label: '今日新增', num: `+${fmtLines(stats.today.additions)}`, unit: '行', sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}`, spark: null },
+          { key: 'del', label: '今日删除', num: `−${fmtLines(stats.today.deletions)}`, unit: '行', sub: '按行统计，不含二进制', spark: null },
+          { key: '30d', label: '近 30 天提交', num: String(stats.commits30d), unit: '次', sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天`, spark: null },
+          { key: 'repo', label: '仓库', num: String(stats.repos.length), unit: '个', sub: stats.errors.length ? `${stats.errors.length} 个不可用` : '全部可用', spark: null },
         ].map((kpi) => (
           <div className={`dash-kpi dash-kpi--${kpi.key} is-static`} key={kpi.key}>
             <span className="dash-kpi-label">{kpi.label}</span>
-            <strong className={`dash-kpi-num${kpi.key === 'add' ? ' is-add' : kpi.key === 'del' ? ' is-del' : ''}`}>{kpi.num}</strong>
+            <strong className={`dash-kpi-num${kpi.key === 'add' ? ' is-add' : kpi.key === 'del' ? ' is-del' : ''}`}>
+              {kpi.num}<em className="dash-kpi-unit">{kpi.unit}</em>
+            </strong>
             <em className="dash-kpi-sub">{kpi.sub}</em>
             {kpi.spark && kpi.spark.some((v) => v > 0) && (
               <div className="dash-spark">
@@ -148,7 +150,7 @@ export function CodeStatsPage({ repos, onBind }: Props) {
         <div className="dash-panel">
           <div className="dash-panel-head">
             <span className="dash-panel-title">
-              近 7 天提交
+              近 7 天提交（次）
             </span>
             <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
           </div>

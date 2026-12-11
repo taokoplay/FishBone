@@ -8207,3 +8207,9 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .dash-chart-area-stop.commits { stop-color: var(--accent, #2f6feb); }
 .dash-chart-legend-item i.commits { background: var(--accent, #2f6feb); }
 .dash-chart-tip-row i.commits { background: var(--accent, #2f6feb); }
+
+/* 代码页签 KPI：数字后的小号单位（次 / 行 / 个），减弱层级避免抢占大数字 */
+.dash-kpi-unit {
+  margin-left: 3px; font-size: 12px; font-weight: 500;
+  font-style: normal; color: var(--muted);
+}
