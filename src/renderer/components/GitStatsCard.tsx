@@ -175,10 +175,10 @@ export function CodeStatsPage({ repos }: Props) {
         </div>
       </section>
 
-      {/* 各仓库：一仓一行看全状态（已提交 + 未提交合并），整行 */}
+      {/* 仓库分析：一仓一行看全状态（已提交 + 未提交合并），整行 */}
       <section className="dash-panel dash-code-repos">
           <div className="dash-panel-head">
-            <span className="dash-panel-title">各仓库</span>
+            <span className="dash-panel-title">仓库分析</span>
           </div>
           {/* 表格化：已提交与未提交合并在同一张表——未提交列展开为「文件数 · 增删行」，一仓一行看全状态 */}
           <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">
