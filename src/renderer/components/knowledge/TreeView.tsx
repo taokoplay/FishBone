@@ -57,15 +57,21 @@ export function FolderOption({
 }
 
 /**
- * 层级引导线位置：.kb-children 每层往右挪这么多，竖线就落在上一级箭头下方。
- * 按钮用等量的负 margin 抵消回去，内容再用 paddingLeft 自左摆放。
+ * 每级缩进，同时决定引导线位置：.kb-children 每层往右挪这么多，竖线就落在上一级箭头下方；
+ * 行按钮用等量的负 margin 抵消回去，内容再用 paddingLeft 自左摆放。
+ * 两处必须用同一个值，否则箭头中心与竖线会逐级错开。
  */
 export const TREE_GUIDE = 16
+
+/** 行内边距 10 + 箭头 12 + 间距 4：这一级内容的图标列 */
+const ICON_PAD = 26
 /**
- * 内容每级实际缩进，必须与 TREE_GUIDE 相等：箭头中心随 paddingLeft 每级右移，
- * 引导线随 TREE_GUIDE 每级右移，两者不等就会让竖线偏离上一级箭头。
+ * 文件行没有折叠箭头：图标直接占用该级箭头的位置，于是文件行的图标和名字
+ * 正好对齐到父级文件夹的图标与名字。顶层文件没有父级，与同级文件夹对齐。
  */
-export const TREE_INDENT = TREE_GUIDE
+const fileIconPad = (depth: number): number => (
+  depth === 0 ? ICON_PAD : depth * TREE_GUIDE + 10
+)
 
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
@@ -89,7 +95,7 @@ export function TreeView({
           <div key={dir.path} className="kb-dir-group">
             <button
               className="kb-dir"
-              style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 10, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
+              style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_GUIDE + 10, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
               onClick={() => onToggle(dir.path)}
               onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
             >
@@ -138,9 +144,7 @@ export function TreeView({
           <button
             key={file.path}
             className={`kb-file kb-file-${kind}${activePath === file.path ? ' active' : ''}`}
-            /* 26 = 文件夹行的内边距 10 + 箭头 12 + 图标 14 + 两个 4px 间距（.kb-dir 的 gap），
-               换成别的 gap 要同步这里，否则子级文件与文件夹名字对不齐 */
-            style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: depth * TREE_INDENT + 26, width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
+            style={{ marginLeft: -depth * TREE_GUIDE, paddingLeft: fileIconPad(depth), width: `calc(100% + ${depth * TREE_GUIDE}px)` }}
             title={file.ext ? `${file.path}（${file.ext}）` : file.path}
             onClick={() => onPickFile(file)}
             onContextMenu={(event) => onContextMenu(file.path, 'file', event)}
