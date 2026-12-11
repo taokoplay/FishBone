@@ -8198,3 +8198,12 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   border: 0; background: none; padding: 0;
   font-size: 11.5px; color: var(--accent, #2f6feb); cursor: pointer;
 }
+
+/* ── 代码页签：提交曲线序列（key = commits）──
+ * HomeTrendChart 按 series key 绑颜色，这里补提交数用的蓝色。 */
+.dash-chart-series.commits .dash-chart-line { stroke: var(--accent, #2f6feb); }
+.dash-chart-series.commits .dash-chart-dot { stroke: var(--accent, #2f6feb); }
+.dash-chart-series.commits .dash-chart-dot.is-focus { fill: var(--accent, #2f6feb); }
+.dash-chart-area-stop.commits { stop-color: var(--accent, #2f6feb); }
+.dash-chart-legend-item i.commits { background: var(--accent, #2f6feb); }
+.dash-chart-tip-row i.commits { background: var(--accent, #2f6feb); }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ProjectRepo } from '../../shared/models'
+import { HomeTrendChart, type TrendDay } from './HomeTrendChart'
 
 interface DayStats { day: string; commits: number; additions: number; deletions: number }
 interface RepoSummary {
@@ -40,9 +41,20 @@ function relativeTime(ts: number | null): string {
 }
 
 const DAY_LABEL = ['日', '一', '二', '三', '四', '五', '六']
-const dayLabel = (day: string) => {
-  const date = new Date(`${day}T00:00:00`)
-  return `${day.slice(5)} 周${DAY_LABEL[date.getDay()]}`
+/* 代码曲线的序列定义：只画提交数（单序列，图例仍显示合计） */
+const COMMIT_SERIES = [{ key: 'commits', label: '提交' }] as const
+
+/** 把 git 日统计转成 HomeTrendChart 需要的行：label 月/日、weekday 周几 */
+function toTrendDays(days: DayStats[]): TrendDay[] {
+  return days.map((d) => {
+    const date = new Date(`${d.day}T00:00:00`)
+    return {
+      key: d.day,
+      label: d.day.slice(5).replace('-', '/'),
+      weekday: `周${DAY_LABEL[date.getDay()]}`,
+      commits: d.commits,
+    }
+  })
 }
 
 /**
@@ -100,7 +112,6 @@ export function CodeStatsPage({ repos, onBind }: Props) {
     )
   }
 
-  const maxCommits = Math.max(1, ...stats.days.map((d) => d.commits))
   const hasUncommitted = stats.uncommitted.files > 0
   const uncommittedRepos = stats.repos.filter((repo) => repo.uncommitted.files > 0)
   /* KPI 的 7 天迷你柱：只有提交量适合做火花线 */
@@ -132,26 +143,22 @@ export function CodeStatsPage({ repos, onBind }: Props) {
         ))}
       </section>
 
-      {/* 主工作面：7 天提交图 | 分仓列表 */}
+      {/* 主工作面：7 天提交曲线（与数据页趋势图同款）| 各仓库 */}
       <section className="dash-main dash-code-main">
         <div className="dash-panel">
           <div className="dash-panel-head">
-            <span className="dash-panel-title">近 7 天提交</span>
+            <span className="dash-panel-title">
+              近 7 天提交
+            </span>
             <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
           </div>
-          <div className="dash-git-chart is-large" role="img" aria-label="近 7 天每日提交数">
-            {stats.days.map((d, idx) => (
-              <div
-                className="dash-git-col"
-                key={d.day}
-                title={`${dayLabel(d.day)}：${d.commits} 次提交，+${d.additions} / −${d.deletions} 行`}
-              >
-                <em className="dash-git-col-num">{d.commits > 0 ? d.commits : ''}</em>
-                <i style={{ height: `${Math.max(d.commits > 0 ? 12 : 3, (d.commits / maxCommits) * 100)}%`, opacity: idx === stats.days.length - 1 ? 1 : 0.72 }} />
-                <span>{dayLabel(d.day)}</span>
-              </div>
-            ))}
-          </div>
+          <HomeTrendChart
+            days={toTrendDays(stats.days)}
+            series={COMMIT_SERIES}
+            noun="提交"
+            rangeLabel="最近 7 天"
+            emptyHint="近 7 天没有提交，提交后这里会画出曲线"
+          />
         </div>
 
         <div className="dash-panel dash-code-repos">
