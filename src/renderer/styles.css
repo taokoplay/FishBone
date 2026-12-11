@@ -8171,140 +8171,6 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   min-height: 14px;
 }
 
-/* ── 代码页签：仓库与未提交改成表格结构 ──
- * 表头列名 + 每仓一行、列对齐；不再用一张张浮块，避免多仓时纵向散开。 */
-/* 代码趋势整行铺满：覆盖 .dash-main 默认两列 grid，单面板独占一排 */
-.dash-code-main { grid-template-columns: minmax(0, 1fr); }
-/* 仓库表：整行铺满，一仓一行看全状态（已提交 + 未提交合并） */
-.dash-code-repos { min-height: 0; gap: 6px; padding-top: 0; }
-/* 列布局：仓库 |（分割线）| 今日 增删 30天 |（分割线）| 未提交 |（分割线）| 最近。
- * 分割列固定 36px，线画在列正中贯穿整行（学习调用记录项目统计表）；
- * 数据列按比例铺满，数字在各自列内右对齐 */
-.dash-code-table .dash-code-tr {
-  /* 最小宽度合计 ≈ 880px，窄于面板时整表横向滚动（不挤压换行） */
-  grid-template-columns:
-    minmax(150px, 1.3fr) 32px
-    minmax(64px, 0.9fr) minmax(70px, 1fr) minmax(70px, 1fr) minmax(64px, 0.9fr) 32px
-    minmax(70px, 0.9fr) minmax(70px, 0.9fr) minmax(70px, 0.9fr) 32px
-    minmax(80px, 1fr);
-  column-gap: 12px;
-}
-/* 窄面板兜底：表格横向滚动，行保持单行不换 */
-.dash-code-table { overflow-x: auto; }
-.dash-code-tr { min-width: 880px; }
-/* 未提交拆成 文件/新增/删除 三列后，0 值统一显示 —；is-zero 压暗占位 */
-.dash-code-num.is-zero { color: var(--muted); opacity: 0.55; }
-
-.dash-code-table { display: flex; flex-direction: column; min-width: 0; }
-/* 列宽：仓库名吃剩余宽度，其余数字列固定，右侧对齐便于纵向比对 */
-.dash-code-table.is-repos .dash-code-tr {
-  grid-template-columns: minmax(0, 1fr) 40px 86px 48px 44px 54px;
-}
-.dash-code-table.is-dirty .dash-code-tr {
-  grid-template-columns: minmax(0, 1fr) 44px 60px 60px;
-}
-.dash-code-tr {
-  display: grid; align-items: center; gap: 8px;
-  padding: 7px 2px; min-width: 0;
-  border-bottom: 1px solid var(--line);
-}
-.dash-code-tr:last-child { border-bottom: 0; }
-.dash-code-tr.is-head {
-  /* 与 app 表格规范 .table-head 对齐：38px 高、12.5px 字号 */
-  height: 38px; padding: 0 2px;
-  font-size: 12.5px; color: var(--muted); font-weight: 500;
-  border-bottom: 1px solid var(--line);
-}
-.dash-code-tr.is-head > span:not(:first-child) { text-align: right; }
-.dash-code-tr.is-error {
-  background: color-mix(in srgb, var(--type-bug) 8%, transparent);
-  border-radius: 6px;
-}
-
-/* 分组竖线：36px 空列，1px 线画在列正中，撑满行高贯穿整行；
- * 首行（表头）从顶部开始，末行到卡片底收 */
-.dash-code-tr > .col-sep {
-  position: relative;
-  align-self: stretch;
-  justify-self: stretch;
-}
-.dash-code-tr > .col-sep::before {
-  content: '';
-  position: absolute;
-  left: calc(18px - 0.5px);
-  width: 1px;
-  top: 0;
-  bottom: 0;
-  background: var(--line);
-}
-
-/* 仓库名：上名下分支，两行都截断 */
-.dash-code-cell-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.dash-code-cell-name b {
-  font-size: 12.5px; font-weight: 600; color: var(--ink);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dash-code-cell-name em {
-  font-style: normal; font-size: 10.5px; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* 数字列：等宽数字右对齐；单位小一号灰字 */
-.dash-code-num {
-  font-size: 12px; color: var(--ink-2); text-align: right;
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
-}
-.dash-code-num em { font-style: normal; font-size: 10px; color: var(--muted); margin-left: 1px; }
-.dash-code-num.is-muted { font-size: 11px; color: var(--muted); }
-.dash-code-num.is-dirty { color: var(--type-bug); font-weight: 600; }
-.dash-code-num.is-add { color: var(--type-ok, #217551); }
-.dash-code-num.is-del { color: var(--type-bug); }
-.dash-code-lines {
-  font-size: 11.5px; text-align: right; white-space: nowrap;
-  font-variant-numeric: tabular-nums; color: var(--muted);
-}
-.dash-code-lines b { font-weight: 600; color: var(--type-ok, #217551); }
-.dash-code-lines b.del { color: var(--type-bug); }
-.dash-code-lines span { margin: 0 2px; }
-.dash-code-err {
-  grid-column: 2 / -1; font-size: 11px; color: var(--type-bug);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* 统计说明：页尾整宽，两列排开 */
-.dash-code-notes-panel { gap: 8px; }
-.dash-code-notes {
-  margin: 0; padding-left: 18px;
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px 32px;
-  font-size: 11.5px; line-height: 1.6; color: var(--muted);
-}
-@container dashboard (max-width: 720px) {
-  .dash-code-notes { grid-template-columns: minmax(0, 1fr); }
-}
-.dash-code-empty { min-height: 0; }
-.dash-panel-link {
-  border: 0; background: none; padding: 0;
-  font-size: 11.5px; color: var(--accent, #2f6feb); cursor: pointer;
-}
-
-/* ── 代码页签：提交曲线序列（key = commits）──
- * HomeTrendChart 按 series key 绑颜色，这里补提交数用的蓝色。 */
-.dash-chart-series.commits .dash-chart-line { stroke: var(--accent, #2f6feb); }
-.dash-chart-series.commits .dash-chart-dot { stroke: var(--accent, #2f6feb); }
-.dash-chart-series.commits .dash-chart-dot.is-focus { fill: var(--accent, #2f6feb); }
-.dash-chart-area-stop.commits { stop-color: var(--accent, #2f6feb); }
-.dash-chart-legend-item i.commits { background: var(--accent, #2f6feb); }
-.dash-chart-tip-row i.commits { background: var(--accent, #2f6feb); }
-
-/* 代码页签 KPI：数字后的小号单位（次 / 行 / 个），减弱层级避免抢占大数字 */
-.dash-kpi-unit {
-  margin-left: 3px; font-size: 12px; font-weight: 500;
-  font-style: normal; color: var(--muted);
-}
-
-
 /* 仓库分支 + 领先/落后徽标：分支灰字，↑↓ 只在有差异时出现 */
 .dash-code-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .dash-code-branch em {
@@ -8318,3 +8184,97 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 }
 .dash-code-branch i.up { color: var(--type-ok, #217551); background: color-mix(in srgb, var(--type-ok, #217551) 14%, transparent); }
 .dash-code-branch i.down { color: var(--type-req, #3b9cec); background: color-mix(in srgb, var(--type-req, #3b9cec) 14%, transparent); }
+
+/* ── 分组统计表（通用）：调用记录「按项目统计」与代码页「仓库分析」共用 ──
+ * 行高 / 字号 / 色调对齐 .calls-project-grid；cockpit 变量在非 cockpit 作用域
+ * （如项目概况页）需要兜底，所以这里用 color-mix 直接算一份等价色。 */
+.grouped-stats {
+  /* cockpit-card 的等价壳；作用域内没有 --cockpit-panel 时回退 surface */
+  background: var(--cockpit-panel, var(--surface));
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.grouped-stats-grid {
+  display: grid;
+  gap: 10px;
+  padding: 9px 16px;
+  min-height: 48px;
+  align-items: center;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-2);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  width: 100%;
+}
+button.grouped-stats-grid { cursor: pointer; }
+button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in srgb, var(--surface), var(--fill) 52%)); }
+.grouped-stats-grid:last-child { border-bottom: 0; }
+.grouped-stats-grid.is-head {
+  min-height: 42px;
+  color: var(--muted);
+  font-size: 11.5px;
+  background: var(--cockpit-header, color-mix(in srgb, var(--surface), var(--fill) 52%));
+}
+/* 单元格对齐 + 等宽数字 */
+.grouped-cell { min-width: 0; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grouped-cell.is-right { text-align: right; }
+.grouped-cell.is-center { text-align: center; }
+.grouped-cell.is-left { text-align: left; }
+.grouped-cell.strong { color: var(--ink); font-weight: 600; }
+.grouped-cell.is-warn { color: var(--type-bug); }
+.grouped-cell.is-zero { color: var(--muted); opacity: 0.45; }
+.grouped-cell.is-add { color: var(--type-ok, #217551); }
+.grouped-cell.is-del { color: var(--type-bug); }
+/* 分隔竖线：36px 空列正中 1px，贯穿行高；行间无缝相接 */
+.grouped-stats-grid > .col-sep {
+  position: relative;
+  align-self: stretch;
+  justify-self: stretch;
+}
+.grouped-stats-grid > .col-sep::before {
+  content: '';
+  position: absolute;
+  left: calc(18px - 0.5px);
+  width: 1px;
+  top: 0;
+  bottom: 0;
+  background: var(--line);
+}
+/* 首列（名称列）内容不参与省略号规则：仓库名/项目名自己管理截断 */
+.grouped-stats-grid > .grouped-cell:first-child { overflow: visible; }
+
+/* ── 仓库分析表（GroupedStatsTable 实例）局部样式 ── */
+.grouped-unit { font-style: normal; font-size: 10px; color: var(--muted); margin-left: 1px; }
+.grouped-stats-grid.is-error { background: color-mix(in srgb, var(--type-bug) 8%, transparent); }
+.grouped-stats-grid.is-error:hover { background: color-mix(in srgb, var(--type-bug) 12%, transparent); }
+.dash-code-branch-err {
+  font-style: normal; font-size: 10.5px; color: var(--type-bug);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 仓库表容器：沿用 dash-panel 外壳时不必重复 cockpit-card 的边框 */
+.dash-code-repos-card { overflow: hidden; }
+
+/* 仓库名单元格：上名下分支，两行截断 */
+.dash-code-cell-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dash-code-cell-name b {
+  font-size: 12.5px; font-weight: 600; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 通用分组表里的「图标 + 名称」单元格（项目行 / 仓库行共用 .hname 视觉） */
+.grouped-stats-grid .hname { display: flex; align-items: center; gap: 9px; color: var(--ink); min-width: 0; font-weight: 560; }
+.grouped-stats-grid .h-icon {
+  flex: none; width: 26px; height: 26px; border-radius: 7px;
+  display: grid; place-items: center; overflow: hidden;
+  background: var(--fill); color: var(--ink-2);
+  font-size: 12px; font-weight: 650;
+}
+.grouped-stats-grid .h-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.grouped-stats-grid .h-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 排序表头按钮在通用表里的落位：与单元格对齐方式一致 */
+.grouped-stats-grid .calls-sort-head { justify-content: inherit; }
+.grouped-stats-grid .grouped-cell.is-center .calls-sort-head { justify-content: center; }

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { CallStats } from '../../shared/activity'
 import { isProjectIconUrl, type Project } from '../../shared/models'
 import { SortGlyph } from './common/SortGlyphs'
+import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from './common/GroupedStatsTable'
 import { ACTION_LABELS, DOMAIN_LABELS } from './CallRecordStats.labels'
 
 /** 可排序列：领域/动作列用它们的维度名做 key，汇总列用固定 key */
@@ -125,50 +126,40 @@ export function CallRecordProjectStats({ stats, projects, onOpen }: Props) {
   })()
   const rows = sortedRows
 
-  /* 列模板：项目 | 领域列… | [分隔 40px] | 动作列… | [分隔 40px] | 调用 成功 失败 成功率 耗时
-     数字列统一 52px，分隔列 40px 专画竖线 */
-  /* 总宽控制在 1084px（卡片可用宽）内：52px 数字列 + 36px 分隔列（线居中，两侧各 18px） */
-  const columns = [
-    'minmax(140px, 1.3fr)',
-    ...domains.map(() => '52px'),
-    '36px',
-    ...actions.map(() => '52px'),
-    '36px',
-    '56px', '52px', '52px', '62px', '70px',
-  ].join(' ')
+  /* 列模板：项目 | 领域列… | [分隔] | 动作列… | [分隔] | 调用 成功 失败 成功率 耗时 */
+  const columns: GroupedColumn[] = [
+    {
+      key: 'name', label: '项目', width: 'minmax(140px, 1.3fr)', align: 'left',
+      head: <SortHead label="项目" sortKey="name" sort={sort} onToggle={toggleSort} />,
+    },
+    ...domains.map((name): GroupedColumn => ({
+      key: `domain:${name}`, label: DOMAIN_LABELS[name] ?? name, width: '52px', align: 'center',
+      head: <SortHead label={DOMAIN_LABELS[name] ?? name} sortKey={`dim:domain:${name}`} sort={sort} onToggle={toggleSort} title="领域" />,
+    })),
+    ...actions.map((name): GroupedColumn => ({
+      key: `action:${name}`, label: ACTION_LABELS[name] ?? name, width: '52px', align: 'center',
+      head: <SortHead label={ACTION_LABELS[name] ?? name} sortKey={`dim:action:${name}`} sort={sort} onToggle={toggleSort} title="动作" />,
+    })),
+    { key: 'total', label: '调用', width: '56px', align: 'center', head: <SortHead label="调用" sortKey="total" sort={sort} onToggle={toggleSort} /> },
+    { key: 'ok', label: '成功', width: '52px', align: 'center', head: <SortHead label="成功" sortKey="ok" sort={sort} onToggle={toggleSort} /> },
+    { key: 'failed', label: '失败', width: '52px', align: 'center', head: <SortHead label="失败" sortKey="failed" sort={sort} onToggle={toggleSort} /> },
+    { key: 'rate', label: '成功率', width: '62px', align: 'center', head: <SortHead label="成功率" sortKey="rate" sort={sort} onToggle={toggleSort} /> },
+    { key: 'avg', label: '平均耗时', width: '70px', align: 'center', head: <SortHead label="平均耗时" sortKey="avg" sort={sort} onToggle={toggleSort} /> },
+  ]
+  /* 分隔线：动作组之前、汇总组之前 */
+  const separatorsBefore = [
+    ...(actions.length > 0 ? [`action:${actions[0]}`] : []),
+    'total',
+  ]
 
-  return (
-    <section className="cockpit-card calls-project-card">
-      <div className="cockpit-hrow head calls-project-grid" style={{ gridTemplateColumns: columns }}>
-        <SortHead label="项目" sortKey="name" sort={sort} onToggle={toggleSort} />
-        {domains.map((name) => (
-          <SortHead label={DOMAIN_LABELS[name] ?? name} sortKey={`dim:domain:${name}`} sort={sort} onToggle={toggleSort} key={`d-${name}`} title="领域" />
-        ))}
-        <span className="col-sep" aria-hidden="true" />
-        {actions.map((name) => (
-          <SortHead label={ACTION_LABELS[name] ?? name} sortKey={`dim:action:${name}`} sort={sort} onToggle={toggleSort} key={`a-${name}`} title="动作" />
-        ))}
-        <span className="col-sep" aria-hidden="true" />
-        <SortHead label="调用" sortKey="total" sort={sort} onToggle={toggleSort} />
-        <SortHead label="成功" sortKey="ok" sort={sort} onToggle={toggleSort} />
-        <SortHead label="失败" sortKey="failed" sort={sort} onToggle={toggleSort} />
-        <SortHead label="成功率" sortKey="rate" sort={sort} onToggle={toggleSort} />
-        <SortHead label="平均耗时" sortKey="avg" sort={sort} onToggle={toggleSort} />
-      </div>
-      {rows.length === 0 ? (
-        <div className="cockpit-empty-row" role="status">当前筛选条件下没有调用记录</div>
-      ) : rows.map((row) => (
-        <button
-          type="button"
-          className="cockpit-hrow calls-project-grid"
-          key={row.key}
-          style={{ gridTemplateColumns: columns }}
-          title={onOpen ? `查看 ${row.name} 的调用明细` : undefined}
-          onClick={() => {
-            const project = row.key ? projects.find((item) => item.id === row.key) : undefined
-            if (project && onOpen) onOpen(project)
-          }}
-        >
+  const tableRows: GroupedRow[] = rows.map((row) => {
+    const project = row.key !== 'none' ? projects.find((item) => item.id === row.key) : undefined
+    return {
+      key: row.key,
+      title: onOpen ? `查看 ${row.name} 的调用明细` : undefined,
+      onClick: project && onOpen ? () => onOpen(project) : undefined,
+      cells: {
+        name: (
           <span className="hname">
             <span className="h-icon">
               {row.project && isProjectIconUrl(row.project.icon)
@@ -177,21 +168,33 @@ export function CallRecordProjectStats({ stats, projects, onOpen }: Props) {
             </span>
             <span className="h-name">{row.name}</span>
           </span>
-          {row.domainCounts.map((count, index) => (
-            <span className={`num center${count === 0 ? ' is-zero' : ''}`} key={`d-${domains[index]}`}>{count || '—'}</span>
-          ))}
-          <span className="col-sep" aria-hidden="true" />
-          {row.actionCounts.map((count, index) => (
-            <span className={`num center${count === 0 ? ' is-zero' : ''}`} key={`a-${actions[index]}`}>{count || '—'}</span>
-          ))}
-          <span className="col-sep" aria-hidden="true" />
-          <span className="num center strong">{row.totals.total}</span>
-          <span className="num center">{row.totals.ok}</span>
-          <span className={`num center${row.totals.failed > 0 ? ' is-warn' : ''}`}>{row.totals.failed || '—'}</span>
-          <span className={`num center${row.rate < 90 ? ' is-warn' : ''}`}>{row.totals.total > 0 ? `${row.rate}%` : '—'}</span>
-          <span className="num center">{row.totals.total > 0 ? formatDuration(row.avg) : '—'}</span>
-        </button>
-      ))}
-    </section>
+        ),
+        ...Object.fromEntries(domains.map((name, index) => [`domain:${name}`, row.domainCounts[index] || '—'])),
+        ...Object.fromEntries(actions.map((name, index) => [`action:${name}`, row.actionCounts[index] || '—'])),
+        total: row.totals.total,
+        ok: row.totals.ok,
+        failed: row.totals.failed || '—',
+        rate: row.totals.total > 0 ? `${row.rate}%` : '—',
+        avg: row.totals.total > 0 ? formatDuration(row.avg) : '—',
+      },
+      cellClass: {
+        ...Object.fromEntries(domains.map((name, index) => [`domain:${name}`, row.domainCounts[index] === 0 ? 'is-zero' : ''])),
+        ...Object.fromEntries(actions.map((name, index) => [`action:${name}`, row.actionCounts[index] === 0 ? 'is-zero' : ''])),
+        total: 'strong',
+        failed: row.totals.failed > 0 ? 'is-warn' : 'is-zero',
+        rate: row.rate < 90 && row.totals.total > 0 ? 'is-warn' : '',
+      },
+    }
+  })
+
+  return (
+    <GroupedStatsTable
+      columns={columns}
+      separatorsBefore={separatorsBefore}
+      rows={tableRows}
+      ariaLabel="按项目的调用统计"
+      className="calls-project-card"
+      emptyText="当前筛选条件下没有调用记录"
+    />
   )
 }

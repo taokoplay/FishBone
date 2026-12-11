@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ProjectRepo } from '../../shared/models'
 import { HomeTrendChart, type TrendDay, type TrendSeriesDef } from './HomeTrendChart'
+import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from './common/GroupedStatsTable'
 
 interface DayStats { day: string; commits: number; additions: number; deletions: number }
 interface RepoSummary {
@@ -174,66 +175,8 @@ export function CodeStatsPage({ repos }: Props) {
         </div>
       </section>
 
-      {/* 仓库分析：一仓一行看全状态（已提交 + 未提交合并），整行 */}
-      <section className="dash-panel dash-code-repos">
-          {/* 表格按模块分组：仓库 |（分割线）| 已提交（今日 · 增删 · 30 天）|（分割线）| 未提交 | 最近
-              分割线是 36px 空列里居中的 1px 竖线，贯穿整行高度（学习调用记录的项目统计表） */}
-          <div className="dash-code-table" role="table" aria-label="各仓库提交与未提交统计">
-            <div className="dash-code-tr is-head" role="row">
-              <span role="columnheader">仓库</span>
-              <span className="col-sep" aria-hidden="true" />
-              <span role="columnheader">今日提交</span>
-              <span role="columnheader">今日新增</span>
-              <span role="columnheader">今日删除</span>
-              <span role="columnheader">30 天提交</span>
-              <span className="col-sep" aria-hidden="true" />
-              <span role="columnheader">未提交文件</span>
-              <span role="columnheader">其中新增</span>
-              <span role="columnheader">其中删除</span>
-              <span className="col-sep" aria-hidden="true" />
-              <span role="columnheader">最近提交</span>
-            </div>
-            {stats.repos.map((repo) => {
-              const dirty = repo.uncommitted.files > 0
-              return (
-                <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
-                  <span className="dash-code-cell-name" role="cell">
-                    <b>{repo.name}</b>
-                    <span className="dash-code-branch">
-                      <em>{repo.branch ?? '—'}</em>
-                      {repo.ahead != null && repo.ahead > 0 && <i className="up" title={`本地领先上游 ${repo.ahead} 个提交未推送`}>↑{repo.ahead}</i>}
-                      {repo.behind != null && repo.behind > 0 && <i className="down" title={`上游有 ${repo.behind} 个提交未拉取`}>↓{repo.behind}</i>}
-                    </span>
-                  </span>
-                  <span className="col-sep" aria-hidden="true" />
-                  <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
-                  <span className="dash-code-num is-add" role="cell">+{fmtLines(repo.today.additions)}<em>行</em></span>
-                  <span className="dash-code-num is-del" role="cell">−{fmtLines(repo.today.deletions)}<em>行</em></span>
-                  <span className="dash-code-num" role="cell">{repo.commits30d}<em>次</em></span>
-                  <span className="col-sep" aria-hidden="true" />
-                  <span className={`dash-code-num${dirty ? ' is-dirty' : ''}`} role="cell">
-                    {dirty ? repo.uncommitted.files : '—'}
-                  </span>
-                  <span className={`dash-code-num is-add${dirty ? '' : ' is-zero'}`} role="cell">
-                    {dirty ? `+${fmtLines(repo.uncommitted.additions)}` : '—'}
-                  </span>
-                  <span className={`dash-code-num is-del${dirty ? '' : ' is-zero'}`} role="cell">
-                    {dirty ? `−${fmtLines(repo.uncommitted.deletions)}` : '—'}
-                  </span>
-                  <span className="col-sep" aria-hidden="true" />
-                  <span className="dash-code-num is-muted" role="cell">{relativeTime(repo.lastCommitAt)}</span>
-                </div>
-              )
-            })}
-            {stats.errors.map((item) => (
-              <div className="dash-code-tr is-error" key={item.path} role="row" title={item.path}>
-                <span className="dash-code-cell-name" role="cell"><b>{item.path.split('/').pop() || item.path}</b><em>不可用</em></span>
-                <span className="col-sep" aria-hidden="true" />
-                <span className="dash-code-err" role="cell">{item.error}</span>
-              </div>
-            ))}
-          </div>
-      </section>
+      {/* 仓库分析：通用分组统计表（与调用记录「按项目统计」同组件同色调） */}
+      <RepoStatsTable repos={stats.repos} errors={stats.errors} />
 
       {/* 统计说明：口径说明放页尾整宽一行，两列排开后不占高度 */}
       <section className="dash-panel dash-code-notes-panel">
@@ -246,5 +189,82 @@ export function CodeStatsPage({ repos }: Props) {
         </ul>
       </section>
     </>
+  )
+}
+
+/* 仓库分析表的列定义：仓库 |（分隔）| 已提交组 |（分隔）| 未提交组 |（分隔）| 最近提交 */
+const REPO_COLUMNS: GroupedColumn[] = [
+  { key: 'name', label: '仓库', width: 'minmax(150px, 1.3fr)', align: 'left' },
+  { key: 'todayCommits', label: '今日提交', width: 'minmax(64px, 0.9fr)' },
+  { key: 'todayAdd', label: '今日新增', width: 'minmax(70px, 1fr)' },
+  { key: 'todayDel', label: '今日删除', width: 'minmax(70px, 1fr)' },
+  { key: 'commits30d', label: '30 天提交', width: 'minmax(64px, 0.9fr)' },
+  { key: 'dirtyFiles', label: '未提交文件', width: 'minmax(70px, 0.9fr)' },
+  { key: 'dirtyAdd', label: '其中新增', width: 'minmax(70px, 0.9fr)' },
+  { key: 'dirtyDel', label: '其中删除', width: 'minmax(70px, 0.9fr)' },
+  { key: 'last', label: '最近提交', width: 'minmax(80px, 1fr)' },
+]
+const REPO_SEPARATORS = ['todayCommits', 'dirtyFiles', 'last']
+
+/** 仓库分析表：数据来自 gitMultiStats 的分仓摘要；错误仓库单独一行红底 */
+function RepoStatsTable({ repos, errors }: {
+  repos: RepoSummary[]
+  errors: Array<{ path: string; error: string }>
+}) {
+  const rows: GroupedRow[] = [
+    ...repos.map((repo) => {
+      const dirty = repo.uncommitted.files > 0
+      return {
+        key: repo.path,
+        title: repo.path,
+        cells: {
+          name: (
+            <span className="dash-code-cell-name">
+              <b>{repo.name}</b>
+              <span className="dash-code-branch">
+                <em>{repo.branch ?? '—'}</em>
+                {repo.ahead != null && repo.ahead > 0 && <i className="up" title={`本地领先上游 ${repo.ahead} 个提交未推送`}>↑{repo.ahead}</i>}
+                {repo.behind != null && repo.behind > 0 && <i className="down" title={`上游有 ${repo.behind} 个提交未拉取`}>↓{repo.behind}</i>}
+              </span>
+            </span>
+          ),
+          todayCommits: <>{repo.today.commits}<em className="grouped-unit">次</em></>,
+          todayAdd: <span className="is-add-inner">+{fmtLines(repo.today.additions)}<em className="grouped-unit">行</em></span>,
+          todayDel: <span className="is-del-inner">−{fmtLines(repo.today.deletions)}<em className="grouped-unit">行</em></span>,
+          commits30d: <>{repo.commits30d}<em className="grouped-unit">次</em></>,
+          dirtyFiles: dirty ? repo.uncommitted.files : '—',
+          dirtyAdd: dirty ? `+${fmtLines(repo.uncommitted.additions)}` : '—',
+          dirtyDel: dirty ? `−${fmtLines(repo.uncommitted.deletions)}` : '—',
+          last: relativeTime(repo.lastCommitAt),
+        },
+        cellClass: {
+          todayAdd: 'is-add',
+          todayDel: 'is-del',
+          dirtyFiles: dirty ? 'is-warn strong' : 'is-zero',
+          dirtyAdd: dirty ? 'is-add' : 'is-zero',
+          dirtyDel: dirty ? 'is-del' : 'is-zero',
+          last: 'is-zero',
+        },
+      }
+    }),
+    ...errors.map((item) => ({
+      key: `error-${item.path}`,
+      title: item.path,
+      className: 'is-error',
+      cells: {
+        name: <span className="dash-code-cell-name"><b>{item.path.split('/').pop() || item.path}</b><em className="dash-code-branch-err">不可用 · {item.error}</em></span>,
+      },
+    })),
+  ]
+  return (
+    <GroupedStatsTable
+      columns={REPO_COLUMNS}
+      separatorsBefore={REPO_SEPARATORS}
+      rows={rows}
+      ariaLabel="各仓库提交与未提交统计"
+      className="dash-code-repos"
+      cardClassName="dash-panel dash-code-repos-card"
+      emptyText="没有可统计的仓库"
+    />
   )
 }
