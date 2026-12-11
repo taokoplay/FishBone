@@ -158,8 +158,8 @@ export function CodeStatsPage({ repos }: Props) {
         <div className="dash-panel dash-panel--wide">
           <div className="dash-panel-head">
             <span className="dash-panel-title">
-              近 7 天代码趋势
-              <em className="dash-panel-note">左轴提交 · 右轴行数</em>
+              代码趋势
+              <em className="dash-panel-note">左轴提交 · 右轴行数 · 近 7 天</em>
             </span>
             <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
           </div>
