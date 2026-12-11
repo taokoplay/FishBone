@@ -7,6 +7,8 @@ interface RepoSummary {
   path: string
   name: string
   branch: string | null
+  ahead: number | null
+  behind: number | null
   today: { commits: number; additions: number; deletions: number }
   commits30d: number
   lastCommitAt: number | null
@@ -190,7 +192,11 @@ export function CodeStatsPage({ repos }: Props) {
                 <div className="dash-code-tr" key={repo.path} role="row" title={repo.path}>
                   <span className="dash-code-cell-name" role="cell">
                     <b>{repo.name}</b>
-                    {repo.branch && <em>{repo.branch}</em>}
+                    <span className="dash-code-branch">
+                      <em>{repo.branch ?? '—'}</em>
+                      {repo.ahead != null && repo.ahead > 0 && <i className="up" title={`本地领先上游 ${repo.ahead} 个提交未推送`}>↑{repo.ahead}</i>}
+                      {repo.behind != null && repo.behind > 0 && <i className="down" title={`上游有 ${repo.behind} 个提交未拉取`}>↓{repo.behind}</i>}
+                    </span>
                   </span>
                   <span className="dash-code-num" role="cell">{repo.today.commits}<em>次</em></span>
                   <span className="dash-code-lines" role="cell">

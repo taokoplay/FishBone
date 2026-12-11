@@ -434,6 +434,8 @@ export interface DesktopApi {
           path: string
           name: string
           branch: string | null
+          ahead: number | null
+          behind: number | null
           today: { commits: number; additions: number; deletions: number }
           commits30d: number
           lastCommitAt: number | null

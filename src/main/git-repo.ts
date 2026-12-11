@@ -58,12 +58,22 @@ function finishProbe(root: string): GitRepoProbe {
   if (branch === null) {
     return { ok: false, error: 'git 命令执行失败，请确认已安装 git' }
   }
+  /* detached HEAD：abbrev-ref 返回 'HEAD'，改用短 hash 表示当前所在提交 */
+  let branchName: string | null = null
+  if (branch.code === 0) {
+    branchName = branch.stdout !== 'HEAD'
+      ? branch.stdout
+      : (() => {
+          const hash = git(root, ['rev-parse', '--short', 'HEAD'])
+          return hash && hash.code === 0 ? hash.stdout : null
+        })()
+  }
   return {
     ok: true,
     info: {
       root,
       remoteUrl: remote && remote.code === 0 ? remote.stdout : null,
-      branch: branch.code === 0 && branch.stdout !== 'HEAD' ? branch.stdout : null,
+      branch: branchName,
     },
   }
 }
@@ -79,7 +89,7 @@ export interface GitDayStats {
 }
 
 export interface GitRepoStats {
-  /** 当前分支名；detached HEAD 时为 null */
+  /** 当前分支名；detached HEAD 时返回短 hash（如 a1b2c3d），空仓库为 null */
   branch: string | null
   /** 今日（本地日历日）提交数与增删行 */
   today: { commits: number; additions: number; deletions: number }
@@ -272,6 +282,9 @@ export interface GitRepoSummary {
   /** 目录名（展示用，路径最后一节） */
   name: string
   branch: string | null
+  /** 领先/落后上游的提交数；没有上游时为 null */
+  ahead: number | null
+  behind: number | null
   today: { commits: number; additions: number; deletions: number }
   commits30d: number
   lastCommitAt: number | null
@@ -346,6 +359,8 @@ export function gitMultiStats(repoPaths: string[]): GitMultiStatsResult {
       path: repoPath,
       name: path.basename(repoPath) || repoPath,
       branch: s.branch,
+      ahead: s.ahead,
+      behind: s.behind,
       today: { ...s.today },
       commits30d: s.commits30d,
       lastCommitAt: s.lastCommitAt,
