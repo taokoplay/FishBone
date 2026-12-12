@@ -8378,7 +8378,7 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .dash-heatmap-cell:hover { outline: 1.5px solid var(--ink); outline-offset: 0.5px; }
 .dash-heatmap-scroll { position: relative; }
 .dash-heatmap-tip {
-  position: absolute; transform: translate(-50%, calc(-100% - 8px));
+  position: absolute;
   z-index: 60; pointer-events: none;
   background: var(--panel);
   border: 1px solid var(--line);

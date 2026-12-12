@@ -36,7 +36,7 @@ export function GitHeatmap({ repoPaths }: Props) {
   const [range, setRange] = useState<90 | 365>(365)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [hover, setHover] = useState<{ cell: { day: string; point: HeatmapPoint | null; level: 0 | 1 | 2 | 3 | 4 }; x: number; y: number } | null>(null)
+  const [hover, setHover] = useState<{ cell: { day: string; point: HeatmapPoint | null; level: 0 | 1 | 2 | 3 | 4 }; x: number; y: number; below?: boolean } | null>(null)
   const repoKey = repoPaths.join('\n')
   const tipHostRef = useRef<HTMLDivElement | null>(null)
 
@@ -172,10 +172,11 @@ export function GitHeatmap({ repoPaths }: Props) {
                       onMouseEnter={(e) => {
                         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
                         const host = tipHostRef.current?.getBoundingClientRect()
-                        /* fixed 在 container-type 祖先下会失效为相对容器定位 → 用 absolute + 相对滚动容器坐标 */
-                        const x = host ? rect.left - host.left + rect.width / 2 : rect.left + rect.width / 2
-                        const y = host ? rect.top - host.top : rect.top
-                        setHover({ cell, x, y })
+                        if (!host) return
+                        /* 坐标相对滚动容器；卡片尺寸已知（约 170x52），clamp 保证完整可见 */
+                        const x = Math.max(90, Math.min(rect.left - host.left + rect.width / 2, host.width - 90))
+                        const showBelow = rect.top - host.top < 80
+                        setHover({ cell, x, y: showBelow ? rect.bottom - host.top + 8 : rect.top - host.top - 8, below: showBelow })
                       }}
                       onMouseLeave={() => setHover(null)}
                     />
@@ -196,7 +197,11 @@ export function GitHeatmap({ repoPaths }: Props) {
           {hover && (
             <div
               className="dash-heatmap-tip"
-              style={{ left: hover.x, top: hover.y }}
+              style={{
+                left: hover.x,
+                top: hover.y,
+                transform: hover.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+              }}
               role="tooltip"
             >
               <div className="dash-heatmap-tip-day">
