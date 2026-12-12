@@ -394,6 +394,8 @@ export interface DesktopApi {
     saveProjectIcon(directory: string, dataUrl: string): Promise<{ path: string } | { error: string }>
     removeProjectIcon(directory: string): Promise<{ ok: true } | { error: string }>
     pathExists(target: string): Promise<boolean>
+    /** 文件元信息：不存在返回 null */
+    statFile(target: string): Promise<{ size: number; mtimeMs: number } | null>
     openPath(target: string): Promise<{ ok: true } | { error: string }>
     writeProjectManifest(directory: string, manifest: ProjectManifest): Promise<{ path: string } | { error: string }>
     inspectProjectFolder(directory: string): Promise<
@@ -412,6 +414,8 @@ export interface DesktopApi {
   dialog: {
     pickDirectory(defaultPath?: string): Promise<string | null>
     pickImage(): Promise<{ dataUrl: string; error?: undefined } | { error: string; dataUrl?: undefined } | null>
+    /** 选一个设计文件（dbml / openapi），返回绝对路径；取消返回 null */
+    pickDesignFile(kind: 'dbml' | 'openapi'): Promise<string | null>
   }
   /** Git 统计：探测/发现本地仓库与多仓聚合统计 */
   git: {

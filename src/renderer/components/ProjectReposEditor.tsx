@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Dropdown } from './common/Dropdown'
+import { Icon } from './common/ui'
 import type { ProjectRepo } from '../../shared/models'
 
 interface ProbeInfo {
@@ -10,14 +13,19 @@ interface ProbeInfo {
 interface Props {
   repos: ProjectRepo[]
   onChange: (repos: ProjectRepo[]) => void
+  /** 弹窗 tabs 行右侧的挂载点：「添加仓库」下拉 portal 到这里，和「添加一项」同位 */
+  toolbarSlot?: HTMLElement | null
 }
+
+/** 条目类型中文名 */
+const KIND_LABEL: Record<string, string> = { git: 'Git 仓库', dbml: '数据库设计', openapi: '接口设计' }
 
 /**
  * 开发配置 tab 的仓库列表：一个项目可绑多个 git 仓库。
  * 「扫描目录」自动发现所选目录下的所有 .git（monorepo 场景），
  * 「手动添加」逐个选目录加入；每行显示分支/远程供确认，可单独移除。
  */
-export function ProjectReposEditor({ repos, onChange }: Props) {
+export function ProjectReposEditor({ repos, onChange, toolbarSlot }: Props) {
   /* 每行仓库的探测结果：path → 结果；选中/发现后即时探测 */
   const [probes, setProbes] = useState<Map<string, ProbeInfo>>(new Map())
   const [scanning, setScanning] = useState(false)
@@ -35,9 +43,9 @@ export function ProjectReposEditor({ repos, onChange }: Props) {
     }).catch(() => undefined)
   }
 
-  /* 已有仓库（编辑打开时）立即探测一轮，让用户看到分支确认没绑错 */
+  /* 已有仓库（编辑打开时）立即探测一轮，让用户看到分支确认没绑错；设计文件不需要 git 探测 */
   useEffect(() => {
-    for (const repo of repos) probeOne(repo.path)
+    for (const repo of repos) if ((repo.kind ?? 'git') === 'git') probeOne(repo.path)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -81,6 +89,15 @@ export function ProjectReposEditor({ repos, onChange }: Props) {
     }).catch(() => undefined)
   }
 
+  /* 添加数据库 / 接口设计文件（单文件，非目录） */
+  const addDesignFile = (kind: 'dbml' | 'openapi') => {
+    window.desktopApi?.dialog.pickDesignFile(kind).then((file) => {
+      if (!file) return
+      if (repos.some((repo) => repo.path === file)) return
+      onChange([...repos, { path: file, source: 'manual', kind }])
+    }).catch(() => undefined)
+  }
+
   const remove = (repoPath: string) => {
     onChange(repos.filter((repo) => repo.path !== repoPath))
     setProbes((prev) => { const next = new Map(prev); next.delete(repoPath); return next })
@@ -93,22 +110,23 @@ export function ProjectReposEditor({ repos, onChange }: Props) {
       {repos.length > 0 && (
         <ul className="repo-list" role="list">
           {repos.map((repo) => {
+            const kind = repo.kind ?? 'git'
             const probe = probes.get(repo.path)
             return (
               <li className="repo-row" key={repo.path} role="listitem">
-                <span className={`repo-dot${probe?.ok ? ' ok' : probe ? ' bad' : ''}`} aria-hidden="true" />
+                <span className={`repo-dot${kind !== 'git' ? ' ok' : probe?.ok ? ' ok' : probe ? ' bad' : ''}`} aria-hidden="true" />
                 <div className="repo-info">
                   <code className="repo-path" title={repo.path}>{repo.path}</code>
                   <span className="repo-meta">
-                    <em className="repo-source">{repo.source === 'auto' ? '扫描' : '手动'}</em>
-                    {probe === undefined && ' 探测中…'}
-                    {probe?.ok && probe.info && (
+                    <em className="repo-source">{KIND_LABEL[kind] ?? kind} · {repo.source === 'auto' ? '扫描' : '手动'}</em>
+                    {kind === 'git' && probe === undefined && ' 探测中…'}
+                    {kind === 'git' && probe?.ok && probe.info && (
                       <>
                         {probe.info.branch ? ` 分支 ${probe.info.branch}` : ' 游离 HEAD'}
                         {probe.info.remoteUrl ? ` · ${probe.info.remoteUrl}` : ' · 无远程'}
                       </>
                     )}
-                    {probe && !probe.ok && <span className="repo-error"> {probe.error}</span>}
+                    {kind === 'git' && probe && !probe.ok && <span className="repo-error"> {probe.error}</span>}
                   </span>
                 </div>
                 <button type="button" className="btn-ghost repo-remove" title="移除这个仓库" aria-label={`移除 ${repo.path}`} onClick={() => remove(repo.path)}>
@@ -120,12 +138,23 @@ export function ProjectReposEditor({ repos, onChange }: Props) {
         </ul>
       )}
 
-      <div className="repo-actions">
-        <button type="button" className="btn-soft" disabled={scanning} onClick={scanDirectory}>
-          {scanning ? '扫描中…' : '扫描目录'}
-        </button>
-        <button type="button" className="btn-soft" onClick={addManual}>手动添加</button>
-      </div>
+      {/* 「添加仓库」下拉：portal 到弹窗 tabs 行右侧（DOM 后代，样式仍走 .project-modal-bar 作用域） */}
+      {toolbarSlot && createPortal(
+        <Dropdown
+          trigger={<button type="button" className="task-create"><Icon name="plus" size={14} />添加仓库</button>}
+          triggerTitle="扫描目录自动发现，或手动选单个仓库"
+          align="right"
+          width={160}
+          menuClassName="project-modal-menu"
+          items={[
+            { key: 'scan', label: scanning ? '扫描中…' : '扫描目录', icon: <Icon name="folder" size={15} />, disabled: scanning, onSelect: scanDirectory },
+            { key: 'manual', label: '手动添加', icon: <Icon name="plus" size={15} />, onSelect: addManual },
+            { key: 'dbml', label: '数据库设计 (.dbml)', icon: <Icon name="database" size={15} />, onSelect: () => addDesignFile('dbml') },
+            { key: 'openapi', label: '接口设计 (openapi.yaml)', icon: <Icon name="api" size={15} />, onSelect: () => addDesignFile('openapi') },
+          ]}
+        />,
+        toolbarSlot,
+      )}
 
       {scanNote && <span className="hint">{scanNote}</span>}
 

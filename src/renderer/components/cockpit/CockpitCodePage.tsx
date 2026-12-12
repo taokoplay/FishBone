@@ -1,4 +1,5 @@
 import { IconCloudDownload } from '@tabler/icons-react'
+import { Icon } from '../common/ui'
 import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '../../../shared/models'
 import { HomeTrendChart, type TrendDay } from '../HomeTrendChart'
@@ -94,16 +95,39 @@ export function CockpitCodePage({ projects }: Props) {
   const [refreshTick, setRefreshTick] = useState(0)
   const [syncing, setSyncing] = useState(false)
 
-  /* 全部项目仓库去重：同一路径被两个项目绑定只算一次 */
+  /* 全部项目仓库去重：同一路径被两个项目绑定只算一次；只算 git 条目（设计文件单独展示） */
   const repoPaths = useMemo(() => {
     const set: string[] = []
     for (const project of projects) for (const repo of project.gitRepos ?? []) {
-      if (!set.includes(repo.path)) set.push(repo.path)
+      if ((repo.kind ?? 'git') === 'git' && !set.includes(repo.path)) set.push(repo.path)
     }
     return set
   }, [projects])
   const repoKey = repoPaths.join('\n')
   const projectByRepo = useMemo(() => projectOfRepos(projects), [projects])
+
+  /* 设计文件清单（数据库 / 接口）：跨项目去重，附所属项目名；文件修改时间异步补 */
+  const designFiles = useMemo(() => {
+    const seen = new Map<string, { path: string; kind: 'dbml' | 'openapi'; project: string }>()
+    for (const project of projects) for (const repo of project.gitRepos ?? []) {
+      const kind = repo.kind
+      if (kind !== 'dbml' && kind !== 'openapi') continue
+      if (!seen.has(repo.path)) seen.set(repo.path, { path: repo.path, kind, project: project.name })
+    }
+    return [...seen.values()]
+  }, [projects])
+  const [fileMtimes, setFileMtimes] = useState<Record<string, number>>({})
+  useEffect(() => {
+    let alive = true
+    for (const file of designFiles) {
+      if (fileMtimes[file.path] !== undefined) continue
+      window.desktopApi?.fs.statFile(file.path).then((stat) => {
+        if (!alive || !stat) return
+        setFileMtimes((prev) => ({ ...prev, [file.path]: stat.mtimeMs }))
+      }).catch(() => undefined)
+    }
+    return () => { alive = false }
+  }, [designFiles])
 
   /* 进页数据流（快照优先，零等待 git）：
      1. 模块缓存命中 → 同步渲染
@@ -398,6 +422,34 @@ export function CockpitCodePage({ projects }: Props) {
 
       {/* 提交热力图：GitHub 风贡献格子（90 天 / 1 年），多仓按日聚合 */}
       <GitHeatmap repoPaths={repoPaths} />
+
+      {/* 设计文件清单：数据库设计（.dbml）/ 接口设计（openapi），在开发配置里添加 */}
+      {designFiles.length > 0 && (
+        <section className="dash-panel dash-design-files">
+          <div className="dash-panel-head">
+            <span className="dash-panel-title">
+              设计文件
+              <em className="dash-heatmap-total">{designFiles.length} 个文件</em>
+            </span>
+          </div>
+          <ul className="design-file-list" role="list">
+            {designFiles.map((file) => (
+              <li className="design-file-row" key={file.path} role="listitem">
+                <span className={`design-file-icon ${file.kind}`} aria-hidden="true">
+                  <Icon name={file.kind === 'dbml' ? 'database' : 'api'} size={15} />
+                </span>
+                <div className="design-file-info">
+                  <code className="design-file-path" title={file.path}>{file.path.split('/').pop() || file.path}</code>
+                  <span className="design-file-meta">
+                    <em className="design-file-kind">{file.kind === 'dbml' ? '数据库设计' : '接口设计'}</em>
+                    · {file.project} · 更新于 {fileMtimes[file.path] ? relativeTime(fileMtimes[file.path]) : '—'}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 仓库明细：项目 × 仓库，全列可排序 */}
       <GroupedStatsTable

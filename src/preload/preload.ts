@@ -196,12 +196,14 @@ const api: DesktopApi = {
     saveProjectIcon: (directory, dataUrl) => ipcRenderer.invoke('fs:save-project-icon', directory, dataUrl),
     removeProjectIcon: (directory) => ipcRenderer.invoke('fs:remove-project-icon', directory),
     pathExists: (target) => ipcRenderer.invoke('fs:path-exists', target),
+    statFile: (target) => ipcRenderer.invoke('fs:stat-file', target),
     openPath: (target) => ipcRenderer.invoke('fs:open-path', target),
     writeProjectManifest: (directory, manifest) => ipcRenderer.invoke('fs:write-project-manifest', directory, manifest),
     inspectProjectFolder: (directory) => ipcRenderer.invoke('fs:inspect-project-folder', directory),
   },
   dialog: {
     pickDirectory: (defaultPath) => ipcRenderer.invoke('dialog:pick-directory', defaultPath),
+    pickDesignFile: (kind: 'dbml' | 'openapi') => ipcRenderer.invoke('dialog:pick-design-file', kind),
     pickImage: () => ipcRenderer.invoke('dialog:pick-image'),
   },
   git: {

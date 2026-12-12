@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ProjectRepo } from '../../shared/models'
 import { HomeTrendChart, type TrendDay, type TrendSeriesDef } from './HomeTrendChart'
+import { Icon } from './common/ui'
 import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from './common/GroupedStatsTable'
 import { GitHeatmap } from './common/GitHeatmap'
 
@@ -91,6 +92,20 @@ type TrendDays = (typeof TREND_RANGES)[number]['days']
  * → 页尾统计说明。未绑定时收起为一行引导；仓库失效时给出重新绑定入口。
  */
 export function CodeStatsPage({ repos, syncSignal = 0 }: Props) {
+  /* 设计文件清单（数据库 / 接口），文件修改时间异步补 */
+  const designFiles = useMemo(() => repos.filter((repo) => repo.kind === 'dbml' || repo.kind === 'openapi'), [repos])
+  const [fileMtimes, setFileMtimes] = useState<Record<string, number>>({})
+  useEffect(() => {
+    let alive = true
+    for (const file of designFiles) {
+      if (fileMtimes[file.path] !== undefined) continue
+      window.desktopApi?.fs.statFile(file.path).then((stat: { size: number; mtimeMs: number } | null) => {
+        if (!alive || !stat) return
+        setFileMtimes((prev) => ({ ...prev, [file.path]: stat.mtimeMs }))
+      }).catch(() => undefined)
+    }
+    return () => { alive = false }
+  }, [designFiles])
   const [stats, setStats] = useState<MultiStats | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(repos.length > 0)
@@ -102,8 +117,8 @@ export function CodeStatsPage({ repos, syncSignal = 0 }: Props) {
   const toggleSeries = (key: string) => setHiddenSeries((prev) => (
     prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
   ))
-  /* repoPaths 拼成 key：列表变了才重拉，避免每次渲染重算 */
-  const repoKey = repos.map((repo) => repo.path).join('\n')
+  /* repoPaths 拼成 key：列表变了才重拉；只算 git 条目（设计文件不进 git 统计） */
+  const repoKey = repos.filter((repo) => (repo.kind ?? 'git') === 'git').map((repo) => repo.path).join('\n')
 
   /* 历史曲线：1 天/30 天走快照（不足回退 git log）；7 天直接用 stats.days 实时数据 */
   useEffect(() => {
@@ -306,6 +321,34 @@ export function CodeStatsPage({ repos, syncSignal = 0 }: Props) {
 
       {/* 提交热力图：GitHub 风贡献格子（90 天 / 1 年），多仓按日聚合 */}
       <GitHeatmap repoPaths={repoKey ? repoKey.split('\n') : []} />
+
+      {/* 设计文件清单：数据库设计（.dbml）/ 接口设计（openapi），在开发配置里添加 */}
+      {designFiles.length > 0 && (
+        <section className="dash-panel dash-design-files">
+          <div className="dash-panel-head">
+            <span className="dash-panel-title">
+              设计文件
+              <em className="dash-heatmap-total">{designFiles.length} 个文件</em>
+            </span>
+          </div>
+          <ul className="design-file-list" role="list">
+            {designFiles.map((file) => (
+              <li className="design-file-row" key={file.path} role="listitem">
+                <span className={`design-file-icon ${file.kind}`} aria-hidden="true">
+                  <Icon name={file.kind === 'dbml' ? 'database' : 'api'} size={15} />
+                </span>
+                <div className="design-file-info">
+                  <code className="design-file-path" title={file.path}>{file.path.split('/').pop() || file.path}</code>
+                  <span className="design-file-meta">
+                    <em className="design-file-kind">{file.kind === 'dbml' ? '数据库设计' : '接口设计'}</em>
+                    · 更新于 {fileMtimes[file.path] ? relativeTime(fileMtimes[file.path]) : '—'}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* 仓库分析：通用分组统计表（与调用记录「按项目统计」同组件同色调） */}
       <RepoStatsTable repos={stats.repos} errors={stats.errors} />

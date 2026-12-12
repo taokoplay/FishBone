@@ -781,6 +781,14 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('fs:path-exists', async (_event, target: string) => {
+  ipcMain.handle('fs:stat-file', (_event, target: string) => {
+    try {
+      const stat = fs.statSync(target)
+      return { size: stat.size, mtimeMs: stat.mtimeMs }
+    } catch {
+      return null
+    }
+  })
     if (!target) return false
     try {
       const stat = await fsp.stat(target)
@@ -828,6 +836,23 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('dialog:pick-directory', (_event, defaultPath?: string) => pickProjectDirectory(defaultPath))
+
+  /* 选一个数据库 / 接口设计文件：.dbml / openapi.yaml / openapi.json / .json */
+  ipcMain.handle('dialog:pick-design-file', async (_event, kind: 'dbml' | 'openapi') => {
+    const filters = kind === 'dbml'
+      ? [{ name: '数据库设计文件', extensions: ['dbml'] }]
+      : [
+        { name: '接口设计文件', extensions: ['yaml', 'yml', 'json'] },
+        { name: '全部文件', extensions: ['*'] },
+      ]
+    const result = await dialog.showOpenDialog({
+      title: kind === 'dbml' ? '选择 .dbml 数据库设计文件' : '选择 OpenAPI 接口设计文件',
+      properties: ['openFile'],
+      filters,
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return result.filePaths[0]
+  })
 
   /* Git 统计绑定：探测所选目录是否为 git 仓库，并读 remote / 分支用于确认展示 */
   ipcMain.handle('git:probe-repo', (_event, directory: string) => probeGitRepo(directory))

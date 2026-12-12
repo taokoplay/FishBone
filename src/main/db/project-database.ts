@@ -384,6 +384,8 @@ const SCHEMA = `
     path TEXT NOT NULL,
     /* 用户手动添加的标 manual，目录自动发现的标 auto；删除策略不同 */
     source TEXT NOT NULL DEFAULT 'manual',
+    /* 条目类型：git = Git 仓库（默认），dbml = 数据库设计文件，openapi = 接口设计文件 */
+    kind TEXT NOT NULL DEFAULT 'git',
     updateTime TEXT NOT NULL,
     PRIMARY KEY (projectId, path)
   );
@@ -508,6 +510,8 @@ class SqliteStorage implements Storage {
     if (!names.has('meta')) this.db.exec('ALTER TABLE db_projects ADD COLUMN meta TEXT')
     /* Git 统计绑定的本地仓库路径（机器相关，不进 project.json） */
     if (!names.has('gitRepoPath')) this.db.exec('ALTER TABLE db_projects ADD COLUMN gitRepoPath TEXT')
+    /* 仓库/设计文件条目类型（git / dbml / openapi），旧数据全部视为 git */
+    this.addColumnIfMissing('db_project_repos', 'kind', `TEXT NOT NULL DEFAULT 'git'`)
     /* 老数据迁移：单列 gitRepoPath 升级为多仓表（一个项目多仓库很常见）。
      * 迁完清空旧列，只迁一次——否则用户删掉的仓库会在下次启动又被加回来。 */
     this.db.exec(`INSERT OR IGNORE INTO db_project_repos (projectId, path, source, updateTime)
@@ -873,10 +877,10 @@ class SqliteStorage implements Storage {
     return row ? this.mapProject(row) : null
   }
 
-  /** 项目的 git 仓库列表（多仓）；路径按添加顺序 */
+  /** 项目的 git 仓库 / 设计文件列表（多仓）；路径按添加顺序 */
   listProjectRepos(projectId: string): ProjectRepo[] {
     return this.db
-      .prepare('SELECT path, source FROM db_project_repos WHERE projectId = ? ORDER BY rowid')
+      .prepare('SELECT path, source, kind FROM db_project_repos WHERE projectId = ? ORDER BY rowid')
       .all(projectId) as ProjectRepo[]
   }
 
@@ -885,8 +889,8 @@ class SqliteStorage implements Storage {
     const now = new Date().toISOString()
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM db_project_repos WHERE projectId = ?').run(projectId)
-      const insert = this.db.prepare('INSERT OR IGNORE INTO db_project_repos (projectId, path, source, updateTime) VALUES (?, ?, ?, ?)')
-      for (const repo of repos) insert.run(projectId, repo.path, repo.source ?? 'manual', now)
+      const insert = this.db.prepare('INSERT OR IGNORE INTO db_project_repos (projectId, path, source, kind, updateTime) VALUES (?, ?, ?, ?, ?)')
+      for (const repo of repos) insert.run(projectId, repo.path, repo.source ?? 'manual', repo.kind ?? 'git', now)
     })()
   }
 

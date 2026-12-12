@@ -7010,6 +7010,10 @@ font-size: 11px;
 .project-modal-bar .task-create { background: var(--modal-well); }
 .project-modal-bar .task-create:hover { background: var(--modal-well-hover); }
 
+/* 弹窗内下拉挂在 body：需位于项目弹窗遮罩（.overlay z100）之上，同 .project-category-menu；
+ * Dropdown 把 menuClassName 放在内层 .dropdown-menu，这里用 :has() 选中外层浮层 */
+.popover-layer:has(> .dropdown-menu.project-modal-menu) { z-index: 101; }
+
 /* 测试包抽屉：关联需求 / BUG 范围 */
 .ver-scope-block {
   margin-top: 16px;
@@ -8127,6 +8131,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
 .repo-remove { flex: none; padding: 4px; color: var(--muted); }
 .repo-remove:hover { color: var(--type-bug); }
 /* 「添加仓库」下拉挂在 tabs 行右侧：槽位本身只负责占位，触发按钮样式走 .task-create */
+/* 「添加仓库」下拉挂在 tabs 行右侧：槽位本身只负责占位，触发按钮样式走 .task-create */
 .project-modal-bar-slot { display: flex; align-items: center; }
 
 /* 统计卡：分仓摘要行 */
@@ -8424,3 +8429,26 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .dash-heatmap-tip-out { font-style: normal; opacity: 0.75; }
 .dash-heatmap-tip-num.is-zero { font-weight: 500; color: var(--muted); }
 .dash-heatmap-tip-delta .is-del { font-style: normal; color: var(--danger, #d45d5d); }
+
+
+/* ── 设计文件清单（代码页签）── */
+.dash-design-files { gap: 12px; }
+.design-file-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.design-file-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--fill);
+}
+.design-file-icon {
+  flex: none; width: 34px; height: 34px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 9px;
+  color: var(--surface);
+}
+.design-file-icon.dbml { background: var(--type-ok, #217551); }
+.design-file-icon.openapi { background: var(--accent, #2f6feb); }
+.design-file-info { display: grid; gap: 2px; min-width: 0; }
+.design-file-path { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-file-meta { font-size: 11.5px; color: var(--muted); }
+.design-file-kind { font-style: normal; font-weight: 600; }
