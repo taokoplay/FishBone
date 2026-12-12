@@ -279,7 +279,6 @@ export function CockpitCodePage({ projects }: Props) {
     })),
   ]
 
-  const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
   const headline = `${boundProjects} 个项目 · ${stats.repos.length} 个仓库的代码动态`
   const summaryLine = [
     `今日 ${stats.today.commits} 次提交`,
@@ -292,7 +291,6 @@ export function CockpitCodePage({ projects }: Props) {
       {/* 标题区：与待办页同构（眉题日期 + 大标题 + 副标题 + 右侧刷新） */}
       <header className="calls-head cockpit-head-row">
         <div className="cockpit-head-text">
-          <div className="cockpit-date">{dateLabel}</div>
           <h1>代码</h1>
           <p className="cockpit-sub">{summaryLine}</p>
         </div>
