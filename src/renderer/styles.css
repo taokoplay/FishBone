@@ -8336,6 +8336,3 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 /* 4 张卡（调用页）：列数变量驱动 */
 .stat-cards--4 { --stat-cols: 4; }
 
-/* 同步按钮进行中：图标旋转 */
-@keyframes stat-sync-spin { to { transform: rotate(360deg); } }
-.is-spinning { animation: stat-sync-spin 1s linear infinite; }

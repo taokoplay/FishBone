@@ -466,6 +466,8 @@ export interface DesktopApi {
           commits30d: number
           uncommittedFiles: number; uncommittedAdditions: number; uncommittedDeletions: number
           lastCommitAt: number | null
+          /** 该行快照的扎账时刻（毫秒）——数据更新时间 */
+          updatedAt: number
           days7: Array<{ day: string; commits: number; additions: number; deletions: number }>
         }>
       } | null

@@ -22,6 +22,8 @@ export interface GitSnapshotRow {
   lastCommitAt: number | null
   ahead: number | null
   behind: number | null
+  /** 扎账时刻（毫秒） */
+  recordedAt: number
   /* 页面直读字段（扎账时算好，进页面零 git 依赖） */
   todayCommits: number
   todayAdditions: number
@@ -223,7 +225,8 @@ export function takeGitSnapshots(
   repoPaths: string[],
   readReading: (repoPath: string) => import('./git-repo').GitRepoSnapshotReading | null,
 ): number {
-  const hour = localHourKey(Date.now())
+  const now = Date.now()
+  const hour = localHourKey(now)
   const rows: GitSnapshotRow[] = []
   for (const repoPath of repoPaths) {
     const reading = readReading(repoPath)
@@ -231,6 +234,7 @@ export function takeGitSnapshots(
     rows.push({
       hour,
       repoPath: reading.repoPath,
+      recordedAt: now,
       branch: reading.branch,
       totalCommits: reading.totalCommits,
       additions30d: reading.additions30d,
@@ -428,6 +432,8 @@ export interface GitSnapshotSummary {
     uncommittedAdditions: number
     uncommittedDeletions: number
     lastCommitAt: number | null
+    /** 该行快照的扎账时刻（毫秒）——即数据更新时间 */
+    updatedAt: number
     days7: Array<{ day: string; commits: number; additions: number; deletions: number }>
   }>
 }
@@ -454,6 +460,7 @@ export function readLatestSnapshots(store: GitSnapshotStore, repoPaths: string[]
         uncommittedAdditions: row.uncommittedAdditions,
         uncommittedDeletions: row.uncommittedDeletions,
         lastCommitAt: row.lastCommitAt,
+        updatedAt: row.recordedAt,
         days7,
       })
     }

@@ -14,6 +14,8 @@ interface RepoSummary {
   today: { commits: number; additions: number; deletions: number }
   commits30d: number
   lastCommitAt: number | null
+  /** 该行快照的扎账时刻（毫秒）——数据更新时间 */
+  updatedAt: number
   uncommitted: { additions: number; deletions: number; files: number }
 }
 interface MultiStats {
@@ -126,7 +128,7 @@ export function CockpitCodePage({ projects }: Props) {
       const repos: RepoSummary[] = snap.summary.repos.map((r) => ({
         path: r.path, name: r.name, branch: r.branch, ahead: r.ahead, behind: r.behind,
         today: { commits: r.todayCommits, additions: r.todayAdditions, deletions: r.todayDeletions },
-        commits30d: r.commits30d, lastCommitAt: r.lastCommitAt,
+        commits30d: r.commits30d, lastCommitAt: r.lastCommitAt, updatedAt: r.updatedAt,
         uncommitted: { additions: r.uncommittedAdditions, deletions: r.uncommittedDeletions, files: r.uncommittedFiles },
       }))
       /* 7 天曲线：多仓按日合并 */
@@ -236,16 +238,18 @@ export function CockpitCodePage({ projects }: Props) {
       }))
 
   /* 仓库明细表：项目 × 仓库 |（分隔）| 已提交组 |（分隔）| 未提交组 |（分隔）| 最近提交 */
+  /* 11 列 + 3 分隔列在面板内放得下：压缩最小宽，内容（数字短）不受影响 */
   const columns: GroupedColumn[] = [
-    { key: 'name', label: '项目 / 仓库', width: 'minmax(170px, 1.4fr)', align: 'left', sortable: true },
-    { key: 'todayCommits', label: '今日提交（次）', width: 'minmax(84px, 0.9fr)', sortable: true },
-    { key: 'todayAdd', label: '今日新增（行）', width: 'minmax(88px, 1fr)', sortable: true },
-    { key: 'todayDel', label: '今日删除（行）', width: 'minmax(88px, 1fr)', sortable: true },
-    { key: 'commits30d', label: '30 天提交（次）', width: 'minmax(88px, 0.9fr)', sortable: true },
-    { key: 'dirtyFiles', label: '未提交文件（个）', width: 'minmax(92px, 0.9fr)', sortable: true },
-    { key: 'dirtyAdd', label: '其中新增（行）', width: 'minmax(92px, 0.9fr)', sortable: true },
-    { key: 'dirtyDel', label: '其中删除（行）', width: 'minmax(92px, 0.9fr)', sortable: true },
-    { key: 'last', label: '最近提交', width: 'minmax(96px, 1fr)', sortable: true },
+    { key: 'name', label: '项目 / 仓库', width: 'minmax(150px, 1.4fr)', align: 'left', sortable: true },
+    { key: 'todayCommits', label: '今日提交（次）', width: 'minmax(64px, 0.8fr)', sortable: true },
+    { key: 'todayAdd', label: '今日新增（行）', width: 'minmax(72px, 0.9fr)', sortable: true },
+    { key: 'todayDel', label: '今日删除（行）', width: 'minmax(72px, 0.9fr)', sortable: true },
+    { key: 'commits30d', label: '30 天提交（次）', width: 'minmax(72px, 0.8fr)', sortable: true },
+    { key: 'dirtyFiles', label: '未提交文件（个）', width: 'minmax(76px, 0.8fr)', sortable: true },
+    { key: 'dirtyAdd', label: '其中新增（行）', width: 'minmax(76px, 0.9fr)', sortable: true },
+    { key: 'dirtyDel', label: '其中删除（行）', width: 'minmax(76px, 0.9fr)', sortable: true },
+    { key: 'last', label: '最近提交', width: 'minmax(80px, 0.9fr)', sortable: true },
+    { key: 'updated', label: '更新时间', width: 'minmax(76px, 0.9fr)', sortable: true },
   ]
   const separatorsBefore = ['todayCommits', 'dirtyFiles', 'last']
 
@@ -266,6 +270,7 @@ export function CockpitCodePage({ projects }: Props) {
           dirtyAdd: repo.uncommitted.additions,
           dirtyDel: repo.uncommitted.deletions,
           last: repo.lastCommitAt ?? 0,
+          updated: repo.updatedAt,
         },
         cells: {
           name: (
@@ -286,6 +291,7 @@ export function CockpitCodePage({ projects }: Props) {
           dirtyAdd: dirty ? `+${fmtLines(repo.uncommitted.additions)}` : '—',
           dirtyDel: dirty ? `−${fmtLines(repo.uncommitted.deletions)}` : '—',
           last: relativeTime(repo.lastCommitAt),
+          updated: relativeTime(repo.updatedAt),
         },
         cellClass: {
           todayAdd: 'is-add',
@@ -342,7 +348,7 @@ export function CockpitCodePage({ projects }: Props) {
                 .finally(() => setSyncing(false))
             }}
           >
-            <IconCloudDownload size={14} className={syncing ? 'is-spinning' : ''} aria-hidden="true" />
+            <IconCloudDownload size={14} aria-hidden="true" />
             {syncing ? '同步中…' : '同步'}
           </button>
         </div>
