@@ -455,16 +455,18 @@ export interface DesktopApi {
     }>
     /** 立即扎账一轮（返回当前小时 key） */
     snapshotNow(): Promise<{ hour: string }>
-    /** 快照汇总（毫秒级）：各仓最近快照 + 扎账小时；后台自动补本小时的账 */
+    /** 快照汇总（毫秒级，纯读库）：各仓最近快照含完整页面数据；后台自动补本小时的账 */
     summary(repoPaths: string[]): Promise<{
       summary: {
         hour: string
         repos: Array<{
           path: string; name: string; branch: string | null
           ahead: number | null; behind: number | null
-          commits30d: number; additions30d: number; deletions30d: number
+          todayCommits: number; todayAdditions: number; todayDeletions: number
+          commits30d: number
           uncommittedFiles: number; uncommittedAdditions: number; uncommittedDeletions: number
           lastCommitAt: number | null
+          days7: Array<{ day: string; commits: number; additions: number; deletions: number }>
         }>
       } | null
       snapshotHour: string | null

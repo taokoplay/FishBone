@@ -14,18 +14,21 @@ export interface GitSnapshotRow {
   branch: string | null
   /** 截至该时刻的累计提交数（git rev-list --count HEAD，全历史） */
   totalCommits: number
-  /** 累计增删行（git log --numstat 全历史太慢，改存「近 30 天累计」+ 扎账时刻的今日增量另算） */
   additions30d: number
   deletions30d: number
-  /** 扎账时刻工作区未提交改动 */
   uncommittedFiles: number
   uncommittedAdditions: number
   uncommittedDeletions: number
-  /** 最近一次提交的时间戳（毫秒） */
   lastCommitAt: number | null
-  /** 与上游的领先/落后；无上游为 null */
   ahead: number | null
   behind: number | null
+  /* 页面直读字段（扎账时算好，进页面零 git 依赖） */
+  todayCommits: number
+  todayAdditions: number
+  todayDeletions: number
+  commits30d: number
+  /** 近 7 天每日数据，JSON 存档 */
+  days7Json: string
 }
 
 /** 每小时增量的派生行：图表/表格直接用 */
@@ -99,15 +102,34 @@ export function openGitSnapshotStore(directory: string): GitSnapshotStore {
     lastCommitAt INTEGER,
     ahead INTEGER,
     behind INTEGER,
+    todayCommits INTEGER NOT NULL DEFAULT 0,
+    todayAdditions INTEGER NOT NULL DEFAULT 0,
+    todayDeletions INTEGER NOT NULL DEFAULT 0,
+    commits30d INTEGER NOT NULL DEFAULT 0,
+    days7Json TEXT NOT NULL DEFAULT '[]',
     recordedAt INTEGER NOT NULL,
     PRIMARY KEY(hour, repoPath)
   );
   CREATE INDEX IF NOT EXISTS git_snapshots_repo ON git_repo_snapshots(repoPath, hour);`)
 
+  /* 旧库补列：页面直读字段是后加的 */
+  const cols = db.prepare('PRAGMA table_info(git_repo_snapshots)').all() as Array<{ name: string }>
+  const colNames = new Set(cols.map((c) => c.name))
+  for (const [name, decl] of [
+    ['todayCommits', 'INTEGER NOT NULL DEFAULT 0'],
+    ['todayAdditions', 'INTEGER NOT NULL DEFAULT 0'],
+    ['todayDeletions', 'INTEGER NOT NULL DEFAULT 0'],
+    ['commits30d', 'INTEGER NOT NULL DEFAULT 0'],
+    ['days7Json', "TEXT NOT NULL DEFAULT '[]'"],
+  ] as const) {
+    if (!colNames.has(name)) db.exec(`ALTER TABLE git_repo_snapshots ADD COLUMN ${name} ${decl}`)
+  }
+
   const insert = db.prepare(`INSERT OR REPLACE INTO git_repo_snapshots
     (hour, repoPath, branch, totalCommits, additions30d, deletions30d,
-     uncommittedFiles, uncommittedAdditions, uncommittedDeletions, lastCommitAt, ahead, behind, recordedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+     uncommittedFiles, uncommittedAdditions, uncommittedDeletions, lastCommitAt, ahead, behind,
+     todayCommits, todayAdditions, todayDeletions, commits30d, days7Json, recordedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 
   return {
     record(rows) {
@@ -117,7 +139,8 @@ export function openGitSnapshotStore(directory: string): GitSnapshotStore {
           insert.run(
             row.hour, row.repoPath, row.branch, row.totalCommits, row.additions30d, row.deletions30d,
             row.uncommittedFiles, row.uncommittedAdditions, row.uncommittedDeletions,
-            row.lastCommitAt, row.ahead, row.behind, now,
+            row.lastCommitAt, row.ahead, row.behind,
+            row.todayCommits, row.todayAdditions, row.todayDeletions, row.commits30d, row.days7Json, now,
           )
         }
       })()
@@ -218,6 +241,11 @@ export function takeGitSnapshots(
       lastCommitAt: reading.lastCommitAt,
       ahead: reading.ahead,
       behind: reading.behind,
+      todayCommits: reading.todayCommits,
+      todayAdditions: reading.todayAdditions,
+      todayDeletions: reading.todayDeletions,
+      commits30d: reading.commits30d,
+      days7Json: JSON.stringify(reading.days7),
     })
   }
   if (rows.length > 0) store.record(rows)
@@ -392,13 +420,15 @@ export interface GitSnapshotSummary {
     branch: string | null
     ahead: number | null
     behind: number | null
+    todayCommits: number
+    todayAdditions: number
+    todayDeletions: number
     commits30d: number
-    additions30d: number
-    deletions30d: number
     uncommittedFiles: number
     uncommittedAdditions: number
     uncommittedDeletions: number
     lastCommitAt: number | null
+    days7: Array<{ day: string; commits: number; additions: number; deletions: number }>
   }>
 }
 
@@ -408,19 +438,23 @@ export function readLatestSnapshots(store: GitSnapshotStore, repoPaths: string[]
   for (const repoPath of repoPaths) {
     const row = store.latest(repoPath)
     if (row) {
+      let days7: GitSnapshotSummary['repos'][number]['days7'] = []
+      try { days7 = JSON.parse(row.days7Json || '[]') } catch { days7 = [] }
       repos.push({
         path: row.repoPath,
         name: row.repoPath.split('/').pop() || row.repoPath,
         branch: row.branch,
         ahead: row.ahead,
         behind: row.behind,
-        commits30d: 0,
-        additions30d: row.additions30d,
-        deletions30d: row.deletions30d,
+        todayCommits: row.todayCommits ?? 0,
+        todayAdditions: row.todayAdditions ?? 0,
+        todayDeletions: row.todayDeletions ?? 0,
+        commits30d: row.commits30d ?? 0,
         uncommittedFiles: row.uncommittedFiles,
         uncommittedAdditions: row.uncommittedAdditions,
         uncommittedDeletions: row.uncommittedDeletions,
         lastCommitAt: row.lastCommitAt,
+        days7,
       })
     }
   }

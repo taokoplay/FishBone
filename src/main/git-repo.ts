@@ -375,7 +375,7 @@ export function gitMultiStats(repoPaths: string[]): GitMultiStatsResult {
 
 /* ── 快照采集 ──────────────────────────────────────────────────────── */
 
-/** 单仓快照读数：扎账时刻的累计值与工作区状态 */
+/** 单仓快照读数：扎账时刻的完整页面数据（扎账时跑一次 git，页面纯读库） */
 export interface GitRepoSnapshotReading {
   repoPath: string
   branch: string | null
@@ -388,9 +388,14 @@ export interface GitRepoSnapshotReading {
   lastCommitAt: number | null
   ahead: number | null
   behind: number | null
+  todayCommits: number
+  todayAdditions: number
+  todayDeletions: number
+  commits30d: number
+  days7: Array<{ day: string; commits: number; additions: number; deletions: number }>
 }
 
-/** 采一个仓的快照读数：复用 gitRepoStats（30 天窗口聚合已含增删行）+ 全历史提交数 */
+/** 采一个仓的快照读数：gitRepoStats 一次拿全（today/7天/30天/未提交/分支）+ 全历史提交数 */
 export function readGitSnapshot(repoPath: string): GitRepoSnapshotReading | null {
   const result = gitRepoStats(repoPath)
   if (!result.ok || !result.stats) return null
@@ -405,26 +410,20 @@ export function readGitSnapshot(repoPath: string): GitRepoSnapshotReading | null
     repoPath,
     branch: s.branch,
     totalCommits,
-    additions30d: s.days.reduce((sum, d) => sum + d.additions, 0) + beyond7dAdditions(root),
-    deletions30d: s.days.reduce((sum, d) => sum + d.deletions, 0) + beyond7dDeletions(root),
+    additions30d: s.days.reduce((sum, d) => sum + d.additions, 0),
+    deletions30d: s.days.reduce((sum, d) => sum + d.deletions, 0),
     uncommittedFiles: s.uncommitted.files,
     uncommittedAdditions: s.uncommitted.additions,
     uncommittedDeletions: s.uncommitted.deletions,
     lastCommitAt: s.lastCommitAt,
     ahead: s.ahead,
     behind: s.behind,
+    todayCommits: s.today.commits,
+    todayAdditions: s.today.additions,
+    todayDeletions: s.today.deletions,
+    commits30d: s.commits30d,
+    days7: s.days,
   }
-}
-
-/* gitRepoStats 只聚合近 7 天的行数；快照要 30 天口径，单独补 7 天前那段的增删行。
-   两次查询分开是因为共享解析逻辑会让 gitRepoStats 变复杂，量小无所谓。 */
-function beyond7dAdditions(root: string): number {
-  return sumNumstat(root, ['log', '--since', String(Math.floor((Date.now() - 30 * 86400000) / 1000)),
-    '--until', String(Math.floor((Date.now() - 7 * 86400000) / 1000)), '--no-merges', '--numstat', '--pretty=format:'], 0)
-}
-function beyond7dDeletions(root: string): number {
-  return sumNumstat(root, ['log', '--since', String(Math.floor((Date.now() - 30 * 86400000) / 1000)),
-    '--until', String(Math.floor((Date.now() - 7 * 86400000) / 1000)), '--no-merges', '--numstat', '--pretty=format:'], 1)
 }
 function sumNumstat(root: string, args: string[], field: 0 | 1): number {
   const out = git(root, args)

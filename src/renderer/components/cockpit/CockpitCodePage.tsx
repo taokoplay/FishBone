@@ -39,6 +39,10 @@ interface Props {
   projects: Project[]
 }
 
+/* 模块级缓存：tab 切换导致组件重挂载时直接复用上次快照数据（毫秒级），
+   后台拉新后静默覆盖。缓存 key = 仓库路径集。 */
+let cachedStats: { key: string; data: MultiStats } | null = null
+
 const fmtLines = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
 function relativeTime(ts: number | null): string {
@@ -97,27 +101,50 @@ export function CockpitCodePage({ projects }: Props) {
   const repoKey = repoPaths.join('\n')
   const projectByRepo = useMemo(() => projectOfRepos(projects), [projects])
 
-  /* 两级加载：先读快照（毫秒级出首屏），再跑 git 拿精确值静默替换。
-     快照的「今日」是上一次扎账时刻的读数，误差 = 距上次扎账的新提交，
-     git 精确值回来后覆盖，用户无感。 */
+  /* 进页数据流（快照优先，零等待 git）：
+     1. 模块缓存命中 → 同步渲染
+     2. git.summary（纯读 SQLite，~60ms）→ 渲染；主进程发现本小时没扎账会后台补
+     3. 补扎完成后（summary 返回的 currentHour ≠ snapshotHour 时延迟重拉）→ 静默刷新
+     git 实时统计（~3s）只在后台扎账时跑，页面永远不阻塞。 */
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
     if (paths.length === 0) { setStats(null); setLoading(false); return }
     let alive = true
-    setLoading(true)
     const api = window.desktopApi
-    /* 第一级：快照直读 */
+
+    /* 缓存命中直接用 */
+    if (cachedStats && cachedStats.key === repoKey) {
+      setStats(cachedStats.data)
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
+
     api?.git.summary(paths).then((snap) => {
-      if (!alive || !snap.summary) return
+      if (!alive || !snap.summary) { setLoading(false); return }
       const repos: RepoSummary[] = snap.summary.repos.map((r) => ({
         path: r.path, name: r.name, branch: r.branch, ahead: r.ahead, behind: r.behind,
-        today: { commits: 0, additions: 0, deletions: 0 },
+        today: { commits: r.todayCommits, additions: r.todayAdditions, deletions: r.todayDeletions },
         commits30d: r.commits30d, lastCommitAt: r.lastCommitAt,
         uncommitted: { additions: r.uncommittedAdditions, deletions: r.uncommittedDeletions, files: r.uncommittedFiles },
       }))
-      setStats({
-        today: { commits: 0, additions: 0, deletions: 0 },
-        days: [], commits30d: repos.reduce((sum, r) => sum + r.commits30d, 0),
+      /* 7 天曲线：多仓按日合并 */
+      const dayMap = new Map<string, { day: string; commits: number; additions: number; deletions: number }>()
+      for (const r of snap.summary.repos) {
+        for (const d of r.days7) {
+          const entry = dayMap.get(d.day) ?? { day: d.day, commits: 0, additions: 0, deletions: 0 }
+          entry.commits += d.commits; entry.additions += d.additions; entry.deletions += d.deletions
+          dayMap.set(d.day, entry)
+        }
+      }
+      const data: MultiStats = {
+        today: {
+          commits: repos.reduce((sum, r) => sum + r.today.commits, 0),
+          additions: repos.reduce((sum, r) => sum + r.today.additions, 0),
+          deletions: repos.reduce((sum, r) => sum + r.today.deletions, 0),
+        },
+        days: [...dayMap.values()].sort((a, b) => a.day.localeCompare(b.day)),
+        commits30d: repos.reduce((sum, r) => sum + r.commits30d, 0),
         uncommitted: {
           additions: repos.reduce((sum, r) => sum + r.uncommitted.additions, 0),
           deletions: repos.reduce((sum, r) => sum + r.uncommitted.deletions, 0),
@@ -125,19 +152,24 @@ export function CockpitCodePage({ projects }: Props) {
         },
         lastCommitAt: repos.reduce<number | null>((max, r) => r.lastCommitAt && (!max || r.lastCommitAt > max) ? r.lastCommitAt : max, null),
         repos, errors: [],
-      })
+      }
+      if (!alive) return
+      setStats(data)
       setError('')
       setLoading(false)
-    }).catch(() => undefined)
-    /* 第二级：git 精确统计，静默替换 */
-    api?.git.stats(paths)
-      .then((result) => {
-        if (!alive) return
-        if (result?.ok && result.stats) { setStats(result.stats); setError('') }
-        else if (!result?.ok) { setError(result?.error ?? '读取失败') }
-      })
-      .catch(() => { if (alive && !stats) setError('读取失败') })
-      .finally(() => { if (alive) setLoading(false) })
+      cachedStats = { key: repoKey, data }
+      /* 本小时快照缺失（刚启动/隔小时回来）：后台补扎完成后重拉一次 */
+      if (snap.snapshotHour !== snap.currentHour) {
+        setTimeout(() => {
+          if (!alive) return
+          api?.git.summary(paths).then((fresh) => {
+            if (!alive || !fresh.summary || fresh.snapshotHour === snap.snapshotHour) return
+            /* 补扎后有新数据：触发一次重拉（复用本 effect 逻辑） */
+            setRefreshTick((t) => t + 1)
+          }).catch(() => undefined)
+        }, 2500)
+      }
+    }).catch(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [repoKey, refreshTick])
 
