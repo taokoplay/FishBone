@@ -6,6 +6,7 @@ import { PROJECT_TYPES, VERSION_STATUS_LABELS, isProjectIconUrl, type Project, t
 import type { InstalledSkillInfo } from '../shared/skills'
 import type { McpToolProfile } from '../shared/desktop-api'
 import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
+import { IconCloudDownload } from '@tabler/icons-react'
 import { compareVersionNumbers } from '../shared/version-order'
 import { Modal } from './components/Modal'
 import { FolderDropZone } from './components/FolderDropZone'
@@ -482,6 +483,16 @@ function App(): React.JSX.Element {
 
   /* 项目概况：视图切换（数据 / 灵感 / 甘特图） */
   const [homeTab, setHomeTab] = useState<'data' | 'inspiration' | 'gantt' | 'code' | 'meta'>('data')
+  /* 代码页签手动同步：点击后扎账并把信号传给 CodeStatsPage 重拉 */
+  const [codeSyncTick, setCodeSyncTick] = useState(0)
+  const [codeSyncing, setCodeSyncing] = useState(false)
+  const runCodeSync = () => {
+    if (codeSyncing) return
+    setCodeSyncing(true)
+    window.desktopApi?.git.snapshotNow()
+      .then(() => setCodeSyncTick((t) => t + 1))
+      .finally(() => setCodeSyncing(false))
+  }
   /* 离开项目概况 / 切换子页签 / 换项目时收起甘特抽屉，回来不再自动弹 */
   useEffect(() => {
     setGanttTaskDrawer(null)
@@ -2579,9 +2590,20 @@ function App(): React.JSX.Element {
                 </button>
               )}
               {homeTab === 'code' && active && (
+                <>
+                <button
+                  type="button"
+                  className="task-create"
+                  disabled={codeSyncing}
+                  title="立即同步全部仓库：拉取最新 git 状态并更新快照"
+                  onClick={runCodeSync}
+                >
+                  <IconCloudDownload size={14} />{codeSyncing ? '同步中…' : '同步'}
+                </button>
                 <button type="button" className="task-create" onClick={() => { void openEdit(active, 'dev') }}>
                   <Icon name="mcp" size={14} />{active.gitRepos?.length ? '管理仓库' : '去绑定仓库'}
                 </button>
+                </>
               )}
             </div>
 
@@ -2873,7 +2895,7 @@ function App(): React.JSX.Element {
 
             {/* 代码页签：git 仓库统计（与数据模块同构布局），放在资料前；绑定入口在 dash-bar 右侧 */}
             {homeTab === 'code' && active && (
-              <CodeStatsPage repos={active.gitRepos ?? []} />
+              <CodeStatsPage repos={active.gitRepos ?? []} syncSignal={codeSyncTick} />
             )}
 
             {/* 项目资料：官网 / Bundle ID / 包名 / 仓库这类常量，Agent 也能通过 MCP 读写；独立页签，不占数据视图的首屏 */}

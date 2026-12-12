@@ -29,6 +29,8 @@ interface MultiStats {
 interface Props {
   /** 项目绑定的仓库列表；空 = 未绑定 */
   repos: ProjectRepo[]
+  /** 同步信号：数值变化时重拉数据（点同步按钮后 +1） */
+  syncSignal?: number
 }
 
 const fmtLines = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
@@ -88,7 +90,7 @@ type TrendDays = (typeof TREND_RANGES)[number]['days']
  * KPI 行（今日提交/新增/删除、近 30 天、仓库数）→ 主工作面（7 天代码趋势 | 各仓库表 + 未提交改动）
  * → 页尾统计说明。未绑定时收起为一行引导；仓库失效时给出重新绑定入口。
  */
-export function CodeStatsPage({ repos }: Props) {
+export function CodeStatsPage({ repos, syncSignal = 0 }: Props) {
   const [stats, setStats] = useState<MultiStats | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(repos.length > 0)
@@ -112,7 +114,7 @@ export function CodeStatsPage({ repos }: Props) {
       .then((result) => { if (alive) setHistoryPoints(result?.ok ? result.points : null) })
       .catch(() => { if (alive) setHistoryPoints(null) })
     return () => { alive = false }
-  }, [repoKey, trendDays])
+  }, [repoKey, trendDays, syncSignal])
 
   /* 进页数据流（与首页控制舱同源）：git.summary 纯读快照库毫秒级返回；
      本小时没扎账由主进程后台补，2.5s 后重拉一次静默刷新。git 实时统计不再阻塞页面 */
@@ -198,7 +200,7 @@ export function CodeStatsPage({ repos }: Props) {
       }
     }).catch(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [repoKey])
+  }, [repoKey, syncSignal])
 
   /* 未绑定：一行引导，不占页面空间 */
   if (repos.length === 0) {
