@@ -114,19 +114,89 @@ export function CodeStatsPage({ repos }: Props) {
     return () => { alive = false }
   }, [repoKey, trendDays])
 
+  /* 进页数据流（与首页控制舱同源）：git.summary 纯读快照库毫秒级返回；
+     本小时没扎账由主进程后台补，2.5s 后重拉一次静默刷新。git 实时统计不再阻塞页面 */
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
     if (paths.length === 0) { setStats(null); setLoading(false); return }
     let alive = true
+    const api = window.desktopApi
     setLoading(true)
-    window.desktopApi?.git.stats(paths)
-      .then((result) => {
-        if (!alive) return
-        if (result?.ok && result.stats) { setStats(result.stats); setError('') }
-        else { setStats(null); setError(result?.error ?? '读取失败') }
+    api?.git.summary(paths).then((snap) => {
+      if (!alive || !snap.summary) { if (alive) setLoading(false); return }
+      const repos: RepoSummary[] = snap.summary.repos.map((r) => ({
+        path: r.path, name: r.name, branch: r.branch, ahead: r.ahead, behind: r.behind,
+        today: { commits: r.todayCommits, additions: r.todayAdditions, deletions: r.todayDeletions },
+        commits30d: r.commits30d, lastCommitAt: r.lastCommitAt,
+        uncommitted: { additions: r.uncommittedAdditions, deletions: r.uncommittedDeletions, files: r.uncommittedFiles },
+      }))
+      const dayMap = new Map<string, DayStats>()
+      for (const r of snap.summary.repos) {
+        for (const d of r.days7) {
+          const entry = dayMap.get(d.day) ?? { day: d.day, commits: 0, additions: 0, deletions: 0 }
+          entry.commits += d.commits; entry.additions += d.additions; entry.deletions += d.deletions
+          dayMap.set(d.day, entry)
+        }
+      }
+      setStats({
+        today: {
+          commits: repos.reduce((sum, r) => sum + r.today.commits, 0),
+          additions: repos.reduce((sum, r) => sum + r.today.additions, 0),
+          deletions: repos.reduce((sum, r) => sum + r.today.deletions, 0),
+        },
+        days: [...dayMap.values()].sort((a, b) => a.day.localeCompare(b.day)),
+        commits30d: repos.reduce((sum, r) => sum + r.commits30d, 0),
+        uncommitted: {
+          additions: repos.reduce((sum, r) => sum + r.uncommitted.additions, 0),
+          deletions: repos.reduce((sum, r) => sum + r.uncommitted.deletions, 0),
+          files: repos.reduce((sum, r) => sum + r.uncommitted.files, 0),
+        },
+        lastCommitAt: repos.reduce<number | null>((max, r) => r.lastCommitAt && (!max || r.lastCommitAt > max) ? r.lastCommitAt : max, null),
+        repos, errors: [],
       })
-      .catch(() => { if (alive) { setStats(null); setError('读取失败') } })
-      .finally(() => { if (alive) setLoading(false) })
+      setError('')
+      setLoading(false)
+      /* 本小时快照缺失：后台补扎完成后重拉一次 */
+      if (snap.snapshotHour !== snap.currentHour) {
+        setTimeout(() => {
+          if (!alive) return
+          api?.git.summary(paths).then((fresh) => {
+            if (!alive || !fresh.summary || fresh.snapshotHour === snap.snapshotHour) return
+            /* 补扎后有新数据：直接用 fresh 更新 */
+            const repos2: RepoSummary[] = fresh.summary.repos.map((r) => ({
+              path: r.path, name: r.name, branch: r.branch, ahead: r.ahead, behind: r.behind,
+              today: { commits: r.todayCommits, additions: r.todayAdditions, deletions: r.todayDeletions },
+              commits30d: r.commits30d, lastCommitAt: r.lastCommitAt,
+              uncommitted: { additions: r.uncommittedAdditions, deletions: r.uncommittedDeletions, files: r.uncommittedFiles },
+            }))
+            const dayMap2 = new Map<string, DayStats>()
+            for (const r of fresh.summary.repos) {
+              for (const d of r.days7) {
+                const entry = dayMap2.get(d.day) ?? { day: d.day, commits: 0, additions: 0, deletions: 0 }
+                entry.commits += d.commits; entry.additions += d.additions; entry.deletions += d.deletions
+                dayMap2.set(d.day, entry)
+              }
+            }
+            setStats({
+              today: {
+                commits: repos2.reduce((sum, r) => sum + r.today.commits, 0),
+                additions: repos2.reduce((sum, r) => sum + r.today.additions, 0),
+                deletions: repos2.reduce((sum, r) => sum + r.today.deletions, 0),
+              },
+              days: [...dayMap2.values()].sort((a, b) => a.day.localeCompare(b.day)),
+              commits30d: repos2.reduce((sum, r) => sum + r.commits30d, 0),
+              uncommitted: {
+                additions: repos2.reduce((sum, r) => sum + r.uncommitted.additions, 0),
+                deletions: repos2.reduce((sum, r) => sum + r.uncommitted.deletions, 0),
+                files: repos2.reduce((sum, r) => sum + r.uncommitted.files, 0),
+              },
+              lastCommitAt: repos2.reduce<number | null>((max, r) => r.lastCommitAt && (!max || r.lastCommitAt > max) ? r.lastCommitAt : max, null),
+              repos: repos2, errors: [],
+            })
+          }).catch(() => undefined)
+        }, 2500)
+      }
+    }).catch(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [repoKey])
 

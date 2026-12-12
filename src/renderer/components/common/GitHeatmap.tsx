@@ -44,7 +44,8 @@ export function GitHeatmap({ repoPaths }: Props) {
     if (paths.length === 0) { setDaily([]); setLoading(false); return }
     let alive = true
     setLoading(true)
-    const started = Date.now()
+    /* 延迟一帧再请求：让 KPI/趋势（git.summary）先走，热力图不抢首屏 */
+    const timer = setTimeout(() => {
     window.desktopApi?.git.heatmap(paths, range)
       .then((result) => {
         if (!alive) return
@@ -55,7 +56,8 @@ export function GitHeatmap({ repoPaths }: Props) {
       })
       .catch(() => { if (alive) { setDaily([]); setError('读取失败') } })
       .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
+    }, 60)
+    return () => { alive = false; clearTimeout(timer) }
   }, [repoKey, range])
 
   /* 布局：格子按周分列。第一列对齐到第一个周一之前的补位 */
