@@ -151,6 +151,7 @@ import { DrawerTabContext, type DrawerTabInfo } from './components/common/Drawer
 import { TopbarDrawerTab } from './components/common/TopbarDrawerTab'
 import { VersionPanel } from './components/versions/VersionPanel'
 import { CockpitPage } from './components/cockpit/CockpitPage'
+import { CockpitCodePage } from './components/cockpit/CockpitCodePage'
 import { COCKPIT_RAIL_WIDTH, CockpitRail, type CockpitViewId } from './components/cockpit/CockpitRail'
 import { ProjectGlyphActive, ProjectGlyphIdle } from './components/common/ProjectGlyphs'
 import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
@@ -2514,6 +2515,8 @@ function App(): React.JSX.Element {
           <Empty title={categoryFilter === null ? "还没有项目" : "此分类还没有项目"} hint="点击左侧「＋ 新项目」开始" />
         ) : module === 'cockpit' && cockpitView === 'calls' ? (
           <CallRecordsSettings projects={projects} />
+        ) : module === 'cockpit' && cockpitView === 'code' ? (
+          <CockpitCodePage projects={projects} />
         ) : module === 'cockpit' ? (
           <CockpitPage
             projects={projects}

@@ -10,6 +10,7 @@ export const COCKPIT_RAIL_WIDTH = 120
 export const COCKPIT_VIEWS = [
   { id: 'todos', label: '待办', icon: 'check' },
   { id: 'calls', label: '调用', icon: 'mcp-hex' },
+  { id: 'code', label: '代码', icon: 'code' },
 ] as const
 
 export type CockpitViewId = (typeof COCKPIT_VIEWS)[number]['id']

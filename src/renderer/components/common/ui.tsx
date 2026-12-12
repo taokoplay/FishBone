@@ -82,6 +82,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       <rect x="15.8" y="15.8" width="5.2" height="5.2" rx="1.5" />
       <path d="m9.9 9.9-1.9-1.9M14.1 9.9l1.9-1.9M9.9 14.1l-1.9 1.9M14.1 14.1l1.9 1.9" />
     </svg>
+    case 'code': return <svg {...common}><path d="m8 6-5 6 5 6"/><path d="m16 6 5 6-5 6"/><path d="m13.5 4-3 16"/></svg>
     /* 面性 MCP 徽标（首页「调用」入口）：1024 视窗的面性图标，缩放到与线性图标一致的视觉大小，填充跟随文字颜色 */
     case 'mcp-hex': return (
       <svg width={size} height={size} viewBox="0 0 1024 1024" fill="currentColor">
