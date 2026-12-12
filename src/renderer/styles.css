@@ -8282,6 +8282,25 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
 }
 .grouped-stats-grid .h-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .grouped-stats-grid .h-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 排序表头按钮在通用表里的落位：与单元格对齐方式一致 */
-.grouped-stats-grid .calls-sort-head { justify-content: inherit; }
+/* 三态排序表头（GroupedStatsTable 用）：文字 + 箭头，激活不变色只出箭头。
+   原定义在 CallRecordsSettings.css，组件通用化后挪到全局保证任何页面可用。 */
+.grouped-stats-grid .calls-sort-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: inherit;
+  gap: 5px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.grouped-stats-grid .calls-sort-head:hover { color: var(--ink); }
+.grouped-stats-grid .calls-sort-head:hover .table-sort-icon { opacity: 0.7; }
+.grouped-stats-grid .calls-sort-head .table-sort-icon { opacity: 0.35; }
+.grouped-stats-grid .calls-sort-head.active .table-sort-icon { opacity: 1; color: var(--ink); }
+/* 对齐跟随列：center 列里的表头按钮也居中 */
 .grouped-stats-grid .grouped-cell.is-center .calls-sort-head { justify-content: center; }
+.grouped-stats-grid .grouped-cell.is-left .calls-sort-head { justify-content: flex-start; }

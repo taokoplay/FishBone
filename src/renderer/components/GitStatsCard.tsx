@@ -194,15 +194,15 @@ export function CodeStatsPage({ repos }: Props) {
 
 /* 仓库分析表的列定义：仓库 |（分隔）| 已提交组 |（分隔）| 未提交组 |（分隔）| 最近提交 */
 const REPO_COLUMNS: GroupedColumn[] = [
-  { key: 'name', label: '仓库', width: 'minmax(150px, 1.3fr)', align: 'left' },
-  { key: 'todayCommits', label: '今日提交', width: 'minmax(64px, 0.9fr)' },
-  { key: 'todayAdd', label: '今日新增', width: 'minmax(70px, 1fr)' },
-  { key: 'todayDel', label: '今日删除', width: 'minmax(70px, 1fr)' },
-  { key: 'commits30d', label: '30 天提交', width: 'minmax(64px, 0.9fr)' },
-  { key: 'dirtyFiles', label: '未提交文件', width: 'minmax(70px, 0.9fr)' },
-  { key: 'dirtyAdd', label: '其中新增', width: 'minmax(70px, 0.9fr)' },
-  { key: 'dirtyDel', label: '其中删除', width: 'minmax(70px, 0.9fr)' },
-  { key: 'last', label: '最近提交', width: 'minmax(80px, 1fr)' },
+  { key: 'name', label: '仓库', width: 'minmax(150px, 1.3fr)', align: 'left', sortable: true },
+  { key: 'todayCommits', label: '今日提交', width: 'minmax(64px, 0.9fr)', sortable: true },
+  { key: 'todayAdd', label: '今日新增', width: 'minmax(70px, 1fr)', sortable: true },
+  { key: 'todayDel', label: '今日删除', width: 'minmax(70px, 1fr)', sortable: true },
+  { key: 'commits30d', label: '30 天提交', width: 'minmax(64px, 0.9fr)', sortable: true },
+  { key: 'dirtyFiles', label: '未提交文件', width: 'minmax(70px, 0.9fr)', sortable: true },
+  { key: 'dirtyAdd', label: '其中新增', width: 'minmax(70px, 0.9fr)', sortable: true },
+  { key: 'dirtyDel', label: '其中删除', width: 'minmax(70px, 0.9fr)', sortable: true },
+  { key: 'last', label: '最近提交', width: 'minmax(80px, 1fr)', sortable: true },
 ]
 const REPO_SEPARATORS = ['todayCommits', 'dirtyFiles', 'last']
 
@@ -217,6 +217,17 @@ function RepoStatsTable({ repos, errors }: {
       return {
         key: repo.path,
         title: repo.path,
+        sortValues: {
+          name: repo.name,
+          todayCommits: repo.today.commits,
+          todayAdd: repo.today.additions,
+          todayDel: repo.today.deletions,
+          commits30d: repo.commits30d,
+          dirtyFiles: repo.uncommitted.files,
+          dirtyAdd: repo.uncommitted.additions,
+          dirtyDel: repo.uncommitted.deletions,
+          last: repo.lastCommitAt ?? 0,
+        },
         cells: {
           name: (
             <span className="dash-code-cell-name">
@@ -263,8 +274,8 @@ function RepoStatsTable({ repos, errors }: {
       rows={rows}
       ariaLabel="各仓库提交与未提交统计"
       className="dash-code-repos"
-      cardClassName="dash-panel dash-code-repos-card"
       emptyText="没有可统计的仓库"
+      defaultSort={{ key: 'commits30d', dir: 'desc' }}
     />
   )
 }
