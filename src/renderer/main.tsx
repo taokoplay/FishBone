@@ -130,7 +130,7 @@ import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
-import { UpdateBadge } from './components/UpdateBadge'
+import { UpdateToast } from './components/UpdateToast'
 import { MetaRowsEditor, ProjectMetaCard, metaToRows, rowsToMeta, type MetaRow } from './components/ProjectMetaCard'
 import { CodeStatsPage } from './components/GitStatsCard'
 import { StatCards } from './components/common/StatCard'
@@ -552,6 +552,8 @@ function App(): React.JSX.Element {
   /* 开发配置 tab：探测状态由 ProjectReposEditor 内聚，这里不再持有 */
   /* 弹窗内的页签：基本信息 / 项目资料；新建默认停在基本信息 */
   const [projectModalTab, setProjectModalTab] = useState<'basic' | 'meta' | 'dev'>('basic')
+  /* 开发配置 tab 的「添加仓库」下拉挂载点：ProjectReposEditor portal 到 tabs 行右侧 */
+  const [devActionSlot, setDevActionSlot] = useState<HTMLDivElement | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [defaultDir, setDefaultDir] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
@@ -1716,7 +1718,6 @@ function App(): React.JSX.Element {
       ) : (
         <span className="collapse-btn" style={{ visibility: 'hidden' }} aria-hidden="true" />
       )}
-      <UpdateBadge />
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
@@ -3217,6 +3218,7 @@ function App(): React.JSX.Element {
             <Icon name="plus" size={14} />添加一项
           </button>
         )}
+        {projectModalTab === 'dev' && <div ref={setDevActionSlot} className="project-modal-bar-slot" />}
       </div>
 
       {projectModalTab === 'basic' ? (<>
@@ -3336,6 +3338,7 @@ function App(): React.JSX.Element {
         <ProjectReposEditor
           repos={form.gitRepos}
           onChange={(repos) => setForm((f) => ({ ...f, gitRepos: repos }))}
+          toolbarSlot={devActionSlot}
         />
       )}
 
@@ -3350,4 +3353,4 @@ if (window.desktopApi?.perf.hardwareAcceleration === false) {
   document.body.classList.add('reduce-effects')
 }
 
-createRoot(document.getElementById('root')!).render(<><App /><ToastHost /><ConfirmHost /></>)
+createRoot(document.getElementById('root')!).render(<><App /><ToastHost /><ConfirmHost /><UpdateToast /></>)

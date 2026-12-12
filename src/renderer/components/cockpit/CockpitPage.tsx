@@ -6,7 +6,6 @@ import { BUG_SEVERITY_OPTIONS, optionLabel } from '../../../shared/task-enums'
 import { VERSION_STATUS_LABELS } from '../../../shared/models'
 import { Dropdown } from '../common/Dropdown'
 import { Empty } from '../common/ui'
-import { CockpitUpdateStatus } from './CockpitUpdateStatus'
 import type { TaskKind } from '../tasks/TaskEditor'
 
 /**
@@ -322,7 +321,6 @@ export function CockpitPage({ projects, onOpenTask, onOpenProject, onOpenTaskLis
           <p className="cockpit-sub">{summary}</p>
         </div>
         <div className="calls-actions">
-          <CockpitUpdateStatus />
           <button type="button" className="set-btn" onClick={load} disabled={isLoading || !firstProject}><IconRefresh size={14} aria-hidden="true" />刷新</button>
         </div>
       </header>
