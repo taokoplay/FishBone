@@ -333,6 +333,9 @@
   border-bottom: 1px solid var(--line);
 }
 :root:not([data-theme='dark']) .calls-project-grid.head {
+  background: #fbfbfb;
+}
+:root:not([data-theme='dark']) .calls-project-grid:not(.head) {
   background: #f7f7f7;
 }
 .calls-project-grid:last-child { border-bottom: 0; }

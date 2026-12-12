@@ -6159,12 +6159,19 @@ font-size: 11px;
   background: #e6e6e6;
 }
 
-/* 浅色模式：概览页卡片/面板加一点点淡灰底 */
+/* 浅色模式：概览页卡片/面板加一点点淡灰底。
+   代码页（首页 .cockpit 作用域内）例外——它要跟调用页卡片同为 --fill(#EFEFEF)，
+   所以作用域选择器排除 .cockpit 里的面板。 */
 :root:not([data-theme='dark']) .dash-kpi,
 :root:not([data-theme='dark']) .dash-panel,
 :root:not([data-theme='dark']) .home-rate {
   background: #f7f7f7;
 }
+:root:not([data-theme='dark']) .cockpit .dash-kpi,
+:root:not([data-theme='dark']) .cockpit .dash-panel {
+  background: var(--fill);
+}
+:root:not([data-theme='dark']) .cockpit .dash-kpi:hover { background: var(--fill-hover); }
 
 :root:not([data-theme='dark']) .dash-kpi:hover {
   background: #f1f1f1;
@@ -8175,11 +8182,11 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
   font-size: 11.5px;
   background: var(--fill);
 }
-/* 浅色模式下与卡片 #F7F7F7 底一致（--fill 在浅色 #EFEFEF，这里校平到参考表的 247） */
+/* 浅色模式表头近白、数据行浅灰——对齐调用页项目表（表头 251 / 数据行 247） */
 :root:not([data-theme='dark']) .grouped-stats-grid.is-head {
-  background: #f7f7f7;
+  background: #fbfbfb;
 }
-:root:not([data-theme='dark']) .grouped-stats-grid.is-head:hover {
+:root:not([data-theme='dark']) .grouped-stats-grid:not(.is-head) {
   background: #f7f7f7;
 }
 /* 单元格对齐 + 等宽数字 */
