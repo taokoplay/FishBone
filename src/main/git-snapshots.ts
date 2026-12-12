@@ -332,6 +332,131 @@ export function queryGitHistory(
   return { ok: true, granularity, points, lastSnapshotHour }
 }
 
+/* ── 热力图（GitHub 风贡献格子）：快照优先，回退 git log ─────────────────── */
+
+export interface GitHeatmapOptions {
+  /** 90 | 365（天） */
+  days: 90 | 365
+}
+
+export interface GitHeatmapPoint {
+  day: string
+  commits: number
+  additions: number
+  deletions: number
+}
+
+export interface GitHeatmapResult {
+  ok: boolean
+  error?: string
+  /** 窗口内总提交数 */
+  total: number
+  days: 90 | 365
+  /** 数据来源：snapshot（快照差值）| git（直算） */
+  source: 'snapshot' | 'git'
+  /** 按日聚合（升序，含空日） */
+  daily: GitHeatmapPoint[]
+}
+
+/* git 回退的结果缓存：同仓库+窗口 5 分钟内直接复用（git log 365 天要 1-2 秒） */
+const heatmapGitCache = new Map<string, { at: number; result: GitHeatmapResult }>()
+const HEATMAP_GIT_TTL = 5 * 60 * 1000
+
+/**
+ * 热力图数据：快照差值按日聚合（毫秒级），快照覆盖不足时回退 git log 直算（带缓存）。
+ * 快照模式的时间轴对齐到「最早快照日」，更早的日子快照永远补不上 → 让 git 兜底。
+ */
+export function queryGitHeatmap(
+  store: GitSnapshotStore,
+  repoPaths: string[],
+  options: GitHeatmapOptions,
+): GitHeatmapResult {
+  const { days } = options
+  if (repoPaths.length === 0) {
+    return { ok: false, error: '没有绑定仓库', total: 0, days, source: 'snapshot', daily: [] }
+  }
+
+  const merged = new Map<string, GitHeatmapPoint>()
+  let anySnapshot = false
+  let earliestDay: string | null = null
+  for (const repoPath of repoPaths) {
+    const snapshots = store.listSince(repoPath, '2000-01-01 00:00')
+    if (snapshots.length < 2) continue
+    anySnapshot = true
+    for (const delta of deriveHourlyDeltas(snapshots)) {
+      const day = delta.hour.slice(0, 10)
+      if (earliestDay === null || day < earliestDay) earliestDay = day
+      const entry = merged.get(day) ?? { day, commits: 0, additions: 0, deletions: 0 }
+      entry.commits += delta.commits
+      entry.additions += delta.additions
+      entry.deletions += delta.deletions
+      merged.set(day, entry)
+    }
+  }
+
+  /* 快照覆盖不到窗口大头（刚启用/应用没开）→ git log 直算兜底 */
+  const windowStartDay = localDayKey(Date.now() - (days - 1) * 86400000)
+  const coverageOk = anySnapshot && earliestDay !== null && earliestDay <= windowStartDay
+  if (!coverageOk) {
+    const cacheKey = `${days}|${repoPaths.join('\n')}`
+    const cached = heatmapGitCache.get(cacheKey)
+    if (cached && Date.now() - cached.at < HEATMAP_GIT_TTL) return cached.result
+    const result = heatmapFromGit(repoPaths, days)
+    heatmapGitCache.set(cacheKey, { at: Date.now(), result })
+    return result
+  }
+
+  /* 补齐窗口时间轴（从最早快照日或窗口起点开始） */
+  const points: GitHeatmapPoint[] = []
+  let total = 0
+  let cursor: Date
+  if (earliestDay && earliestDay > windowStartDay) {
+    const [y, m, d] = earliestDay.split('-').map(Number)
+    cursor = new Date(y, m - 1, d)
+  } else {
+    cursor = new Date()
+    cursor.setDate(cursor.getDate() - (days - 1))
+  }
+  const end = new Date()
+  for (const entry of merged.values()) total += entry.commits
+  for (let d = new Date(cursor); d <= end; d.setDate(d.getDate() + 1)) {
+    const key = localDayKey(d.getTime())
+    const entry = merged.get(key)
+    points.push(entry ?? { day: key, commits: 0, additions: 0, deletions: 0 })
+  }
+  return { ok: true, total, days, source: 'snapshot', daily: points }
+}
+
+/** 回退路径：git log 直算（含增删行，与 historyFromGit 同口径但窗口 90/365 天） */
+function heatmapFromGit(repoPaths: string[], days: 90 | 365): GitHeatmapResult {
+  const merged = new Map<string, { commits: number; additions: number; deletions: number }>()
+  let total = 0
+  for (const repoPath of repoPaths) {
+    const result = gitLogDeltas(repoPath, days)
+    for (const [key, entry] of result) {
+      const target = merged.get(key) ?? { commits: 0, additions: 0, deletions: 0 }
+      target.commits += entry.commits
+      target.additions += entry.additions
+      target.deletions += entry.deletions
+      merged.set(key, target)
+    }
+  }
+  const points: GitHeatmapPoint[] = []
+  const now = new Date()
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
+    const key = localDayKey(d.getTime())
+    const entry = merged.get(key)
+    const commits = entry?.commits ?? 0
+    total += commits
+    points.push({
+      day: key, commits,
+      additions: entry?.additions ?? 0, deletions: entry?.deletions ?? 0,
+    })
+  }
+  return { ok: true, total, days, source: 'git', daily: points }
+}
+
 /** 回退路径：直接从 git log 聚合（与实时统计同口径），供快照不足时使用 */
 function historyFromGit(repoPaths: string[], days: 1 | 7 | 30): GitHistoryResult {
   const granularity = days === 1 ? 'hour' : 'day'
@@ -374,7 +499,7 @@ function historyFromGit(repoPaths: string[], days: 1 | 7 | 30): GitHistoryResult
 }
 
 /** 从 git log 直接聚合每小时/每日增量（快照回退路径） */
-function gitLogDeltas(repoPath: string, days: 1 | 7 | 30): Map<string, { commits: number; additions: number; deletions: number }> {
+function gitLogDeltas(repoPath: string, days: 1 | 7 | 30 | 90 | 365): Map<string, { commits: number; additions: number; deletions: number }> {
   const out = new Map<string, { commits: number; additions: number; deletions: number }>()
   const { spawnSync } = require('node:child_process') as typeof import('node:child_process')
   const result = spawnSync('git', [

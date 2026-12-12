@@ -459,7 +459,9 @@ export interface DesktopApi {
       error?: string
       total: number
       days: 90 | 365
-      daily: Array<{ day: string; commits: number }>
+      /** snapshot = 快照差值（毫秒级）；git = git log 直算兜底 */
+      source: 'snapshot' | 'git'
+      daily: Array<{ day: string; commits: number; additions: number; deletions: number }>
     }>
     /** 立即扎账一轮（返回当前小时 key） */
     snapshotNow(): Promise<{ hour: string }>

@@ -16,8 +16,8 @@ import { CaptureInbox } from './capture/capture-inbox'
 import { CaptureWindow } from './capture/capture-window'
 import { createCapturedItem } from './capture/capture-actions'
 import { measureProjectFolder } from './project-folder-size'
-import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos, readGitSnapshot, gitHeatmap } from './git-repo'
-import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, readLatestSnapshots, localHourKey } from './git-snapshots'
+import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos, readGitSnapshot } from './git-repo'
+import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, queryGitHeatmap, readLatestSnapshots, localHourKey } from './git-snapshots'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
@@ -842,8 +842,9 @@ function registerIpc(): void {
   ipcMain.handle('git:history', (_event, repoPaths: string[], days: 1 | 7 | 30) =>
     queryGitHistory(gitSnapshots, repoPaths, { days }))
 
-  /* 热力图：多仓按日提交数（GitHub 风贡献格子） */
-  ipcMain.handle('git:heatmap', (_event, repoPaths: string[], days: 90 | 365) => gitHeatmap(repoPaths, days))
+  /* 热力图：快照优先（毫秒级），不足回退 git log；GitHub 风贡献格子 */
+  ipcMain.handle('git:heatmap', (_event, repoPaths: string[], days: 90 | 365) =>
+    queryGitHeatmap(gitSnapshots, repoPaths, { days }))
 
   /* 手动触发一次扎账（管理仓库/刷新时调用，立即形成当前小时读数） */
   ipcMain.handle('git:snapshot-now', () => {

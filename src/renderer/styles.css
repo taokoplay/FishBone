@@ -8352,15 +8352,18 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   min-width: 0; font-size: 10.5px; color: var(--muted);
   white-space: nowrap;
 }
-/* 空格子：比面板底深一档的固定灰（GitHub 空格子同理），面板底无论是白还是 fill 都可见 */
+/* 空格子/色阶双主题：空格子 = 比面板底深/浅一档的中性灰；色阶在各自底色上混主题蓝 */
+.dash-heatmap {
+  --hm-empty: light-dark(#e3e3e1, #39393d);
+}
 .dash-heatmap-cell {
   min-width: 0; width: 100%;
   aspect-ratio: 1 / 1; border-radius: 3px;
-  background: #e3e3e1;
+  background: var(--hm-empty, #e3e3e1);
 }
-.dash-heatmap-cell.l1 { background: color-mix(in srgb, var(--accent, #2f6feb) 20%, #e3e3e1); }
-.dash-heatmap-cell.l2 { background: color-mix(in srgb, var(--accent, #2f6feb) 45%, #e3e3e1); }
-.dash-heatmap-cell.l3 { background: color-mix(in srgb, var(--accent, #2f6feb) 70%, #e3e3e1); }
+.dash-heatmap-cell.l1 { background: color-mix(in srgb, var(--accent, #2f6feb) 22%, var(--hm-empty)); }
+.dash-heatmap-cell.l2 { background: color-mix(in srgb, var(--accent, #2f6feb) 48%, var(--hm-empty)); }
+.dash-heatmap-cell.l3 { background: color-mix(in srgb, var(--accent, #2f6feb) 74%, var(--hm-empty)); }
 .dash-heatmap-cell.l4 { background: var(--accent, #2f6feb); }
 .dash-heatmap-legend {
   display: flex; align-items: center; gap: 4px;
@@ -8370,3 +8373,22 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .dash-heatmap-legend .dash-heatmap-cell {
   width: 10px; height: 10px; min-width: 0; aspect-ratio: auto;
 }
+/* hover 卡片：跟随格子位置，面板之上 */
+.dash-heatmap-cell:not(.l0) { cursor: pointer; }
+.dash-heatmap-cell:hover { outline: 1.5px solid var(--ink); outline-offset: 0.5px; }
+.dash-heatmap-tip {
+  position: fixed; transform: translate(-50%, calc(-100% - 8px));
+  z-index: 60; pointer-events: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  display: grid; gap: 2px;
+  white-space: nowrap;
+}
+.dash-heatmap-tip-day { font-size: 11px; color: var(--muted); }
+.dash-heatmap-tip-num { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
+.dash-heatmap-tip-delta { display: inline-flex; gap: 6px; font-size: 11px; font-weight: 500; }
+.dash-heatmap-tip-delta .is-add { font-style: normal; color: var(--type-ok, #217551); }
+.dash-heatmap-tip-delta .is-del { font-style: normal; color: var(--danger, #d45d5d); }
