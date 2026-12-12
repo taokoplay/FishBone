@@ -133,16 +133,16 @@ export function CodeStatsPage({ repos }: Props) {
       {/* KPI 行：与数据页同款大数字卡；纯展示因此不带点击 */}
       <section className="dash-kpis">
         {[
-          { key: 'commit', label: '今日提交', num: String(stats.today.commits), unit: '次', sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark },
-          { key: 'add', label: '今日新增', num: `+${fmtLines(stats.today.additions)}`, unit: '行', sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}`, spark: null },
-          { key: 'del', label: '今日删除', num: `−${fmtLines(stats.today.deletions)}`, unit: '行', sub: '按行统计，不含二进制', spark: null },
-          { key: '30d', label: '近 30 天提交', num: String(stats.commits30d), unit: '次', sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天`, spark: null },
-          { key: 'repo', label: '仓库', num: String(stats.repos.length), unit: '个', sub: stats.errors.length ? `${stats.errors.length} 个不可用` : '全部可用', spark: null },
+          { key: 'commit', label: '今日提交（次）', num: String(stats.today.commits), sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark },
+          { key: 'add', label: '今日新增（行）', num: `+${fmtLines(stats.today.additions)}`, sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}`, spark: null },
+          { key: 'del', label: '今日删除（行）', num: `−${fmtLines(stats.today.deletions)}`, sub: '按行统计，不含二进制', spark: null },
+          { key: '30d', label: '近 30 天提交（次）', num: String(stats.commits30d), sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天`, spark: null },
+          { key: 'repo', label: '仓库（个）', num: String(stats.repos.length), sub: stats.errors.length ? `${stats.errors.length} 个不可用` : '全部可用', spark: null },
         ].map((kpi) => (
           <div className={`dash-kpi dash-kpi--${kpi.key} is-static`} key={kpi.key}>
             <span className="dash-kpi-label">{kpi.label}</span>
             <strong className={`dash-kpi-num${kpi.key === 'add' ? ' is-add' : kpi.key === 'del' ? ' is-del' : ''}`}>
-              {kpi.num}<em className="dash-kpi-unit">{kpi.unit}</em>
+              {kpi.num}
             </strong>
             <em className="dash-kpi-sub">{kpi.sub}</em>
             {kpi.spark && kpi.spark.some((v) => v > 0) && (
@@ -195,13 +195,13 @@ export function CodeStatsPage({ repos }: Props) {
 /* 仓库分析表的列定义：仓库 |（分隔）| 已提交组 |（分隔）| 未提交组 |（分隔）| 最近提交 */
 const REPO_COLUMNS: GroupedColumn[] = [
   { key: 'name', label: '仓库', width: 'minmax(150px, 1.3fr)', align: 'left', sortable: true },
-  { key: 'todayCommits', label: '今日提交', width: 'minmax(64px, 0.9fr)', sortable: true },
-  { key: 'todayAdd', label: '今日新增', width: 'minmax(70px, 1fr)', sortable: true },
-  { key: 'todayDel', label: '今日删除', width: 'minmax(70px, 1fr)', sortable: true },
-  { key: 'commits30d', label: '30 天提交', width: 'minmax(64px, 0.9fr)', sortable: true },
-  { key: 'dirtyFiles', label: '未提交文件', width: 'minmax(70px, 0.9fr)', sortable: true },
-  { key: 'dirtyAdd', label: '其中新增', width: 'minmax(70px, 0.9fr)', sortable: true },
-  { key: 'dirtyDel', label: '其中删除', width: 'minmax(70px, 0.9fr)', sortable: true },
+  { key: 'todayCommits', label: '今日提交（次）', width: 'minmax(76px, 0.9fr)', sortable: true },
+  { key: 'todayAdd', label: '今日新增（行）', width: 'minmax(84px, 1fr)', sortable: true },
+  { key: 'todayDel', label: '今日删除（行）', width: 'minmax(84px, 1fr)', sortable: true },
+  { key: 'commits30d', label: '30 天提交（次）', width: 'minmax(84px, 0.9fr)', sortable: true },
+  { key: 'dirtyFiles', label: '未提交文件（个）', width: 'minmax(88px, 0.9fr)', sortable: true },
+  { key: 'dirtyAdd', label: '其中新增（行）', width: 'minmax(88px, 0.9fr)', sortable: true },
+  { key: 'dirtyDel', label: '其中删除（行）', width: 'minmax(88px, 0.9fr)', sortable: true },
   { key: 'last', label: '最近提交', width: 'minmax(80px, 1fr)', sortable: true },
 ]
 const REPO_SEPARATORS = ['todayCommits', 'dirtyFiles', 'last']
@@ -239,10 +239,10 @@ function RepoStatsTable({ repos, errors }: {
               </span>
             </span>
           ),
-          todayCommits: <>{repo.today.commits}<em className="grouped-unit">次</em></>,
-          todayAdd: <span className="is-add-inner">+{fmtLines(repo.today.additions)}<em className="grouped-unit">行</em></span>,
-          todayDel: <span className="is-del-inner">−{fmtLines(repo.today.deletions)}<em className="grouped-unit">行</em></span>,
-          commits30d: <>{repo.commits30d}<em className="grouped-unit">次</em></>,
+          todayCommits: repo.today.commits,
+          todayAdd: `+${fmtLines(repo.today.additions)}`,
+          todayDel: `−${fmtLines(repo.today.deletions)}`,
+          commits30d: repo.commits30d,
           dirtyFiles: dirty ? repo.uncommitted.files : '—',
           dirtyAdd: dirty ? `+${fmtLines(repo.uncommitted.additions)}` : '—',
           dirtyDel: dirty ? `−${fmtLines(repo.uncommitted.deletions)}` : '—',
