@@ -306,7 +306,8 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
   const [drawer, setDrawer] = useState<Drawer | null>(null)
   // 版本草稿
   const [vVersion, setVVersion] = useState('')
-  const [vPlanned, setVPlanned] = useState('')
+  /** 发布日期草稿：已发布/已废弃 = 实际发布时间（保存写 releaseAt，有正式包时连包一起改）；未发布 = 计划发布日期（保存写 plannedAt） */
+  const [vRelease, setVRelease] = useState('')
   const [vStatus, setVStatus] = useState<ReleaseVersionStatus>('planning')
   /* 应用内确认弹窗（替代系统 confirm） */
   const [confirmState, setConfirmState] = useState<{
@@ -334,8 +335,8 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
   const [bDateOpen, setBDateOpen] = useState(false)
   const [bStatus, setBStatus] = useState<ReleaseVersionStatus>('testing')
   const bDateBtnRef = useRef<HTMLButtonElement>(null)
-  const [vPlannedOpen, setVPlannedOpen] = useState(false)
-  const vPlannedBtnRef = useRef<HTMLButtonElement>(null)
+  const [vReleaseOpen, setVReleaseOpen] = useState(false)
+  const vReleaseBtnRef = useRef<HTMLButtonElement>(null)
   const [bBusy, setBBusy] = useState(false)
 
   const [notesDraft, setNotesDraft] = useState<string | null>(null)
@@ -457,7 +458,8 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
   const openVersion = (container: ReleaseVersionWithBuilds) => {
     onSelect(container.id)
     setVVersion(container.version)
-    setVPlanned(container.plannedAt?.slice(0, 10) ?? '')
+    /* 发布时间优先显示实际发布时间（正式包 releasedAt 优先于容器 releaseAt，与列表同源）；没发布过才回落到计划发布日期 */
+    setVRelease((releaseIsoOf(container) || container.plannedAt || '').slice(0, 10))
     setVStatus(container.status)
     setVUrl(container.downloadUrl ?? '')
     setVChannel(container.channelType ?? '')
@@ -489,7 +491,7 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
     setVChannel('')
     setVDevice([])
     setVVersion('')
-    setVPlanned('')
+    setVRelease('')
     setVError('')
     setNotesDraft(null)
     setDrawer({ kind: 'version', containerId: '', creating: true })
@@ -708,7 +710,7 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
     if (drawer?.kind !== 'version') return
     setVBusy(true)
     if (drawer.creating) {
-      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vPlanned || undefined, downloadUrl: vUrl.trim() || undefined, channelType: vChannel, deviceTypes: vDevice })
+      api().versions.createContainer(projectId, { version: vVersion.trim(), plannedAt: vRelease || undefined, downloadUrl: vUrl.trim() || undefined, channelType: vChannel, deviceTypes: vDevice })
         .then((container) => {
           setDrawer({ kind: 'version', containerId: container.id })
           onSelect(container.id)
@@ -721,7 +723,24 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
     }
     const current = drawerContainer
     if (!current) { setVBusy(false); return }
-    api().versions.updateContainer(current.id, { version: vVersion.trim(), plannedAt: vPlanned || undefined, status: vStatus, notes: (notesDraft ?? '').trim(), downloadUrl: vUrl.trim(), channelType: vChannel, deviceTypes: vDevice })
+    /* 发布日期按状态分流：已发布/已废弃写实际发布时间 releaseAt，未发布写计划发布日期 plannedAt（releaseAt 不动）。
+       已发布但字段留空时不传 releaseAt，数据层会保留已有时间或按「已发布」自动补当前时间。
+       日期直接存 YYYY-MM-DD（MCP dateField 同款约定）：转 toISOString 会在东八区回退一天。 */
+    const releasedLike = vStatus === 'released' || vStatus === 'deprecated'
+    const releaseDate = vRelease || undefined
+    /* 有正式包时列表与时间线优先显示包的 releasedAt：容器与正式包要一起改，改完才会生效 */
+    const productionBuild = releasedLike ? current.builds.find((build) => build.kind === 'production') : undefined
+    api().versions.updateContainer(current.id, {
+      version: vVersion.trim(),
+      plannedAt: releasedLike ? undefined : vRelease || undefined,
+      releaseAt: releasedLike ? releaseDate : undefined,
+      status: vStatus,
+      notes: (notesDraft ?? '').trim(),
+      downloadUrl: vUrl.trim(),
+      channelType: vChannel,
+      deviceTypes: vDevice,
+    })
+      .then(() => (productionBuild && releaseDate ? api().versions.updateBuild(productionBuild.id, { releasedAt: releaseDate }) : undefined))
       .then(() => { setDrawer(null); reload() })
       .catch((error: Error) => setVError(error.message || '保存失败'))
       .finally(() => setVBusy(false))
@@ -763,7 +782,8 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
       alertRef.current(projectTypes.length ? '请选择设备类型（可多选）' : '当前项目未配置支持设备，请先在项目设置中添加')
       return
     }
-    const releasedAt = bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined
+    /* 直接存 YYYY-MM-DD：toISOString 转换在 GMT+8 会把日期退回一天 */
+    const releasedAt = bDate || undefined
     setBBusy(true)
     if (drawer.build) {
       api().versions.updateBuild(drawer.build.id, {
@@ -771,7 +791,7 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
         versionId: bVersionId && bVersionId !== drawer.versionId ? bVersionId : undefined,
         kind: bKind,
         buildNumber: bNumber.trim() || '1',
-        releasedAt: bDate ? new Date(`${bDate}T00:00:00`).toISOString() : undefined,
+        releasedAt: bDate || undefined,
         downloadUrl: bUrl.trim() || undefined,
         channelType: bKind === 'internal' ? undefined : bChannel,
         deviceTypes: bKind === 'internal' ? undefined : bDevice,
@@ -1322,28 +1342,29 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
                     </label>
                     <ChannelField value={vChannel} options={usedChannels} onChange={setVChannel} />
                     <label className="field">
-                      <span>发布时间</span>
+                      {/* 已发布/已废弃显示实际发布时间，未发布是排期，写入字段不同 */}
+                      <span>{vStatus === 'released' || vStatus === 'deprecated' ? '发布时间' : '计划发布'}</span>
                       <button
                         type="button"
-                        ref={vPlannedBtnRef}
-                        className={`date-pick-btn${vPlanned ? '' : ' is-empty'}`}
-                        onClick={() => setVPlannedOpen((v) => !v)}
-                      ><span>{vPlanned || '选择日期'}</span><svg className="date-pick-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></button>
+                        ref={vReleaseBtnRef}
+                        className={`date-pick-btn${vRelease ? '' : ' is-empty'}`}
+                        onClick={() => setVReleaseOpen((v) => !v)}
+                      ><span>{vRelease || '选择日期'}</span><svg className="date-pick-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg></button>
                       <Popover
-                        open={vPlannedOpen}
-                        anchor={vPlannedBtnRef.current}
+                        open={vReleaseOpen}
+                        anchor={vReleaseBtnRef.current}
                         width={304}
                         estimatedHeight={330}
                         maxHeight={360}
-                        onOutsideClick={() => setVPlannedOpen(false)}
+                        onOutsideClick={() => setVReleaseOpen(false)}
                       >
                         <div className="date-pick-cal">
                           <InspirationCalendar
                             counts={{}}
-                            selectedDate={vPlanned || null}
+                            selectedDate={vRelease || null}
                             onSelectDate={(value) => {
-                              if (value) setVPlanned(value)
-                              setVPlannedOpen(false)
+                              if (value) setVRelease(value)
+                              setVReleaseOpen(false)
                             }}
                           />
                         </div>

@@ -104,7 +104,16 @@ export function InspirationCalendar({
 }) {
   const now = new Date()
   const todayKey = dateKeyOf(now.toISOString())
-  const [view, setView] = useState({ year: now.getFullYear(), month: now.getMonth() })
+  /* 初始视图：已选日期直接落在所选月份（版本/测试包抽屉改旧日期不用手翻月），否则今天。
+   * 抽屉里的日历在 Popover 关闭时整体卸载，每次打开都会重新走这个初始化。 */
+  const [view, setView] = useState(() => {
+    if (selectedDate) {
+      const year = Number(selectedDate.slice(0, 4))
+      const month = Number(selectedDate.slice(5, 7)) - 1
+      if (Number.isInteger(year) && month >= 0 && month <= 11) return { year, month }
+    }
+    return { year: now.getFullYear(), month: now.getMonth() }
+  })
 
   const weeks = useMemo(
     () => buildWeeks(view.year, view.month, counts, todayKey, selectedDate),
