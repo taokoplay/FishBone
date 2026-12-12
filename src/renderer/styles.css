@@ -649,19 +649,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .row-more.active { opacity: 1; }
 .row-more:hover { background: var(--fill-hover); color: var(--ink); }
 
-.menu {
-  position: absolute;
-  top: calc(100% - 2px);
-  right: 6px;
-  z-index: 30;
-  min-width: 176px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
-}
-
 .menu-item {
   display: flex;
   align-items: center;
@@ -1702,24 +1689,10 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .kb-vault-bar { position: relative; flex: none; }
 
-/* ── Vault 切换弹窗 ────────────────────────────────────────
-   复用 .menu / .menu-item / .menu-sep 的外观，只覆盖定位与间距。
+/* ── Vault 切换菜单 ────────────────────────────────────────
+   Popover 负责定位与宽度（与底部栏同宽），这里只覆盖行高与间距。
    一项行高 32px、内容垂直居中；不要再设 align-items 或固定 width。 */
-.kb-vault-menu {
-  top: auto;
-  bottom: 44px;
-  /* 与底部栏（侧栏内容区）同宽 */
-  left: 0;
-  right: 0;
-  width: auto;
-  min-width: 0;
-  padding: 4px;
-  /* 内容很少，不需要滚动容器（max-height + overflow 会留下多余底部留白） */
-  max-height: none;
-  overflow: visible;
-}
 .kb-vault-menu .menu-item { height: 32px; gap: 10px; padding: 0 10px; }
-.kb-vault-menu .menu-sep { margin: 4px 2px; }
 .kb-vault-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 当前绑定的库右侧打勾 */
 .kb-vault-check { color: var(--muted); font-size: 12px; flex: none; }
@@ -1917,7 +1890,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 /* 知识库顶部工具栏 */
 .kb-add-wrap { position: relative; }
-.kb-add-menu { top: calc(100% + 6px); left: 0; right: auto; min-width: 168px; }
 
 /* 新建时选择目录：树形选择器 */
 .kb-dir-picker {
@@ -1958,7 +1930,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .kb-side-top { justify-content: space-between; }
 .kb-side-actions { display: flex; align-items: center; gap: 6px; }
 .kb-more-wrap { position: relative; }
-.kb-more-menu { top: calc(100% + 6px); right: 0; left: auto; min-width: 176px; }
 
 /* 树节点图标 */
 .kb-node-icon { display: flex; flex: none; color: var(--muted); }
@@ -2235,29 +2206,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   flex: none;
 }
 .kb-lightbox-btn:hover { background: rgba(255, 255, 255, 0.24); }
-
-.kb-node-menu {
-  position: fixed;
-  z-index: 320;
-  right: auto;
-  bottom: auto;
-  width: max-content;
-  min-width: 180px;
-  max-width: 300px;
-}
-
-.kb-media-menu {
-  position: fixed;
-  z-index: 320;
-  right: auto;      /* 继承自 .menu 的 right:6px 会在 fixed 下把菜单拉满宽度 */
-  bottom: auto;
-  width: max-content;
-  min-width: 180px;
-  max-width: 280px;
-}
-
-/* 树节点菜单：删除项确认态 */
-.menu-item.danger.arming { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
 
 /* 非 Markdown 文件的类型角标 */
 .kb-file-ext {
@@ -3279,12 +3227,6 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   padding: 8px;
   font-size: 12px;
   color: var(--muted);
-}
-
-/* 弹层向上翻转（空间不足时） */
-.menu.drop-up {
-  top: auto;
-  bottom: calc(100% + 6px);
 }
 
 /* ── 浮层容器（portal 渲染，避免被滚动容器裁切） ── */
@@ -7952,11 +7894,7 @@ button.cockpit-todo:hover, button.cockpit-risk:hover, button.cockpit-hrow:hover 
   mask-size: 100% 100%;
   opacity: 0.7;
 }
-.dbml-schema-menu {
-  position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 220px;
-  padding: 4px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-}
+/* 库选择菜单：外壳与定位交给公共 Dropdown/Popover，这里只保留行样式 */
 .dbml-schema-menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   width: 100%; padding: 6px 10px; border: 0; border-radius: 6px;
