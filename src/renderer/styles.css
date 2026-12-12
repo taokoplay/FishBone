@@ -8217,7 +8217,7 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
   min-height: 42px;
   color: var(--muted);
   font-size: 11.5px;
-  background: var(--cockpit-header, color-mix(in srgb, var(--surface), var(--fill) 52%));
+  background: var(--fill);
 }
 /* 单元格对齐 + 等宽数字 */
 .grouped-cell { min-width: 0; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
