@@ -71,23 +71,15 @@ export function GitHeatmap({ repoPaths }: Props) {
     return out
   }, [daily])
 
-  /* 月份标签：每月第一周所在的列索引 */
-  const monthLabels = useMemo(() => {
-    const labels: Array<{ col: number; label: string }> = []
-    let lastMonth = -1
-    weeks.forEach((week, col) => {
-      for (const cell of week) {
-        if (!cell) continue
-        const month = Number(cell.day.slice(5, 7)) - 1
-        if (month !== lastMonth) {
-          labels.push({ col, label: MONTH_LABEL[month] })
-          lastMonth = month
-        }
-        break
-      }
-    })
-    return labels
-  }, [weeks])
+  /* 月份标签：按窗口内出现过的月份依次均分整行宽度（不锚定周列，保证等距且不溢出） */
+  const monthNames = useMemo(() => {
+    const names: string[] = []
+    for (const entry of daily) {
+      const name = MONTH_LABEL[Number(entry.day.slice(5, 7)) - 1]
+      if (names[names.length - 1] !== name) names.push(name)
+    }
+    return names
+  }, [daily])
 
   if (repoPaths.length === 0) return null
 
@@ -118,18 +110,20 @@ export function GitHeatmap({ repoPaths }: Props) {
       ) : (
         <div className="dash-heatmap-scroll">
           <div className="dash-heatmap-grid" role="img" aria-label={`近 ${range} 天 ${total} 次提交的热力图`}>
-            {/* 月份标签行 */}
-            <div className="dash-heatmap-row is-months">
+            {/* 月份标签行：每个月份均分一行宽度（列数不同，独立 grid 均分） */}
+            <div className="dash-heatmap-row is-months" style={{ gridTemplateColumns: `34px repeat(${monthNames.length}, 1fr)` }}>
               <span className="dash-heatmap-dow" />
-              {weeks.map((_, col) => (
-                <span className="dash-heatmap-month" key={`m-${col}`}>
-                  {monthLabels.find((m) => m.col === col)?.label ?? ''}
-                </span>
+              {monthNames.map((name, idx) => (
+                <span className="dash-heatmap-month" key={`${name}-${idx}`}>{name}</span>
               ))}
             </div>
-            {/* 七行：周几标签 + 每周列的格子 */}
+            {/* 七行：周几标签 + 每周列的格子（repeat(周数, 1fr) 强制均分铺满） */}
             {[1, 2, 3, 4, 5, 6, 0].map((dow, row) => (
-              <div className="dash-heatmap-row" key={dow}>
+              <div
+                className="dash-heatmap-row"
+                key={dow}
+                style={{ gridTemplateColumns: `34px repeat(${weeks.length}, 1fr)` }}
+              >
                 {(row % 2 === 0) && <span className="dash-heatmap-dow">周{DAY_LABEL[dow]}</span>}
                 {(row % 2 !== 0) && <span className="dash-heatmap-dow" />}
                 {weeks.map((week, col) => {
