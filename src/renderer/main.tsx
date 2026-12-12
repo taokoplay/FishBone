@@ -132,6 +132,7 @@ import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateBadge } from './components/UpdateBadge'
 import { MetaRowsEditor, ProjectMetaCard, metaToRows, rowsToMeta, type MetaRow } from './components/ProjectMetaCard'
 import { CodeStatsPage } from './components/GitStatsCard'
+import { StatCards } from './components/common/StatCard'
 import { ProjectReposEditor } from './components/ProjectReposEditor'
 import type { ProjectRepo } from '../shared/models'
 import type { WindowMaterial } from '../shared/desktop-api'
@@ -2586,30 +2587,15 @@ function App(): React.JSX.Element {
 
             {homeTab === 'data' && (
               <>
-            {/* KPI 行：大数字 + 副文案 + 7 天迷你柱 */}
-            <section className="dash-kpis">
-              {[
-                /* 需求 / BUG / 灵感：大数字是「还要动手的」，总数放小字——用户关心的是没做完多少，不是一共多少 */
-                { key: 'req', label: '需求', total: homeStats.reqTotal - homeStats.reqDone, sub: `共 ${homeStats.reqTotal} 条`, spark: homeStats.spark7.req, go: () => { setModule('tasks'); setTaskTab('requirements') } },
-                { key: 'bug', label: 'BUG', total: homeStats.bugTotal - homeStats.bugFixed, sub: `共 ${homeStats.bugTotal} 条`, spark: homeStats.spark7.bug, go: () => { setModule('tasks'); setTaskTab('bugs') } },
-                { key: 'ver', label: '版本', total: vers.length, sub: latestVersion ? `最新 v${latestVersion.version}` : '尚未创建', spark: null, go: () => setModule('versions') },
-                { key: 'ins', label: '灵感', total: homeStats.insTotal - homeStats.insAdopted, sub: `共 ${homeStats.insTotal} 条`, spark: homeStats.spark7.ins, go: () => setHomeTab('inspiration') },
-                { key: 'kb', label: '知识库', total: activeVaultStats?.docs ?? 0, sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', spark: null, go: () => setModule('knowledge') },
-              ].map((kpi) => (
-                <button className={`dash-kpi dash-kpi--${kpi.key}`} key={kpi.key} onClick={kpi.go}>
-                  <span className="dash-kpi-label">{kpi.label}</span>
-                  <strong className="dash-kpi-num">{kpi.total}</strong>
-                  <em className="dash-kpi-sub">{kpi.sub}</em>
-                  {kpi.spark && kpi.spark.some((v) => v > 0) && (
-                    <div className="dash-spark">
-                      {kpi.spark.map((v, idx) => (
-                        <i key={idx} style={{ height: `${Math.max(8, (v / Math.max(1, ...kpi.spark!)) * 100)}%` }} />
-                      ))}
-                    </div>
-                  )}
-                </button>
-              ))}
-            </section>
+            {/* KPI 行：大数字 + 副文案 + 7 天迷你柱（公共 StatCards，与调用/代码页同卡） */}
+            <StatCards ariaLabel="项目指标" items={[
+              /* 需求 / BUG / 灵感：大数字是「还要动手的」，总数放小字——用户关心的是没做完多少，不是一共多少 */
+              { key: 'req', label: '需求', value: String(homeStats.reqTotal - homeStats.reqDone), sub: `共 ${homeStats.reqTotal} 条`, spark: homeStats.spark7.req, sparkTone: 'req', onClick: () => { setModule('tasks'); setTaskTab('requirements') } },
+              { key: 'bug', label: 'BUG', value: String(homeStats.bugTotal - homeStats.bugFixed), sub: `共 ${homeStats.bugTotal} 条`, spark: homeStats.spark7.bug, sparkTone: 'bug', onClick: () => { setModule('tasks'); setTaskTab('bugs') } },
+              { key: 'ver', label: '版本', value: String(vers.length), sub: latestVersion ? `最新 v${latestVersion.version}` : '尚未创建', onClick: () => setModule('versions') },
+              { key: 'ins', label: '灵感', value: String(homeStats.insTotal - homeStats.insAdopted), sub: `共 ${homeStats.insTotal} 条`, spark: homeStats.spark7.ins, sparkTone: 'ins', onClick: () => setHomeTab('inspiration') },
+              { key: 'kb', label: '知识库', value: String(activeVaultStats?.docs ?? 0), sub: activeVaultStats ? `${activeVaultStats.folders} 个文件夹` : activeVaultRoot ? '已绑定知识库' : '尚未绑定', onClick: () => setModule('knowledge') },
+            ]} />
 
             {/* 主工作面：新增 / 完成两张趋势图共用一个时间窗；时间窗切换放在第一张的头部 */}
             <section className="dash-main">

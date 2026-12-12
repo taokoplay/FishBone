@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { CallStats } from '../../shared/activity'
+import { StatCards } from './common/StatCard'
 import { HomeTrendChart, type TrendDay, type TrendSeriesDef } from './HomeTrendChart'
 import { ACTION_LABELS, DOMAIN_LABELS } from './CallRecordStats.labels'
 
@@ -118,32 +119,26 @@ export function CallRecordStats({ stats, view, rangeLabel = '选中时间范围'
   const showCharts = view !== 'cards'
   return (
     <div className={`calls-stats${view ? ` is-${view}` : ''}`}>
-      {showCards && <div className="calls-stat-cards">
-        <div className="calls-stat-card">
-          <span className="calls-stat-label">调用次数</span>
-          <strong className="calls-stat-value">{stats.total}</strong>
-          <em className="calls-stat-sub">
-            成功 {stats.ok}{stats.failed > 0 && ` · 失败 ${stats.failed}`}{stats.partial > 0 && ` · 部分 ${stats.partial}`}
-          </em>
-        </div>
-        <div className="calls-stat-card">
-          <span className="calls-stat-label">成功率</span>
-          <strong className={`calls-stat-value${successRate < 90 && stats.total > 0 ? ' is-warn' : ''}`}>
-            {stats.total > 0 ? `${successRate}%` : '—'}
-          </strong>
-          <em className="calls-stat-sub">失败与部分成功都算未成功</em>
-        </div>
-        <div className="calls-stat-card">
-          <span className="calls-stat-label">平均耗时</span>
-          <strong className="calls-stat-value">{stats.total > 0 ? formatDuration(avgDuration) : '—'}</strong>
-          <em className="calls-stat-sub">从开始到结束</em>
-        </div>
-        <div className="calls-stat-card">
-          <span className="calls-stat-label">活跃凭证</span>
-          <strong className="calls-stat-value">{stats.clients}</strong>
-          <em className="calls-stat-sub">不含桌面端</em>
-        </div>
-      </div>}
+      {showCards && (
+        <StatCards className="stat-cards--4" ariaLabel="调用统计指标" items={[
+          {
+            key: 'total', label: '调用次数', value: String(stats.total),
+            sub: `成功 ${stats.ok}${stats.failed > 0 ? ` · 失败 ${stats.failed}` : ''}${stats.partial > 0 ? ` · 部分 ${stats.partial}` : ''}`,
+          },
+          {
+            key: 'rate', label: '成功率',
+            value: stats.total > 0 ? `${successRate}%` : '—',
+            tone: successRate < 90 && stats.total > 0 ? 'warn' : undefined,
+            sub: '失败与部分成功都算未成功',
+          },
+          {
+            key: 'avg', label: '平均耗时',
+            value: stats.total > 0 ? formatDuration(avgDuration) : '—',
+            sub: '从开始到结束',
+          },
+          { key: 'clients', label: '活跃凭证', value: String(stats.clients), sub: '不含桌面端' },
+        ]} />
+      )}
       {showCharts && (
         <div className="calls-stat-charts">
           <div className="calls-stat-chart">

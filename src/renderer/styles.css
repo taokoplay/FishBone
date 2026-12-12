@@ -8278,3 +8278,60 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
 /* 对齐跟随列：center 列里的表头按钮也居中 */
 .grouped-stats-grid .grouped-cell.is-center .calls-sort-head { justify-content: center; }
 .grouped-stats-grid .grouped-cell.is-left .calls-sort-head { justify-content: flex-start; }
+
+/* ── 统计指标卡（公共）：调用记录 / 代码页 / 待办页共用 ──
+ * 视觉以调用页 .calls-stat-card 为准：标签 11.5px 灰、数值 22px/600、
+ * 副文案 11px；底色 --fill、圆角 10px。 */
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+/* 固定张数时按张数排满（5 张 = 5 列），窄容器自动降列 */
+.stat-cards { grid-template-columns: repeat(var(--stat-cols, 5), minmax(0, 1fr)); }
+@container dashboard (max-width: 860px) {
+  .stat-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.stat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--fill);
+  text-align: left;
+  font: inherit;
+  overflow: hidden;
+}
+button.stat-card { cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; }
+button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1px); }
+.stat-card-label { font-size: 11.5px; color: var(--muted); letter-spacing: 0.02em; }
+.stat-card-value {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.stat-card-value.is-add { color: var(--type-ok, #217551); }
+.stat-card-value.is-del, .stat-card-value.is-warn { color: var(--type-bug); }
+.stat-card-sub { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stat-card-spark {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 26px;
+}
+.stat-card-spark i { width: 4px; border-radius: 2px 2px 0 0; background: var(--muted); }
+.stat-card-spark i.tone-req { background: var(--type-req); }
+.stat-card-spark i.tone-bug { background: var(--type-bug); }
+.stat-card-spark i.tone-ins { background: var(--type-ins); }
+.stat-card-spark i.tone-commit { background: var(--accent, #2f6feb); }
+/* 4 张卡（调用页）：列数变量驱动 */
+.stat-cards--4 { --stat-cols: 4; }

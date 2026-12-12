@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '../../../shared/models'
 import { HomeTrendChart, type TrendDay } from '../HomeTrendChart'
 import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from '../common/GroupedStatsTable'
+import { StatCards } from '../common/StatCard'
 
 interface RepoSummary {
   path: string
@@ -301,29 +302,14 @@ export function CockpitCodePage({ projects }: Props) {
         </div>
       </header>
 
-      {/* KPI 行：跨项目汇总 */}
-      <section className="dash-kpis">
-        {[
-          { key: 'commit', label: '今日提交（次）', num: String(stats.today.commits), sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark },
-          { key: 'add', label: '今日新增（行）', num: `+${fmtLines(stats.today.additions)}`, sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}`, spark: null },
-          { key: 'del', label: '今日删除（行）', num: `−${fmtLines(stats.today.deletions)}`, sub: '按行统计，不含二进制', spark: null },
-          { key: '30d', label: '近 30 天提交（次）', num: String(stats.commits30d), sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天`, spark: null },
-          { key: 'repo', label: '仓库（个）', num: String(stats.repos.length), sub: `${boundProjects} 个项目${stats.errors.length ? ` · ${stats.errors.length} 个不可用` : ' · 全部可用'}`, spark: null },
-        ].map((kpi) => (
-          <div className={`dash-kpi dash-kpi--${kpi.key} is-static`} key={kpi.key}>
-            <span className="dash-kpi-label">{kpi.label}</span>
-            <strong className={`dash-kpi-num${kpi.key === 'add' ? ' is-add' : kpi.key === 'del' ? ' is-del' : ''}`}>{kpi.num}</strong>
-            <em className="dash-kpi-sub">{kpi.sub}</em>
-            {kpi.spark && kpi.spark.some((v) => v > 0) && (
-              <div className="dash-spark">
-                {kpi.spark.map((v, idx) => (
-                  <i key={idx} style={{ height: `${Math.max(8, (v / Math.max(1, ...kpi.spark!)) * 100)}%` }} />
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </section>
+      {/* KPI 行：跨项目汇总（公共 StatCards，与调用页同卡） */}
+      <StatCards ariaLabel="代码统计指标" items={[
+        { key: 'commit', label: '今日提交（次）', value: String(stats.today.commits), sub: `近 7 天 ${stats.days.reduce((sum, d) => sum + d.commits, 0)} 次`, spark, sparkTone: 'commit' },
+        { key: 'add', label: '今日新增（行）', value: `+${fmtLines(stats.today.additions)}`, tone: 'add', sub: `${uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净'}` },
+        { key: 'del', label: '今日删除（行）', value: `−${fmtLines(stats.today.deletions)}`, tone: 'del', sub: '按行统计，不含二进制' },
+        { key: '30d', label: '近 30 天提交（次）', value: String(stats.commits30d), sub: `平均 ${(stats.commits30d / 30).toFixed(1)} 次/天` },
+        { key: 'repo', label: '仓库（个）', value: String(stats.repos.length), sub: `${boundProjects} 个项目${stats.errors.length ? ` · ${stats.errors.length} 个不可用` : ' · 全部可用'}` },
+      ]} />
 
       {/* 代码趋势：时间窗 1 天（小时点）/ 7 天 / 30 天 */}
       <section className="dash-main dash-code-main">
