@@ -39,6 +39,10 @@ export function GitHeatmap({ repoPaths }: Props) {
   const [hover, setHover] = useState<{ cell: { day: string; point: HeatmapPoint | null; level: 0 | 1 | 2 | 3 | 4 }; x: number; y: number; below?: boolean } | null>(null)
   const repoKey = repoPaths.join('\n')
   const tipHostRef = useRef<HTMLDivElement | null>(null)
+  const todayKey = useMemo(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }, [])
 
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
@@ -206,7 +210,11 @@ export function GitHeatmap({ repoPaths }: Props) {
             >
               <div className="dash-heatmap-tip-day">
                 {hover.cell.day} 周{DAY_LABEL[new Date(`${hover.cell.day}T00:00:00`).getDay()]}
-                {!hover.cell.point && <em className="dash-heatmap-tip-out">（不在统计窗口内）</em>}
+                {!hover.cell.point && (
+              <em className="dash-heatmap-tip-out">
+                {hover.cell.day > todayKey ? '（未来）' : '（窗口外）'}
+              </em>
+            )}
               </div>
               {hover.cell.point ? (
                 <div className="dash-heatmap-tip-num">

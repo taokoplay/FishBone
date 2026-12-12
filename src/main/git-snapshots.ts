@@ -406,20 +406,13 @@ export function queryGitHeatmap(
     return result
   }
 
-  /* 补齐窗口时间轴（从最早快照日或窗口起点开始） */
+  /* 补齐时间轴：起点外扩到本周周一（首列补位格也在统计窗口内） */
   const points: GitHeatmapPoint[] = []
   let total = 0
-  let cursor: Date
-  if (earliestDay && earliestDay > windowStartDay) {
-    const [y, m, d] = earliestDay.split('-').map(Number)
-    cursor = new Date(y, m - 1, d)
-  } else {
-    cursor = new Date()
-    cursor.setDate(cursor.getDate() - (days - 1))
-  }
-  const end = new Date()
   for (const entry of merged.values()) total += entry.commits
-  for (let d = new Date(cursor); d <= end; d.setDate(d.getDate() + 1)) {
+  const start = weekAlignedStart(days)
+  const end = new Date()
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
     const key = localDayKey(d.getTime())
     const entry = merged.get(key)
     points.push(entry ?? { day: key, commits: 0, additions: 0, deletions: 0 })
@@ -427,12 +420,21 @@ export function queryGitHeatmap(
   return { ok: true, total, days, source: 'snapshot', daily: points }
 }
 
+/** 热力图窗口起点：今天往回 days 天，再退到所在周的周一（首列无补位空窗） */
+function weekAlignedStart(days: 90 | 365): Date {
+  const d = new Date()
+  d.setDate(d.getDate() - (days - 1))
+  const dow = d.getDay() // 0=周日
+  d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1))
+  return d
+}
+
 /** 回退路径：git log 直算（含增删行，与 historyFromGit 同口径但窗口 90/365 天） */
 function heatmapFromGit(repoPaths: string[], days: 90 | 365): GitHeatmapResult {
   const merged = new Map<string, { commits: number; additions: number; deletions: number }>()
   let total = 0
   for (const repoPath of repoPaths) {
-    const result = gitLogDeltas(repoPath, days)
+    const result = gitLogDeltas(repoPath, days + 7)
     for (const [key, entry] of result) {
       const target = merged.get(key) ?? { commits: 0, additions: 0, deletions: 0 }
       target.commits += entry.commits
@@ -442,9 +444,8 @@ function heatmapFromGit(repoPaths: string[], days: 90 | 365): GitHeatmapResult {
     }
   }
   const points: GitHeatmapPoint[] = []
-  const now = new Date()
-  for (let i = days - 1; i >= 0; i -= 1) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
+  const start = weekAlignedStart(days)
+  for (let d = new Date(start); d <= new Date(); d.setDate(d.getDate() + 1)) {
     const key = localDayKey(d.getTime())
     const entry = merged.get(key)
     const commits = entry?.commits ?? 0
@@ -499,7 +500,7 @@ function historyFromGit(repoPaths: string[], days: 1 | 7 | 30): GitHistoryResult
 }
 
 /** 从 git log 直接聚合每小时/每日增量（快照回退路径） */
-function gitLogDeltas(repoPath: string, days: 1 | 7 | 30 | 90 | 365): Map<string, { commits: number; additions: number; deletions: number }> {
+function gitLogDeltas(repoPath: string, days: number): Map<string, { commits: number; additions: number; deletions: number }> {
   const out = new Map<string, { commits: number; additions: number; deletions: number }>()
   const { spawnSync } = require('node:child_process') as typeof import('node:child_process')
   const result = spawnSync('git', [
