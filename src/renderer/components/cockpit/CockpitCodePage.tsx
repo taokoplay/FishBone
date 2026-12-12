@@ -1,3 +1,4 @@
+import { IconRefresh } from '@tabler/icons-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '../../../shared/models'
 import { HomeTrendChart, type TrendDay } from '../HomeTrendChart'
@@ -81,6 +82,8 @@ export function CockpitCodePage({ projects }: Props) {
   const [hiddenSeries, setHiddenSeries] = useState<readonly string[]>([])
   const [trendDays, setTrendDays] = useState<TrendDays>(7)
   const [historyPoints, setHistoryPoints] = useState<HistoryPoint[] | null>(null)
+  /* 点刷新：先扎账再重拉两级数据 */
+  const [refreshTick, setRefreshTick] = useState(0)
 
   /* 全部项目仓库去重：同一路径被两个项目绑定只算一次 */
   const repoPaths = useMemo(() => {
@@ -93,21 +96,49 @@ export function CockpitCodePage({ projects }: Props) {
   const repoKey = repoPaths.join('\n')
   const projectByRepo = useMemo(() => projectOfRepos(projects), [projects])
 
+  /* 两级加载：先读快照（毫秒级出首屏），再跑 git 拿精确值静默替换。
+     快照的「今日」是上一次扎账时刻的读数，误差 = 距上次扎账的新提交，
+     git 精确值回来后覆盖，用户无感。 */
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
     if (paths.length === 0) { setStats(null); setLoading(false); return }
     let alive = true
     setLoading(true)
-    window.desktopApi?.git.stats(paths)
+    const api = window.desktopApi
+    /* 第一级：快照直读 */
+    api?.git.summary(paths).then((snap) => {
+      if (!alive || !snap.summary) return
+      const repos: RepoSummary[] = snap.summary.repos.map((r) => ({
+        path: r.path, name: r.name, branch: r.branch, ahead: r.ahead, behind: r.behind,
+        today: { commits: 0, additions: 0, deletions: 0 },
+        commits30d: r.commits30d, lastCommitAt: r.lastCommitAt,
+        uncommitted: { additions: r.uncommittedAdditions, deletions: r.uncommittedDeletions, files: r.uncommittedFiles },
+      }))
+      setStats({
+        today: { commits: 0, additions: 0, deletions: 0 },
+        days: [], commits30d: repos.reduce((sum, r) => sum + r.commits30d, 0),
+        uncommitted: {
+          additions: repos.reduce((sum, r) => sum + r.uncommitted.additions, 0),
+          deletions: repos.reduce((sum, r) => sum + r.uncommitted.deletions, 0),
+          files: repos.reduce((sum, r) => sum + r.uncommitted.files, 0),
+        },
+        lastCommitAt: repos.reduce<number | null>((max, r) => r.lastCommitAt && (!max || r.lastCommitAt > max) ? r.lastCommitAt : max, null),
+        repos, errors: [],
+      })
+      setError('')
+      setLoading(false)
+    }).catch(() => undefined)
+    /* 第二级：git 精确统计，静默替换 */
+    api?.git.stats(paths)
       .then((result) => {
         if (!alive) return
         if (result?.ok && result.stats) { setStats(result.stats); setError('') }
-        else { setStats(null); setError(result?.error ?? '读取失败') }
+        else if (!result?.ok) { setError(result?.error ?? '读取失败') }
       })
-      .catch(() => { if (alive) { setStats(null); setError('读取失败') } })
+      .catch(() => { if (alive && !stats) setError('读取失败') })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [repoKey])
+  }, [repoKey, refreshTick])
 
   /* 1/30 天走快照 history（回退 git log）；7 天直接用实时 stats.days */
   useEffect(() => {
@@ -128,24 +159,28 @@ export function CockpitCodePage({ projects }: Props) {
   /* 未绑定任何仓库：一行引导 */
   if (repoPaths.length === 0) {
     return (
+      <div className="cockpit calls-page">
       <section className="dash-panel dash-code-empty">
         <div className="dash-git-bind">
           <span>在项目「编辑项目 → 开发配置」里绑定本地 Git 仓库后，这里汇总所有项目的提交与代码量。</span>
         </div>
       </section>
+      </div>
     )
   }
 
-  if (loading && !stats) return <p className="dash-git-hint">正在汇总各项目代码…</p>
+  if (loading && !stats) return <div className="cockpit calls-page"><p className="dash-git-hint">正在汇总各项目代码…</p></div>
 
   if (error || !stats) {
     return (
+      <div className="cockpit calls-page">
       <section className="dash-panel">
         <div className="dash-git-bind">
           <span className="dash-git-error">{error || '仓库不可用'}</span>
           <span>到各项目的「编辑项目 → 开发配置」检查仓库路径。</span>
         </div>
       </section>
+      </div>
     )
   }
 
@@ -244,8 +279,30 @@ export function CockpitCodePage({ projects }: Props) {
     })),
   ]
 
+  const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
+  const headline = `${boundProjects} 个项目 · ${stats.repos.length} 个仓库的代码动态`
+  const summaryLine = [
+    `今日 ${stats.today.commits} 次提交`,
+    stats.commits30d ? `近 30 天 ${stats.commits30d} 次` : '',
+    uncommittedRepos.length ? `${uncommittedRepos.length} 个仓库有未提交` : '工作区干净',
+  ].filter(Boolean).join(' · ')
+
   return (
-    <>
+    <div className="cockpit calls-page">
+      {/* 标题区：与待办页同构（眉题日期 + 大标题 + 副标题 + 右侧刷新） */}
+      <header className="calls-head cockpit-head-row">
+        <div className="cockpit-head-text">
+          <div className="cockpit-date">{dateLabel}</div>
+          <h1>代码</h1>
+          <p className="cockpit-sub">{summaryLine}</p>
+        </div>
+        <div className="calls-actions">
+          <button type="button" className="set-btn" onClick={() => { void window.desktopApi?.git.snapshotNow().then(() => setRefreshTick((t) => t + 1)) }}>
+            <IconRefresh size={14} aria-hidden="true" />刷新
+          </button>
+        </div>
+      </header>
+
       {/* KPI 行：跨项目汇总 */}
       <section className="dash-kpis">
         {[
@@ -312,6 +369,6 @@ export function CockpitCodePage({ projects }: Props) {
         emptyText="没有可统计的仓库"
         defaultSort={{ key: 'commits30d', dir: 'desc' }}
       />
-    </>
+    </div>
   )
 }

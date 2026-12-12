@@ -210,6 +210,7 @@ const api: DesktopApi = {
     stats: (repoPaths) => ipcRenderer.invoke('git:stats', repoPaths),
     history: (repoPaths, days) => ipcRenderer.invoke('git:history', repoPaths, days),
     snapshotNow: () => ipcRenderer.invoke('git:snapshot-now'),
+    summary: (repoPaths) => ipcRenderer.invoke('git:summary', repoPaths),
   },
   capture: {
     getSettings: () => ipcRenderer.invoke('capture:settings:get'),

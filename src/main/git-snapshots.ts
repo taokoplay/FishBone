@@ -55,6 +55,8 @@ export interface GitSnapshotStore {
   listSince(repoPath: string, sinceHour: string): GitSnapshotRow[]
   /** 最近一次成功扎账的小时（全仓最大值）；没有则为 null */
   latestHour(): string | null
+  /** 某仓最近一条快照；没有则为 null */
+  latest(repoPath: string): GitSnapshotRow | null
 }
 
 const DB_FILE = 'git-stats.sqlite'
@@ -128,6 +130,11 @@ export function openGitSnapshotStore(directory: string): GitSnapshotStore {
     latestHour() {
       const row = db.prepare('SELECT MAX(hour) AS h FROM git_repo_snapshots').get() as { h: string | null } | undefined
       return row?.h ?? null
+    },
+    latest(repoPath) {
+      return db.prepare(
+        'SELECT * FROM git_repo_snapshots WHERE repoPath = ? ORDER BY hour DESC LIMIT 1',
+      ).get(repoPath) as GitSnapshotRow | undefined ?? null
     },
   }
 }
@@ -372,4 +379,51 @@ function gitLogDeltas(repoPath: string, days: 1 | 7 | 30): Map<string, { commits
     }
   }
   return out
+}
+
+/* ── 快照直读（首页代码模块的即时数据源） ─────────────────────────── */
+
+export interface GitSnapshotSummary {
+  /** 快照小时 */
+  hour: string
+  repos: Array<{
+    path: string
+    name: string
+    branch: string | null
+    ahead: number | null
+    behind: number | null
+    commits30d: number
+    additions30d: number
+    deletions30d: number
+    uncommittedFiles: number
+    uncommittedAdditions: number
+    uncommittedDeletions: number
+    lastCommitAt: number | null
+  }>
+}
+
+/** 读各仓最近一条快照（不必同小时）：页面首屏直接渲染，不等 git */
+export function readLatestSnapshots(store: GitSnapshotStore, repoPaths: string[]): GitSnapshotSummary | null {
+  const repos: GitSnapshotSummary['repos'] = []
+  for (const repoPath of repoPaths) {
+    const row = store.latest(repoPath)
+    if (row) {
+      repos.push({
+        path: row.repoPath,
+        name: row.repoPath.split('/').pop() || row.repoPath,
+        branch: row.branch,
+        ahead: row.ahead,
+        behind: row.behind,
+        commits30d: 0,
+        additions30d: row.additions30d,
+        deletions30d: row.deletions30d,
+        uncommittedFiles: row.uncommittedFiles,
+        uncommittedAdditions: row.uncommittedAdditions,
+        uncommittedDeletions: row.uncommittedDeletions,
+        lastCommitAt: row.lastCommitAt,
+      })
+    }
+  }
+  if (repos.length === 0) return null
+  return { hour: repos.length > 0 ? store.latestHour() ?? '' : '', repos }
 }

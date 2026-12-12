@@ -17,7 +17,7 @@ import { CaptureWindow } from './capture/capture-window'
 import { createCapturedItem } from './capture/capture-actions'
 import { measureProjectFolder } from './project-folder-size'
 import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos, readGitSnapshot } from './git-repo'
-import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, localHourKey } from './git-snapshots'
+import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, readLatestSnapshots, localHourKey } from './git-snapshots'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
@@ -846,6 +846,18 @@ function registerIpc(): void {
   ipcMain.handle('git:snapshot-now', () => {
     runGitSnapshotTick()
     return { hour: localHourKey(Date.now()) }
+  })
+
+  /* 快照汇总：直接读库毫秒级返回（页面首屏）；同时后台扎一轮账刷新最新小时。
+     返回 snapshotAt 让渲染层判断数据新旧，需要精确值再走 git:stats */
+  ipcMain.handle('git:summary', (_event, repoPaths: string[]) => {
+    const summary = readLatestSnapshots(gitSnapshots, repoPaths)
+    /* 本小时还没扎过账才后台补一轮，避免每次打开页面都跑 git */
+    const currentHour = localHourKey(Date.now())
+    if (gitSnapshots.latestHour() !== currentHour) {
+      setTimeout(() => runGitSnapshotTick(), 50)
+    }
+    return { summary, snapshotHour: summary?.hour ?? null, currentHour }
   })
 
   ipcMain.handle('dialog:pick-image', async () => {
