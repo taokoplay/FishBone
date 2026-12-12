@@ -486,13 +486,26 @@ function App(): React.JSX.Element {
   /* 代码页签手动同步：点击后扎账并把信号传给 CodeStatsPage 重拉 */
   const [codeSyncTick, setCodeSyncTick] = useState(0)
   const [codeSyncing, setCodeSyncing] = useState(false)
+  /* 最近同步时刻（毫秒）：进页签时从快照库取，手动同步后更新 */
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null)
   const runCodeSync = () => {
     if (codeSyncing) return
     setCodeSyncing(true)
     window.desktopApi?.git.snapshotNow()
-      .then(() => setCodeSyncTick((t) => t + 1))
+      .then(() => {
+        setCodeSyncTick((t) => t + 1)
+        setLastSyncAt(Date.now())
+      })
       .finally(() => setCodeSyncing(false))
   }
+  /* 相对时间文案 */
+  const lastSyncLabel = lastSyncAt === null ? '' : (() => {
+    const diff = Date.now() - lastSyncAt
+    if (diff < 60000) return '刚刚同步'
+    if (diff < 3600000) return `${Math.floor(diff / 60000)} 分钟前同步`
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)} 小时前同步`
+    return `${Math.floor(diff / 86400000)} 天前同步`
+  })()
   /* 离开项目概况 / 切换子页签 / 换项目时收起甘特抽屉，回来不再自动弹 */
   useEffect(() => {
     setGanttTaskDrawer(null)
@@ -788,6 +801,19 @@ function App(): React.JSX.Element {
   }, [searchOpen, defaultDir, categoryFilter])
 
   const active = projects.find((p) => p.id === activeProject) ?? null
+  /* 最近同步时刻：进代码页签时从快照库取各仓 updatedAt 最大值 */
+  useEffect(() => {
+    if (homeTab !== 'code' || !active) { setLastSyncAt(null); return }
+    let alive = true
+    window.desktopApi?.git.summary((active.gitRepos ?? []).map((r) => r.path))
+      .then((snap) => {
+        if (!alive || !snap.summary) return
+        const times = snap.summary.repos.map((r) => r.updatedAt).filter((t) => t > 0)
+        if (times.length > 0) setLastSyncAt(Math.max(...times))
+      })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [homeTab, active, codeSyncTick])
   const activeVaultRoot = active?.vaultRoot ?? ''
   /* 切项目后旧计数立即失效，避免先闪一下上一个项目的文档数 */
   const cachedVaultStats = activeProject ? vaultStatsByProject.get(activeProject) : undefined
@@ -2591,6 +2617,7 @@ function App(): React.JSX.Element {
               )}
               {homeTab === 'code' && active && (
                 <div className="dash-bar-actions">
+                  {lastSyncLabel && <span className="dash-sync-time" title="上次数据同步时刻">{lastSyncLabel}</span>}
                   <button
                     type="button"
                     className="task-create"
