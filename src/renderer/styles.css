@@ -8175,6 +8175,13 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
   font-size: 11.5px;
   background: var(--fill);
 }
+/* 浅色模式下与卡片 #F7F7F7 底一致（--fill 在浅色 #EFEFEF，这里校平到参考表的 247） */
+:root:not([data-theme='dark']) .grouped-stats-grid.is-head {
+  background: #f7f7f7;
+}
+:root:not([data-theme='dark']) .grouped-stats-grid.is-head:hover {
+  background: #f7f7f7;
+}
 /* 单元格对齐 + 等宽数字 */
 .grouped-cell { min-width: 0; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .grouped-cell.is-right { text-align: right; }

@@ -325,12 +325,15 @@
   border-bottom: 1px solid var(--line);
 }
 .calls-project-grid.head {
-  /* 表头比数据行高一点：分组边界更清楚 */
+  /* 表头比数据行高一点：分组边界更清楚。浅色校平到 #F7F7F7（--fill 是 #EFEFEF 偏深） */
   min-height: 42px;
   color: var(--muted);
   font-size: 11.5px;
-  background: var(--cockpit-header);
+  background: var(--fill);
   border-bottom: 1px solid var(--line);
+}
+:root:not([data-theme='dark']) .calls-project-grid.head {
+  background: #f7f7f7;
 }
 .calls-project-grid:last-child { border-bottom: 0; }
 /* 数字列：右对齐 + 等宽数字；0 值淡出 */
