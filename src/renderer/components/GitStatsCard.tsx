@@ -178,16 +178,6 @@ export function CodeStatsPage({ repos }: Props) {
       {/* 仓库分析：通用分组统计表（与调用记录「按项目统计」同组件同色调） */}
       <RepoStatsTable repos={stats.repos} errors={stats.errors} />
 
-      {/* 统计说明：口径说明放页尾整宽一行，两列排开后不占高度 */}
-      <section className="dash-panel dash-code-notes-panel">
-        <div className="dash-panel-head"><span className="dash-panel-title">统计说明</span></div>
-        <ul className="dash-code-notes">
-          <li>按本机时区划分自然日，只统计近 30 天内的非合并提交。</li>
-          <li>增删行取自 git numstat，二进制文件不计入。</li>
-          <li>仓库路径只存在于本机，不随项目文件夹同步。</li>
-          <li>一个项目可绑定多个仓库，上方数字为全部仓库汇总。</li>
-        </ul>
-      </section>
     </>
   )
 }
