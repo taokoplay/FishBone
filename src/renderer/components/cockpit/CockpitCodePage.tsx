@@ -1,4 +1,4 @@
-import { IconRefresh } from '@tabler/icons-react'
+import { IconCloudDownload } from '@tabler/icons-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '../../../shared/models'
 import { HomeTrendChart, type TrendDay } from '../HomeTrendChart'
@@ -87,8 +87,9 @@ export function CockpitCodePage({ projects }: Props) {
   const [hiddenSeries, setHiddenSeries] = useState<readonly string[]>([])
   const [trendDays, setTrendDays] = useState<TrendDays>(7)
   const [historyPoints, setHistoryPoints] = useState<HistoryPoint[] | null>(null)
-  /* 点刷新：先扎账再重拉两级数据 */
+  /* 点同步：对全部仓库立即扎账（跑 git 更新快照），带进行中状态 */
   const [refreshTick, setRefreshTick] = useState(0)
+  const [syncing, setSyncing] = useState(false)
 
   /* 全部项目仓库去重：同一路径被两个项目绑定只算一次 */
   const repoPaths = useMemo(() => {
@@ -328,8 +329,21 @@ export function CockpitCodePage({ projects }: Props) {
           <p className="cockpit-sub">{summaryLine}</p>
         </div>
         <div className="calls-actions">
-          <button type="button" className="set-btn" onClick={() => { void window.desktopApi?.git.snapshotNow().then(() => setRefreshTick((t) => t + 1)) }}>
-            <IconRefresh size={14} aria-hidden="true" />刷新
+          <button
+            type="button"
+            className="set-btn"
+            disabled={syncing}
+            title="立即同步全部仓库：拉取最新 git 状态并更新快照"
+            onClick={() => {
+              if (syncing) return
+              setSyncing(true)
+              window.desktopApi?.git.snapshotNow()
+                .then(() => setRefreshTick((t) => t + 1))
+                .finally(() => setSyncing(false))
+            }}
+          >
+            <IconCloudDownload size={14} className={syncing ? 'is-spinning' : ''} aria-hidden="true" />
+            {syncing ? '同步中…' : '同步'}
           </button>
         </div>
       </header>
