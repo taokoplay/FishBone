@@ -453,6 +453,14 @@ export interface DesktopApi {
       points: Array<{ key: string; label: string; weekday?: string; commits: number; additions: number; deletions: number }>
       lastSnapshotHour: string | null
     }>
+    /** 热力图：多仓按日提交数（90/365 天窗口） */
+    heatmap(repoPaths: string[], days: 90 | 365): Promise<{
+      ok: boolean
+      error?: string
+      total: number
+      days: 90 | 365
+      daily: Array<{ day: string; commits: number }>
+    }>
     /** 立即扎账一轮（返回当前小时 key） */
     snapshotNow(): Promise<{ hour: string }>
     /** 快照汇总（毫秒级，纯读库）：各仓最近快照含完整页面数据；后台自动补本小时的账 */

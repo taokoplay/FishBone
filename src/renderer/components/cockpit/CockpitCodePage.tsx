@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '../../../shared/models'
 import { HomeTrendChart, type TrendDay } from '../HomeTrendChart'
 import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from '../common/GroupedStatsTable'
+import { GitHeatmap } from '../common/GitHeatmap'
 import { StatCards } from '../common/StatCard'
 
 interface RepoSummary {
@@ -394,6 +395,9 @@ export function CockpitCodePage({ projects }: Props) {
           />
         </div>
       </section>
+
+      {/* 提交热力图：GitHub 风贡献格子（90 天 / 1 年），多仓按日聚合 */}
+      <GitHeatmap repoPaths={repoPaths} />
 
       {/* 仓库明细：项目 × 仓库，全列可排序 */}
       <GroupedStatsTable
