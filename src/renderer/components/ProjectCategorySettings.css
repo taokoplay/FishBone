@@ -21,11 +21,10 @@
   color: var(--ink);
 }
 
-.category-settings-more { position: relative; display: flex; }
-.category-settings-menu { top: calc(100% + 4px); right: 0; min-width: 132px; }
-.category-settings-menu.up { top: auto; bottom: calc(100% + 4px); }
-/* 菜单比行高矮：展开时隐藏其它行尾按钮，避免下一行「⋯」从菜单底边露出半个圆角 */
-.category-settings:has(.category-settings-menu) .category-settings-more-btn:not(.active) { visibility: hidden; }
+.category-settings-more { display: flex; }
+/* 菜单比行高矮：展开时隐藏其它行尾按钮，避免下一行「⋯」从菜单底边露出半个圆角。
+   菜单改由 Popover portal 到 body 后不再位于 .category-settings 内，改用触发按钮的 active 态判断 */
+.category-settings:has(.category-settings-more-btn.active) .category-settings-more-btn:not(.active) { visibility: hidden; }
 
 .category-settings-actions { display: flex; gap: 6px; flex: none; }
 .category-settings-row { display: grid; flex: 1; min-width: 0; align-items: center; }

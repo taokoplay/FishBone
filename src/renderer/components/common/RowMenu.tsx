@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Popover } from './Popover'
+import { useArmedAction } from './useArmedAction'
 
 /**
  * 行尾「⋯」菜单：需求/BUG 行、版本行、测试包行共用一份实现。
@@ -27,11 +28,10 @@ export interface RowMenuItem {
 
 export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; title?: string }) {
   const [open, setOpen] = useState(false)
-  /** 已进入两步确认的项（下标）；-1 = 没有 */
-  const [arming, setArming] = useState(-1)
+  const arm = useArmedAction(open)
   const triggerRef = useRef<HTMLButtonElement>(null)
 
-  const close = () => { setOpen(false); setArming(-1) }
+  const close = () => setOpen(false)
 
   useEffect(() => {
     if (!open) return
@@ -70,7 +70,7 @@ export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; tit
       >
         <div className="dropdown-menu" onClick={(event) => event.stopPropagation()}>
           {items.map((item, index) => {
-            const armed = arming === index
+            const armed = arm.armedKey === String(index)
             const label = armed ? (item.confirmLabel ?? item.label) : item.label
             const className = ['menu-item', item.danger ? 'danger' : '', armed ? 'arming' : '', item.className ?? '']
               .filter(Boolean)
@@ -85,10 +85,7 @@ export function RowMenu({ items, title = '更多' }: { items: RowMenuItem[]; tit
                   onClick={() => {
                     if (item.disabled) return
                     /* 需要确认的项：第一次只进入确认态，第二次才真正执行 */
-                    if (item.confirmLabel && !armed) {
-                      setArming(index)
-                      return
-                    }
+                    if (item.confirmLabel && !arm.confirm(String(index))) return
                     close()
                     item.onSelect()
                   }}

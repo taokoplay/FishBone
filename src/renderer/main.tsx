@@ -161,7 +161,6 @@ import { InspirationSidebar } from './components/inspirations/InspirationSidebar
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
 import {
   Icon, Logo, Empty, WorkList, day, Switch,
-  ConfirmMenuDeleteItem,
   type WorkRow,
 } from './components/common/ui'
 
@@ -775,14 +774,6 @@ function App(): React.JSX.Element {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [searchOpen, defaultDir, categoryFilter])
-
-  /* 点击空白处关闭项目菜单 */
-  useEffect(() => {
-    if (!menuFor) return
-    const close = () => setMenuFor(null)
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [menuFor])
 
   const active = projects.find((p) => p.id === activeProject) ?? null
   const activeVaultRoot = active?.vaultRoot ?? ''
@@ -1875,32 +1866,43 @@ function App(): React.JSX.Element {
                 </span>
                 <span className={`chev${expanded === p.id ? ' open' : ''}`}><Icon name="chev" size={14} /></span>
               </button>
-              <button
-                className={`row-more${menuFor === p.id ? ' active' : ''}`}
-                title="更多"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => setMenuFor(menuFor === p.id ? null : p.id)}
-              ><Icon name="dots" size={16} /></button>
-              {menuFor === p.id && (
-                <div className="menu" onMouseDown={(e) => e.stopPropagation()}>
-                  <button className="menu-item" onClick={() => { setMenuFor(null); openEdit(p) }}>
-                    <Icon name="sliders" size={15} />编辑项目
-                  </button>
-                  {!p.directory && (
-                    <button className="menu-item" onClick={() => { setMenuFor(null); relocateProjectFolder(p) }}>
-                      <Icon name="folder" size={15} />设置项目文件夹
-                    </button>
-                  )}
-                  <button
-                    className="menu-item"
-                    onClick={() => { setMenuFor(null); setActiveProject(p.id); setExpanded(p.id); setModule('home') }}
-                  >
-                    <Icon name="check" size={15} />设为当前项目
-                  </button>
-                  <button
-                    className="menu-item"
-                    onClick={() => {
-                      setMenuFor(null)
+              <Dropdown
+                trigger={<button
+                  type="button"
+                  className={`row-more${menuFor === p.id ? ' active' : ''}`}
+                  title="更多"
+                  onMouseDown={(e) => e.stopPropagation()}
+                ><Icon name="dots" size={16} /></button>}
+                open={menuFor === p.id}
+                onOpenChange={(next) => setMenuFor(next ? p.id : null)}
+                align="right"
+                width={168}
+                items={[
+                  {
+                    key: 'edit',
+                    label: '编辑项目',
+                    icon: <Icon name="sliders" size={15} />,
+                    onSelect: () => openEdit(p),
+                  },
+                  p.directory
+                    ? null
+                    : {
+                        key: 'folder',
+                        label: '设置项目文件夹',
+                        icon: <Icon name="folder" size={15} />,
+                        onSelect: () => relocateProjectFolder(p),
+                      },
+                  {
+                    key: 'activate',
+                    label: '设为当前项目',
+                    icon: <Icon name="check" size={15} />,
+                    onSelect: () => { setActiveProject(p.id); setExpanded(p.id); setModule('home') },
+                  },
+                  {
+                    key: 'reveal',
+                    label: '打开文件位置',
+                    icon: <Icon name="folder" size={15} />,
+                    onSelect: () => {
                       const api = window.desktopApi
                       if (!api) return
                       if (p.directory) {
@@ -1910,17 +1912,19 @@ function App(): React.JSX.Element {
                       } else {
                         api.app.openDataFolder().catch(() => undefined)
                       }
-                    }}
-                  >
-                    <Icon name="folder" size={15} />打开文件位置
-                  </button>
-                  <div className="menu-sep" />
-                  <ConfirmMenuDeleteItem
-                    resetKey={p.id}
-                    onConfirm={() => { setMenuFor(null); removeProject(p.id, true) }}
-                  />
-                </div>
-              )}
+                    },
+                  },
+                  {
+                    key: 'delete',
+                    label: '删除项目',
+                    confirmLabel: '确认删除',
+                    dividerBefore: true,
+                    danger: true,
+                    icon: <Icon name="trash" size={15} />,
+                    onSelect: () => removeProject(p.id, true),
+                  },
+                ]}
+              />
             </div>
             )}
             {!sidebarCollapsed && expanded === p.id && (

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import type { Project } from '../../shared/models'
+import { Dropdown } from './common/Dropdown'
 import { Icon } from './common/ui'
-import { useFlipUp } from './common/Select'
 import './ProjectCategorySettings.css'
 
 interface Props {
@@ -14,7 +14,7 @@ interface Props {
 
 type Action = { kind: 'create' } | { kind: 'rename' | 'remove'; name: string }
 
-/** 行尾「⋯」菜单：重命名 / 删除，点击行外或 Esc 收起 */
+/** 行尾「⋯」菜单：重命名 / 删除，点击行外或 Esc 收起（由公共 Dropdown 统一提供） */
 function CategoryRowMenu({ name, disabled, onRename, onRemove }: {
   name: string
   disabled: boolean
@@ -22,60 +22,43 @@ function CategoryRowMenu({ name, disabled, onRename, onRemove }: {
   onRemove: () => void
 }) {
   const [open, setOpen] = useState(false)
-  const wrapRef = useRef<HTMLDivElement>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const up = useFlipUp(open, wrapRef, 86)
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      setOpen(false)
-      triggerRef.current?.focus()
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-
-  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-
-  function pick(next: () => void) {
-    setOpen(false)
-    next()
-  }
 
   return (
-    <div className="category-settings-more" ref={wrapRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`set-btn category-settings-more-btn${open ? ' active' : ''}`}
-        aria-label={`分类「${name}」更多操作`}
-        title="更多"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onMouseDown={e => e.stopPropagation()}
-        onClick={() => setOpen(v => !v)}
-      ><Icon name="dots" size={16} /></button>
-      {open && (
-        <div className={`menu category-settings-menu${up ? ' up' : ''}`} role="menu" aria-label={`分类「${name}」操作`}>
-          <button type="button" role="menuitem" autoFocus className="menu-item" onClick={() => pick(onRename)}>
-            <Icon name="pen" size={15} />重命名
-          </button>
-          <button type="button" role="menuitem" className="menu-item danger" onClick={() => pick(onRemove)}>
-            <Icon name="trash" size={15} />删除
-          </button>
-        </div>
-      )}
-    </div>
+    <Dropdown
+      triggerClassName="category-settings-more"
+      trigger={
+        <button
+          type="button"
+          className={`set-btn category-settings-more-btn${open ? ' active' : ''}`}
+          aria-label={`分类「${name}」更多操作`}
+          title="更多"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          disabled={disabled}
+          onMouseDown={e => e.stopPropagation()}
+        ><Icon name="dots" size={16} /></button>
+      }
+      open={open}
+      onOpenChange={setOpen}
+      align="right"
+      width={132}
+      maxHeight={160}
+      items={[
+        {
+          key: 'rename',
+          label: '重命名',
+          icon: <Icon name="pen" size={15} />,
+          onSelect: onRename,
+        },
+        {
+          key: 'remove',
+          label: '删除',
+          danger: true,
+          icon: <Icon name="trash" size={15} />,
+          onSelect: onRemove,
+        },
+      ]}
+    />
   )
 }
 

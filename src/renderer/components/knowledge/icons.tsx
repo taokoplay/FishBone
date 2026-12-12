@@ -74,6 +74,16 @@ export const vaultGlyph = (
   </svg>
 )
 
+/** 在 Obsidian 打开：与选择器里的 Vault 图标同款 */
+export const obsidianGlyph = vaultGlyph
+
+/** 复制路径 */
+export const copyPathGlyph = (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+    <rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" />
+  </svg>
+)
+
 export const docSmall = (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
     <path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" />

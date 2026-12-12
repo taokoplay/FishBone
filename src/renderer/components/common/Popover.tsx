@@ -4,8 +4,10 @@ import { createPortal } from 'react-dom'
 
 interface Props {
   open: boolean
-  /** 锚点元素，用于计算弹层位置 */
-  anchor: HTMLElement | null
+  /** 锚点元素，用于计算弹层位置；右键菜单等没有触发元素的场景改用 point */
+  anchor?: HTMLElement | null
+  /** 坐标锚点（视口坐标，取自 MouseEvent.clientX / clientY），优先于 anchor */
+  point?: { x: number; y: number } | null
   children: ReactNode
   /** 点击弹层与锚点以外区域时回调（用于自动关闭；不传则无此行为） */
   onOutsideClick?: (event: MouseEvent) => void
@@ -23,6 +25,10 @@ interface Props {
   boundary?: HTMLElement | null
   /** 以 ref 方式传入边界，测量时读取最新值 */
   boundaryRef?: React.RefObject<HTMLElement | null>
+  /** 按内容宽度收缩（右键菜单没有触发按钮宽度可参考时用），配合 minWidth / maxWidth */
+  autoWidth?: boolean
+  /** autoWidth 下的内容宽度上限 */
+  maxWidth?: number
 }
 
 /**
@@ -31,7 +37,8 @@ interface Props {
  */
 export function Popover({
   open,
-  anchor,
+  anchor = null,
+  point = null,
   children,
   width,
   minWidth,
@@ -42,10 +49,17 @@ export function Popover({
   offsetX = 0,
   boundary = null,
   boundaryRef,
+  autoWidth = false,
+  maxWidth,
   onOutsideClick,
 }: Props) {
   const [style, setStyle] = useState<CSSProperties | null>(null)
+  const layerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef(0)
+  /* 坐标拆成数值参与依赖：直接依赖 point 对象，内联传参会每帧重测并触发死循环 */
+  const hasPoint = point != null
+  const pointX = point?.x ?? 0
+  const pointY = point?.y ?? 0
   /* 最新回调放 ref，避免监听器频繁重绑 */
   const outsideCbRef = useRef(onOutsideClick)
   outsideCbRef.current = onOutsideClick
@@ -65,8 +79,11 @@ export function Popover({
   }, [open, anchor])
 
   const measure = useCallback(() => {
-    if (!anchor) { setStyle(null); return }
-    const rect = anchor.getBoundingClientRect()
+    if (!anchor && !hasPoint) { setStyle(null); return }
+    /* 有 point 时用一个零尺寸矩形代表光标位置，后面的翻转/避让逻辑与锚点模式共用 */
+    const rect = anchor
+      ? anchor.getBoundingClientRect()
+      : { left: pointX, right: pointX, top: pointY, bottom: pointY, width: 0, height: 0 }
     const gap = 6
     // 约束在边界元素内（默认用窗口）
     const boundEl = boundaryRef?.current ?? boundary
@@ -77,7 +94,7 @@ export function Popover({
     const above = rect.top - limitTop - gap - 6
     const flip = below < estimatedHeight && above > below
 
-    const boxWidth = width ?? Math.max(minWidth ?? 0, rect.width)
+    const boxWidth = width ?? (autoWidth ? (minWidth ?? 0) : Math.max(minWidth ?? 0, rect.width))
     /* 水平避让：右侧放不下时先改成「右缘贴按钮」向左展开，仍越界再收进窗口/抽屉边缘 */
     const limitLeft = (bound ? bound.left : 0) + 8
     const limitRight = (bound ? bound.right : window.innerWidth) - 8
@@ -94,7 +111,9 @@ export function Popover({
     setStyle({
       position: 'fixed',
       left,
-      width: boxWidth,
+      ...(autoWidth
+        ? { width: 'max-content' as const, ...(minWidth === undefined ? {} : { minWidth }), ...(maxWidth === undefined ? {} : { maxWidth }) }
+        : { width: boxWidth }),
       maxHeight: height,
       overflowY: 'auto',
       // position: fixed 的 bottom 相对视口，需要用窗口高度换算
@@ -102,7 +121,7 @@ export function Popover({
         ? { bottom: window.innerHeight - rect.top + gap }
         : { top: rect.bottom + gap }),
     })
-  }, [anchor, width, minWidth, align, estimatedHeight, maxHeight, offsetX, boundary, boundaryRef])
+  }, [anchor, hasPoint, pointX, pointY, width, minWidth, align, estimatedHeight, maxHeight, offsetX, boundary, boundaryRef, autoWidth, maxWidth])
 
   useLayoutEffect(() => {
     if (!open) { setStyle(null); return }
@@ -117,6 +136,20 @@ export function Popover({
       window.clearTimeout(t2)
     }
   }, [open, measure])
+
+  /* autoWidth 的实际宽度要等挂载后才量得到：首帧按 minWidth 估位，这里再按真实宽度收回边界内 */
+  useLayoutEffect(() => {
+    if (!open || !autoWidth || !style || style.left === undefined) return
+    const el = layerRef.current
+    if (!el) return
+    const boundEl = boundaryRef?.current ?? boundary
+    const bound = boundEl?.getBoundingClientRect()
+    const limitLeft = (bound ? bound.left : 0) + 8
+    const limitRight = (bound ? bound.right : window.innerWidth) - 8
+    const realWidth = el.offsetWidth
+    const left = Math.min(Math.max(Number(style.left), limitLeft), Math.max(limitLeft, limitRight - realWidth))
+    if (left !== style.left) setStyle({ ...style, left })
+  }, [open, autoWidth, style, boundary, boundaryRef])
 
   // 锚点尺寸变化时同步
   useEffect(() => {
@@ -145,7 +178,7 @@ export function Popover({
   if (!open || !style) return null
 
   return createPortal(
-    <div className={`popover-layer ${className}`} style={style} data-popover="true">
+    <div ref={layerRef} className={`popover-layer ${className}`} style={style} data-popover="true">
       {children}
     </div>,
     document.body,

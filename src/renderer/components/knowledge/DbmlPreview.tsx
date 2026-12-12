@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { DbmlErView, DbmlErrorView, DbmlStructureView, type DbmlErHandle } from './DbmlViews'
 import { outlineGlyph } from './icons'
+import { Dropdown } from '../common/Dropdown'
 import { createDbmlCompiler, DbmlSyntaxError, parseDbmlWith, dbmlTableKey, type DbmlCompilerLike, type DbmlSchema, type DbmlTable } from '../../../shared/dbml-model'
 import { findMatchOffsets } from '../../../shared/text-find'
 import { clearFindHighlights, collectTextMap, paintFindHighlights, rangeFromMatch, revealFindRange } from './find-in-document'
@@ -134,49 +135,40 @@ export function DbmlPreview({
   /* 选择数据库：多库文件可切换，单库文件只展示同名胶囊。放在文档头部（标题行），与两个视图切换分层 */
   const schemaPicker = multiSchema
     ? (
-      <div
-        className="dbml-schema-picker"
-        onBlur={(event) => {
-          /* relatedTarget 为 null（点到非可聚焦区域）或落在 picker 外部时关闭。
-           * 延迟一帧：同一次交互里先让选项的 click 跑完，否则菜单会被先关掉、点击落空。 */
-          const next = event.relatedTarget as Node | null
-          if (next && event.currentTarget.contains(next)) return
-          window.setTimeout(() => setPickerOpen(false), 0)
-        }}
-      >
-        <button
-          type="button"
-          className="dbml-schema-current"
-          aria-expanded={pickerOpen}
-          title={`当前数据库 ${activeSchema}${schema.dialect ? ` · ${schema.dialect}` : ''}（点击切换）`}
-          onClick={() => setPickerOpen((open) => !open)}
-        >
-          <span className="dbml-title">{activeSchema}</span>
-          {schema.dialect && <span className="dbml-dialect">{schema.dialect}</span>}
-          <span className="dbml-schema-caret" aria-hidden="true" />
-        </button>
-        {pickerOpen && (
-          <div className="dbml-schema-menu" role="menu">
-            {schema.schemas.map((item) => {
-              const count = schema.tables.filter((table) => table.schema === item.name).length
-              return (
-                <button
-                  key={item.name}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={activeSchema === item.name}
-                  className={activeSchema === item.name ? 'on' : ''}
-                  /* 不让菜单项抢焦点：按钮不失焦，onBlur 不触发，click 就不会被关菜单打断 */
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => { pickSchema(item.name); setPickerOpen(false) }}
-                >
-                  <span>{item.name}</span><small>{count} 表</small>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
+      <Dropdown
+        triggerClassName="dbml-schema-picker"
+        trigger={
+          <button
+            type="button"
+            className="dbml-schema-current"
+            aria-expanded={pickerOpen}
+            title={`当前数据库 ${activeSchema}${schema.dialect ? ` · ${schema.dialect}` : ''}（点击切换）`}
+          >
+            <span className="dbml-title">{activeSchema}</span>
+            {schema.dialect && <span className="dbml-dialect">{schema.dialect}</span>}
+            <span className="dbml-schema-caret" aria-hidden="true" />
+          </button>
+        }
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        width={220}
+        maxHeight={320}
+        menuClassName="dbml-schema-menu"
+        items={schema.schemas.map((item) => {
+          const count = schema.tables.filter((table) => table.schema === item.name).length
+          return {
+            key: item.name,
+            label: (
+              <>
+                <span>{item.name}</span>
+                <span className="dropdown-item-count">{count} 表</span>
+              </>
+            ),
+            className: activeSchema === item.name ? 'on' : '',
+            onSelect: () => pickSchema(item.name),
+          }
+        })}
+      />
     )
     /* 单库文件没有可选的库，但位置和尺寸要和多库时一致：否则切文件时标题行的按钮会左右挪 */
     : (

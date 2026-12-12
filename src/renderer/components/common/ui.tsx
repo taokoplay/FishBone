@@ -480,24 +480,3 @@ export function ConfirmDeleteButton({ resetKey, onConfirm }: { resetKey: string;
   )
 }
 
-/* ── 菜单中的两步删除项：第一次点击变为「确认删除」，再点一次才执行 ── */
-export function ConfirmMenuDeleteItem({ resetKey, onConfirm }: { resetKey: string; onConfirm: () => void }) {
-  const [arming, setArming] = useState(false)
-
-  useEffect(() => { setArming(false) }, [resetKey])
-
-  useEffect(() => {
-    if (!arming) return
-    const timer = window.setTimeout(() => setArming(false), 4000)
-    return () => window.clearTimeout(timer)
-  }, [arming])
-
-  return (
-    <button
-      className={`menu-item danger${arming ? ' arming' : ''}`}
-      onClick={() => (arming ? onConfirm() : setArming(true))}
-    >
-      <Icon name="trash" size={15} />{arming ? '确认删除' : '删除项目'}
-    </button>
-  )
-}

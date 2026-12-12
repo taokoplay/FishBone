@@ -5,6 +5,8 @@ import type { KnowledgeSearchHit } from '../../shared/knowledge-search'
 import { findOwnPermission, isSameVaultRoot, resolveVaultAccess } from '../../shared/vault-permissions'
 import { Modal } from './Modal'
 import { Dropdown } from './common/Dropdown'
+import { ContextMenu } from './common/ContextMenu'
+import { useArmedAction } from './common/useArmedAction'
 import { alertDialog, confirmDialog } from './common/confirm'
 import './knowledge/draft-guard.css'
 import { inspectDraft, projectMutationIds } from './knowledge/draft-guard'
@@ -22,7 +24,7 @@ import { isOpenApiSource } from '../../shared/openapi-parse'
 import { TreeView, TREE_GUIDE } from './knowledge/TreeView'
 import {
   vaultGlyph, docSmall, folderSmall, fileGlyph, trashGlyph, plusGlyph, folderGlyph, chevronGlyph,
-  denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph, agentGlyph,
+  denyReadGlyph, denyWriteGlyph, resetSmall, outlineGlyph, agentGlyph, obsidianGlyph, copyPathGlyph,
 } from './knowledge/icons'
 import { KnowledgeOnboard } from './knowledge/Onboard'
 import { KnowledgeOutline } from './knowledge/Outline'
@@ -158,8 +160,11 @@ function KnowledgeWorkspace({
   draftRef.current = draft
   const [dropActive, setDropActive] = useState(false)
   const [lightbox, setLightbox] = useState<{ path: string; kind: 'image' | 'video' } | null>(null)
-  const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number; arming?: boolean } | null>(null)
-  const [nodeMenu, setNodeMenu] = useState<{ path: string; kind: 'file' | 'dir'; x: number; y: number; arming: boolean } | null>(null)
+  const [mediaMenu, setMediaMenu] = useState<{ path: string; x: number; y: number } | null>(null)
+  const [nodeMenu, setNodeMenu] = useState<{ path: string; kind: 'file' | 'dir'; x: number; y: number } | null>(null)
+  /* 右键菜单删除项的两步确认；换目标或关菜单自动回到未确认态 */
+  const nodeArm = useArmedAction(nodeMenu?.path)
+  const mediaArm = useArmedAction(mediaMenu?.path)
   const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const [newDoc, setNewDoc] = useState({ name: '', dir: '' })
   const [busy, setBusy] = useState(false)
@@ -241,13 +246,9 @@ function KnowledgeWorkspace({
       if (anyOpen) closeAll()
       else if (!document.querySelector('[aria-modal="true"], .gs-overlay')) setDocumentExpanded(false)
     }
+    /* 工具条菜单（添加 / 更多 / Vault 切换）已交给 Dropdown 的 Popover 处理点外部关闭，这里只剩灯箱 */
     const onDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('.kb-add-menu') || target?.closest('.kb-add-wrap')) { /* keep */ } else setAddMenuOpen(false)
-      if (target?.closest('.kb-more-menu') || target?.closest('.kb-more-wrap')) { /* keep */ } else setMoreOpen(false)
-      if (target?.closest('.kb-vault-menu') || target?.closest('.kb-vault-switch')) { /* keep */ } else setSwitcherOpen(false)
-      if (target?.closest('.kb-media-menu')) { /* keep */ } else setMediaMenu(null)
-      if (target?.closest('.kb-node-menu')) { /* keep */ } else setNodeMenu(null)
       if (target?.closest('.kb-lightbox')) { /* keep */ } else setLightbox(null)
     }
 
@@ -1205,6 +1206,16 @@ function KnowledgeWorkspace({
     )
   }
 
+  /* 工具条「更多」里的 MCP 权限项：当前文档的自有权限 + 从上级继承的说明 */
+  const ownDoc = doc ? ownPermissionFor(doc.path) : undefined
+  const docAccess = doc ? accessFor(doc.path) : undefined
+  const permReadFrom = ownDoc?.denyRead ? undefined : docAccess?.readFrom
+  const permWriteFrom = ownDoc?.denyWrite ? undefined : docAccess?.writeFrom
+  const permNote = [
+    permReadFrom ? `读取锁定自「${permReadFrom}」` : '',
+    permWriteFrom ? `写入锁定自「${permWriteFrom}」` : '',
+  ].filter(Boolean).join('；')
+
   /* ── 已绑定：左右两栏 ── */
   return (
     <div
@@ -1223,30 +1234,39 @@ function KnowledgeWorkspace({
       <aside className="kb-side">
         <div className="kb-side-top">
           <div className="kb-side-actions">
-          <div className="kb-add-wrap">
-            <button className="kb-icon-btn" title="添加" onClick={() => setAddMenuOpen((v) => !v)}>
+          <Dropdown
+            triggerClassName="kb-add-wrap"
+            trigger={<button className="kb-icon-btn" title="添加">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                 <path d="M12 5.5v13M5.5 12h13" />
               </svg>
-            </button>
-            {addMenuOpen && (
-              <div className="menu kb-add-menu">
-                <button className="menu-item" onClick={() => { setAddMenuOpen(false); setCreatingKind('doc'); setCreating(true) }}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /></svg>
-                  <span>新建 Markdown</span>
-                </button>
-                <button className="menu-item" onClick={() => { setAddMenuOpen(false); setCreatingKind('folder'); setCreating(true) }}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" /></svg>
-                  <span>新建文件夹</span>
-                </button>
-                <div className="menu-sep" />
-                <button className="menu-item" onClick={() => { setAddMenuOpen(false); void importDesignFile() }}>
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>
-                  <span>导入数据库 / 接口文件…</span>
-                </button>
-              </div>
-            )}
-          </div>
+            </button>}
+            open={addMenuOpen}
+            onOpenChange={setAddMenuOpen}
+            width={214}
+            maxHeight={260}
+            items={[
+              {
+                key: 'doc',
+                label: '新建 Markdown',
+                icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 3h8l4 4v14H6z" /><path d="M14 3v4h4" /></svg>,
+                onSelect: () => { setCreatingKind('doc'); setCreating(true) },
+              },
+              {
+                key: 'folder',
+                label: '新建文件夹',
+                icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z" /></svg>,
+                onSelect: () => { setCreatingKind('folder'); setCreating(true) },
+              },
+              {
+                key: 'import',
+                label: '导入数据库 / 接口文件…',
+                dividerBefore: true,
+                icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>,
+                onSelect: () => { void importDesignFile() },
+              },
+            ]}
+          />
           <button className="kb-icon-btn" title={allCollapsed ? '全部展开' : '全部收起'} onClick={toggleAllFolders}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               {allCollapsed ? <path d="m7 10 5 5 5-5" /> : <path d="m7 14 5-5 5 5" />}
@@ -1258,116 +1278,92 @@ function KnowledgeWorkspace({
             </svg>
           </button>
           </div>
-          <div className="kb-more-wrap">
-            <button className="kb-icon-btn" title="更多" onClick={() => setMoreOpen((v) => !v)}>
+          <Dropdown
+            triggerClassName="kb-more-wrap"
+            trigger={<button className="kb-icon-btn" title="更多">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
                 <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
               </svg>
-            </button>
-            {moreOpen && (
-              <div className="menu kb-more-menu">
-                {/* Obsidian 只认 Markdown；纯文本/媒体文件不提供这个入口 */}
-                {(!activePath || /\.md$/i.test(activePath)) && (
-                  <button
-                    className="menu-item"
-                    onClick={() => {
-                      setMoreOpen(false)
-                      openInObsidian(activePath ?? undefined)
-                    }}
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M12 3.2 19.5 7v10L12 20.8 4.5 17V7z" /><path d="M12 3.2V12m0 0 7.5-5M12 12 4.5 7" /></svg>
-                    <span>在 Obsidian 打开</span>
-                  </button>
-                )}
-                <button
-                  className="menu-item"
-                  onClick={() => { setMoreOpen(false); reveal(activePath ?? undefined) }}
-                >
-                  {folderGlyph}
-                  <span>在访达显示</span>
-                </button>
-                <div className="menu-sep" />
-                {doc && <>
-                  <button
-                    className="menu-item"
-                    onClick={() => { setMoreOpen(false); copyAbsolutePath(doc.path) }}
-                  >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h8" /></svg>
-                    <span>复制文档路径</span>
-                  </button>
-                  <button
-                    className="menu-item"
-                    title="复制项目 ID 与相对路径，Agent 通过 FishBone MCP 直接读取"
-                    onClick={() => { setMoreOpen(false); copyForAgent(doc.path, false) }}
-                  >
-                    {agentGlyph}
-                    <span>复制给 Agent</span>
-                  </button>
-                </>}
-                {doc && (() => {
-                  const target = doc.path
-                  const own = ownPermissionFor(target)
-                  const effective = accessFor(target)
-                  const readFrom = own?.denyRead ? undefined : effective.readFrom
-                  const writeFrom = own?.denyWrite ? undefined : effective.writeFrom
-                  return (
-                    <>
-                      <div className="menu-sep" />
-                      <div className="menu-section-label">MCP 访问限制</div>
-                      <button
-                        className="menu-item"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void applyPermission(target, 'file', { denyRead: !(own?.denyRead ?? false) })
-                        }}
-                      >
-                        {denyReadGlyph(11)}
-                        <span>禁止 MCP 读取</span>
-                        {own?.denyRead && <span className="menu-check">✓</span>}
-                      </button>
-                      <button
-                        className="menu-item"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void applyPermission(target, 'file', { denyWrite: !(own?.denyWrite ?? false) })
-                        }}
-                      >
-                        {denyWriteGlyph(11)}
-                        <span>禁止 MCP 写入</span>
-                        {own?.denyWrite && <span className="menu-check">✓</span>}
-                      </button>
-                      {own && (
-                        <button
-                          className="menu-item"
-                          onClick={() => { setMoreOpen(false); void clearPermissionFor(target) }}
-                        >
-                          {resetSmall}
-                          <span>清除访问限制</span>
-                        </button>
-                      )}
-                      {(readFrom || writeFrom) && (
-                        <div className="menu-note">
-                          {[readFrom ? `读取锁定自「${readFrom}」` : '', writeFrom ? `写入锁定自「${writeFrom}」` : ''].filter(Boolean).join('；')}
-                        </div>
-                      )}
-                    </>
-                  )
-                })()}
-                {project.vaultRoot && (
-                  <>
-                    <div className="menu-sep" />
-                    <button
-                      className="menu-item danger"
-                      onClick={() => { setMoreOpen(false); unbindVault() }}
-                    >
-                      {trashGlyph}
-                      <span>解绑当前知识库</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+            </button>}
+            open={moreOpen}
+            onOpenChange={setMoreOpen}
+            align="right"
+            width={210}
+            maxHeight={380}
+            items={[
+              /* Obsidian 只认 Markdown；纯文本/媒体文件不提供这个入口 */
+              !activePath || /\.md$/i.test(activePath)
+                ? {
+                    key: 'obsidian',
+                    label: '在 Obsidian 打开',
+                    icon: obsidianGlyph,
+                    onSelect: () => openInObsidian(activePath ?? undefined),
+                  }
+                : null,
+              {
+                key: 'reveal',
+                label: '在访达显示',
+                icon: folderGlyph,
+                onSelect: () => reveal(activePath ?? undefined),
+              },
+              doc
+                ? {
+                    key: 'copy-path',
+                    label: '复制文档路径',
+                    dividerBefore: true,
+                    icon: copyPathGlyph,
+                    onSelect: () => copyAbsolutePath(doc.path),
+                  }
+                : null,
+              doc
+                ? {
+                    key: 'copy-agent',
+                    label: '复制给 Agent',
+                    icon: agentGlyph,
+                    onSelect: () => copyForAgent(doc.path, false),
+                  }
+                : null,
+              doc
+                ? {
+                    key: 'deny-read',
+                    label: <>禁止 MCP 读取{ownDoc?.denyRead && <span className="menu-check">✓</span>}</>,
+                    sectionLabel: 'MCP 访问限制',
+                    dividerBefore: true,
+                    icon: denyReadGlyph(11),
+                    onSelect: () => { void applyPermission(doc.path, 'file', { denyRead: !(ownDoc?.denyRead ?? false) }) },
+                  }
+                : null,
+              doc
+                ? {
+                    key: 'deny-write',
+                    label: <>禁止 MCP 写入{ownDoc?.denyWrite && <span className="menu-check">✓</span>}</>,
+                    icon: denyWriteGlyph(11),
+                    /* 没有单独清除项时，继承说明挂在最后一项下面 */
+                    note: ownDoc ? undefined : permNote,
+                    onSelect: () => { void applyPermission(doc.path, 'file', { denyWrite: !(ownDoc?.denyWrite ?? false) }) },
+                  }
+                : null,
+              doc && ownDoc
+                ? {
+                    key: 'clear-perm',
+                    label: '清除访问限制',
+                    icon: resetSmall,
+                    note: permNote,
+                    onSelect: () => { void clearPermissionFor(doc.path) },
+                  }
+                : null,
+              project.vaultRoot
+                ? {
+                    key: 'unbind',
+                    label: '解绑当前知识库',
+                    dividerBefore: true,
+                    danger: true,
+                    icon: trashGlyph,
+                    onSelect: () => unbindVault(),
+                  }
+                : null,
+            ]}
+          />
         </div>
 
         <div className="kb-meta-line" title={vaultRoot}>
@@ -1406,54 +1402,57 @@ function KnowledgeWorkspace({
                 setNodeMenu({
                   path,
                   kind,
-                  arming: false,
-                  x: Math.min(event.clientX, window.innerWidth - 220),
-                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 420)),
+                  x: event.clientX,
+                  y: event.clientY,
                 })
               }}
             />
           </div>
         </div>
 
-        <div className="kb-vault-bar">
-          {switcherOpen && (
-            /* 一对一绑定：只列当前项目的库（打勾），换库走「打开本地仓库」；解绑在右上角「更多」里 */
-            <div className="menu kb-vault-menu">
-              {knownVaults.map((vault) => (
-                <button
-                  key={vault.path}
-                  className="menu-item"
-                  title={vault.path}
-                  onClick={() => { setSwitcherOpen(false); if (vault.path !== project.vaultRoot) switchVault(vault.path) }}
-                >
-                  {vaultGlyph}
-                  <span className="kb-vault-item-name">{vault.name}</span>
-                  {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
-                </button>
-              ))}
-              {knownVaults.length > 0 && <div className="menu-sep" />}
-              <button className="menu-item" onClick={() => { setSwitcherOpen(false); createVaultInProject() }}>
-                {plusGlyph}
-                <span className="kb-vault-item-name">创建新 Vault</span>
-              </button>
-              <button className="menu-item" onClick={() => { setSwitcherOpen(false); pickVault() }}>
-                {folderGlyph}
-                <span className="kb-vault-item-name">打开本地仓库</span>
-              </button>
-            </div>
-          )}
-          <button
-            className="kb-vault-switch"
-            onClick={() => {
-              const next = !switcherOpen
-              setSwitcherOpen(next)
-              if (next) loadKnownVaults()
-            }}
-          >
+        <Dropdown
+          triggerClassName="kb-vault-bar"
+          trigger={<button className="kb-vault-switch">
             <span className="kb-vault-switch-glyph">{chevronGlyph}</span>
             <span className="kb-vault-switch-name">{vaultDisplayName}</span>
-          </button>
-        </div>
+          </button>}
+          open={switcherOpen}
+          onOpenChange={(next) => {
+            setSwitcherOpen(next)
+            if (next) loadKnownVaults()
+          }}
+          width="anchor"
+          maxHeight={320}
+          menuClassName="kb-vault-menu"
+          items={[
+            /* 一对一绑定：只列当前项目的库（打勾），换库走「打开本地仓库」；解绑在右上角「更多」里 */
+            ...knownVaults.map((vault) => ({
+              key: `vault:${vault.path}`,
+              title: vault.path,
+              label: (
+                <>
+                  <span className="kb-vault-item-name">{vault.name}</span>
+                  {vault.path === project.vaultRoot && <span className="kb-vault-check">✓</span>}
+                </>
+              ),
+              icon: vaultGlyph,
+              onSelect: () => { if (vault.path !== project.vaultRoot) switchVault(vault.path) },
+            })),
+            {
+              key: 'create',
+              label: '创建新 Vault',
+              icon: plusGlyph,
+              dividerBefore: knownVaults.length > 0,
+              onSelect: () => createVaultInProject(),
+            },
+            {
+              key: 'open-local',
+              label: '打开本地仓库',
+              icon: folderGlyph,
+              onSelect: () => pickVault(),
+            },
+          ]}
+        />
       </aside>
 
       <section className="kb-main" ref={mainRef}>
@@ -1761,13 +1760,11 @@ function KnowledgeWorkspace({
                     onMediaClick: (path, kind) => setLightbox({ path, kind }),
                     onMediaContextMenu: (path, _kind, event) => {
                       event.preventDefault()
-                      const width = 200
-                      const height = 200
                       /* 右键菜单里的「打开位置 / 复制路径 / 删除」都按 Vault 相对路径工作，与实际显示的文件保持一致 */
                       setMediaMenu({
                         path: resolveMediaPath(path) ?? path,
-                        x: Math.min(event.clientX, window.innerWidth - width - 12),
-                        y: Math.min(event.clientY, window.innerHeight - height - 12),
+                        x: event.clientX,
+                        y: event.clientY,
                       })
                     },
                   })}
@@ -1824,12 +1821,15 @@ function KnowledgeWorkspace({
         />
       )}
 
-      {nodeMenu && (
-        <div
-          className="menu kb-node-menu"
-          style={{ left: nodeMenu.x, top: nodeMenu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
+      <ContextMenu
+        open={nodeMenu != null}
+        point={nodeMenu ? { x: nodeMenu.x, y: nodeMenu.y } : null}
+        onClose={() => setNodeMenu(null)}
+        minWidth={180}
+        maxWidth={300}
+        className="kb-node-menu"
+      >
+        {nodeMenu && (<>
           {nodeMenu.kind === 'dir' && (
             <>
               <button
@@ -1955,33 +1955,35 @@ function KnowledgeWorkspace({
           })()}
           <div className="menu-sep" />
           <button
-            className={`menu-item danger${nodeMenu.arming ? ' arming' : ''}`}
+            className={`menu-item danger${nodeArm.armedKey === 'delete' ? ' arming' : ''}`}
             onClick={() => {
-              if (!nodeMenu.arming) {
-                setNodeMenu({ ...nodeMenu, arming: true })
-                return
-              }
-              trashNode(nodeMenu.path, nodeMenu.kind)
+              if (!nodeArm.confirm('delete')) return
+              const target = nodeMenu.path
+              setNodeMenu(null)
+              trashNode(target, nodeMenu.kind)
             }}
           >
             {trashGlyph}
             <span>
-              {nodeMenu.arming
+              {nodeArm.armedKey === 'delete'
                 ? '确认删除'
                 : nodeMenu.kind === 'dir'
                   ? '删除文件夹'
                   : /\.md$/i.test(nodeMenu.path) ? '删除文档' : '删除文件'}
             </span>
           </button>
-        </div>
-      )}
+        </>)}
+      </ContextMenu>
 
-      {mediaMenu && (
-        <div
-          className="menu kb-media-menu"
-          style={{ left: mediaMenu.x, top: mediaMenu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
+      <ContextMenu
+        open={mediaMenu != null}
+        point={mediaMenu ? { x: mediaMenu.x, y: mediaMenu.y } : null}
+        onClose={() => setMediaMenu(null)}
+        minWidth={180}
+        maxWidth={280}
+        className="kb-media-menu"
+      >
+        {mediaMenu && (<>
           <button
             className="menu-item"
             onClick={() => { const target = mediaMenu.path; setMediaMenu(null); reveal(target) }}
@@ -2014,10 +2016,10 @@ function KnowledgeWorkspace({
           </button>
           <div className="menu-sep" />
           <button
-            className={`menu-item danger${mediaMenu.arming ? ' arming' : ''}`}
+            className={`menu-item danger${mediaArm.armedKey === 'delete' ? ' arming' : ''}`}
             onClick={() => {
               if (!api) return
-              if (!mediaMenu.arming) { setMediaMenu({ ...mediaMenu, arming: true }); return }
+              if (!mediaArm.confirm('delete')) return
               const target = mediaMenu.path
               setMediaMenu(null)
               api.vault.trash(project.id, target)
@@ -2026,10 +2028,10 @@ function KnowledgeWorkspace({
             }}
           >
             {trashGlyph}
-            <span>{mediaMenu.arming ? '确认删除' : '删除素材'}</span>
+            <span>{mediaArm.armedKey === 'delete' ? '确认删除' : '删除素材'}</span>
           </button>
-        </div>
-      )}
+        </>)}
+      </ContextMenu>
 
       <Modal
         open={installTip}

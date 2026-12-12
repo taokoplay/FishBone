@@ -1,21 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Popover } from './Popover'
 
-/** 弹层空间不足时向上展开：返回 true 表示应改为向上 */
-export function useFlipUp(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, menuHeight = 240) {
-  const [up, setUp] = useState(false)
-
-  useEffect(() => {
-    if (!open || !anchorRef.current) { setUp(false); return }
-    const rect = anchorRef.current.getBoundingClientRect()
-    const below = window.innerHeight - rect.bottom
-    const above = rect.top
-    setUp(below < menuHeight + 12 && above > below)
-  }, [open, anchorRef, menuHeight])
-
-  return up
-}
-
 export interface SelectOption {
   value: string
   label: string
