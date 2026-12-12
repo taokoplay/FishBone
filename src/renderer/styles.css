@@ -8340,16 +8340,18 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 /* ── 提交热力图（GitHub 风贡献格子）── */
 .dash-heatmap { gap: 10px; }
 .dash-heatmap-total { margin-left: 8px; font-style: normal; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+/* 格子弹性铺满面板宽度（每个月份均等分布到右边），90 天视图封顶 24px 防止格子过大 */
 .dash-heatmap-scroll { overflow-x: auto; }
-.dash-heatmap-grid { display: flex; flex-direction: column; gap: 3px; min-width: fit-content; }
+.dash-heatmap-grid { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .dash-heatmap-row { display: flex; gap: 3px; align-items: center; }
 .dash-heatmap-dow { flex: none; width: 34px; font-size: 10.5px; color: var(--muted); }
 .dash-heatmap-month {
-  flex: none; width: 13px; font-size: 10.5px; color: var(--muted);
+  flex: 1 1 0; min-width: 0; max-width: 24px; font-size: 10.5px; color: var(--muted);
   overflow: visible; white-space: nowrap;
 }
 .dash-heatmap-cell {
-  flex: none; width: 12px; height: 12px; border-radius: 3px;
+  flex: 1 1 0; min-width: 9px; max-width: 24px;
+  aspect-ratio: 1 / 1; border-radius: 3px;
   background: var(--fill);
 }
 .dash-heatmap-cell.l1 { background: color-mix(in srgb, var(--accent, #2f6feb) 25%, var(--fill)); }
@@ -8361,4 +8363,6 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   justify-content: flex-end;
   font-size: 10.5px; color: var(--muted);
 }
-.dash-heatmap-legend .dash-heatmap-cell { width: 10px; height: 10px; }
+.dash-heatmap-legend .dash-heatmap-cell {
+  flex: 0 0 auto; width: 10px; height: 10px; max-width: none; min-width: 0; aspect-ratio: auto;
+}
