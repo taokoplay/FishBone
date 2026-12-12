@@ -123,6 +123,11 @@
 }
 
 .set-btn {
+  /* inline-flex + gap：带图标的按钮（同步/刷新等）图标与文字有间距且垂直居中 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 28px;
   padding: 0 13px;
   border-radius: 8px;
