@@ -2590,20 +2590,20 @@ function App(): React.JSX.Element {
                 </button>
               )}
               {homeTab === 'code' && active && (
-                <>
-                <button
-                  type="button"
-                  className="task-create"
-                  disabled={codeSyncing}
-                  title="立即同步全部仓库：拉取最新 git 状态并更新快照"
-                  onClick={runCodeSync}
-                >
-                  <IconCloudDownload size={14} />{codeSyncing ? '同步中…' : '同步'}
-                </button>
-                <button type="button" className="task-create" onClick={() => { void openEdit(active, 'dev') }}>
-                  <Icon name="mcp" size={14} />{active.gitRepos?.length ? '管理仓库' : '去绑定仓库'}
-                </button>
-                </>
+                <div className="dash-bar-actions">
+                  <button
+                    type="button"
+                    className="task-create"
+                    disabled={codeSyncing}
+                    title="立即同步全部仓库：拉取最新 git 状态并更新快照"
+                    onClick={runCodeSync}
+                  >
+                    <IconCloudDownload size={14} />{codeSyncing ? '同步中…' : '同步'}
+                  </button>
+                  <button type="button" className="task-create" onClick={() => { void openEdit(active, 'dev') }}>
+                    <Icon name="mcp" size={14} />{active.gitRepos?.length ? '管理仓库' : '去绑定仓库'}
+                  </button>
+                </div>
               )}
             </div>
 

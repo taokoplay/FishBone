@@ -5936,6 +5936,8 @@ font-size: 11px;
   justify-content: space-between;
   gap: 16px;
 }
+/* dash-bar 右侧按钮组：多个操作按钮间距 10px */
+.dash-bar-actions { display: inline-flex; align-items: center; gap: 2px; }
 /* 概况页 tabs：与项目通用的 .task-tabs 同一套观感（灰底容器 + 白色浮起选中态 + 阴影），
    只是把按钮高度固定、字号对齐；保留独立类名是为了 flex: none 不影响别处 */
 .dash-tabs {
