@@ -8373,11 +8373,12 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .dash-heatmap-legend .dash-heatmap-cell {
   width: 10px; height: 10px; min-width: 0; aspect-ratio: auto;
 }
-/* hover 卡片：跟随格子位置，面板之上 */
+/* hover 卡片：absolute 在滚动容器内（.dash 有 container-type，fixed 会失效），跟随格子位置 */
 .dash-heatmap-cell:not(.l0) { cursor: pointer; }
 .dash-heatmap-cell:hover { outline: 1.5px solid var(--ink); outline-offset: 0.5px; }
+.dash-heatmap-scroll { position: relative; }
 .dash-heatmap-tip {
-  position: fixed; transform: translate(-50%, calc(-100% - 8px));
+  position: absolute; transform: translate(-50%, calc(-100% - 8px));
   z-index: 60; pointer-events: none;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -8391,4 +8392,6 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .dash-heatmap-tip-num { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
 .dash-heatmap-tip-delta { display: inline-flex; gap: 6px; font-size: 11px; font-weight: 500; }
 .dash-heatmap-tip-delta .is-add { font-style: normal; color: var(--type-ok, #217551); }
+.dash-heatmap-tip-out { font-style: normal; opacity: 0.75; }
+.dash-heatmap-tip-num.is-zero { font-weight: 500; color: var(--muted); }
 .dash-heatmap-tip-delta .is-del { font-style: normal; color: var(--danger, #d45d5d); }

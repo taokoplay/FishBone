@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 interface HeatmapPoint {
   day: string
@@ -36,8 +36,9 @@ export function GitHeatmap({ repoPaths }: Props) {
   const [range, setRange] = useState<90 | 365>(365)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [hover, setHover] = useState<{ point: HeatmapPoint; x: number; y: number } | null>(null)
+  const [hover, setHover] = useState<{ cell: { day: string; point: HeatmapPoint | null; level: 0 | 1 | 2 | 3 | 4 }; x: number; y: number } | null>(null)
   const repoKey = repoPaths.join('\n')
+  const tipHostRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
@@ -60,26 +61,39 @@ export function GitHeatmap({ repoPaths }: Props) {
     return () => { alive = false; clearTimeout(timer) }
   }, [repoKey, range])
 
-  /* 布局：格子按周分列。第一列对齐到第一个周一之前的补位 */
+  /* 布局：格子按周分列（列内索引 0..6 = 周一..周日）。
+     补位格也推算出真实日期（窗口前/后），保证每个格子都能 hover 出卡片 */
   const weeks = useMemo(() => {
     if (daily.length === 0) return []
-    const out: Array<Array<{ point: HeatmapPoint; level: 0 | 1 | 2 | 3 | 4 } | null>> = []
+    const out: Array<Array<{ day: string; point: HeatmapPoint | null; level: 0 | 1 | 2 | 3 | 4 }>> = []
     let current: NonNullable<(typeof out)[number]> = []
     const counts = daily.map((d) => d.commits).filter((c) => c > 0).sort((a, b) => a - b)
     const q = (p: number) => counts[Math.floor(counts.length * p)] ?? 1
     const thresholds: [number, number, number] = [q(0.25), q(0.5), q(0.75)]
+    const shiftDay = (day: string, delta: number): string => {
+      const [y, m, d] = day.split('-').map(Number)
+      const date = new Date(y, m - 1, d + delta)
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    }
     for (const point of daily) {
-      const date = new Date(`${point.day}T00:00:00`)
-      const dow = date.getDay() // 0=周日
+      const dow = new Date(`${point.day}T00:00:00`).getDay() // 0=周日
       if (current.length === 0 && dow !== 1 && out.length === 0) {
-        /* 首列补位：周一之前的位置留 null */
-        for (let i = 0; i < (dow === 0 ? 6 : dow - 1); i += 1) current.push(null)
+        /* 首列补位：周一之前的位置放窗口前的真实日期 */
+        const pad = dow === 0 ? 6 : dow - 1
+        for (let i = 0; i < pad; i += 1) {
+          current.push({ day: shiftDay(point.day, i - pad), point: null, level: 0 })
+        }
       }
-      current.push({ point, level: levelOf(point.commits, thresholds) })
+      current.push({ day: point.day, point, level: levelOf(point.commits, thresholds) })
       if (current.length === 7) { out.push(current); current = [] }
     }
     if (current.length > 0) {
-      while (current.length < 7) current.push(null)
+      const lastDay = daily[daily.length - 1].day
+      let k = 1
+      while (current.length < 7) {
+        current.push({ day: shiftDay(lastDay, k), point: null, level: 0 })
+        k += 1
+      }
       out.push(current)
     }
     return out
@@ -92,7 +106,7 @@ export function GitHeatmap({ repoPaths }: Props) {
     for (const entry of daily) {
       const month = Number(entry.day.slice(5, 7)) - 1
       if (month !== lastMonth) {
-        const col = weeks.findIndex((week) => week.some((c) => c && c.point.day === entry.day))
+        const col = weeks.findIndex((week) => week.some((c) => c && c.day === entry.day))
         if (col >= 0) marks.push({ label: MONTH_LABEL[month], col })
         lastMonth = month
       }
@@ -127,7 +141,7 @@ export function GitHeatmap({ repoPaths }: Props) {
       ) : error && daily.length === 0 ? (
         <p className="dash-git-hint">{error}</p>
       ) : (
-        <div className="dash-heatmap-scroll">
+        <div className="dash-heatmap-scroll" ref={tipHostRef}>
           <div className="dash-heatmap-grid" role="img" aria-label={`近 ${range} 天 ${total} 次提交的热力图`}>
             {/* 月份标签行：与格子行同一套列宽，标签落在每月首日所在列（左对齐 = 对齐月起点） */}
             <div className="dash-heatmap-row is-months" style={{ gridTemplateColumns: `34px repeat(${weeks.length}, 1fr)` }}>
@@ -150,16 +164,18 @@ export function GitHeatmap({ repoPaths }: Props) {
                 {(row % 2 === 0) && <span className="dash-heatmap-dow">周{DAY_LABEL[dow]}</span>}
                 {(row % 2 !== 0) && <span className="dash-heatmap-dow" />}
                 {weeks.map((week, col) => {
-                  const cell = week.find((c) => c && new Date(`${c.point.day}T00:00:00`).getDay() === dow)
-                  if (!cell) return <span className="dash-heatmap-cell l0" key={`${dow}-${col}`} />
-                  const { point, level } = cell
+                  const cell = week[row]
                   return (
                     <span
-                      className={`dash-heatmap-cell l${level}`}
+                      className={`dash-heatmap-cell l${cell.level}`}
                       key={`${dow}-${col}`}
                       onMouseEnter={(e) => {
                         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                        setHover({ point, x: rect.left + rect.width / 2, y: rect.top })
+                        const host = tipHostRef.current?.getBoundingClientRect()
+                        /* fixed 在 container-type 祖先下会失效为相对容器定位 → 用 absolute + 相对滚动容器坐标 */
+                        const x = host ? rect.left - host.left + rect.width / 2 : rect.left + rect.width / 2
+                        const y = host ? rect.top - host.top : rect.top
+                        setHover({ cell, x, y })
                       }}
                       onMouseLeave={() => setHover(null)}
                     />
@@ -176,26 +192,32 @@ export function GitHeatmap({ repoPaths }: Props) {
               <span>多</span>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* hover 卡片：fixed 定位跟鼠标所在格子的位置 */}
-      {hover && (
-        <div
-          className="dash-heatmap-tip"
-          style={{ left: hover.x, top: hover.y }}
-          role="tooltip"
-        >
-          <div className="dash-heatmap-tip-day">{hover.point.day} 周{DAY_LABEL[new Date(`${hover.point.day}T00:00:00`).getDay()]}</div>
-          <div className="dash-heatmap-tip-num">
-            {hover.point.commits} 次提交
-            {hover.point.additions > 0 || hover.point.deletions > 0 ? (
-              <span className="dash-heatmap-tip-delta">
-                <em className="is-add">+{hover.point.additions}</em>
-                <em className="is-del">−{hover.point.deletions}</em>
-              </span>
-            ) : null}
-          </div>
+          {/* hover 卡片：absolute 定位在滚动容器内，跟随格子位置 */}
+          {hover && (
+            <div
+              className="dash-heatmap-tip"
+              style={{ left: hover.x, top: hover.y }}
+              role="tooltip"
+            >
+              <div className="dash-heatmap-tip-day">
+                {hover.cell.day} 周{DAY_LABEL[new Date(`${hover.cell.day}T00:00:00`).getDay()]}
+                {!hover.cell.point && <em className="dash-heatmap-tip-out">（不在统计窗口内）</em>}
+              </div>
+              {hover.cell.point ? (
+                <div className="dash-heatmap-tip-num">
+                  {hover.cell.point.commits} 次提交
+                  {hover.cell.point.additions > 0 || hover.cell.point.deletions > 0 ? (
+                    <span className="dash-heatmap-tip-delta">
+                      <em className="is-add">+{hover.cell.point.additions}</em>
+                      <em className="is-del">−{hover.cell.point.deletions}</em>
+                    </span>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="dash-heatmap-tip-num is-zero">无提交数据</div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>
