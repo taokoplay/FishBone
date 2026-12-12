@@ -445,6 +445,16 @@ export interface DesktopApi {
       }
       error?: string
     }>
+    /** 历史曲线：快照优先不足回退 git log；days=1 小时点，7/30 天日点 */
+    history(repoPaths: string[], days: 1 | 7 | 30): Promise<{
+      ok: boolean
+      error?: string
+      granularity: 'hour' | 'day'
+      points: Array<{ key: string; label: string; weekday?: string; commits: number; additions: number; deletions: number }>
+      lastSnapshotHour: string | null
+    }>
+    /** 立即扎账一轮（返回当前小时 key） */
+    snapshotNow(): Promise<{ hour: string }>
   }
   capture: {
     getSettings(): Promise<CaptureAutoConfirm>

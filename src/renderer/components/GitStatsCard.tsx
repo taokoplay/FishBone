@@ -64,6 +64,24 @@ function toTrendDays(days: DayStats[]): TrendDay[] {
   })
 }
 
+/** git:history 返回的点（快照优先回退 git log） */
+interface HistoryPoint {
+  key: string
+  label: string
+  weekday?: string
+  commits: number
+  additions: number
+  deletions: number
+}
+
+/** 时间窗选项：1 天 = 小时点，7/30 天 = 日点 */
+const TREND_RANGES = [
+  { days: 1, label: '1 天' },
+  { days: 7, label: '7 天' },
+  { days: 30, label: '30 天' },
+] as const
+type TrendDays = (typeof TREND_RANGES)[number]['days']
+
 /**
  * 项目概况「代码」页签：布局与「数据」模块同构——
  * KPI 行（今日提交/新增/删除、近 30 天、仓库数）→ 主工作面（7 天代码趋势 | 各仓库表 + 未提交改动）
@@ -75,11 +93,25 @@ export function CodeStatsPage({ repos }: Props) {
   const [loading, setLoading] = useState(repos.length > 0)
   /* 曲线图例开关：默认三维度全显示；「至少留一条」由图例自身禁用最后一条保证 */
   const [hiddenSeries, setHiddenSeries] = useState<readonly string[]>([])
+  /* 趋势时间窗：默认 7 天；1/30 天走 history 接口（快照优先回退 git log） */
+  const [trendDays, setTrendDays] = useState<TrendDays>(7)
+  const [historyPoints, setHistoryPoints] = useState<HistoryPoint[] | null>(null)
   const toggleSeries = (key: string) => setHiddenSeries((prev) => (
     prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
   ))
   /* repoPaths 拼成 key：列表变了才重拉，避免每次渲染重算 */
   const repoKey = repos.map((repo) => repo.path).join('\n')
+
+  /* 历史曲线：1 天/30 天走快照（不足回退 git log）；7 天直接用 stats.days 实时数据 */
+  useEffect(() => {
+    const paths = repoKey ? repoKey.split('\n') : []
+    if (paths.length === 0 || trendDays === 7) { setHistoryPoints(null); return }
+    let alive = true
+    window.desktopApi?.git.history(paths, trendDays)
+      .then((result) => { if (alive) setHistoryPoints(result?.ok ? result.points : null) })
+      .catch(() => { if (alive) setHistoryPoints(null) })
+    return () => { alive = false }
+  }, [repoKey, trendDays])
 
   useEffect(() => {
     const paths = repoKey ? repoKey.split('\n') : []
@@ -125,6 +157,17 @@ export function CodeStatsPage({ repos }: Props) {
 
   const hasUncommitted = stats.uncommitted.files > 0
   const uncommittedRepos = stats.repos.filter((repo) => repo.uncommitted.files > 0)
+  /* 趋势数据源：7 天用 stats.days（实时）；1/30 天用 history 快照点（可能还没回来 → 空图） */
+  const trendChartData: TrendDay[] = trendDays === 7
+    ? toTrendDays(stats.days)
+    : (historyPoints ?? []).map((p) => ({
+        key: p.key,
+        label: p.label,
+        weekday: p.weekday ?? '',
+        commits: p.commits,
+        additions: p.additions,
+        deletions: p.deletions,
+      }))
   /* KPI 的 7 天迷你柱：只有提交量适合做火花线 */
   const spark = stats.days.map((d) => d.commits)
 
@@ -156,19 +199,32 @@ export function CodeStatsPage({ repos }: Props) {
         ))}
       </section>
 
-      {/* 代码趋势：整行铺满，与数据页新增/完成趋势同构 */}
+      {/* 代码趋势：整行铺满，与数据页新增/完成趋势同构；时间窗 1 天（小时点）/ 7 天 / 30 天 */}
       <section className="dash-main dash-code-main">
         <div className="dash-panel dash-panel--wide">
           <div className="dash-panel-head">
             <span className="dash-panel-title">代码趋势</span>
-            <span className="dash-panel-tools dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</span>
+            <span className="dash-panel-tools dash-trend-tools">
+              <span className="dash-range" role="group" aria-label="趋势时间窗">
+                {TREND_RANGES.map((item) => (
+                  <button
+                    type="button"
+                    key={item.days}
+                    className={trendDays === item.days ? 'active' : ''}
+                    aria-pressed={trendDays === item.days}
+                    onClick={() => setTrendDays(item.days)}
+                  >{item.label}</button>
+                ))}
+              </span>
+              <em className="dash-git-meta">最近提交 {relativeTime(stats.lastCommitAt)}</em>
+            </span>
           </div>
           <HomeTrendChart
-            days={toTrendDays(stats.days)}
+            days={trendChartData}
             series={CODE_SERIES}
             noun="代码活动"
-            rangeLabel="最近 7 天"
-            emptyHint="近 7 天没有提交，提交后这里会画出曲线"
+            rangeLabel={trendDays === 1 ? '最近 24 小时' : `最近 ${trendDays} 天`}
+            emptyHint="这个时间窗内没有提交，提交后这里会画出曲线"
             hiddenKeys={hiddenSeries}
             onToggleKey={toggleSeries}
           />

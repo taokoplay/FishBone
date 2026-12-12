@@ -372,3 +372,70 @@ export function gitMultiStats(repoPaths: string[]): GitMultiStatsResult {
   }
   return { ok: true, stats: merged }
 }
+
+/* ── 快照采集 ──────────────────────────────────────────────────────── */
+
+/** 单仓快照读数：扎账时刻的累计值与工作区状态 */
+export interface GitRepoSnapshotReading {
+  repoPath: string
+  branch: string | null
+  totalCommits: number
+  additions30d: number
+  deletions30d: number
+  uncommittedFiles: number
+  uncommittedAdditions: number
+  uncommittedDeletions: number
+  lastCommitAt: number | null
+  ahead: number | null
+  behind: number | null
+}
+
+/** 采一个仓的快照读数：复用 gitRepoStats（30 天窗口聚合已含增删行）+ 全历史提交数 */
+export function readGitSnapshot(repoPath: string): GitRepoSnapshotReading | null {
+  const result = gitRepoStats(repoPath)
+  if (!result.ok || !result.stats) return null
+  const probe = probeGitRepo(repoPath)
+  if (!probe.ok || !probe.info) return null
+  const root = probe.info.root
+  /* 全历史提交数：快照增量的基准（小时差值 = 该小时新提交数） */
+  const count = git(root, ['rev-list', '--count', 'HEAD'])
+  const totalCommits = count && count.code === 0 ? Number(count.stdout) || 0 : 0
+  const s = result.stats
+  return {
+    repoPath,
+    branch: s.branch,
+    totalCommits,
+    additions30d: s.days.reduce((sum, d) => sum + d.additions, 0) + beyond7dAdditions(root),
+    deletions30d: s.days.reduce((sum, d) => sum + d.deletions, 0) + beyond7dDeletions(root),
+    uncommittedFiles: s.uncommitted.files,
+    uncommittedAdditions: s.uncommitted.additions,
+    uncommittedDeletions: s.uncommitted.deletions,
+    lastCommitAt: s.lastCommitAt,
+    ahead: s.ahead,
+    behind: s.behind,
+  }
+}
+
+/* gitRepoStats 只聚合近 7 天的行数；快照要 30 天口径，单独补 7 天前那段的增删行。
+   两次查询分开是因为共享解析逻辑会让 gitRepoStats 变复杂，量小无所谓。 */
+function beyond7dAdditions(root: string): number {
+  return sumNumstat(root, ['log', '--since', String(Math.floor((Date.now() - 30 * 86400000) / 1000)),
+    '--until', String(Math.floor((Date.now() - 7 * 86400000) / 1000)), '--no-merges', '--numstat', '--pretty=format:'], 0)
+}
+function beyond7dDeletions(root: string): number {
+  return sumNumstat(root, ['log', '--since', String(Math.floor((Date.now() - 30 * 86400000) / 1000)),
+    '--until', String(Math.floor((Date.now() - 7 * 86400000) / 1000)), '--no-merges', '--numstat', '--pretty=format:'], 1)
+}
+function sumNumstat(root: string, args: string[], field: 0 | 1): number {
+  const out = git(root, args)
+  if (!out || out.code !== 0) return 0
+  let sum = 0
+  for (const line of out.stdout.split('\n')) {
+    const parts = line.trim().split('\t')
+    if (parts.length >= 2) {
+      const value = Number(parts[field])
+      if (Number.isFinite(value)) sum += value
+    }
+  }
+  return sum
+}

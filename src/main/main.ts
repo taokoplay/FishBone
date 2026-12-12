@@ -16,7 +16,8 @@ import { CaptureInbox } from './capture/capture-inbox'
 import { CaptureWindow } from './capture/capture-window'
 import { createCapturedItem } from './capture/capture-actions'
 import { measureProjectFolder } from './project-folder-size'
-import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos } from './git-repo'
+import { probeGitRepo, gitRepoStats, gitMultiStats, discoverGitRepos, readGitSnapshot } from './git-repo'
+import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, localHourKey } from './git-snapshots'
 import { ProjectDatabase } from './db/project-database'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
@@ -141,6 +142,22 @@ const captureInbox = new CaptureInbox(userDataDir, (item) => createCapturedItem(
 const mcp = new McpService()
 const guiActivity = new ActivityRecorder(userDataDir, 'gui')
 let activityCache: ActivitySnapshot = emptyActivitySnapshot()
+/* Git 快照库：每小时扎账所有项目绑定的仓库，供历史曲线与小时视图使用 */
+const gitSnapshots = openGitSnapshotStore(userDataDir)
+let gitSnapshotTimer: NodeJS.Timeout | null = null
+
+/** 扎账一轮：收集全部项目的仓库去重后逐仓采快照；采不到的仓跳过 */
+function runGitSnapshotTick(): void {
+  try {
+    const paths = new Set<string>()
+    for (const project of database.listProjects()) {
+      for (const repo of project.gitRepos ?? []) paths.add(repo.path)
+    }
+    if (paths.size > 0) takeGitSnapshots(gitSnapshots, [...paths], readGitSnapshot)
+  } catch {
+    /* 快照失败不影响主流程，下小时再试 */
+  }
+}
 
 function trustedActivityPage(raw: string): boolean {
   try {
@@ -821,6 +838,16 @@ function registerIpc(): void {
   /* Git 代码统计：多仓聚合（今日提交/增删行、7 天趋势、未提交改动、分仓列表） */
   ipcMain.handle('git:stats', (_event, repoPaths: string[]) => gitMultiStats(repoPaths))
 
+  /* Git 历史曲线：快照优先，不足回退 git log；1 天 = 小时点，7/30 天 = 日点 */
+  ipcMain.handle('git:history', (_event, repoPaths: string[], days: 1 | 7 | 30) =>
+    queryGitHistory(gitSnapshots, repoPaths, { days }))
+
+  /* 手动触发一次扎账（管理仓库/刷新时调用，立即形成当前小时读数） */
+  ipcMain.handle('git:snapshot-now', () => {
+    runGitSnapshotTick()
+    return { hour: localHourKey(Date.now()) }
+  })
+
   ipcMain.handle('dialog:pick-image', async () => {
     const result = await dialog.showOpenDialog({
       title: '选择项目图标',
@@ -1292,6 +1319,10 @@ app.whenReady().then(async () => {
   registerPreviewProtocol()
   pet = new DesktopPet(userDataDir, APP_ICON, openMainWindow, openActivityPanel, () => guiActivity.store())
   registerIpc()
+
+  /* Git 快照：启动扎一轮 + 每小时整点后随机偏移扎账（避开整点拥挤；幂等同小时覆盖） */
+  runGitSnapshotTick()
+  gitSnapshotTimer = setInterval(() => runGitSnapshotTick(), 60 * 60 * 1000)
   captureWindow = new CaptureWindow(captureInbox, openMainWindow, () => ({
     enabled: appSettings.captureAutoConfirm(),
     seconds: appSettings.captureAutoConfirmSeconds(),

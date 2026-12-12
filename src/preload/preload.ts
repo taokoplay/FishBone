@@ -208,6 +208,8 @@ const api: DesktopApi = {
     probeRepo: (directory) => ipcRenderer.invoke('git:probe-repo', directory),
     discover: (directory) => ipcRenderer.invoke('git:discover', directory),
     stats: (repoPaths) => ipcRenderer.invoke('git:stats', repoPaths),
+    history: (repoPaths, days) => ipcRenderer.invoke('git:history', repoPaths, days),
+    snapshotNow: () => ipcRenderer.invoke('git:snapshot-now'),
   },
   capture: {
     getSettings: () => ipcRenderer.invoke('capture:settings:get'),
