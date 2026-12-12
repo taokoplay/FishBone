@@ -3237,6 +3237,21 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  /* 只允许竖向滚动。横向若交给 auto：Windows 的竖滚动条占布局宽，
+   * 菜单内容一长就被挤出左右滑条，且滚到底也滚不出有用信息 */
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* 浮层里不要被长串（URL、无空格英文）撑出横向溢出：宁可换行 */
+.popover-layer .menu-note { overflow-wrap: anywhere; }
+/* 菜单项文本一律单行省略，宽度不够时截断成「…」而不是让容器横向滚动。
+ * 排除功能性尾部（勾选、计数），它们各自 flex: none 且需要保持完整 */
+.popover-layer .menu-item > span:not(.menu-check):not(.dropdown-item-count):not(.kb-vault-check) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .combo-popover .menu-item { width: 100%; }

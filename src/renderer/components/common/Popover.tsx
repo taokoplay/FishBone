@@ -116,6 +116,9 @@ export function Popover({
         : { width: boxWidth }),
       maxHeight: height,
       overflowY: 'auto',
+      /* 显式关掉横向滚动：overflow-y 为 auto 时 overflow-x 的计算值会变成 auto，
+       * Windows 的竖滚动条还占布局宽，菜单一长就会挤出左右滑条 */
+      overflowX: 'hidden',
       // position: fixed 的 bottom 相对视口，需要用窗口高度换算
       ...(flip
         ? { bottom: window.innerHeight - rect.top + gap }
