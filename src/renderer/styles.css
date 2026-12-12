@@ -8181,12 +8181,16 @@ button.grouped-stats-grid:hover { background: var(--cockpit-header, color-mix(in
   color: var(--muted);
   font-size: 11.5px;
   background: var(--fill);
+  border-bottom: 1px solid var(--line);
 }
-/* 浅色模式表头近白、数据行浅灰——对齐调用页项目表（表头 251 / 数据行 247） */
+/* 浅色模式：表头用卡片底色（与 KPI/趋势卡同为 --fill），数据行白 */
 :root:not([data-theme='dark']) .grouped-stats-grid.is-head {
-  background: #fbfbfb;
+  background: #efefef;
 }
 :root:not([data-theme='dark']) .grouped-stats-grid:not(.is-head) {
+  background: #ffffff;
+}
+:root:not([data-theme='dark']) button.grouped-stats-grid:hover {
   background: #f7f7f7;
 }
 /* 单元格对齐 + 等宽数字 */

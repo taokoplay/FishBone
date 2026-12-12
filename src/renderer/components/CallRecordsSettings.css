@@ -332,10 +332,14 @@
   background: var(--fill);
   border-bottom: 1px solid var(--line);
 }
+/* 浅色模式：表头用卡片底色，数据行白（与代码页分组表一致） */
 :root:not([data-theme='dark']) .calls-project-grid.head {
-  background: #fbfbfb;
+  background: #efefef;
 }
 :root:not([data-theme='dark']) .calls-project-grid:not(.head) {
+  background: #ffffff;
+}
+:root:not([data-theme='dark']) button.calls-project-grid:hover {
   background: #f7f7f7;
 }
 .calls-project-grid:last-child { border-bottom: 0; }
