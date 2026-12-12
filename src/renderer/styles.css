@@ -8347,10 +8347,10 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 /* 行改 grid：列数固定 repeat(N, 1fr)，格子严格均分铺满容器（不再依赖 flex 分配） */
 .dash-heatmap-row { display: grid; gap: 3px; align-items: center; }
 .dash-heatmap-dow { min-width: 0; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+/* 标签左对齐所在列起点，精确对齐每月首日；末月允许溢出隐藏防裁切抖动 */
 .dash-heatmap-month {
   min-width: 0; font-size: 10.5px; color: var(--muted);
-  overflow: visible; white-space: nowrap;
-  text-align: center;
+  white-space: nowrap;
 }
 /* 空格子：比面板底深一档的固定灰（GitHub 空格子同理），面板底无论是白还是 fill 都可见 */
 .dash-heatmap-cell {

@@ -71,15 +71,21 @@ export function GitHeatmap({ repoPaths }: Props) {
     return out
   }, [daily])
 
-  /* 月份标签：按窗口内出现过的月份依次均分整行宽度（不锚定周列，保证等距且不溢出） */
-  const monthNames = useMemo(() => {
-    const names: string[] = []
-    for (const entry of daily) {
-      const name = MONTH_LABEL[Number(entry.day.slice(5, 7)) - 1]
-      if (names[names.length - 1] !== name) names.push(name)
+  /* 月份标签：锚定每月首日所在的周列（grid-column-start），与格子共用同一套列宽 */
+  const monthMarks = useMemo(() => {
+    const marks: Array<{ label: string; col: number }> = []
+    let lastMonth = -1
+    for (let i = 0; i < daily.length; i += 1) {
+      const month = Number(daily[i].day.slice(5, 7)) - 1
+      if (month !== lastMonth) {
+        /* 找该日所在周列：weeks 里第一格日期 <= 该日的列 */
+        const col = weeks.findIndex((week) => week.some((c) => c && c.day === daily[i].day))
+        if (col >= 0) marks.push({ label: MONTH_LABEL[month], col })
+        lastMonth = month
+      }
     }
-    return names
-  }, [daily])
+    return marks
+  }, [daily, weeks])
 
   if (repoPaths.length === 0) return null
 
@@ -110,11 +116,15 @@ export function GitHeatmap({ repoPaths }: Props) {
       ) : (
         <div className="dash-heatmap-scroll">
           <div className="dash-heatmap-grid" role="img" aria-label={`近 ${range} 天 ${total} 次提交的热力图`}>
-            {/* 月份标签行：每个月份均分一行宽度（列数不同，独立 grid 均分） */}
-            <div className="dash-heatmap-row is-months" style={{ gridTemplateColumns: `34px repeat(${monthNames.length}, 1fr)` }}>
+            {/* 月份标签行：与格子行同一套列宽，标签落在每月首日所在列（左对齐 = 对齐月起点） */}
+            <div className="dash-heatmap-row is-months" style={{ gridTemplateColumns: `34px repeat(${weeks.length}, 1fr)` }}>
               <span className="dash-heatmap-dow" />
-              {monthNames.map((name, idx) => (
-                <span className="dash-heatmap-month" key={`${name}-${idx}`}>{name}</span>
+              {monthMarks.map((mark, idx) => (
+                <span
+                  className="dash-heatmap-month"
+                  key={`${mark.label}-${idx}`}
+                  style={{ gridColumnStart: mark.col + 1 + 1 }}
+                >{mark.label}</span>
               ))}
             </div>
             {/* 七行：周几标签 + 每周列的格子（repeat(周数, 1fr) 强制均分铺满） */}
