@@ -145,6 +145,79 @@ export async function expandMaterialImportPaths(filePaths: string[]): Promise<{
 }
 
 /**
+ * 同步素材库磁盘内容到数据库。
+ *
+ * 素材库的真实目录是用户可见的来源之一：外部程序/Finder 直接放进 Asset/Collect 的文件，
+ * 进入收藏页时也应出现在列表里。已有数据库记录保持原有逻辑分组不改，只补登记缺失文件；
+ * 磁盘目录会映射成同名的逻辑文件夹树，隐藏目录、回收站和符号链接跳过。
+ */
+export async function syncMaterialLibrary(
+  database: ProjectDatabase,
+  userDataDir: string,
+  configuredPath?: string,
+): Promise<{ added: Material[]; folders: number }> {
+  const root = materialLibraryRoot(userDataDir, configuredPath)
+  await fsp.mkdir(root, { recursive: true })
+  const existing = new Set(database.listMaterials().map((item) => item.relPath))
+  const knownFolders = database.listMaterialFolders()
+  const folderIds = new Map(knownFolders.map((folder) => [`${folder.parentId ?? ''}\0${folder.name}`, folder.id]))
+  const skipNames = new Set(['.trash', '.obsidian', '.git', 'node_modules', '.DS_Store'])
+  let foldersAdded = 0
+  const folderIdFor = (name: string, parentId: string | null): string => {
+    const key = `${parentId ?? ''}\0${name}`
+    const cached = folderIds.get(key)
+    if (cached) return cached
+    const created = database.createMaterialFolder(name, parentId)
+    folderIds.set(key, created.id)
+    foldersAdded += 1
+    return created.id
+  }
+  const added: Material[] = []
+
+  const visit = async (directory: string, parentId: string | null, relativeParts: string[]): Promise<void> => {
+    let entries
+    try {
+      entries = await fsp.readdir(directory, { withFileTypes: true })
+    } catch (error) {
+      console.warn('[materials] 扫描素材库目录失败:', directory, (error as Error).message)
+      return
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || skipNames.has(entry.name) || entry.isSymbolicLink()) continue
+      const absolute = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        const childId = folderIdFor(entry.name, parentId)
+        await visit(absolute, childId, [...relativeParts, entry.name])
+        continue
+      }
+      if (!entry.isFile()) continue
+      const relPath = [...relativeParts, entry.name].join('/')
+      if (existing.has(relPath)) continue
+      try {
+        const stat = await fsp.stat(absolute)
+        const material = database.createMaterial({
+          folderId: parentId,
+          relPath,
+          name: entry.name,
+          kind: materialKindFromName(entry.name),
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          source: 'manual',
+        })
+        existing.add(relPath)
+        added.push(material)
+      } catch (error) {
+        console.warn('[materials] 登记磁盘素材失败:', absolute, (error as Error).message)
+      }
+    }
+  }
+
+  await visit(root, null, [])
+  if (added.length > 0 || foldersAdded > 0) console.log(`[materials] 素材库同步：新增 ${added.length} 个文件，${foldersAdded} 个文件夹`)
+  return { added, folders: foldersAdded }
+}
+
+/**
  * 导入文件到配置的素材库，重名自动追加序号，再登记元数据。
  * @param options.folderId 这些文件归属的逻辑文件夹（与 preserveTree 互斥：保留目录树时由拖入根决定）
  * @param options.preserveTree 为 true 时按每个文件的相对目录段建逻辑文件夹树：

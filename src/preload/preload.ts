@@ -148,6 +148,7 @@ const api: DesktopApi = {
     foldersMove: (id, parentId) => ipcRenderer.invoke('materials:folders:move', id, parentId),
     foldersDelete: (id) => ipcRenderer.invoke('materials:folders:delete', id),
     list: (query) => ipcRenderer.invoke('materials:list', query),
+    sync: () => ipcRenderer.invoke('materials:sync'),
     tags: () => ipcRenderer.invoke('materials:tags'),
     update: (id, input) => ipcRenderer.invoke('materials:update', id, input),
     remove: (id) => ipcRenderer.invoke('materials:remove', id),

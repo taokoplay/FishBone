@@ -36,7 +36,7 @@ import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
 import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
-import { expandMaterialImportPaths, importMaterialFiles, migrateMaterialsToGlobal, trashMaterialFile, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
+import { expandMaterialImportPaths, importMaterialFiles, migrateMaterialsToGlobal, syncMaterialLibrary, trashMaterialFile, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
 import { getMaterialDetails } from './material-metadata'
 import { importProjectFolder, inspectProjectFolder, type ImportFolderInput } from './project-import'
 import { McpService } from './mcp/mcp-service'
@@ -450,6 +450,8 @@ function registerIpc(): void {
   /* ── 素材收藏：全局文件本体在应用级素材库，数据库只存元数据 ── */
   ipcMain.handle('materials:list', (_event, query?: { tag?: string; kind?: string; query?: string }) =>
     database.listMaterials(query as Parameters<ProjectDatabase['listMaterials']>[0]))
+  ipcMain.handle('materials:sync', () =>
+    syncMaterialLibrary(database, userDataDir, appSettings.materialLibraryPath()))
   ipcMain.handle('materials:tags', () => database.listMaterialTags())
   ipcMain.handle('materials:update', (_event, id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }) =>
     tracked({ domain: 'materials', subject: 'material', action: 'update', projectId: undefined }, () =>

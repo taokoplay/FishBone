@@ -302,6 +302,8 @@ export interface DesktopApi {
     foldersDelete(id: string): Promise<void>
     /** 全局素材列表：folderId null=仅未分组 / undefined=全部；筛选在数据层完成 */
     list(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Promise<Material[]>
+    /** 扫描素材收藏目录，登记外部放入的文件并同步真实目录树 */
+    sync(): Promise<{ added: Material[]; folders: number }>
     /** 全局标签云：按次数降序 */
     tags(): Promise<Array<{ tag: string; count: number }>>
     update(id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }): Promise<Material | null>

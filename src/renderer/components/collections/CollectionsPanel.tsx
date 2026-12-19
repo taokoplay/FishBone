@@ -198,19 +198,23 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
     return () => window.removeEventListener('keydown', onKey, true)
   }, [lightbox])
 
-  const reload = useCallback(() => {
+  const reload = useCallback((syncLibrary = false) => {
     setLoading(true)
-    Promise.all([
+    const sync = syncLibrary && window.desktopApi?.materials.sync
+      ? window.desktopApi.materials.sync()
+      : Promise.resolve(null)
+    sync.then(() => Promise.all([
       window.desktopApi?.materials.list(),
       window.desktopApi?.materials.folders(),
-    ]).then(([rows, flds]) => {
+    ])).then(([rows, flds]) => {
       setMaterials(rows ?? [])
       setFolders(flds ?? [])
     }).catch(() => undefined).finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
-    reload()
+    /* 首次进入时把用户直接放进 Asset/Collect 的真实文件也登记进列表。 */
+    reload(true)
     const onChanged = () => reload()
     window.addEventListener(MATERIALS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(MATERIALS_CHANGED_EVENT, onChanged)
