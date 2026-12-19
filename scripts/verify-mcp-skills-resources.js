@@ -66,11 +66,22 @@ async function verifySourceResources() {
     assert.match(text, /明确登记与提议二选一/)
     assert.match(text, /已知当前 App 和技能版本时不用反复自检/)
     assert.match(text, /侧车存在且指纹匹配/)
+    assert.match(text, /自动预读项目记忆/)
+    assert.match(text, /项目确定后立即调用 `get_project_context\(\{ project \}\)`/)
+    assert.match(text, /`memory` 为 `null` 时继续处理/)
     assert.equal((await client.readResource({ uri: entry })).contents[0].text, text, '旧入口 URI 保持兼容')
     assert.equal(resources.find(({ uri }) => uri === entry)._meta.sha256,
       createHash('sha256').update(text).digest('hex'), '入口指纹仍只计算 SKILL.md')
     const references = resources.filter(({ uri }) => uri.startsWith(`${entry}/references/`))
-    assert.equal(references.length, 6, '只列出六个显式白名单专题')
+    const expectedReferenceNames = [
+      'appstore-copy.md', 'connection.md', 'knowledge.md', 'maintenance.md',
+      'tasks.md', 'versions.md', 'workflows.md',
+    ]
+    assert.deepEqual(
+      references.map(({ uri }) => uri.split('/').pop()).sort(),
+      expectedReferenceNames.sort(),
+      '只列出显式白名单专题',
+    )
     for (const reference of references) {
       const result = await client.readResource({ uri: reference.uri })
       assert.equal(result.contents[0].text,
