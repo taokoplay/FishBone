@@ -197,15 +197,17 @@ export const MATERIAL_STATUS_SELECTED = '已选用'
 export const MATERIAL_STATUS_ARCHIVED = '已归档'
 export const MATERIAL_STATUS_VALUES = [MATERIAL_STATUS_TODO, MATERIAL_STATUS_SELECTED, MATERIAL_STATUS_ARCHIVED] as const
 export const MATERIAL_STATUS_DEFAULT = MATERIAL_STATUS_TODO
+/** 素材收藏的全局归属值：保留旧表 projectId 列，但不再绑定任何项目。 */
+export const MATERIAL_GLOBAL_PROJECT_ID = ''
 
-/** 收藏素材：文件本体存项目文件夹下的素材库，库里只存元数据与相对路径 */
+/** 收藏素材：文件本体存应用级全局素材目录，库里只存元数据与相对路径。 */
 export interface Material {
   id: string
-  /** 所属项目 id */
+  /** 旧版本兼容字段；全局收藏新数据固定为空字符串。 */
   projectId: string
   /** 所属素材文件夹 id；null = 未分组（直接在素材库根） */
   folderId?: string | null
-  /** 相对素材库根目录的路径（含文件名；素材库根 = 项目文件夹/素材库） */
+  /** 相对素材收藏目录的路径（含文件名；根目录默认为默认项目目录/Asset/Collect，可在设置中迁移） */
   relPath: string
   /** 文件名（含扩展名） */
   name: string
@@ -274,7 +276,6 @@ export interface MaterialDetails {
 }
 
 export interface MaterialInput {
-  projectId: string
   relPath: string
   name: string
   kind?: MaterialKind

@@ -104,6 +104,16 @@ export type ProjectFolderInspection =
   | { ok: true; directory: string; detected: DetectedProjectFolder; alreadyRegistered: { id: string; name: string } | null; idTaken: { id: string; name: string } | null }
   | { ok: false; error: string }
 
+/** 应用级收藏目录快照；默认路径会跟随默认项目目录，显式迁移后固定。 */
+export interface CollectionPathInfo {
+  materials: string
+  projects: string
+  materialsDefault: string
+  projectsDefault: string
+  materialsCustom: boolean
+  projectsCustom: boolean
+}
+
 export interface ProjectImportInput {
   directory: string
   name?: string
@@ -282,38 +292,52 @@ export interface DesktopApi {
     pickFiles(): Promise<{ ok: true; files: Array<{ name: string; dataBase64: string; mime: string }>; skipped: string[] }>
   }
   materials: {
-    /** 素材文件夹列表（含计数与封面素材 id，按创建序） */
-    folders(projectId: string): Promise<MaterialFolder[]>
-    foldersCreate(projectId: string, name: string, parentId?: string | null): Promise<{ id: string; name: string }>
+    /** 全局素材文件夹列表（含计数与封面素材 id，按创建序） */
+    folders(): Promise<MaterialFolder[]>
+    foldersCreate(name: string, parentId?: string | null): Promise<{ id: string; name: string }>
     foldersRename(id: string, name: string): Promise<boolean>
+    /** 把文件夹（连同子树）移到另一个文件夹下；parentId 为 null 表示移到根级。目标在自己子树内时返回 false。 */
+    foldersMove(id: string, parentId: string | null): Promise<boolean>
     /** 删除文件夹，其下素材退回未分组 */
     foldersDelete(id: string): Promise<void>
-    /** 素材列表：folderId null=仅未分组 / undefined=全部；标签精确 / 类型 / 关键词筛选在数据层完成 */
-    list(projectId: string, query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Promise<Material[]>
-    /** 标签云：项目内素材标签聚合计数，按次数降序 */
-    tags(projectId: string): Promise<Array<{ tag: string; count: number }>>
+    /** 全局素材列表：folderId null=仅未分组 / undefined=全部；筛选在数据层完成 */
+    list(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Promise<Material[]>
+    /** 全局标签云：按次数降序 */
+    tags(): Promise<Array<{ tag: string; count: number }>>
     update(id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }): Promise<Material | null>
     /** 删除素材记录；文件移入素材库/.trash 可恢复 */
     remove(id: string): Promise<{ ok: true }>
-    /** 素材库根目录（项目文件夹/素材库）；项目无存储目录时 root 为 null */
-    libraryRoot(projectId: string): Promise<{ root: string | null; exists: boolean }>
+    /** 素材库根目录；应用启动后可按需创建 */
+    libraryRoot(): Promise<{ root: string; exists: boolean }>
+    /** 素材库设置页信息：当前路径、默认路径与是否显式迁移过 */
+    libraryInfo(): Promise<{ root: string; exists: boolean; defaultRoot: string; custom: boolean }>
+    /** 将素材库迁移到所选父目录下的 FishboneLib，并同步更新应用设置 */
+    migrateLibrary(selectedBase: string): Promise<{ ok: true; root: string; moved: number } | { ok: false; error: string }>
     /** 在 Finder 打开素材库根目录 */
-    revealRoot(projectId: string): Promise<{ ok: boolean; error?: string }>
+    revealRoot(): Promise<{ ok: boolean; error?: string }>
     /** 文件选择器导入（多选）：拷贝进素材库后登记元数据 */
-    pickImport(projectId: string, tags?: string[], folderId?: string | null):
+    pickImport(tags?: string[], folderId?: string | null):
       Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
     /** 侧栏树上传：pickFolder=true 选文件夹递归导入；否则文件多选 */
-    pickImportInto(projectId: string, pickFolder: boolean, folderId?: string | null):
+    pickImportInto(pickFolder: boolean, folderId?: string | null):
       Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
     /** 拖拽导入：渲染层用 webUtils 取到的文件路径列表 */
-    importPaths(projectId: string, paths: string[], tags?: string[], folderId?: string | null):
+    importPaths(paths: string[], tags?: string[], folderId?: string | null):
       Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
     /** 在 Finder 中显示素材文件 */
     reveal(id: string): Promise<{ ok: boolean; error?: string }>
     /** 素材文件的 fishbone-media URL（HEIC 由协议内转 JPEG）；missing = 文件已不在磁盘 */
     mediaUrl(id: string): Promise<{ url: string | null; missing: boolean }>
+    /** 批量取媒体 URL：一次往返返回 id → URL（null = 文件已不在磁盘） */
+    mediaUrls(ids: string[]): Promise<Record<string, string | null>>
     /** 抽屉元数据：按文件格式解析（ffprobe），附图片主色、创建人与文件时间 */
     details(id: string): Promise<MaterialDetails | null>
+  }
+  collections: {
+    /** 读取素材收藏和项目收藏的当前目录及默认目录。 */
+    paths(): Promise<CollectionPathInfo>
+    /** 修改一个收藏目录；素材目录会由主进程迁移现有文件。 */
+    setPath(kind: 'materials' | 'projects', directory: string): Promise<{ ok: true; paths: CollectionPathInfo } | { ok: false; error: string }>
   }
   tasks: {
     /** 任务清单（需求 / BUG）分页：排序、筛选、分页由数据层完成 */

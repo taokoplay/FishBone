@@ -7,6 +7,8 @@ import { Modal } from './Modal'
 
 interface Props {
   onImported: (result: Extract<ProjectImportResult, { ok: true }>['result']) => void
+  /** 是否启用窗口级项目文件夹拖放识别。 */
+  enabled?: boolean
 }
 
 interface PendingDrop {
@@ -20,7 +22,7 @@ interface PendingDrop {
  * - 目录已被登记 → 直接切到该项目，不弹确认
  * - 有 .fishbone/project.json → 文案强调「恢复」，沿用原 id
  */
-export function FolderDropZone({ onImported }: Props) {
+export function FolderDropZone({ onImported, enabled = true }: Props) {
   const [dragging, setDragging] = useState(false)
   const [pending, setPending] = useState<PendingDrop | null>(null)
   const [name, setName] = useState('')
@@ -30,6 +32,12 @@ export function FolderDropZone({ onImported }: Props) {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (!enabled) {
+      setDragging(false)
+      setPending(null)
+      return
+    }
+
     let depth = 0
     const hasDirectory = (event: DragEvent): boolean => {
       const items = event.dataTransfer?.items
@@ -90,7 +98,7 @@ export function FolderDropZone({ onImported }: Props) {
       window.removeEventListener('drop', onDrop)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [enabled])
 
   const confirm = async () => {
     if (!pending) return

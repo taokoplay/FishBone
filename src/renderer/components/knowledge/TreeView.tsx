@@ -3,7 +3,10 @@ import React from 'react'
 import type { VaultDocEntry } from '../../../shared/models'
 import type { VaultAccess } from '../../../shared/vault-permissions'
 import type { TreeDir } from './tree'
+import { TreeDirs, TREE_GUIDE } from '../common/TreeDirs'
 import { docSmall, folderSmall, imageGlyph, videoGlyph, textGlyph, fileGlyph, denyReadGlyph, denyWriteGlyph } from './icons'
+
+export { TREE_GUIDE }
 
 /** 树行上的 MCP 访问限制标记：只在已开启时渲染，继承来的锁降透明度 */
 function LockMarks({ access }: { access?: VaultAccess }) {
@@ -32,37 +35,54 @@ function LockMarks({ access }: { access?: VaultAccess }) {
 }
 
 export function FolderOption({
-  node, depth, selected, onSelect,
+  node, depth, selected, onSelect, onDragOver, onDragLeave, onDrop, isDropTarget, baseIndent = 8,
 }: {
   node: TreeDir
   depth: number
   selected: string
   onSelect: (path: string) => void
+  /** 可选的拖放目标回调；知识库原有调用方不传时保持原行为。 */
+  onDragOver?: (path: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 可选的拖离回调；知识库原有调用方不传时保持原行为。 */
+  onDragLeave?: (path: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 可选的拖放完成回调；知识库原有调用方不传时保持原行为。 */
+  onDrop?: (path: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 判断当前树行是否正在接收拖放，用于显示目标高亮。 */
+  isDropTarget?: (path: string) => boolean
+  /** 第一级行距左缘的缩进；素材树用更紧的 4px，知识库不传时沿用 8px。 */
+  baseIndent?: number
 }) {
   return (
     <>
       <button
         type="button"
-        className={`kb-dir-option${selected === node.path ? ' active' : ''}`}
-        style={{ paddingLeft: 8 + depth * 14 }}
+        className={`kb-dir-option${selected === node.path ? ' active' : ''}${isDropTarget?.(node.path) ? ' drop-target' : ''}`}
+        style={{ paddingLeft: baseIndent + depth * 14 }}
         onClick={() => onSelect(node.path)}
+        onDragOver={(event) => onDragOver?.(node.path, event)}
+        onDragLeave={(event) => onDragLeave?.(node.path, event)}
+        onDrop={(event) => onDrop?.(node.path, event)}
       >
         <span className="kb-dir-option-icon">{folderSmall}</span>
         {node.name}
       </button>
       {node.dirs.map((child) => (
-        <FolderOption key={child.path} node={child} depth={depth + 1} selected={selected} onSelect={onSelect} />
+        <FolderOption
+          key={child.path}
+          node={child}
+          depth={depth + 1}
+          selected={selected}
+          onSelect={onSelect}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+          isDropTarget={isDropTarget}
+          baseIndent={baseIndent}
+        />
       ))}
     </>
   )
 }
-
-/**
- * 每级缩进，同时决定引导线位置：.kb-children 每层往右挪这么多，竖线就落在上一级箭头下方；
- * 行按钮用等量的负 margin 抵消回去，内容再用 paddingLeft 自左摆放。
- * 两处必须用同一个值，否则箭头中心与竖线会逐级错开。
- */
-export const TREE_GUIDE = 16
 
 export function TreeView({
   node, depth, activePath, collapsed, forceOpen, onToggle, onPick, onPickFile, onContextMenu, access,
@@ -85,46 +105,34 @@ export function TreeView({
 
   return (
     <>
-      {node.dirs.map((dir) => {
-        const isCollapsed = !forceOpen && collapsed.has(dir.path)
-        return (
-          <div key={dir.path} className="kb-dir-group">
-            <button
-              className="kb-dir"
-              style={rowStyle}
-              onClick={() => onToggle(dir.path)}
-              onContextMenu={(event) => onContextMenu(dir.path, 'dir', event)}
-            >
-              <svg
-                className={`kb-caret-svg${isCollapsed ? '' : ' open'}`}
-                height="12" viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-              >
-                <path d="m9 6 6 6-6 6" />
-              </svg>
-              <span className="kb-node-icon folder">{folderSmall}</span>
-              <span className="kb-dir-name">{dir.name}</span>
-              <LockMarks access={access?.(dir.path)} />
-            </button>
-            {!isCollapsed && (
-              <div className="kb-children">
-                <TreeView
-                  node={dir}
-                  depth={depth + 1}
-                  activePath={activePath}
-                  collapsed={collapsed}
-                  forceOpen={forceOpen}
-                  onToggle={onToggle}
-                  onPick={onPick}
-                  onPickFile={onPickFile}
-                  onContextMenu={onContextMenu}
-                  access={access}
-                />
-              </div>
-            )}
-          </div>
-        )
-      })}
+      {/* 目录行复用公共 TreeDirs；知识库里点击整行即切换展开。
+          每个目录展开后的内容（子目录 + 该层文件）由 renderChildren 回调交给 TreeView 自己递归，
+          目录与文件仍在同一个 .kb-children 容器里，引导线连续。 */}
+      <TreeDirs
+        node={node}
+        depth={depth}
+        collapsed={collapsed}
+        forceOpen={forceOpen}
+        onToggle={onToggle}
+        onContextMenu={(path, event) => onContextMenu(path, 'dir', event)}
+        nodeProps={(path) => ({ tail: <LockMarks access={access?.(path)} /> })}
+        /* 知识库：目录下没有子目录但有文档时仍要能展开看到文件行 */
+        isExpandable={(dir) => dir.dirs.length > 0 || dir.files.length > 0}
+        renderChildren={(dir) => (
+          <TreeView
+            node={dir}
+            depth={depth + 1}
+            activePath={activePath}
+            collapsed={collapsed}
+            forceOpen={forceOpen}
+            onToggle={onToggle}
+            onPick={onPick}
+            onPickFile={onPickFile}
+            onContextMenu={onContextMenu}
+            access={access}
+          />
+        )}
+      />
       {node.files.map((file) => {
         const kind = file.kind ?? 'doc'
         const icon = kind === 'image'

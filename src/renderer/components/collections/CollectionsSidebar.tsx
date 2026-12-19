@@ -17,7 +17,7 @@ export const MATERIALS_CHANGED_EVENT = 'fb:materials-changed'
 export const emitMaterialsChanged = () => window.dispatchEvent(new Event(MATERIALS_CHANGED_EVENT))
 
 /** 子板块标签按读取时的语言生成，不改变路由值与当前选择。 */
-const VIEW_LABEL: Record<CollectionsView, string> = { get materials() { return t('savedAssets') }, get projects() { return t('savedApps') } }
+export const VIEW_LABEL: Record<CollectionsView, string> = { get materials() { return t('savedAssets') }, get projects() { return t('savedApps') } }
 
 /** 树节点事件：面板据此切换选中文件夹 / 触发上传 */
 export const MATERIAL_TREE_EVENT = 'fb:material-tree-action'
@@ -30,15 +30,14 @@ const FolderGlyph = ({ open = false }: { open?: boolean }) => (
 )
 
 export function CollectionsSidebar({
-  projectId,
   view,
   onView,
   folders,
   materials,
   activeFolder,
   onFolder,
+  onMoveMaterial,
 }: {
-  projectId: string | null
   view: CollectionsView
   onView: (view: CollectionsView) => void
   /** 文件夹列表（面板加载后下发，保证两栏同源） */
@@ -48,6 +47,8 @@ export function CollectionsSidebar({
   /** 当前选中文件夹 id；null = 全部素材（含未分组） */
   activeFolder: string | null
   onFolder: (id: string | null) => void
+  /** 侧栏文件夹接收素材拖放后的移动操作。 */
+  onMoveMaterial: (materialId: string, folderId: string | null) => Promise<void>
 }) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -69,10 +70,10 @@ export function CollectionsSidebar({
 
   const submitFolder = async () => {
     const name = createName.trim()
-    if (!name || !projectId) return
+    if (!name) return
     setCreating(true)
     try {
-      const created = await window.desktopApi?.materials.foldersCreate(projectId, name, createDir || null)
+      const created = await window.desktopApi?.materials.foldersCreate(name, createDir || null)
       if (created?.id) {
         setCreateOpen(false)
         setCreateName('')
@@ -188,6 +189,14 @@ export function CollectionsSidebar({
             onCreate={() => void submitFolder()}
             onCreateClose={() => setCreateOpen(false)}
             creating={creating}
+            onMoveMaterial={onMoveMaterial}
+            onCreateSubfolder={(parentFolderId) => {
+              setSearchOpen(false)
+              setCreateName('')
+              setCreateDir(parentFolderId)
+              setCreateOpen(true)
+            }}
+            onImportInto={(folderId) => window.dispatchEvent(new CustomEvent(MATERIAL_TREE_EVENT, { detail: { action: 'upload-files', folderId } }))}
           />
         </>
       ) : (

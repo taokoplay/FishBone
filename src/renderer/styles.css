@@ -1372,6 +1372,12 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 /* 知识库页面自带内边距，让内容区不再额外留白，分割线可直到底部 */
 .module-body:has(> .kb) { padding: 0; overflow: hidden; }
 
+/* 收藏页自带内容边距，避免与 module-body 的通用留白叠加。 */
+.module-body:has(> .collections) {
+  padding: 6px 8px 10px;
+  overflow: hidden;
+}
+
 /* 甘特页：横向滚动条距底部留 20px */
 .module-body:has(.g2-list) { padding-bottom: 20px; }
 
@@ -1552,6 +1558,8 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   transition: transform 0.14s ease;
 }
 .kb-caret-svg.open { transform: rotate(90deg); }
+/* 叶子目录的箭头占位：与真实箭头同宽，保证文件夹图标列对齐 */
+.kb-caret-blank { visibility: hidden; }
 
 .kb-side-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
 .kb-foot-btn {
@@ -8711,11 +8719,61 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   min-height: 0;
   overflow-y: auto;
   /* 靠左靠上：留白收紧 */
-  padding: 8px 16px 24px;
+  padding: 4px 6px 10px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   border-radius: var(--work-radius, 14px);
+  scrollbar-width: thin;
+}
+
+/* 素材库工具栏固定在滚动内容顶部，避免搜索和筛选随图片一起离开视口。 */
+.collections > .calls-head {
+  position: sticky;
+  top: -4px;
+  z-index: 4;
+  flex: none;
+  margin-top: -4px;
+  padding-top: 4px;
+  padding-bottom: 8px;
+  background: var(--surface);
+}
+
+/* 收藏页滚动条保持可见但不抢内容宽度，适配浅色/深色主题。 */
+.collections,
+.collections-tags,
+.mat-tree {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink) 26%, transparent) transparent;
+}
+
+.collections::-webkit-scrollbar,
+.collections-tags::-webkit-scrollbar,
+.mat-tree::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.collections::-webkit-scrollbar-track,
+.collections-tags::-webkit-scrollbar-track,
+.mat-tree::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.collections::-webkit-scrollbar-thumb,
+.collections-tags::-webkit-scrollbar-thumb,
+.mat-tree::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+  background-clip: padding-box;
+}
+
+.collections::-webkit-scrollbar-thumb:hover,
+.collections-tags::-webkit-scrollbar-thumb:hover,
+.mat-tree::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+  background-clip: padding-box;
 }
 .collections.drag-over::after {
   content: attr(data-drop-label);
@@ -8746,8 +8804,25 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .collections-search::placeholder { color: var(--muted); }
 /* 素材工具条：搜索、筛选留左，合并后的「新建」菜单推到最右 */
 .collections-toolbar { flex: 1; }
+/* 工具条按钮统一浅灰底（筛选 / 类型 / 评分 / 排序 / 视图 / 新建） */
+.collections-toolbar .set-btn { background: var(--fill); font-weight: 500; padding: 0 8px; }
+.collections-toolbar .set-btn:hover { background: var(--fill-hover); }
+.collections-toolbar .set-btn.active,
+.collections-toolbar .collections-filter-btn.active { background: var(--fill); color: var(--ink); font-weight: 600; }
 .collections-new-wrap { display: inline-flex; margin-left: auto; }
 .collections-new-btn svg { color: var(--muted); }
+/* 工具条：筛选 / 排序 / 视图 三个入口；筛选生效时按钮高亮并带计数 */
+.collections-filter-btn.active { color: var(--ink); border-color: var(--ink-3, #b9b9b9); background: var(--fill); }
+.collections-filter-count {
+  margin-left: 4px; padding: 0 5px; border-radius: 999px; min-width: 16px;
+  font-style: normal; font-size: 10.5px; line-height: 16px; text-align: center;
+  background: var(--ink); color: var(--panel, #fff);
+}
+.collections-sort-wrap { display: inline-flex; }
+.collections-sort-btn svg { color: var(--muted); }
+/* 类型 / 评分 下拉在生效时高亮，与筛选按钮的激活态一致 */
+.collections-sort-btn.active { color: var(--ink); border-color: var(--ink-3, #b9b9b9); background: var(--fill); }
+.collections-sort-label { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .collections-empty {
   width: min(100%, 640px);
@@ -8797,13 +8872,14 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   overflow: hidden;
   background: var(--fill);
   text-align: left;
-  /* 悬停不产生任何变化：无位移/阴影，光标也保持默认 */
-  cursor: default;
+  /* 素材卡片既可打开详情，也可拖入文件夹归类。 */
+  cursor: grab;
   /* 瀑布流内卡片不跨列断裂；列内间距代替 grid gap */
   break-inside: avoid;
   margin-bottom: 10px;
   width: 100%;
 }
+.mat-card:active { cursor: grabbing; }
 .mat-grid:not(.as-list) .mat-card { background: var(--mat-card-bg); }
 .mat-card.selected::after {
   content: '';
@@ -8956,32 +9032,124 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 /* 文件夹卡片 */
 .mat-folder-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 206px));
+  gap: 14px;
   margin-bottom: 18px;
 }
+/* ── 文件夹卡片（1:1 复刻 one.design 工具卡：后板 → 纸 → 玻璃前面板）── */
 .mat-folder-card {
+  /* 基准尺寸 206×172，缩放时按比例：用 aspect-ratio + 内部百分比定位 */
+  position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--fill);
+  aspect-ratio: 206 / 172;
+  min-width: 0;
+  padding: 15% 6% 7%;
+  border-radius: 22px;
+  background: transparent;
+  color: rgb(241, 241, 241);
   text-align: left;
-  transition: transform .12s ease, box-shadow .12s ease;
+  isolation: isolate;
+  transition: transform .14s ease;
 }
-.mat-folder-card:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0, 0, .08); }
-.mat-folder-cover {
-  aspect-ratio: 16 / 10;
-  display: grid;
-  place-items: center;
-  background: var(--fill-hover);
-  color: var(--muted);
+.mat-folder-card:hover { transform: translateY(-2px); }
+.mat-folder-card.drop-target .mat-folder-glass {
+  background-color: color-mix(in srgb, var(--ink) 30%, rgba(30, 30, 32, .55));
+  box-shadow: 0 0 0 2px var(--ink-3, #b9b9b9) inset;
+}
+.mat-folder-card.drop-target { outline: none; background: transparent; }
+/* 造型层：铺满卡片，所有子层绝对定位 */
+.mat-folder-shape { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+/* 后板：文件夹的背，顶部露出形成 Tab */
+.mat-folder-art {
+  position: absolute; inset: 4.65% 3% 30% 3%;
+  border-radius: 16px;
+}
+/* 纸：封面图，缩进在后板内 */
+.mat-folder-paper {
+  position: absolute; inset: 13.4% 8.7% 27.2% 8.7%;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .04);
   overflow: hidden;
+  transition: transform .4s cubic-bezier(.2, .7, .2, 1);
 }
-.mat-folder-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.mat-folder-meta { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px 10px; min-width: 0; }
-.mat-folder-meta strong { font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mat-folder-meta em { font-style: normal; font-size: 11.5px; color: var(--muted); flex: none; }
+.mat-folder-card:hover .mat-folder-paper { transform: translateY(-2px); }
+.mat-folder-paper-img {
+  position: absolute; inset: 0;
+  border-radius: 8px;
+  background-size: cover; background-position: center;
+  transition: opacity .6s cubic-bezier(.2, .7, .2, 1), transform .6s cubic-bezier(.2, .7, .2, 1);
+}
+/* 玻璃前面板：半透明 + 背景模糊；用 5 层 mask 拼出带 Tab 斜坡的文件夹轮廓（数值取自原版 206×172 基准） */
+.mat-folder-glass {
+  position: absolute; inset: 8.1% 0 0 0;
+  border-radius: 22px;
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-mask-image:
+    linear-gradient(#000, #000),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 30' preserveAspectRatio='none'%3E%3Cpath d='M0 0H2C11 0 14 2 19 10L29 21C34 27 38 29 46 29H48V30H0Z'/%3E%3C/svg%3E"),
+    linear-gradient(#000, #000),
+    linear-gradient(#000, #000),
+    radial-gradient(circle at 0 100%, #000 21.5px, transparent 22px);
+  mask-image:
+    linear-gradient(#000, #000),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 30' preserveAspectRatio='none'%3E%3Cpath d='M0 0H2C11 0 14 2 19 10L29 21C34 27 38 29 46 29H48V30H0Z'/%3E%3C/svg%3E"),
+    linear-gradient(#000, #000),
+    linear-gradient(#000, #000),
+    radial-gradient(circle at 0 100%, #000 21.5px, transparent 22px);
+  -webkit-mask-size: 63px 100%, 48px 30.5px, calc(100% - 22px) 100%, 22px 100%, 22px 22px;
+  mask-size: 63px 100%, 48px 30.5px, calc(100% - 22px) 100%, 22px 100%, 22px 22px;
+  -webkit-mask-position: 0 0, 62px 0, 0 30px, 100% 51px, 100% 30px;
+  mask-position: 0 0, 62px 0, 0 30px, 100% 51px, 100% 30px;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+/* 默认（浅色主题）：浅色玻璃 + 深色文字；深色主题走原版 one.design 配色（上面的默认值） */
+.mat-folder-card { color: var(--ink); }
+.mat-folder-art { background: linear-gradient(rgb(232, 232, 235), rgb(212, 212, 217)); box-shadow: rgba(255, 255, 255, .7) 0 1px 0 0 inset; }
+.mat-folder-glass {
+  background:
+    linear-gradient(rgba(255, 255, 255, .6), rgba(255, 255, 255, .25) 50%, rgba(0, 0, 0, .03)),
+    rgba(250, 250, 252, .55);
+}
+.mat-folder-icon { color: var(--ink); }
+.mat-folder-desc { color: var(--muted); }
+:root[data-theme='dark'] .mat-folder-card { color: rgb(241, 241, 241); }
+:root[data-theme='dark'] .mat-folder-art { background: linear-gradient(rgb(42, 42, 44), rgb(29, 29, 31)); box-shadow: rgba(255, 255, 255, .06) 0 1px 0 0 inset; }
+:root[data-theme='dark'] .mat-folder-glass {
+  background:
+    linear-gradient(rgba(255, 255, 255, .05), rgba(255, 255, 255, .01) 50%, rgba(0, 0, 0, .15)),
+    rgba(30, 30, 32, .55);
+}
+:root[data-theme='dark'] .mat-folder-icon { color: rgb(241, 241, 241); }
+:root[data-theme='dark'] .mat-folder-desc { color: rgba(255, 255, 255, .55); }
+/* 头部图标 + 标题 + 副标题（流式排版，压在玻璃面板上） */
+.mat-folder-head { position: relative; display: flex; align-items: center; height: 20%; }
+.mat-folder-icon {
+  display: grid; place-items: center;
+  width: 34px; height: 34px; border-radius: 12px;
+}
+.mat-folder-title {
+  position: absolute;
+  left: 7%; right: 7%; bottom: 17%;
+  display: block;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.05;
+  color: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mat-folder-desc {
+  position: absolute;
+  left: 7%; bottom: 7%;
+  display: block;
+  margin: 0;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.4;
+}
 
 /* 抽屉：详情页式版式 */
 .mat-preview.natural { aspect-ratio: auto; min-height: 120px; padding: 0; background: transparent; }
@@ -9203,20 +9371,30 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .collections-folders-label, .collections-folder-add, .collections-folders,
 .collections-folder, .collections-folder-glyph, .collections-folder-input { all: unset; }
 
-/* 素材文件夹树（复用知识库 FolderOption 行样式）：计数徽标与根级计数 */
-.mat-tree .kb-dir-option { position: relative; padding-right: 30px; }
+/* 素材文件夹树：目录行来自公共 TreeDirs（.kb-dir / .kb-children），这里只调视觉与计数徽标 */
+.mat-tree { --list-row-gap: 1px; }
+.mat-tree .kb-dir {
+  height: 28px;
+  font-weight: 400;
+  font-size: 12.5px;
+  padding-right: 6px;
+}
+.mat-tree .kb-dir:hover { background: var(--fill-hover); color: var(--ink); }
+.mat-tree .kb-dir.active { background: var(--surface); color: var(--ink); font-weight: 600; }
+.mat-tree .kb-dir.drop-target { outline: 2px solid var(--ink-3, #b9b9b9); outline-offset: -2px; background: var(--chrome-active); }
+.mat-tree .kb-children { border-left-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+/* 根行「所有素材」不在树里；叶子目录不留箭头占位，根行也与叶子图标列对齐 */
+.mat-tree-root { padding-left: 10px; }
+/* 计数徽标：行内尾部，名称与数字同一行 */
 .mat-tree-root-count, .mat-tree-badge {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  margin-left: auto;
+  padding-left: 8px;
   font-style: normal;
   font-size: 11.5px;
   color: var(--muted);
+  pointer-events: none;
 }
-.mat-tree-badge { position: static; transform: none; margin-left: auto; }
-.mat-tree .kb-dir-option { display: flex; align-items: center; }
-.mat-tree .kb-dir-option .kb-dir-option-icon { margin-right: 0; }
+.mat-tree .kb-dir.active .mat-tree-badge { color: var(--ink-2); }
 
 /* ── 素材视图偏好面板（筛选按钮）与列表布局 ── */
 .mat-pref { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
@@ -9238,6 +9416,23 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   text-align: center;
 }
 .mat-pref-seg.active { background: var(--panel, #fff); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+/* 筛选面板：标签 / 类型用可多选的 chip，评分沿用分段按钮 */
+.mat-pref-row-col { flex-direction: column; align-items: flex-start; gap: 8px; }
+.mat-pref-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mat-pref-chip {
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--fill);
+  font-size: 12px; color: var(--ink-2);
+}
+.mat-pref-chip:hover { border-color: var(--ink-3, #b9b9b9); color: var(--ink); }
+.mat-pref-chip.on { background: var(--ink); border-color: var(--ink); color: var(--panel, #fff); }
+.mat-pref-hint { font-size: 12px; color: var(--muted); }
+/* 最低评分分段条：6 档并排不换行，星标窄间距，避免撑出面板 */
+.mat-pref-row-rating { align-items: flex-start; }
+.mat-rating-seg { flex: 1; justify-content: space-between; flex-wrap: nowrap; }
+.mat-rating-seg .mat-pref-seg { flex: 1; min-width: 0; padding: 0 6px; white-space: nowrap; }
+.mat-rating-stars { font-size: 10px; letter-spacing: -1px; }
+.mat-rating-any { font-size: 11px; }
 .mat-pref-ratio { display: inline-flex; align-items: center; justify-content: center; padding: 0 12px; }
 
 .mat-pref-switch {

@@ -74,7 +74,7 @@ function checkLegacy(db) {
 async function checkPaths(kind) {
   const db = open(kind, `${kind}-paths.sqlite`) // 新库必须在未注入状态下验证全局池。
   const { createProjectInDefaultFolder, ensureProjectFolder, projectManifestContents } = require('../src/main/project-folder.ts') // 复用真实目录创建逻辑。
-  const { materialLibraryRoot, importMaterialFiles } = require('../src/main/materials.ts') // 素材路径必须继续用固定中文目录名。
+  const { materialLibraryRoot, importMaterialFiles, migrateMaterialsToGlobal, materialAbsPath, materialLibraryDestination } = require('../src/main/materials.ts') // 素材路径必须继续使用固定的应用级默认目录名。
   const empty = db.createProject({ name: 'MCP 空项目' }, { seedSampleData: false, sampleLocale: 'en' }) // 即使带语言也不能绕过禁用开关。
   const imported = db.importProject({ id: `${kind}-import`, name: '用户导入', types: ['Windows 桌面端'] }) // 导入不能种示例。
   const folder = await createProjectInDefaultFolder(db, path.join(root, kind), { name: '中文项目' }) // 与 MCP 默认目录分支使用相同入口。
@@ -102,13 +102,71 @@ async function checkPaths(kind) {
   assert.equal(manifest.name, '中文项目')
   assert.equal('sampleLocale' in manifest, false)
   assert.equal('sampleLocale' in JSON.parse(projectManifestContents({ id: 'fixture' })), false)
-  assert.equal(materialLibraryRoot(db, folder.id), path.join(folder.directory, '素材库'))
+  assert.equal(materialLibraryRoot(root), path.join(root, 'FishboneLib'))
   const input = path.join(root, `${kind}-用户原文.txt`) // 测试素材原文不受语言影响。
   fs.writeFileSync(input, 'English 原文')
-  await importMaterialFiles(db, folder.id, [input])
-  assert.equal(fs.readFileSync(path.join(folder.directory, '素材库', path.basename(input)), 'utf8'), 'English 原文')
-  assert.equal(fs.existsSync(path.join(folder.directory, 'Materials')), false)
+  await importMaterialFiles(db, root, [{ path: input, dir: [] }])
+  assert.equal(fs.readFileSync(path.join(root, 'FishboneLib', path.basename(input)), 'utf8'), 'English 原文')
+  const legacyName = `${kind}-legacy.txt`
+  const legacyRoot = path.join(root, '素材库')
+  fs.mkdirSync(legacyRoot, { recursive: true })
+  fs.writeFileSync(path.join(legacyRoot, legacyName), '旧素材')
+  const legacy = db.createMaterial({ relPath: legacyName, name: legacyName, kind: 'other', size: 3, source: 'manual' })
+  const movedRoot = materialLibraryDestination(path.join(root, `${kind}-custom`))
+  await migrateMaterialsToGlobal(db, root, movedRoot)
+  assert.equal(fs.readFileSync(path.join(movedRoot, path.basename(input)), 'utf8'), 'English 原文')
+  assert.equal(fs.readFileSync(path.join(movedRoot, legacyName), 'utf8'), '旧素材')
+  assert.equal(materialAbsPath(db, root, legacy, movedRoot), path.join(movedRoot, legacyName))
+  const customInput = path.join(root, `${kind}-custom-import.txt`)
+  fs.writeFileSync(customInput, '自定义位置')
+  await importMaterialFiles(db, root, [{ path: customInput, dir: [] }], { libraryPath: movedRoot })
+  assert.equal(fs.readFileSync(path.join(movedRoot, path.basename(customInput)), 'utf8'), '自定义位置')
+  assert.equal(fs.existsSync(path.join(folder.directory, 'FishboneLib')), false)
   assert.equal((await ensureProjectFolder(path.join(root, kind), '真实中文目录')).path, path.join(root, kind, '真实中文目录'))
+}
+
+/** 注入第二次文件搬运失败，验证迁移会恢复已移动文件和数据库中的旧项目归属。 */
+async function checkMaterialMigrationRollback(kind) {
+  const db = open(kind, `${kind}-material-rollback.sqlite`)
+  const { migrateMaterialsToGlobal } = require('../src/main/materials.ts')
+  const rollbackRoot = path.join(root, `${kind}-rollback`)
+  const projectDirectory = path.join(rollbackRoot, '历史项目')
+  const defaultRoot = path.join(rollbackRoot, 'FishboneLib')
+  const legacyProjectRoot = path.join(projectDirectory, 'FishboneLib')
+  const targetRoot = path.join(rollbackRoot, '新位置', 'FishboneLib')
+  fs.mkdirSync(legacyProjectRoot, { recursive: true })
+  fs.mkdirSync(defaultRoot, { recursive: true })
+  const project = db.createProject({ name: '历史项目', directory: projectDirectory }, { seedSampleData: false })
+  const historicalName = `${kind}-历史.txt`
+  const currentName = `${kind}-当前.txt`
+  fs.writeFileSync(path.join(legacyProjectRoot, historicalName), '历史文件')
+  fs.writeFileSync(path.join(defaultRoot, currentName), '当前文件')
+  const historical = db.createMaterial({ relPath: historicalName, name: historicalName, kind: 'other', size: 4, source: 'manual' })
+  const current = db.createMaterial({ relPath: currentName, name: currentName, kind: 'other', size: 4, source: 'manual' })
+  if (kind === 'sqlite') {
+    db.storage.db.prepare('UPDATE db_materials SET projectId = ? WHERE id = ?').run(project.id, historical.id)
+  } else {
+    db.storage.materials.find(item => item.id === historical.id).projectId = project.id
+  }
+  const originalRename = fs.promises.rename
+  let renameCalls = 0
+  fs.promises.rename = async (...args) => {
+    renameCalls += 1
+    if (renameCalls === 2) throw new Error('注入迁移失败')
+    return originalRename(...args)
+  }
+  try {
+    await assert.rejects(() => migrateMaterialsToGlobal(db, rollbackRoot, targetRoot), /注入迁移失败/)
+  } finally {
+    fs.promises.rename = originalRename
+  }
+  assert.equal(fs.readFileSync(path.join(legacyProjectRoot, historicalName), 'utf8'), '历史文件')
+  assert.equal(fs.readFileSync(path.join(defaultRoot, currentName), 'utf8'), '当前文件')
+  assert.equal(fs.existsSync(path.join(targetRoot, historicalName)), false)
+  assert.equal(fs.existsSync(path.join(targetRoot, currentName)), false)
+  assert.equal(db.getMaterial(historical.id).projectId, project.id)
+  assert.equal(db.getMaterial(historical.id).relPath, historicalName)
+  assert.equal(db.getMaterial(current.id).relPath, currentName)
 }
 
 /** 构造已有中文设备、分类与用户任务的 SQLite 夹具，验证重启与一次性补例保持原行为。 */
@@ -309,6 +367,7 @@ async function main() {
     for (const kind of ['sqlite', 'memory']) {
       checkLegacy(open(kind, `${kind}-legacy.sqlite`))
       await checkPaths(kind)
+      await checkMaterialMigrationRollback(kind)
       await checkMcpCreation(kind)
       if (!process.argv.includes('--legacy-only')) checkLocales(kind)
       console.log(`PASS ${kind}: 默认示例、禁用示例、导入、真实目录、MCP 实际调用${process.argv.includes('--legacy-only') ? '' : '、中英创建/业务值/用户内容'}`)

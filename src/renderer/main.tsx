@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
 import { PROJECT_TYPES, VERSION_STATUS_LABELS, isProjectIconUrl, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment, type MaterialFolder, type Material } from '../shared/models'
-import type { McpToolProfile } from '../shared/desktop-api'
+import type { CollectionPathInfo, McpToolProfile } from '../shared/desktop-api'
 import { SkillCompatibility, useMcpSettings } from './components/SkillCompatibility'
 import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
 import { IconCloudDownload } from '@tabler/icons-react'
@@ -132,7 +132,7 @@ import { ProjectGlyphActive, ProjectGlyphIdle } from './components/common/Projec
 import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { CollectionsGlyph } from './components/collections/CollectionsGlyph'
-import { CollectionsSidebar, type CollectionsView } from './components/collections/CollectionsSidebar'
+import { CollectionsSidebar, MATERIALS_CHANGED_EVENT, VIEW_LABEL, type CollectionsView } from './components/collections/CollectionsSidebar'
 import { CollectionsPanel } from './components/collections/CollectionsPanel'
 import { InspirationPool } from './components/inspirations/InspirationPool'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
@@ -426,6 +426,15 @@ function App(): React.JSX.Element {
   const [collectionFolders, setCollectionFolders] = useState<MaterialFolder[]>([])
   const [collectionAllCount, setCollectionAllCount] = useState(0)
   const [collectionMaterials, setCollectionMaterials] = useState<Material[]>([])
+  /** 收藏素材拖入文件夹后的统一更新入口，成功后通知面板和侧栏刷新。 */
+  const moveCollectionMaterial = async (materialId: string, folderId: string | null) => {
+    try {
+      const updated = await window.desktopApi?.materials.update(materialId, { folderId })
+      if (updated) window.dispatchEvent(new Event(MATERIALS_CHANGED_EVENT))
+    } catch {
+      /* 拖放失败不应产生未处理 Promise；素材仍保留在原文件夹。 */
+    }
+  }
   /** 需求 id → 标题（灵感卡片菜单显示 @需求名） */
   const [requirementNames, setRequirementNames] = useState<Record<string, string>>({})
   /* 项目概况页：当前项目灵感（KPI 计数 + 「灵感」页签自带的数据走 InspirationPool） */
@@ -579,6 +588,10 @@ function App(): React.JSX.Element {
   const [projectSubmitting, setProjectSubmitting] = useState(false)
   const projectSubmittingRef = useRef(false)
   const [info, setInfo] = useState<AppInfo | null>(null)
+  /** 设置页显示应用级素材收藏和项目收藏目录。 */
+  const [collectionPaths, setCollectionPaths] = useState<CollectionPathInfo | null>(null)
+  /** 收藏目录迁移进行中时锁定对应按钮，避免并发搬运文件。 */
+  const [collectionPathMoving, setCollectionPathMoving] = useState<'materials' | 'projects' | null>(null)
   /** 更新渠道；null 表示尚未读取。App Store 版不渲染任何更新入口 */
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
   /** Windows 11 窗口材质：Mica / 亚克力 / 关闭（只在 22H2+ 提供） */
@@ -614,6 +627,13 @@ function App(): React.JSX.Element {
     window.desktopApi?.localUser().then(setLocalUser).catch(() => undefined)
     reloadInspirations()
   }, [])
+
+  useEffect(() => {
+    if (module !== 'settings' || setSection !== 'general') return
+    window.desktopApi?.collections?.paths().then(setCollectionPaths).catch((error: Error) => {
+      console.warn('[settings] failed to load collection paths:', error.message)
+    })
+  }, [module, setSection])
 
   function reloadInspirations() {
     const api = window.desktopApi
@@ -1313,6 +1333,30 @@ function App(): React.JSX.Element {
       return
     }
     setDefaultDir(result.path)
+    /* 默认目录改变后，未显式迁移的两个收藏目录也会跟随，立即刷新设置页显示。 */
+    const nextCollections = await api.collections?.paths().catch(() => null)
+    if (nextCollections) setCollectionPaths(nextCollections)
+  }
+
+  /** 选择收藏目录并由主进程持久化；素材目录还会同步搬运已有文件。 */
+  async function changeCollectionPath(kind: 'materials' | 'projects') {
+    const api = window.desktopApi
+    if (!api?.collections || collectionPathMoving) return
+    setCollectionPathMoving(kind)
+    try {
+      const current = collectionPaths?.[kind]
+      const picked = await api.dialog.pickDirectory(current).catch(() => null)
+      if (!picked) return
+      const result = await api.collections.setPath(kind, picked).catch((error: Error) => ({ ok: false as const, error: error.message }))
+      if (!result.ok) {
+        toast(shellT('collectionPathMoveError', { reason: result.error }))
+        return
+      }
+      setCollectionPaths(result.paths)
+      toast(shellT('collectionPathMoved'))
+    } finally {
+      setCollectionPathMoving(null)
+    }
   }
 
   function openCreate() {
@@ -1669,6 +1713,7 @@ function App(): React.JSX.Element {
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
     {/* 窗口级拖放：拖入目录识别为项目；拖文件交给面板内局部处理 */}
     <FolderDropZone
+      enabled={module !== 'collections'}
       onImported={({ project }) => {
         setProjects((all) => all.some((p) => p.id === project.id) ? all.map((p) => p.id === project.id ? project : p) : [project, ...all])
         if (categoryFilter !== null) setCategoryFilter(project.category || '')
@@ -1697,7 +1742,7 @@ function App(): React.JSX.Element {
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
-          <span className="topbar-project">{module === 'cockpit' ? shellT('home') : module === 'inspirations' ? shellT('ideas') : module === 'collections' ? shellT('collections') : (active?.name ?? 'FishBone')}</span>
+          <span className="topbar-project">{module === 'cockpit' ? shellT('home') : module === 'inspirations' ? shellT('ideas') : module === 'collections' ? VIEW_LABEL[collectionView] : (active?.name ?? 'FishBone')}</span>
         </>
       )}
       <TopbarDrawerTab variant="chip" />
@@ -1805,13 +1850,13 @@ function App(): React.JSX.Element {
         />
       ) : module === 'collections' ? (
         <CollectionsSidebar
-          projectId={activeProject}
           view={collectionView}
           onView={setCollectionView}
           folders={collectionFolders}
           materials={collectionMaterials}
           activeFolder={collectionFolder}
           onFolder={setCollectionFolder}
+          onMoveMaterial={moveCollectionMaterial}
         />
       ) : module === 'settings' ? (
         <aside className="settings-rail">
@@ -2101,6 +2146,30 @@ function App(): React.JSX.Element {
                         <code className="set-path set-path-inline" title={defaultDir}>{defaultDir || shellT('reading')}</code>
                       </div>
                       <button className="set-btn" onClick={() => void changeDefaultDir()}>{shellT('change')}</button>
+                    </div>
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
+                        <div className="t">{shellT('assetCollectionPath')}</div>
+                        <div className="d">{shellT('assetCollectionPathHint')}</div>
+                        <code className="set-path set-path-inline" title={collectionPaths?.materials}>{collectionPaths?.materials || shellT('reading')}</code>
+                      </div>
+                      <button
+                        className="set-btn"
+                        disabled={collectionPathMoving !== null}
+                        onClick={() => void changeCollectionPath('materials')}
+                      >{collectionPathMoving === 'materials' ? shellT('collectionPathMoving') : shellT('collectionPathMove')}</button>
+                    </div>
+                    <div className="set-item set-item-path">
+                      <div className="set-item-path-main">
+                        <div className="t">{shellT('projectCollectionPath')}</div>
+                        <div className="d">{shellT('projectCollectionPathHint')}</div>
+                        <code className="set-path set-path-inline" title={collectionPaths?.projects}>{collectionPaths?.projects || shellT('reading')}</code>
+                      </div>
+                      <button
+                        className="set-btn"
+                        disabled={collectionPathMoving !== null}
+                        onClick={() => void changeCollectionPath('projects')}
+                      >{collectionPathMoving === 'projects' ? shellT('collectionPathMoving') : shellT('collectionPathMove')}</button>
                     </div>
                   </div>
 
@@ -3123,7 +3192,6 @@ function App(): React.JSX.Element {
           )
         ) : module === 'collections' ? (
           <CollectionsPanel
-            projectId={activeProject}
             view={collectionView}
             tag={collectionTag}
             onTag={setCollectionTag}

@@ -10,10 +10,17 @@ import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { toast } from '../common/Toast'
+import { ContextMenu } from '../common/ContextMenu'
 import { MediaLightbox } from '../inspirations/pendingMedia'
 import { emitMaterialsChanged, MATERIALS_CHANGED_EVENT, MATERIAL_TREE_EVENT } from './CollectionsSidebar'
+import { MATERIAL_DND_MIME } from './MaterialFolderTree'
 import { COVER_RATIO_CSS, loadPrefs, SIZE_COLUMNS, type MaterialViewPrefs } from './MaterialPrefsPanel'
 import { MaterialPrefsPanel } from './MaterialPrefsPanel'
+import { MaterialFilterPanel } from './MaterialFilterPanel'
+import {
+  applyFilter, applySort, KIND_OPTIONS, loadFilter, loadSort, RATING_OPTIONS, saveFilter, saveSort, SORT_OPTIONS,
+  type MaterialFilter, type MaterialSort, type MaterialSortKey,
+} from './materialFilters'
 
 /** 网格卡片与抽屉里按类型显示的小图标（不依赖 Icon 注册表，避免漏注册） */
 const KIND_GLYPH: Record<Exclude<MaterialKind, 'image'>, { label: string; path: string }> = {
@@ -29,6 +36,9 @@ const KIND_LABEL: Record<MaterialKind, string> = {
 }
 
 const DAY = 86400000
+
+/** 素材卡片每批渲染数量：首屏只挂前 N 张，滚到列表底部附近再追加，避免上万素材一次挂满 DOM。 */
+const MATERIAL_PAGE = 120
 
 /** 相对时间：刚刚 / N 分钟前 / N 小时前 / 昨天 / 日期 */
 function relativeTime(ts?: number): string {
@@ -101,8 +111,7 @@ const EMPTY_ART = './branding/empty-state.png'
  * - 下：素材瀑布流（选中文件夹时只显示夹内素材；未选显示全部未分组 + 夹内）
  * - 点击素材开详情抽屉：居中预览 + 基础信息（评分/状态）+ 标签 + 描述
  */
-export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, onFolder, foldersOut, allCountOut, materialsOut }: {
-  projectId: string | null
+export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, foldersOut, allCountOut, materialsOut }: {
   view: 'materials' | 'projects'
   /** 侧栏选中的标签筛选（null = 全部） */
   tag: string | null
@@ -120,22 +129,47 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
   const [loading, setLoading] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [mediaUrls, setMediaUrls] = useState<Record<string, string | null>>({})
-  /** 导入反馈保留原始计数与文件名；语言切换时重新生成文案，避免重新导入。 */
-  const [importResult, setImportResult] = useState<{ added: number; skipped: string[] } | null>(null)
-  const importNote = importResult
-    ? importResult.added > 0
-      ? t('importSummary', { count: importResult.added, skipped: importResult.skipped.length > 0 ? t('skippedCount', { count: importResult.skipped.length }) : '' })
-      : importResult.skipped.length > 0 ? t('skippedFiles', { names: importResult.skipped.join(', ') }) : ''
-    : ''
-  const [libraryRoot, setLibraryRoot] = useState<string | null>(null)
+  const formatImportNote = (added: number, skipped: Array<{ name: string; reason: string }>): string =>
+    added > 0
+      ? t('importSummary', { count: added, skipped: skipped.length > 0 ? t('skippedCount', { count: skipped.length }) : '' })
+      : skipped.length > 0
+        ? t('skippedFiles', { names: skipped.map((item) => (item.reason ? `${item.name}（${item.reason}）` : item.name)).join(', ') })
+        : t('nothingToImport')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** 当前素材右键菜单的目标与视口坐标。 */
+  const [materialMenu, setMaterialMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  /** 上方文件夹卡片或列表文件夹行的拖放高亮目标。 */
+  const [dropFolderId, setDropFolderId] = useState<string | null>(null)
+  /** 右键删除的两步确认状态，切换素材或关闭菜单时自动复位。 */
+  const materialMenuArm = useArmedAction(materialMenu?.id)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   /* 视图偏好（筛选面板）：网格/列表、填充方式、卡片大小、扩展名标签 */
   const [prefs, setPrefs] = useState<MaterialViewPrefs>(loadPrefs)
   const [prefsAnchor, setPrefsAnchor] = useState<HTMLElement | null>(null)
+  /** 筛选（标签 / 类型 / 评分）与排序：跨启动保留，网格与列表共用 */
+  const [filter, setFilter] = useState<MaterialFilter>(loadFilter)
+  const [sort, setSort] = useState<MaterialSort>(loadSort)
+  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null)
+  const updateFilter = (next: MaterialFilter) => { setFilter(next); saveFilter(next) }
+  const updateSort = (next: MaterialSort) => { setSort(next); saveSort(next) }
+  const toggleSortKey = (key: MaterialSortKey) => {
+    /* 同一列再点一次翻转方向，不同列首次按该列自然方向排 */
+    setSort((prev) => {
+      const next: MaterialSort = prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: key === 'name' ? 'asc' : 'desc' }
+      saveSort(next)
+      return next
+    })
+  }
   const [newMenuOpen, setNewMenuOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ src: string; kind: 'image'; name: string } | null>(null)
   const selectTimerRef = useRef<number | null>(null)
+  /** 当前已挂载的素材卡片数（窗口化渲染） */
+  const [renderCount, setRenderCount] = useState(MATERIAL_PAGE)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  /** 列表布局下真正滚动的是 .mat-list 自身（.collections 不滚动），需分别监听 */
+  const listRef = useRef<HTMLDivElement>(null)
 
   const cancelPendingSelect = useCallback(() => {
     if (selectTimerRef.current === null) return
@@ -165,27 +199,22 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
   }, [lightbox])
 
   const reload = useCallback(() => {
-    if (!projectId) { setMaterials([]); setFolders([]); return }
     setLoading(true)
     Promise.all([
-      window.desktopApi?.materials.list(projectId),
-      window.desktopApi?.materials.folders(projectId),
+      window.desktopApi?.materials.list(),
+      window.desktopApi?.materials.folders(),
     ]).then(([rows, flds]) => {
       setMaterials(rows ?? [])
       setFolders(flds ?? [])
     }).catch(() => undefined).finally(() => setLoading(false))
-  }, [projectId])
+  }, [])
 
   useEffect(() => {
     reload()
-    if (!projectId) { setLibraryRoot(null); return }
-    window.desktopApi?.materials.libraryRoot(projectId)
-      .then((info) => setLibraryRoot(info.root))
-      .catch(() => undefined)
     const onChanged = () => reload()
     window.addEventListener(MATERIALS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(MATERIALS_CHANGED_EVENT, onChanged)
-  }, [reload, projectId])
+  }, [reload])
 
   /* 文件夹列表 / 全部素材数回传侧栏；新建文件夹信号由面板执行 */
   useEffect(() => { foldersOut(folders) }, [folders, foldersOut])
@@ -204,16 +233,6 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
 
   const selected = useMemo(() => materials.find((item) => item.id === selectedId) ?? null, [materials, selectedId])
 
-  /* 需要媒体 URL 的素材异步补 URL（抽屉的音频预览与「资产链接」复制也要用） */
-  useEffect(() => {
-    for (const item of materials) {
-      if (mediaUrls[item.id] !== undefined) continue
-      window.desktopApi?.materials.mediaUrl(item.id)
-        .then(({ url }) => setMediaUrls((prev) => ({ ...prev, [item.id]: url })))
-        .catch(() => undefined)
-    }
-  }, [materials, mediaUrls])
-
   /* 当前视图素材：文件夹 + 标签 + 关键词过滤 */
   const visible = useMemo(() => {
     let items = materials
@@ -226,27 +245,93 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
         || (item.note ?? '').toLowerCase().includes(kw)
         || item.tags.some((t) => t.toLowerCase().includes(kw)))
     }
-    return items
-  }, [materials, activeFolder, tag, keyword])
+    return applySort(applyFilter(items, filter), sort)
+  }, [materials, activeFolder, tag, keyword, filter, sort])
 
-  /* 文件夹卡片显示的素材（全部素材视图才显示文件夹区） */
+  /* 全部出现过的标签（去重、字母序），供筛选面板展示 */
+  const allTags = useMemo(() => {
+    const set = new Set<string>()
+    for (const m of materials) for (const tag of m.tags) set.add(tag)
+    return [...set].sort((a, b) => a.localeCompare(b, getLocale()))
+  }, [materials])
+  const filterCount = filter.tags.length
+  const sortLabel = SORT_OPTIONS.find((o) => o.key === sort.key)?.label() ?? ''
+  const kindLabel = filter.kinds.length === 0 ? t('filterKind') : filter.kinds.length === 1
+    ? (KIND_OPTIONS.find((o) => o.key === filter.kinds[0])?.label() ?? t('filterKind'))
+    : `${t('filterKind')} ${filter.kinds.length}`
+  const ratingLabel = filter.minRating > 0 ? `≥ ${'★'.repeat(filter.minRating)}` : t('filterMinRating')
+
+  /** 只渲染前 renderCount 条；滚到底部由哨兵自动追加下一批。 */
+  const rendered = useMemo(() => visible.slice(0, renderCount), [visible, renderCount])
+
+  /* 切文件夹 / 标签 / 搜索词后重新从首屏开始 */
+  useEffect(() => { setRenderCount(MATERIAL_PAGE) }, [activeFolder, tag, keyword])
+
+  /* 滚到距底部 400px 内就追加下一批。按布局选真正的滚动容器（网格 → .collections，列表 → .mat-list）；
+     只在容器完全没溢出时主动补一屏，否则首屏补屏会和 renderCount 变化互相触发直到全量。 */
+  useEffect(() => {
+    const el = (prefs.layout === 'list' ? listRef.current : scrollRef.current) ?? null
+    if (!el) return
+    if (renderCount >= visible.length) return
+    const onScroll = () => {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight > 400) return
+      setRenderCount((count) => Math.min(visible.length, count + MATERIAL_PAGE))
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    /* 内容没撑出滚动条时主动补一屏，避免没有滚动条就加载不出更多 */
+    if (el.scrollHeight <= el.clientHeight) onScroll()
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [visible.length, renderCount, prefs.layout])
+
+  /* 文件夹卡片只显示当前层级的直接子文件夹：根视图 = 顶级文件夹，进入某文件夹 = 它的子文件夹。
+     导入时保留了目录结构，面板与侧栏一样可以逐层往下钻。 */
   const visibleFolders = useMemo(() => {
-    if (activeFolder || tag) return []
+    if (tag) return []
+    const parent = activeFolder ?? null
     const kw = keyword.trim().toLowerCase()
-    return kw ? folders.filter((f) => f.name.toLowerCase().includes(kw)) : folders
+    const sameLevel = folders.filter((f) => (f.parentId ?? null) === parent)
+    return kw ? sameLevel.filter((f) => f.name.toLowerCase().includes(kw)) : sameLevel
   }, [folders, activeFolder, tag, keyword])
+
+  /* 只为当前窗口、文件夹封面和已选素材取 URL；不要因为库里有 1 万条素材就全量生成 URL。 */
+  const neededMediaIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of rendered) ids.add(item.id)
+    for (const folder of visibleFolders) if (folder.coverMediaId) ids.add(folder.coverMediaId)
+    if (selectedId) ids.add(selectedId)
+    return [...ids]
+  }, [rendered, visibleFolders, selectedId])
+
+  /* 需要媒体 URL 的素材异步补 URL：批量 IPC + 一次 setState，且只覆盖当前可见窗口。 */
+  useEffect(() => {
+    const missing = neededMediaIds.filter((id) => mediaUrls[id] === undefined)
+    if (missing.length === 0) return
+    let alive = true
+    const api = window.desktopApi?.materials
+    const apply = (urls: Record<string, string | null>) => {
+      if (alive) setMediaUrls((prev) => ({ ...prev, ...urls }))
+    }
+    if (api?.mediaUrls) {
+      api.mediaUrls(missing).then(apply).catch(() => undefined)
+    } else if (api?.mediaUrl) {
+      /* 旧 preload 还没有批量方法（只 HMR 了渲染层）：最多为当前窗口逐条回退 */
+      for (const id of missing) api.mediaUrl(id).then(({ url }) => apply({ [id]: url })).catch(() => undefined)
+    }
+    return () => { alive = false }
+  }, [neededMediaIds, mediaUrls])
 
   const mergeAdded = (added: Material[], skipped: Array<{ name: string; reason: string }>) => {
     if (added.length > 0) {
       setMaterials((prev) => [...added, ...prev])
       emitMaterialsChanged()
     }
-    setImportResult({ added: added.length, skipped: skipped.map((item) => item.name) })
+    /* 导入结果必须可见：added=0（展开不到文件 / 全部被跳过）时静默会像「拖了没反应」。 */
+    const note = formatImportNote(added.length, skipped)
+    if (note) toast(note)
   }
 
   const pickImport = async () => {
-    if (!projectId) return
-    const result = await window.desktopApi?.materials.pickImport(projectId, undefined, activeFolder)
+    const result = await window.desktopApi?.materials.pickImport(undefined, activeFolder)
     if (result?.ok) mergeAdded(result.added, result.skipped)
   }
 
@@ -254,27 +339,30 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
   useEffect(() => {
     const onTree = async (event: Event) => {
       const { action, folderId } = (event as CustomEvent<{ action: string; folderId: string | null }>).detail
-      if (!projectId) return
       if (action === 'upload-files' || action === 'upload-folder') {
-        const result = await window.desktopApi?.materials.pickImportInto(projectId, action === 'upload-folder', folderId)
+        const result = await window.desktopApi?.materials.pickImportInto(action === 'upload-folder', folderId)
         if (result?.ok) mergeAdded(result.added, result.skipped)
       }
     }
     window.addEventListener(MATERIAL_TREE_EVENT, onTree)
     return () => window.removeEventListener(MATERIAL_TREE_EVENT, onTree)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, activeFolder])
+  }, [activeFolder])
 
   const [dragOver, setDragOver] = useState(false)
+  /** 判断当前拖拽是否来自收藏页内部素材。 */
+  const isMaterialDrag = (event: React.DragEvent) => event.dataTransfer.types.includes(MATERIAL_DND_MIME)
+
   const onDrop = async (event: React.DragEvent) => {
     event.preventDefault()
     setDragOver(false)
-    if (!projectId || view !== 'materials') return
+    if (isMaterialDrag(event)) return
+    if (view !== 'materials') return
     const paths = [...event.dataTransfer.files]
       .map((file) => window.desktopApi?.file.pathFor(file) ?? null)
       .filter((p): p is string => Boolean(p))
     if (paths.length === 0) return
-    const result = await window.desktopApi?.materials.importPaths(projectId, paths, undefined, activeFolder)
+    const result = await window.desktopApi?.materials.importPaths(paths, undefined, activeFolder)
     if (result?.ok) mergeAdded(result.added, result.skipped)
   }
 
@@ -285,6 +373,61 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
       if (selectedId === id) setSelectedId(null)
       emitMaterialsChanged()
     }
+  }
+
+  /** 把素材 id 写入内部拖拽数据，避免与 Finder 文件拖入导入混淆。 */
+  const startMaterialDrag = (id: string, event: React.DragEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(MATERIAL_DND_MIME, id)
+    event.dataTransfer.setData('text/plain', id)
+  }
+
+  /** 打开素材右键菜单，并取消可能尚未完成的单击选中计时。 */
+  const openMaterialMenu = (id: string, event: React.MouseEvent) => {
+    event.preventDefault()
+    event.stopPropagation()
+    cancelPendingSelect()
+    setMaterialMenu({ id, x: event.clientX, y: event.clientY })
+  }
+
+  /** 上方文件夹卡片进入拖放状态时显示目标高亮。 */
+  const handleFolderDragOver = (folderId: string, event: React.DragEvent<HTMLButtonElement>) => {
+    if (!isMaterialDrag(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    setDropFolderId(folderId)
+  }
+
+  /** 上方文件夹卡片离开时清理拖放高亮。 */
+  const handleFolderDragLeave = (folderId: string, event: React.DragEvent<HTMLButtonElement>) => {
+    if (!isMaterialDrag(event)) return
+    const nextTarget = event.relatedTarget
+    if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return
+    if (dropFolderId === folderId) setDropFolderId(null)
+  }
+
+  /** 完成素材归类并更新本地列表，避免拖放后等待完整页面重载。 */
+  const moveMaterial = async (materialId: string, folderId: string | null) => {
+    const updated = await window.desktopApi?.materials.update(materialId, { folderId })
+    if (!updated) {
+      toast(t('moveAssetFailed'))
+      return
+    }
+    setMaterials((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+    emitMaterialsChanged()
+  }
+
+  /** 文件夹卡片接收素材拖放并提交移动。 */
+  const handleFolderDrop = (folderId: string, event: React.DragEvent<HTMLButtonElement>) => {
+    if (!isMaterialDrag(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setDropFolderId(null)
+    const materialId = event.dataTransfer.getData(MATERIAL_DND_MIME)
+    if (!materialId) return
+    void moveMaterial(materialId, folderId)
   }
 
 
@@ -321,23 +464,27 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
   }
 
   /* ── 素材收藏 ── */
-  const noProject = !projectId
-  const noDirectory = Boolean(projectId) && libraryRoot === null
   const activeFolderName = activeFolder ? folders.find((f) => f.id === activeFolder)?.name : null
 
   return (
     <div
+      ref={scrollRef}
       className={`collections${dragOver ? ' drag-over' : ''}`}
       data-drop-label={t('dropToImport')}
       onDragOver={(event) => {
-        if (view !== 'materials' || noProject) return
+        if (view !== 'materials') return
+        if (isMaterialDrag(event)) return
         event.preventDefault()
         setDragOver(true)
       }}
       onDragLeave={(event) => {
+        if (isMaterialDrag(event)) return
         if (event.currentTarget === event.target) setDragOver(false)
       }}
-      onDrop={onDrop}
+      onDrop={(event) => {
+        if (isMaterialDrag(event)) return
+        void onDrop(event)
+      }}
     >
       <header className="calls-head cockpit-head-row">
         <div className="calls-actions collections-toolbar">
@@ -350,21 +497,96 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
           />
           <button
             type="button"
+            className={`set-btn collections-filter-btn${filterCount > 0 ? ' active' : ''}`}
+            onClick={(event) => setFilterAnchor(event.currentTarget)}
+            title={t('filterTitle')}
+            aria-expanded={filterAnchor != null}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" style={{ marginRight: 4 }}>
+              <path d="M4 6h16M7 12h10M10 18h4" />
+            </svg>{t('filter')}{filterCount > 0 && <em className="collections-filter-count">{filterCount}</em>}
+          </button>
+          <Dropdown
+            triggerClassName="collections-sort-wrap"
+            trigger={(
+              <button type="button" className={`set-btn collections-sort-btn${filter.kinds.length > 0 ? ' active' : ''}`} title={t('filterKind')} aria-haspopup="menu">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ marginRight: 4 }}>
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                </svg>
+                <span className="collections-sort-label">{kindLabel}</span>
+              </button>
+            )}
+            align="left"
+            width={180}
+            items={KIND_OPTIONS.map((option) => {
+              const on = filter.kinds.includes(option.key)
+              return {
+                key: option.key,
+                label: option.label(),
+                checked: on,
+                keepOpen: true,
+                onSelect: () => updateFilter({ ...filter, kinds: on ? filter.kinds.filter((k) => k !== option.key) : [...filter.kinds, option.key] }),
+              }
+            })}
+          />
+          <Dropdown
+            triggerClassName="collections-sort-wrap"
+            trigger={(
+              <button type="button" className={`set-btn collections-sort-btn${filter.minRating > 0 ? ' active' : ''}`} title={t('filterMinRating')} aria-haspopup="menu">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true" style={{ marginRight: 4 }}>
+                  <path d="M12 2.5l2.9 6.2 6.6.8-4.9 4.6 1.3 6.5L12 17.3l-5.9 3.3 1.3-6.5L2.5 9.5l6.6-.8L12 2.5z" />
+                </svg>
+                <span className="collections-sort-label">{ratingLabel}</span>
+              </button>
+            )}
+            align="left"
+            width={160}
+            items={RATING_OPTIONS.map((option) => ({
+              key: String(option.value),
+              label: option.label(),
+              checked: filter.minRating === option.value,
+              onSelect: () => updateFilter({ ...filter, minRating: option.value }),
+            }))}
+          />
+          <Dropdown
+            triggerClassName="collections-sort-wrap"
+            trigger={(
+              <button type="button" className="set-btn collections-sort-btn" title={t('sortTitle')} aria-haspopup="menu">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ marginRight: 4 }}>
+                  <path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3" />
+                </svg>
+                <span className="collections-sort-label">{sortLabel}</span>
+              </button>
+            )}
+            align="left"
+            width={200}
+            items={SORT_OPTIONS.map((option) => ({
+              key: option.key,
+              /* 当前排序键带方向后缀：工具条不再显示箭头，方向在这里看 */
+              label: sort.key === option.key ? `${option.label()} ${sort.dir === 'asc' ? '↑' : '↓'}` : option.label(),
+              checked: sort.key === option.key,
+              /* 再点当前键 = 翻转方向；换键按该列自然方向 */
+              onSelect: () => updateSort({ key: option.key, dir: sort.key === option.key ? (sort.dir === 'asc' ? 'desc' : 'asc') : option.key === 'name' ? 'asc' : 'desc' }),
+            }))}
+          />
+          <button
+            type="button"
             className="set-btn"
             onClick={(event) => setPrefsAnchor(event.currentTarget)}
             title={t('viewAndFilterPreferences')}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" style={{ marginRight: 4 }}>
-              <path d="M4 6h16M7 12h10M10 18h4" />
-            </svg>{t('filter')}</button>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true" style={{ marginRight: 4 }}>
+              <rect x="3.5" y="4.5" width="7" height="6" rx="1.5" /><rect x="13.5" y="4.5" width="7" height="6" rx="1.5" />
+              <rect x="3.5" y="13.5" width="7" height="6" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="6" rx="1.5" />
+            </svg>{t('view')}
+          </button>
           <Dropdown
             triggerClassName="collections-new-wrap"
             trigger={(
               <button
                 type="button"
                 className="set-btn collections-new-btn"
-                disabled={noProject || noDirectory}
-                title={noDirectory ? t('thisProjectHasNoStorageFolder') : t('newAssetFolder')}
+                title={t('newAssetFolder')}
                 aria-haspopup="menu"
                 aria-expanded={newMenuOpen}
               >
@@ -382,7 +604,7 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
               {
                 key: 'new-folder',
                 label: t('newFolder'),
-                disabled: noProject || noDirectory,
+                disabled: false,
                 icon: (
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                     <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
@@ -394,7 +616,7 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
               {
                 key: 'import-assets',
                 label: t('importAssets'),
-                disabled: noProject || noDirectory,
+                disabled: false,
                 title: activeFolderName ? t('importIntoFolder', { name: activeFolderName }) : t('chooseFilesToImportIntoTheAssetLibrary'),
                 icon: (
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -409,33 +631,27 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
         </div>
       </header>
 
-      {noProject && (
-        <div className="collections-empty">
-          <img className="collections-empty-art" src={EMPTY_ART} alt="" aria-hidden="true" draggable={false} />
-          <h3>{t('selectAProjectFirst')}</h3>
-          <p>{t('assetsBelongToAProjectSelectAProject')}</p>
-        </div>
-      )}
-      {!noProject && noDirectory && (
-        <div className="collections-empty">
-          <img className="collections-empty-art" src={EMPTY_ART} alt="" aria-hidden="true" draggable={false} />
-          <h3>{t('thisProjectHasNoStorageFolder')}</h3>
-          <p>{t('theAssetLibraryIsStoredInsideTheProject')}</p>
-        </div>
-      )}
-
-      {!noProject && !noDirectory && (
-        prefs.layout === 'list' ? (
+      {prefs.layout === 'list' ? (
           visible.length > 0 || visibleFolders.length > 0 ? (
             <MaterialList
+              ref={listRef}
               items={visible}
               folders={visibleFolders}
               materials={materials}
+              sort={sort}
+              onSort={toggleSortKey}
               mediaUrls={mediaUrls}
               selectedId={selectedId}
               onSelect={(id) => { cancelPendingSelect(); setSelectedId(id) }}
               onOpenFolder={onFolder}
+              onContextMenu={openMaterialMenu}
+              onDragStart={startMaterialDrag}
+              onFolderDragOver={handleFolderDragOver}
+              onFolderDragLeave={handleFolderDragLeave}
+              onFolderDrop={handleFolderDrop}
+              dropFolderId={dropFolderId}
               extLabel={prefs.extLabel}
+              limit={renderCount}
             />
           ) : materials.length === 0 ? (
             <div className="collections-empty">
@@ -446,13 +662,13 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
           ) : visibleFolders.length === 0 && (
             <div className="collections-empty">
               <img className="collections-empty-art" src={EMPTY_ART} alt="" aria-hidden="true" draggable={false} />
-              <h3>{t('noMatchingAssets')}</h3>
-              <p>{tag ? t('emptyTag', { tag: tag }) : t('tryAnotherKeyword')}</p>
+              <h3>{activeFolder ? t('folderIsEmpty') : t('noMatchingAssets')}</h3>
+              <p>{tag ? t('emptyTag', { tag: tag }) : activeFolder ? t('folderIsEmptyHint') : t('tryAnotherKeyword')}</p>
             </div>
           )
         ) : (
         <>
-          {/* ── 文件夹卡片流：只在「所有素材」且无标签筛选时显示 ── */}
+          {/* ── 文件夹卡片流：当前层级的直接子文件夹（有标签筛选时不显示） ── */}
           {visibleFolders.length > 0 && (
             <section className="mat-folders-section">
               <h4 className="mat-section-title">{t('folders')}{visibleFolders.length}</h4>
@@ -460,20 +676,34 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
                 {visibleFolders.map((folder) => {
                   const coverUrl = folder.coverMediaId ? mediaUrls[folder.coverMediaId] : null
                   return (
-                    <button key={folder.id} type="button" role="listitem" className="mat-folder-card" onClick={() => onFolder(folder.id)} title={t('openFolder', { name: folder.name })}>
-                      <span className="mat-folder-cover">
-                        {coverUrl
-                          ? <img src={coverUrl} alt="" loading="lazy" draggable={false} />
-                          : (
-                            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
-                            </svg>
-                          )}
+                    <button
+                      key={folder.id}
+                      type="button"
+                      role="listitem"
+                      className={`mat-folder-card${dropFolderId === folder.id ? ' drop-target' : ''}`}
+                      onClick={() => onFolder(folder.id)}
+                      onDragOver={(event) => handleFolderDragOver(folder.id, event)}
+                      onDragLeave={(event) => handleFolderDragLeave(folder.id, event)}
+                      onDrop={(event) => handleFolderDrop(folder.id, event)}
+                      title={t('openFolder', { name: folder.name })}
+                    >
+                      {/* 文件夹造型（1:1 复刻 one.design 工具卡）：后板 → 纸（封面）→ 玻璃前面板，三层叠出 Tab 缺口与玻璃材质 */}
+                      <span className="mat-folder-shape" aria-hidden="true">
+                        <span className="mat-folder-art" />
+                        <span className={`mat-folder-paper${coverUrl ? ' has-art' : ''}`}>
+                          {coverUrl && <span className="mat-folder-paper-img" style={{ backgroundImage: `url(${JSON.stringify(coverUrl)})` }} />}
+                        </span>
+                        <span className="mat-folder-glass" />
                       </span>
-                      <span className="mat-folder-meta">
-                        <strong>{folder.name}</strong>
-                        <em>{t(folder.count === 1 ? 'singleItem' : 'itemCount', { count: folder.count ?? 0 })}</em>
+                      <span className="mat-folder-head">
+                        <span className="mat-folder-icon" aria-hidden="true">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                          </svg>
+                        </span>
                       </span>
+                      <strong className="mat-folder-title">{folder.name}</strong>
+                      <em className="mat-folder-desc">{t(folder.count === 1 ? 'singleItem' : 'itemCount', { count: folder.count ?? 0 })}</em>
                     </button>
                   )
                 })}
@@ -484,11 +714,11 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
           {/* ── 素材瀑布流 ── */}
           {visible.length > 0 ? (
             <section>
-              {!activeFolder && !tag && visibleFolders.length > 0 && (
+              {!tag && visibleFolders.length > 0 && (
                 <h4 className="mat-section-title">{t('assets')}{visible.length}</h4>
               )}
               <div className="mat-grid" role="list" aria-label={t('assetGrid')} style={{ columns: SIZE_COLUMNS[prefs.size], '--mat-cover-ratio': COVER_RATIO_CSS[prefs.coverRatio] } as CSSProperties}>
-                {visible.map((item) => {
+                {rendered.map((item) => {
                   const url = mediaUrls[item.id]
                   const glyph = item.kind !== 'image' ? KIND_GLYPH[item.kind] : null
                   const ext = extName(item.name).slice(1)
@@ -498,6 +728,9 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
                       type="button"
                       role="listitem"
                       className={`mat-card${selectedId === item.id ? ' selected' : ''}`}
+                      draggable
+                      onDragStart={(event) => startMaterialDrag(item.id, event)}
+                      onContextMenu={(event) => openMaterialMenu(item.id, event)}
                       onClick={() => {
                         cancelPendingSelect()
                         setSelectedId(item.id)
@@ -561,12 +794,21 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
           ) : visibleFolders.length === 0 && (
             <div className="collections-empty">
               <img className="collections-empty-art" src={EMPTY_ART} alt="" aria-hidden="true" draggable={false} />
-              <h3>{t('noMatchingAssets')}</h3>
-              <p>{tag ? t('emptyTag', { tag: tag }) : t('tryAnotherKeyword')}</p>
+              <h3>{activeFolder ? t('folderIsEmpty') : t('noMatchingAssets')}</h3>
+              <p>{tag ? t('emptyTag', { tag: tag }) : activeFolder ? t('folderIsEmptyHint') : t('tryAnotherKeyword')}</p>
             </div>
           ))}
         </>
-        )
+        )}
+
+      {filterAnchor && (
+        <MaterialFilterPanel
+          anchor={filterAnchor}
+          filter={filter}
+          tags={allTags}
+          onChange={updateFilter}
+          onClose={() => setFilterAnchor(null)}
+        />
       )}
 
       {prefsAnchor && (
@@ -595,14 +837,57 @@ export function CollectionsPanel({ projectId, view, tag, onTag, activeFolder, on
       )}
 
       {lightbox && <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />}
+
+      <ContextMenu
+        open={materialMenu != null}
+        point={materialMenu ? { x: materialMenu.x, y: materialMenu.y } : null}
+        onClose={() => setMaterialMenu(null)}
+        minWidth={180}
+        maxWidth={260}
+        estimatedHeight={120}
+        maxHeight={180}
+        className="mat-context-menu"
+      >
+        {materialMenu && (<>
+          <button
+            className="menu-item"
+            onClick={() => {
+              const target = materialMenu.id
+              setMaterialMenu(null)
+              void window.desktopApi?.materials.reveal(target)
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3.5 7.5h6l2 2h9v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2z" />
+              <path d="M3.5 7.5V5.8a2 2 0 0 1 2-2h4l2 2h3" />
+            </svg>
+            <span>{t('showAssetLocation')}</span>
+          </button>
+          <div className="menu-sep" />
+          <button
+            className={`menu-item danger${materialMenuArm.armedKey === 'delete' ? ' arming' : ''}`}
+            onClick={() => {
+              if (!materialMenuArm.confirm('delete')) return
+              const target = materialMenu.id
+              setMaterialMenu(null)
+              void removeMaterial(target)
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 7h16M9 7V4.5h6V7m-9 0 .8 13h10.4L18 7M10 11v6m4-6v6" />
+            </svg>
+            <span>{materialMenuArm.armedKey === 'delete' ? t('confirmDeletion') : t('deleteAsset')}</span>
+          </button>
+        </>)}
+      </ContextMenu>
     </div>
   )
 }
 
-type MaterialListSortKey = 'name' | 'size' | 'note' | 'created' | 'updated'
-
 /** 列表布局：表头 + 可折叠的「文件夹 / 文件」分组 + 表格行 */
-function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSelect, onOpenFolder, extLabel }: {
+function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, onSelect, onOpenFolder, onContextMenu, onDragStart, onFolderDragOver, onFolderDragLeave, onFolderDrop, dropFolderId, extLabel, limit, sort, onSort }: {
+  /** React 19：ref 作为普通 prop 传入，父层用它监听列表自身的滚动 */
+  ref?: React.Ref<HTMLDivElement>
   items: Material[]
   folders: MaterialFolder[]
   materials: Material[]
@@ -610,9 +895,25 @@ function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSele
   selectedId: string | null
   onSelect: (id: string) => void
   onOpenFolder: (id: string) => void
+  /** 列表素材行的右键菜单入口。 */
+  onContextMenu: (id: string, event: React.MouseEvent) => void
+  /** 列表素材行的内部拖拽入口。 */
+  onDragStart: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 列表文件夹行的素材拖放进入回调。 */
+  onFolderDragOver: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 列表文件夹行的素材拖放离开回调。 */
+  onFolderDragLeave: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 列表文件夹行接收素材拖放的回调。 */
+  onFolderDrop: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  /** 当前列表文件夹拖放高亮目标。 */
+  dropFolderId: string | null
   extLabel: boolean
+  /** 排序后只渲染前 limit 条；滚到列表底部附近由父层追加 */
+  limit: number
+  /** 排序状态与网格布局共用（父层持有，跨布局切换不丢） */
+  sort: MaterialSort
+  onSort: (key: MaterialSortKey) => void
 }) {
-  const [sort, setSort] = useState<{ key: MaterialListSortKey; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' })
   const [closed, setClosed] = useState<{ folders: boolean; files: boolean }>({ folders: false, files: false })
 
   /* 文件夹行显示总大小：把子文件夹的素材也算进去 */
@@ -631,54 +932,33 @@ function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSele
     return totals
   }, [folders, materials])
 
-  const sorted = useMemo(() => {
-    const dir = sort.dir === 'asc' ? 1 : -1
-    const valueOf = (item: Material): string | number => {
-      switch (sort.key) {
-        case 'size': return item.size
-        case 'note': return (item.note ?? '').toLocaleLowerCase()
-        case 'created': return item.createdAt
-        case 'updated': return item.updatedAt
-        default: return item.name.toLocaleLowerCase()
-      }
-    }
-    return [...items].sort((a, b) => {
-      const va = valueOf(a)
-      const vb = valueOf(b)
-      if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir
-      return String(va).localeCompare(String(vb), getLocale()) * dir
-    })
-  }, [items, sort])
+  /* 父层已按 sort 排好序（与网格共用同一份），这里只按窗口切片 */
+  const shown = useMemo(() => items.slice(0, limit), [items, limit])
 
-  const toggleSort = (key: MaterialListSortKey) => {
-    setSort((prev) => prev.key === key
-      ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-      : { key, dir: 'asc' })
-  }
-
-  const columns: Array<{ key: MaterialListSortKey; label: string }> = [
-    { key: 'name', label: t('columnName') },
-    { key: 'size', label: t('fileSize') },
-    { key: 'note', label: t('description') },
-    { key: 'created', label: t('created') },
-    { key: 'updated', label: t('modified') },
+  /* 表头列：备注列不参与排序；「创建时间 / 修改时间」对应收集时间 / 文件修改时间 */
+  const columns: Array<{ key: MaterialSortKey | null; label: string; className: string }> = [
+    { key: 'name', label: t('columnName'), className: 'name' },
+    { key: 'size', label: t('fileSize'), className: 'size' },
+    { key: null, label: t('description'), className: 'note' },
+    { key: 'collected', label: t('created'), className: 'created' },
+    { key: 'modified', label: t('modified'), className: 'updated' },
   ]
 
   return (
-    <div className="mat-list" role="table" aria-label={t('assetGrid')}>
+    <div ref={ref} className="mat-list" role="table" aria-label={t('assetGrid')}>
       <div className="mat-list-head" role="row">
         {columns.map((column) => (
           <button
-            key={column.key}
+            key={column.className}
             type="button"
             role="columnheader"
-            className={`mat-list-col mat-list-col-${column.key}`}
+            className={`mat-list-col mat-list-col-${column.className}`}
             aria-label={column.label}
-            aria-sort={sort.key === column.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-            onClick={() => toggleSort(column.key)}
+            aria-sort={column.key && sort.key === column.key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            onClick={() => { if (column.key) onSort(column.key) }}
           >
             <span className="mat-list-col-label">{column.label}</span>
-            <span className="mat-list-sort" aria-hidden="true">{sort.key === column.key ? (sort.dir === 'asc' ? '↑' : '↓') : ''}</span>
+            <span className="mat-list-sort" aria-hidden="true">{column.key && sort.key === column.key ? (sort.dir === 'asc' ? '↑' : '↓') : ''}</span>
           </button>
         ))}
       </div>
@@ -700,9 +980,12 @@ function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSele
             <button
               key={folder.id}
               type="button"
-              className="mat-list-row mat-list-folder-row"
+              className={`mat-list-row mat-list-folder-row${dropFolderId === folder.id ? ' drop-target' : ''}`}
               title={t('openFolder', { name: folder.name })}
               onClick={() => onOpenFolder(folder.id)}
+              onDragOver={(event) => onFolderDragOver(folder.id, event)}
+              onDragLeave={(event) => onFolderDragLeave(folder.id, event)}
+              onDrop={(event) => onFolderDrop(folder.id, event)}
             >
               <span className="mat-list-name">
                 <span className="mat-list-thumb mat-list-folder-glyph" aria-hidden="true">
@@ -730,9 +1013,9 @@ function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSele
         <svg className={`mat-list-caret${closed.files ? '' : ' open'}`} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="m6 9 6 6 6-6" />
         </svg>
-        {t('filesGroup')} · {sorted.length}
+        {t('filesGroup')} · {items.length}
       </button>
-      {!closed.files && sorted.map((item) => {
+      {!closed.files && shown.map((item) => {
         const url = mediaUrls[item.id]
         const glyph = item.kind !== 'image' ? KIND_GLYPH[item.kind] : null
         const ext = extName(item.name).slice(1)
@@ -741,6 +1024,9 @@ function MaterialList({ items, folders, materials, mediaUrls, selectedId, onSele
             key={item.id}
             type="button"
             className={`mat-list-row${selectedId === item.id ? ' selected' : ''}`}
+            draggable
+            onDragStart={(event) => onDragStart(item.id, event)}
+            onContextMenu={(event) => onContextMenu(item.id, event)}
             onClick={() => onSelect(item.id)}
           >
             <span className="mat-list-name">

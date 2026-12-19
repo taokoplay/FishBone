@@ -10,6 +10,12 @@ interface AppSettingsData {
   language?: LanguagePreference
   /** 新建项目默认保存根目录；空/缺失时使用 文档/FishBoneLib */
   defaultProjectDir?: string
+  /** 旧版素材库根目录，保留用于读取已经迁移过的旧设置。 */
+  materialLibraryPath?: string
+  /** 素材收藏目录；缺失时跟随默认项目目录使用 Asset/Collect。 */
+  materialCollectionPath?: string
+  /** 项目收藏目录；缺失时跟随默认项目目录使用 Asset/App。 */
+  projectCollectionPath?: string
   /** Windows 11 窗口材质（mica / acrylic / none）；未设置时由主进程按系统能力取默认值 */
   windowMaterial?: WindowMaterial
   /** Agent 收录浮窗：倒计时结束自动确认；缺省开启 */
@@ -68,6 +74,89 @@ export class AppSettings {
     if (!fs.statSync(target).isDirectory()) throw new Error('目标路径不是文件夹')
     this.data.defaultProjectDir = target
     this.persist()
+    return target
+  }
+
+  /** 返回未单独迁移时的素材收藏默认目录。 */
+  defaultMaterialCollectionPath(): string {
+    return path.join(this.defaultProjectDir(), 'Asset', 'Collect')
+  }
+
+  /** 返回未单独迁移时的项目收藏默认目录。 */
+  defaultProjectCollectionPath(): string {
+    return path.join(this.defaultProjectDir(), 'Asset', 'App')
+  }
+
+  /** 返回素材收藏目录；兼容旧版显式素材库设置。 */
+  materialLibraryPath(): string {
+    const configured = typeof this.data.materialCollectionPath === 'string' ? this.data.materialCollectionPath.trim() : ''
+    const legacy = typeof this.data.materialLibraryPath === 'string' ? this.data.materialLibraryPath.trim() : ''
+    return configured || legacy || this.defaultMaterialCollectionPath()
+  }
+
+  /** 判断用户是否显式迁移过素材收藏目录。 */
+  hasMaterialLibraryPath(): boolean {
+    return [this.data.materialCollectionPath, this.data.materialLibraryPath]
+      .some((value) => typeof value === 'string' && value.trim().length > 0)
+  }
+
+  /** 返回项目收藏目录；未迁移时跟随默认项目目录。 */
+  projectCollectionPath(): string {
+    const configured = typeof this.data.projectCollectionPath === 'string' ? this.data.projectCollectionPath.trim() : ''
+    return configured || this.defaultProjectCollectionPath()
+  }
+
+  /** 判断用户是否显式迁移过项目收藏目录。 */
+  hasProjectCollectionPath(): boolean {
+    return typeof this.data.projectCollectionPath === 'string' && this.data.projectCollectionPath.trim().length > 0
+  }
+
+  /** 保存素材收藏目录；创建目录并返回规范化后的绝对路径。 */
+  setMaterialCollectionPath(value: string): string {
+    const target = this.normalizeAndCreateDirectory(value, '素材收藏目录不能为空')
+    this.data.materialCollectionPath = target
+    delete this.data.materialLibraryPath
+    this.persist()
+    return target
+  }
+
+  /** 保存项目收藏目录；创建目录并返回规范化后的绝对路径。 */
+  setProjectCollectionPath(value: string): string {
+    const target = this.normalizeAndCreateDirectory(value, '项目收藏目录不能为空')
+    this.data.projectCollectionPath = target
+    this.persist()
+    return target
+  }
+
+  /** 清除两个收藏目录的显式位置，使它们恢复为跟随默认项目目录。 */
+  clearCollectionPath(kind: 'materials' | 'projects'): void {
+    if (kind === 'materials') {
+      delete this.data.materialCollectionPath
+      delete this.data.materialLibraryPath
+    } else {
+      delete this.data.projectCollectionPath
+    }
+    this.persist()
+  }
+
+  /** 保存素材库兼容入口；旧 IPC 调用也统一写入新的素材收藏字段。 */
+  setMaterialLibraryPath(value: string): string {
+    return this.setMaterialCollectionPath(value)
+  }
+
+  /** 清除显式素材库位置，使应用恢复到默认素材收藏目录。 */
+  clearMaterialLibraryPath(): void {
+    this.clearCollectionPath('materials')
+  }
+
+  /** 返回收藏目录可用的规范绝对路径并创建目录。 */
+  private normalizeAndCreateDirectory(value: string, emptyMessage: string): string {
+    const raw = String(value ?? '').trim()
+    if (!raw) throw new Error(emptyMessage)
+    const expanded = raw.replace(/^~(?=$|[\\/])/, os.homedir())
+    const target = path.resolve(expanded)
+    fs.mkdirSync(target, { recursive: true })
+    if (!fs.statSync(target).isDirectory()) throw new Error('目标路径不是文件夹')
     return target
   }
 

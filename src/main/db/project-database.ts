@@ -10,7 +10,7 @@ import type {
   Material, MaterialInput, MaterialKind,
 } from '../../shared/models'
 import type { VersionBuildInput, VersionContainerInput, InspirationInput, ProjectDraft } from '../../shared/desktop-api'
-import { MATERIAL_STATUS_DEFAULT } from '../../shared/models'
+import { MATERIAL_GLOBAL_PROJECT_ID, MATERIAL_STATUS_DEFAULT } from '../../shared/models'
 import { compareVersionNumbers, versionSortKey } from '../../shared/version-order'
 import {
   pageTaskRows,
@@ -149,17 +149,31 @@ interface Storage {
   createInspiration(input: InspirationInput): Inspiration
   updateInspiration(id: string, input: InspirationInput): Inspiration | null
   deleteInspiration(id: string): void
-  /** 素材收藏：文件本体在项目文件夹/素材库，库里只存元数据；标签精确筛选在数据层做；folderId null=未分组，undefined=全部 */
-  listMaterialFolders(projectId: string): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }>
-  createMaterialFolder(projectId: string, name: string, parentId?: string | null): { id: string; name: string }
+  /** 素材收藏是全局数据；folderId null=未分组，undefined=全部。 */
+  listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }>
+  createMaterialFolder(name: string, parentId?: string | null): { id: string; name: string }
   renameMaterialFolder(id: string, name: string): boolean
+  /** 把文件夹（连同子树）移到另一个文件夹下；parentId 为 null 表示移到根级。目标在自己子树内时返回 false。 */
+  moveMaterialFolder(id: string, parentId: string | null): boolean
   deleteMaterialFolder(id: string): void
-  listMaterials(projectId: string, query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[]
-  listMaterialTags(projectId: string): Array<{ tag: string; count: number }>
+  listMaterials(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[]
+  /** 按 id 批量取素材，避免媒体预览每次滚动都重新扫描整张素材表。 */
+  getMaterials(ids: string[]): Material[]
+  listMaterialTags(): Array<{ tag: string; count: number }>
   createMaterial(input: MaterialInput): Material
   getMaterial(id: string): Material | null
   updateMaterial(id: string, input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status' | 'folderId'>>): Material | null
   deleteMaterial(id: string): void
+  /**
+   * 一次性提交素材位置和相对路径。
+   * @param updates 素材 id 与迁移后的相对路径列表。
+   * @returns 无返回值；SQLite 实现保证素材和文件夹归属在同一事务内提交。
+   */
+  migrateMaterialsToGlobal(updates: Array<{ id: string; relPath: string }>): void
+  /** 将历史项目素材记录改成全局记录，并更新迁移后的相对路径。 */
+  migrateMaterialToGlobal(id: string, relPath: string): void
+  /** 将历史素材文件夹记录改成全局记录。 */
+  migrateMaterialFoldersToGlobal(): void
   listVersions(projectId: string): ReleaseVersionWithBuilds[]
   /** 版本列表分页：排序、筛选、分页与状态页计数全部在数据层完成 */
   pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult
@@ -503,6 +517,8 @@ class SqliteStorage implements Storage {
     this.db.prepare("UPDATE db_materials SET status = ? WHERE status IS NULL OR TRIM(status) = ''").run(MATERIAL_STATUS_DEFAULT)
     this.addColumnIfMissing('db_material_folders', 'parentId', 'TEXT')
     this.db.exec('CREATE INDEX IF NOT EXISTS db_materials_folder ON db_materials(folderId)')
+    /* 素材列表默认按 updateTime 倒序；上万条时没有索引要整表排序（旧索引带 projectId 前导列用不上）。 */
+    this.db.exec('CREATE INDEX IF NOT EXISTS db_materials_update ON db_materials(updateTime)')
     // MCP stdio 是独立进程，与 GUI 主进程共写同一数据库文件。
     // WAL 让读写不再互斥（配合 better-sqlite3 默认 5s busy timeout）。
     // 放在迁移之后：migrateVersionsV2 的 copyFileSync 备份仍工作在原有的回滚日志模式下。
@@ -1448,16 +1464,16 @@ class SqliteStorage implements Storage {
     }
   }
 
-  listMaterialFolders(projectId: string): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
+  listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
     const rows = this.db
-      .prepare('SELECT id, name, parentId, createTime FROM db_material_folders WHERE projectId = ? ORDER BY createTime')
-      .all(projectId) as Array<{ id: string; name: string; parentId: string | null; createTime: string }>
+      .prepare('SELECT id, name, parentId, createTime FROM db_material_folders ORDER BY createTime')
+      .all() as Array<{ id: string; name: string; parentId: string | null; createTime: string }>
     /* 每夹计数与封面（最新一张图）在数据层聚合，避免渲染层查全量 */
     const stats = this.db.prepare(`
       SELECT folderId, COUNT(*) AS count,
         MAX(CASE WHEN kind = 'image' THEN id END) AS coverMediaId
-      FROM db_materials WHERE projectId = ? AND folderId IS NOT NULL GROUP BY folderId
-    `).all(projectId) as Array<{ folderId: string; count: number; coverMediaId: string | null }>
+      FROM db_materials WHERE folderId IS NOT NULL GROUP BY folderId
+    `).all() as Array<{ folderId: string; count: number; coverMediaId: string | null }>
     const byFolder = new Map(stats.map((s) => [s.folderId, s]))
     return rows.map((row) => ({
       id: row.id,
@@ -1469,8 +1485,8 @@ class SqliteStorage implements Storage {
     }))
   }
 
-  createMaterialFolder(projectId: string, name: string, parentId?: string | null): { id: string; name: string } {
-    const row = { id: randomUUID(), projectId, name: name.trim(), parentId: parentId ?? null, createTime: new Date().toISOString() }
+  createMaterialFolder(name: string, parentId?: string | null): { id: string; name: string } {
+    const row = { id: randomUUID(), projectId: MATERIAL_GLOBAL_PROJECT_ID, name: name.trim(), parentId: parentId ?? null, createTime: new Date().toISOString() }
     this.db.prepare('INSERT INTO db_material_folders (id, projectId, name, parentId, createTime) VALUES (?, ?, ?, ?, ?)')
       .run(row.id, row.projectId, row.name, row.parentId, row.createTime)
     return { id: row.id, name: row.name }
@@ -1481,18 +1497,46 @@ class SqliteStorage implements Storage {
     return result.changes > 0
   }
 
+  /** 把文件夹（连同子树）移到另一个文件夹下；parentId 为 null 表示移到根级。
+      目标不能是自己或自己的子孙（会成环），也不允许目标不存在。返回是否成功。 */
+  moveMaterialFolder(id: string, parentId: string | null): boolean {
+    if (parentId === id) return false
+    const exists = (folderId: string) => (this.db.prepare('SELECT 1 FROM db_material_folders WHERE id = ?').get(folderId) !== undefined)
+    if (!exists(id) || (parentId !== null && !exists(parentId))) return false
+    if (parentId !== null) {
+      /* 沿目标向上走，若碰到自己，说明目标在自己的子树里 */
+      const seen = new Set<string>()
+      let cursor: string | null = parentId
+      while (cursor) {
+        if (cursor === id) return false
+        if (seen.has(cursor)) break
+        seen.add(cursor)
+        const row = this.db.prepare('SELECT parentId FROM db_material_folders WHERE id = ?').get(cursor) as { parentId: string | null } | undefined
+        cursor = row?.parentId ?? null
+      }
+    }
+    const result = this.db.prepare('UPDATE db_material_folders SET parentId = ? WHERE id = ?').run(parentId, id) as { changes: number }
+    return result.changes > 0
+  }
+
   deleteMaterialFolder(id: string): void {
-    /* 文件夹删除后其下素材退回未分组（文件本体不动） */
+    /* 文件夹连同其子文件夹一起删，所有素材退回未分组（文件本体不动）；否则子文件夹会悬空指向已删的 parentId */
     this.db.transaction(() => {
-      this.db.prepare('UPDATE db_materials SET folderId = NULL WHERE folderId = ?').run(id)
-      this.db.prepare('DELETE FROM db_material_folders WHERE id = ?').run(id)
+      const ids = [id]
+      for (let i = 0; i < ids.length; i++) {
+        const children = this.db.prepare('SELECT id FROM db_material_folders WHERE parentId = ?').all(ids[i]) as Array<{ id: string }>
+        for (const child of children) if (!ids.includes(child.id)) ids.push(child.id)
+      }
+      const placeholders = ids.map(() => '?').join(',')
+      this.db.prepare(`UPDATE db_materials SET folderId = NULL WHERE folderId IN (${placeholders})`).run(...ids)
+      this.db.prepare(`DELETE FROM db_material_folders WHERE id IN (${placeholders})`).run(...ids)
     })()
   }
 
-  listMaterials(projectId: string, query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] {
+  listMaterials(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] {
     const rows = this.db
-      .prepare('SELECT * FROM db_materials WHERE projectId = ? ORDER BY updateTime DESC')
-      .all(projectId) as Array<Record<string, unknown>>
+      .prepare('SELECT * FROM db_materials ORDER BY updateTime DESC')
+      .all() as Array<Record<string, unknown>>
     let items = rows.map((row) => this.mapMaterial(row))
     /* folderId: undefined = 全部；null = 仅未分组；字符串 = 指定文件夹 */
     if (query && 'folderId' in query) items = items.filter((item) => (item.folderId ?? null) === query.folderId!)
@@ -1507,9 +1551,9 @@ class SqliteStorage implements Storage {
     return items
   }
 
-  listMaterialTags(projectId: string): Array<{ tag: string; count: number }> {
+  listMaterialTags(): Array<{ tag: string; count: number }> {
     const counts = new Map<string, number>()
-    for (const item of this.listMaterials(projectId)) {
+    for (const item of this.listMaterials()) {
       for (const tag of item.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
     }
     return [...counts.entries()]
@@ -1524,7 +1568,7 @@ class SqliteStorage implements Storage {
       `INSERT INTO db_materials (id, projectId, folderId, relPath, name, kind, size, mtimeMs, note, tags, rating, status, source, createTime, updateTime)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      id, input.projectId, input.folderId ?? null, input.relPath, input.name,
+      id, MATERIAL_GLOBAL_PROJECT_ID, input.folderId ?? null, input.relPath, input.name,
       input.kind ?? 'other', input.size ?? 0, input.mtimeMs ?? null,
       input.note ?? null, jsonOrNull(input.tags ?? []), input.rating ?? null, input.status ?? MATERIAL_STATUS_DEFAULT,
       input.source ?? 'manual', now, now,
@@ -1536,6 +1580,14 @@ class SqliteStorage implements Storage {
   getMaterial(id: string): Material | null {
     const row = this.db.prepare('SELECT * FROM db_materials WHERE id = ?').get(id) as Record<string, unknown> | undefined
     return row ? this.mapMaterial(row) : null
+  }
+
+  getMaterials(ids: string[]): Material[] {
+    if (ids.length === 0) return []
+    const placeholders = ids.map(() => '?').join(',')
+    const rows = this.db.prepare(`SELECT * FROM db_materials WHERE id IN (${placeholders})`).all(...ids) as Array<Record<string, unknown>>
+    const byId = new Map(rows.map((row) => [row.id as string, this.mapMaterial(row)]))
+    return ids.map((id) => byId.get(id)).filter((item): item is Material => Boolean(item))
   }
 
   updateMaterial(id: string, input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status' | 'folderId'>>): Material | null {
@@ -1555,6 +1607,32 @@ class SqliteStorage implements Storage {
 
   deleteMaterial(id: string): void {
     this.db.prepare('DELETE FROM db_materials WHERE id = ?').run(id)
+  }
+
+  /**
+   * 一次性将历史素材记录切换为全局记录，并保存迁移后的相对路径。
+   * @param updates 素材 id 与迁移后的相对路径列表。
+   * @returns 无返回值；任一更新失败时由 SQLite 事务回滚整批更新。
+   */
+  migrateMaterialsToGlobal(updates: Array<{ id: string; relPath: string }>): void {
+    this.db.transaction(() => {
+      const update = this.db.prepare('UPDATE db_materials SET projectId = ?, relPath = ? WHERE id = ?')
+      for (const item of updates) update.run(MATERIAL_GLOBAL_PROJECT_ID, item.relPath, item.id)
+      this.db.prepare('UPDATE db_material_folders SET projectId = ? WHERE projectId <> ? OR projectId IS NULL')
+        .run(MATERIAL_GLOBAL_PROJECT_ID, MATERIAL_GLOBAL_PROJECT_ID)
+    })()
+  }
+
+  /** 将单条历史素材记录切换为全局记录，并保存迁移后的相对路径。 */
+  migrateMaterialToGlobal(id: string, relPath: string): void {
+    this.db.prepare('UPDATE db_materials SET projectId = ?, relPath = ? WHERE id = ?')
+      .run(MATERIAL_GLOBAL_PROJECT_ID, relPath, id)
+  }
+
+  /** 将所有历史素材文件夹切换为全局记录。 */
+  migrateMaterialFoldersToGlobal(): void {
+    this.db.prepare('UPDATE db_material_folders SET projectId = ? WHERE projectId <> ? OR projectId IS NULL')
+      .run(MATERIAL_GLOBAL_PROJECT_ID, MATERIAL_GLOBAL_PROJECT_ID)
   }
 
   listBugs(projectId: string): Bug[] {
@@ -2557,7 +2635,7 @@ class MemoryStorage implements Storage {
   private readonly materials: Material[] = []
   private readonly materialFolders = new Map<string, { id: string; projectId: string; name: string; parentId: string | null; createTime: string }>()
 
-  listMaterialFolders(projectId: string): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
+  listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
     const stats = new Map<string, { count: number; coverMediaId: string | null }>()
     for (const item of this.materials) {
       if (!item.folderId) continue
@@ -2567,12 +2645,11 @@ class MemoryStorage implements Storage {
       stats.set(item.folderId, entry)
     }
     return [...this.materialFolders.values()]
-      .filter((f) => f.projectId === projectId)
       .map((f) => ({ id: f.id, name: f.name, parentId: f.parentId ?? null, createdAt: f.createTime, count: stats.get(f.id)?.count ?? 0, coverMediaId: stats.get(f.id)?.coverMediaId ?? null }))
   }
 
-  createMaterialFolder(projectId: string, name: string, parentId?: string | null): { id: string; name: string } {
-    const row = { id: randomUUID(), projectId, name: name.trim(), parentId: parentId ?? null, createTime: new Date().toISOString() }
+  createMaterialFolder(name: string, parentId?: string | null): { id: string; name: string } {
+    const row = { id: randomUUID(), projectId: MATERIAL_GLOBAL_PROJECT_ID, name: name.trim(), parentId: parentId ?? null, createTime: new Date().toISOString() }
     this.materialFolders.set(row.id, row)
     return { id: row.id, name: row.name }
   }
@@ -2584,13 +2661,42 @@ class MemoryStorage implements Storage {
     return true
   }
 
-  deleteMaterialFolder(id: string): void {
-    this.materialFolders.delete(id)
-    for (const item of this.materials) if (item.folderId === id) item.folderId = null
+  moveMaterialFolder(id: string, parentId: string | null): boolean {
+    if (parentId === id) return false
+    const row = this.materialFolders.get(id)
+    if (!row) return false
+    if (parentId !== null) {
+      let cursor: string | null = parentId
+      const seen = new Set<string>()
+      while (cursor) {
+        if (cursor === id) return false
+        if (seen.has(cursor)) break
+        seen.add(cursor)
+        const next = this.materialFolders.get(cursor)
+        if (!next) return false
+        cursor = next.parentId ?? null
+      }
+    }
+    row.parentId = parentId
+    return true
   }
 
-  listMaterials(projectId: string, query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] {
-    let items = this.materials.filter((item) => item.projectId === projectId)
+  deleteMaterialFolder(id: string): void {
+    /* 连同子文件夹一起删，所有素材退回未分组 */
+    const ids = new Set([id])
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const folder of this.materialFolders.values()) {
+        if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) { ids.add(folder.id); grew = true }
+      }
+    }
+    for (const folderId of ids) this.materialFolders.delete(folderId)
+    for (const item of this.materials) if (item.folderId && ids.has(item.folderId)) item.folderId = null
+  }
+
+  listMaterials(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] {
+    let items = [...this.materials]
     if (query && 'folderId' in query) items = items.filter((item) => (item.folderId ?? null) === query.folderId!)
     if (query?.tag) items = items.filter((item) => item.tags.includes(query.tag!))
     if (query?.kind) items = items.filter((item) => item.kind === query.kind)
@@ -2603,9 +2709,9 @@ class MemoryStorage implements Storage {
     return [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  listMaterialTags(projectId: string): Array<{ tag: string; count: number }> {
+  listMaterialTags(): Array<{ tag: string; count: number }> {
     const counts = new Map<string, number>()
-    for (const item of this.listMaterials(projectId)) {
+    for (const item of this.listMaterials()) {
       for (const tag of item.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
     }
     return [...counts.entries()]
@@ -2617,7 +2723,7 @@ class MemoryStorage implements Storage {
     const now = new Date().toISOString()
     const row: Material = {
       id: randomUUID(),
-      projectId: input.projectId,
+      projectId: MATERIAL_GLOBAL_PROJECT_ID,
       relPath: input.relPath,
       name: input.name,
       kind: input.kind ?? 'other',
@@ -2640,6 +2746,13 @@ class MemoryStorage implements Storage {
     return this.materials.find((item) => item.id === id) ?? null
   }
 
+  getMaterials(ids: string[]): Material[] {
+    if (ids.length === 0) return []
+    const wanted = new Set(ids)
+    const byId = new Map(this.materials.filter((item) => wanted.has(item.id)).map((item) => [item.id, item]))
+    return ids.map((id) => byId.get(id)).filter((item): item is Material => Boolean(item))
+  }
+
   updateMaterial(id: string, input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status' | 'folderId'>>): Material | null {
     const row = this.materials.find((item) => item.id === id)
     if (!row) return null
@@ -2655,6 +2768,34 @@ class MemoryStorage implements Storage {
   deleteMaterial(id: string): void {
     const index = this.materials.findIndex((item) => item.id === id)
     if (index >= 0) this.materials.splice(index, 1)
+  }
+
+  /**
+   * 一次性将内存中的历史素材记录切换为全局记录。
+   * @param updates 素材 id 与迁移后的相对路径列表。
+   * @returns 无返回值；用于无 SQLite 环境下保持与持久化存储一致。
+   */
+  migrateMaterialsToGlobal(updates: Array<{ id: string; relPath: string }>): void {
+    for (const item of updates) {
+      const row = this.materials.find((material) => material.id === item.id)
+      if (!row) continue
+      row.projectId = MATERIAL_GLOBAL_PROJECT_ID
+      row.relPath = item.relPath
+    }
+    this.migrateMaterialFoldersToGlobal()
+  }
+
+  /** 将单条历史素材记录切换为全局记录，并保存迁移后的相对路径。 */
+  migrateMaterialToGlobal(id: string, relPath: string): void {
+    const row = this.materials.find((item) => item.id === id)
+    if (!row) return
+    row.projectId = MATERIAL_GLOBAL_PROJECT_ID
+    row.relPath = relPath
+  }
+
+  /** 将所有历史素材文件夹切换为全局记录。 */
+  migrateMaterialFoldersToGlobal(): void {
+    for (const row of this.materialFolders.values()) row.projectId = MATERIAL_GLOBAL_PROJECT_ID
   }
 
   listVersions(projectId: string): ReleaseVersionWithBuilds[] {
@@ -3109,16 +3250,21 @@ export class ProjectDatabase {
   createInspiration(input: InspirationInput): Inspiration { return this.storage.createInspiration(input) }
   updateInspiration(id: string, input: InspirationInput): Inspiration | null { return this.storage.updateInspiration(id, input) }
   deleteInspiration(id: string): void { this.storage.deleteInspiration(id) }
-  listMaterialFolders(projectId: string) { return this.storage.listMaterialFolders(projectId) }
-  createMaterialFolder(projectId: string, name: string, parentId?: string | null) { return this.storage.createMaterialFolder(projectId, name, parentId) }
+  listMaterialFolders() { return this.storage.listMaterialFolders() }
+  createMaterialFolder(name: string, parentId?: string | null) { return this.storage.createMaterialFolder(name, parentId) }
   renameMaterialFolder(id: string, name: string) { return this.storage.renameMaterialFolder(id, name) }
+  moveMaterialFolder(id: string, parentId: string | null) { return this.storage.moveMaterialFolder(id, parentId) }
   deleteMaterialFolder(id: string): void { return this.storage.deleteMaterialFolder(id) }
-  listMaterials(projectId: string, query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] { return this.storage.listMaterials(projectId, query) }
-  listMaterialTags(projectId: string): Array<{ tag: string; count: number }> { return this.storage.listMaterialTags(projectId) }
+  listMaterials(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] { return this.storage.listMaterials(query) }
+  listMaterialTags(): Array<{ tag: string; count: number }> { return this.storage.listMaterialTags() }
   createMaterial(input: MaterialInput): Material { return this.storage.createMaterial(input) }
   getMaterial(id: string): Material | null { return this.storage.getMaterial(id) }
+  getMaterials(ids: string[]): Material[] { return this.storage.getMaterials(ids) }
   updateMaterial(id: string, input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status' | 'folderId'>>): Material | null { return this.storage.updateMaterial(id, input) }
   deleteMaterial(id: string): void { this.storage.deleteMaterial(id) }
+  migrateMaterialsToGlobal(updates: Array<{ id: string; relPath: string }>): void { this.storage.migrateMaterialsToGlobal(updates) }
+  migrateMaterialToGlobal(id: string, relPath: string): void { this.storage.migrateMaterialToGlobal(id, relPath) }
+  migrateMaterialFoldersToGlobal(): void { this.storage.migrateMaterialFoldersToGlobal() }
   listVersions(projectId: string): ReleaseVersionWithBuilds[] { return this.storage.listVersions(projectId) }
   pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult { return this.storage.pageVersions(projectId, query) }
   versionFilterOptions(projectId: string): VersionFilterOptions { return this.storage.versionFilterOptions(projectId) }
