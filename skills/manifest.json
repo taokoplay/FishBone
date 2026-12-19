@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-18T07:01:19.854Z",
+  "generatedAt": "2026-12-19T00:49:20.582Z",
   "skills": [
     {
       "name": "fishbone-skills",
-      "version": 38,
-      "sha256": "4bc69fa4dd19f65e820065d5485086bdd9b805c1c3394db1eca1fdac237a519d",
+      "version": 39,
+      "sha256": "462b777b9a169430f2dc87048cdc92f902412b3a6c532986b5ab7cc68177efc0",
       "references": [
         {
           "file": "references/appstore-copy.md",
