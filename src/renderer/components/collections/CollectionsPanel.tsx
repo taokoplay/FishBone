@@ -206,7 +206,19 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   /* 当前视图素材：文件夹 + 标签 + 关键词过滤 */
   const visible = useMemo(() => {
     let items = materials
-    if (activeFolder) items = items.filter((item) => item.folderId === activeFolder)
+    /* 目录范围：开关开启只看当前这一层；关闭时当前目录连同所有子目录一起显示 */
+    if (prefs.currentFolderOnly) {
+      items = items.filter((item) => (item.folderId ?? null) === activeFolder)
+    } else if (activeFolder) {
+      const subtree = new Set([activeFolder])
+      for (let grew = true; grew;) {
+        grew = false
+        for (const folder of folders) {
+          if (folder.parentId && subtree.has(folder.parentId) && !subtree.has(folder.id)) { subtree.add(folder.id); grew = true }
+        }
+      }
+      items = items.filter((item) => item.folderId != null && subtree.has(item.folderId))
+    }
     if (tag) items = items.filter((item) => item.tags.includes(tag))
     const kw = keyword.trim().toLowerCase()
     if (kw) {
@@ -216,7 +228,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
         || item.tags.some((t) => t.toLowerCase().includes(kw)))
     }
     return applySort(applyFilter(items, filter), sort)
-  }, [materials, activeFolder, tag, keyword, filter, sort])
+  }, [materials, folders, activeFolder, prefs.currentFolderOnly, tag, keyword, filter, sort])
 
   /* 全部出现过的标签（去重、字母序），供筛选面板展示 */
   const allTags = useMemo(() => {
@@ -237,7 +249,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   /* 切文件夹 / 标签 / 搜索词后重新从首屏开始 */
   useEffect(() => { setRenderCount(MATERIAL_PAGE) }, [activeFolder, tag, keyword])
 
-  /* 滚到距底部 400px 内就追加下一批。按布局选真正的滚动容器（网格 → .collections，列表 → .mat-list）；
+  /* 滚到距底部 400px 内就追加下一批。按布局选真正的滚动容器（网格 → .collections-grid-scroll，列表 → .mat-list）；
      只在容器完全没溢出时主动补一屏，否则首屏补屏会和 renderCount 变化互相触发直到全量。 */
   useEffect(() => {
     const el = (prefs.layout === 'list' ? listRef.current : scrollRef.current) ?? null
@@ -323,7 +335,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   /* ── 项目收藏占位 ── */
   if (view === 'projects') {
     return (
-      <div className="collections">
+      <div className="collections collections-projects">
         <header className="calls-head cockpit-head-row">
           <div className="cockpit-head-text">
             <div className="cockpit-date">{t('savedApps')}</div>
@@ -350,7 +362,6 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
 
   return (
     <div
-      ref={scrollRef}
       className={`collections${dragOver && dropFolderId === undefined ? ' drag-over' : ''}`}
       data-drop-label={activeFolderName ? t('importIntoFolder', { name: activeFolderName }) : t('dropToImport')}
       onDragOver={(event) => {
@@ -551,7 +562,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
             </div>
           )
         ) : (
-        <>
+        <div ref={scrollRef} className="collections-grid-scroll">
           {/* ── 文件夹卡片流：当前层级的直接子文件夹（有标签筛选时不显示） ── */}
           {visibleFolders.length > 0 && (
             <section className="mat-folders-section">
@@ -682,7 +693,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
               <p>{tag ? t('emptyTag', { tag: tag }) : activeFolder ? t('folderIsEmptyHint') : t('tryAnotherKeyword')}</p>
             </div>
           ))}
-        </>
+        </div>
         )}
 
       {filterAnchor && (

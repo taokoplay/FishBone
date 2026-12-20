@@ -14,9 +14,11 @@ export interface MaterialViewPrefs {
   size: 'S' | 'M' | 'L'
   /** 卡片底部显示扩展名标签 */
   extLabel: boolean
+  /** 开启后只显示当前目录这一层的素材；关闭时连同所有子目录一起显示 */
+  currentFolderOnly: boolean
 }
 
-export const DEFAULT_PREFS: MaterialViewPrefs = { layout: 'grid', fill: 'fit', coverRatio: 'landscape', size: 'M', extLabel: false }
+export const DEFAULT_PREFS: MaterialViewPrefs = { layout: 'grid', fill: 'fit', coverRatio: 'landscape', size: 'M', extLabel: false, currentFolderOnly: false }
 
 export function loadPrefs(): MaterialViewPrefs {
   try {
@@ -53,7 +55,7 @@ export function MaterialPrefsPanel({ anchor, prefs, onChange, onClose }: {
   }
 
   return (
-    <Popover open anchor={anchor} width={340} estimatedHeight={330} align="left" onOutsideClick={onClose} className="mat-pref-popover">
+    <Popover open anchor={anchor} width={340} estimatedHeight={372} align="left" onOutsideClick={onClose} className="mat-pref-popover">
       <div className="mat-pref" onClick={(e) => e.stopPropagation()}>
         <div className="mat-pref-row">
           <span className="mat-pref-label">{t('view')}</span>
@@ -109,6 +111,19 @@ export function MaterialPrefsPanel({ anchor, prefs, onChange, onClose }: {
             role="switch"
             aria-checked={prefs.extLabel}
             onClick={() => set({ extLabel: !prefs.extLabel })}
+          >
+            <span className="mat-pref-switch-knob" />
+          </button>
+        </div>
+        <div className="mat-pref-row">
+          <span className="mat-pref-label" title={t('currentFolderOnlyHint')}>{t('currentFolderOnly')}</span>
+          <button
+            type="button"
+            className={`mat-pref-switch${prefs.currentFolderOnly ? ' on' : ''}`}
+            role="switch"
+            aria-checked={prefs.currentFolderOnly}
+            title={t('currentFolderOnlyHint')}
+            onClick={() => set({ currentFolderOnly: !prefs.currentFolderOnly })}
           >
             <span className="mat-pref-switch-knob" />
           </button>

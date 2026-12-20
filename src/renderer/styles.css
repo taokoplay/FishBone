@@ -8717,7 +8717,7 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
   /* 靠左靠上：留白收紧 */
   padding: 4px 6px 10px;
   display: flex;
@@ -8727,40 +8727,54 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   scrollbar-width: thin;
 }
 
-/* 素材库工具栏固定在滚动内容顶部，避免搜索和筛选随图片一起离开视口。 */
+/* 筛选条不铺底，素材在它下方独立滚动，避免卡片透过控件间隙。 */
 .collections > .calls-head {
+  flex: none;
+  padding-bottom: 8px;
+  background: transparent;
+}
+.collections-grid-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.collections-grid-scroll > section { flex: none; }
+
+.collections-projects { overflow-y: auto; }
+.collections-projects > .calls-head {
   position: sticky;
   top: -4px;
   z-index: 4;
-  flex: none;
   margin-top: -4px;
   padding-top: 4px;
-  padding-bottom: 8px;
   background: var(--surface);
 }
 
 /* 收藏页滚动条保持可见但不抢内容宽度，适配浅色/深色主题。 */
-.collections,
+:is(.collections-projects, .collections-grid-scroll),
 .collections-tags,
 .mat-tree {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--ink) 26%, transparent) transparent;
 }
 
-.collections::-webkit-scrollbar,
+:is(.collections-projects, .collections-grid-scroll)::-webkit-scrollbar,
 .collections-tags::-webkit-scrollbar,
 .mat-tree::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
-.collections::-webkit-scrollbar-track,
+:is(.collections-projects, .collections-grid-scroll)::-webkit-scrollbar-track,
 .collections-tags::-webkit-scrollbar-track,
 .mat-tree::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.collections::-webkit-scrollbar-thumb,
+:is(.collections-projects, .collections-grid-scroll)::-webkit-scrollbar-thumb,
 .collections-tags::-webkit-scrollbar-thumb,
 .mat-tree::-webkit-scrollbar-thumb {
   border: 1px solid transparent;
@@ -8769,7 +8783,7 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   background-clip: padding-box;
 }
 
-.collections::-webkit-scrollbar-thumb:hover,
+:is(.collections-projects, .collections-grid-scroll)::-webkit-scrollbar-thumb:hover,
 .collections-tags::-webkit-scrollbar-thumb:hover,
 .mat-tree::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--ink) 42%, transparent);

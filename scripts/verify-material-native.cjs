@@ -56,6 +56,28 @@ async function exercise() {
     await ui(`${node}.click()`)
   }
   await click('.fn-collections')
+  // 筛选条本身必须透明，只有搜索框和按钮保留底色；滚动容器与筛选条分离。
+  await until(`document.querySelector('.collections > .calls-head .collections-search')`)
+  const toolbar = await ui(`(() => {
+    const header = document.querySelector('.collections > .calls-head')
+    const search = header.querySelector('.collections-search')
+    const button = header.querySelector('.set-btn')
+    return {
+      headerBg: getComputedStyle(header).backgroundColor,
+      headerPosition: getComputedStyle(header).position,
+      searchBg: getComputedStyle(search).backgroundColor,
+      buttonBg: getComputedStyle(button).backgroundColor,
+      scrollerInsideHeader: Boolean(header.querySelector('.collections-grid-scroll')),
+      scrollerExists: Boolean(document.querySelector('.collections > .collections-grid-scroll')),
+    }
+  })()`)
+  assert.equal(toolbar.headerBg, 'rgba(0, 0, 0, 0)', '筛选条整行不应铺底色')
+  assert.equal(toolbar.headerPosition, 'static', '素材页筛选条不再 sticky 遮挡内容')
+  assert.notEqual(toolbar.searchBg, 'rgba(0, 0, 0, 0)', '搜索框保留自己的底色')
+  assert.notEqual(toolbar.buttonBg, 'rgba(0, 0, 0, 0)', '按钮保留自己的底色')
+  assert.equal(toolbar.scrollerInsideHeader, false, '滚动区不在筛选条内部')
+  assert.equal(toolbar.scrollerExists, true, '网格滚动区独立存在于筛选条下方')
+  console.log('PASS Electron: toolbar background is transparent; controls keep their own fill')
   await click('.collections-new-btn')
   await click('.dropdown-menu .menu-item')
   await until(`document.querySelector('.modal .field input')`)
@@ -85,9 +107,23 @@ async function exercise() {
   await until(`document.querySelector('.mat-tree .kb-dir.active .kb-dir-name')?.textContent === '磁盘改名'`)
   await until(`document.querySelector('.mat-name')?.textContent === '外部.txt'`)
   fs.renameSync(path.join(renamed, '外部.txt'), path.join(renamed, '子目录', '移动后.txt'))
-  await until(`!document.querySelector('.mat-name') && document.querySelector('.mat-folder-title')?.textContent === '子目录'`)
+  // 「全部显示」包含子目录：文件移入子目录后，在父目录里仍能看到
+  await until(`document.querySelector('.mat-folder-title')?.textContent === '子目录' && document.querySelector('.mat-name')?.textContent === '移动后.txt'`)
   await click('.mat-folder-card')
   await until(`document.querySelector('.mat-name')?.textContent === '移动后.txt'`)
+  // 视图开关：回到根目录，默认「全部显示」能看到子目录里的素材；开启「仅显示当前目录」后只看根层。
+  await click('.mat-tree-root')
+  await until(`document.querySelector('.mat-folder-title')?.textContent === '磁盘改名' && document.querySelector('.mat-name')?.textContent === '移动后.txt'`)
+  await ui(`localStorage.setItem('fb.materialViewPrefs', JSON.stringify({ currentFolderOnly: true }))`)
+  await main.webContents.reload()
+  await click('.fn-collections')
+  await until(`document.querySelector('.mat-folder-title')?.textContent === '磁盘改名' && document.querySelector('.mat-tree-root.active')`)
+  assert.equal(await ui(`document.querySelectorAll('.mat-name').length`), 0, '仅显示当前目录时，根目录不展示子目录内的素材')
+  await ui(`localStorage.setItem('fb.materialViewPrefs', JSON.stringify({ currentFolderOnly: false }))`)
+  await main.webContents.reload()
+  await click('.fn-collections')
+  await until(`document.querySelector('.mat-name')?.textContent === '移动后.txt'`)
+  console.log('PASS Electron: current-folder-only switch hides nested assets at root and restores them when off')
   fs.renameSync(renamed, path.join(tmp, 'outside'))
   await until(`document.querySelector('.mat-tree-root.active') && !document.querySelector('.mat-tree .kb-dir-group') && !document.querySelector('.mat-name')`)
   console.log('PASS Electron: automatic external rename, file discovery, move and removal reflected in both panels')
