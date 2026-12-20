@@ -311,6 +311,8 @@ export interface DesktopApi {
     /** 全局标签云：按次数降序 */
     tags(): Promise<Array<{ tag: string; count: number }>>
     update(id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }): Promise<Material | null>
+    /** 批量移动到同一目录；整体一个回滚，一次提交索引 */
+    moveMany(ids: string[], folderId: string | null): Promise<{ moved: number }>
     /** 删除素材记录；文件移入素材库/.trash 可恢复 */
     remove(id: string): Promise<{ ok: true }>
     /** 素材库根目录；应用启动后可按需创建 */

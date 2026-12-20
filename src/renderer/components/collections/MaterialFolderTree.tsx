@@ -9,13 +9,13 @@ import { ContextMenu } from '../common/ContextMenu'
 import { Modal } from '../Modal'
 import { useArmedAction } from '../common/useArmedAction'
 import { toast } from '../common/Toast'
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Material, MaterialFolder } from '../../../shared/models'
 import { useMaterialDrop } from './useMaterialDrop'
 import { emitMaterialsChanged } from './useMaterialLibrary'
 
 /** 移动时不挂接源节点，它的后代仍挂在源节点下，整棵子树都不会出现在候选目录中。 */
-function folderTree(folders: MaterialFolder[], excludeId?: string): TreeDir {
+export function folderTree(folders: MaterialFolder[], excludeId?: string): TreeDir {
   const root: TreeDir = { name: '', path: '', dirs: [], files: [] }
   const nodes = new Map<string, TreeDir>()
   for (const f of folders) nodes.set(f.id, { name: f.name, path: f.id, dirs: [], files: [] })
@@ -69,7 +69,6 @@ export function MaterialFolderTree({
   const byId = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders])
   /* FolderOption 用 path 做选中比对，直接用文件夹 id 作为 path */
   const selected = activeFolder ?? ''
-  const { dropFolderId, handleFolderDragOver, handleFolderDragLeave, handleFolderDrop } = useMaterialDrop()
   /** 折叠的文件夹 id；默认全展开（与改造前行为一致），新建的文件夹也自动展开 */
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   useEffect(() => {
@@ -93,6 +92,26 @@ export function MaterialFolderTree({
     if (next.has(id)) next.delete(id); else next.add(id)
     return next
   })
+  /* 拖动悬停在折叠目录上约 0.8 秒自动展开（spring-loaded），离开或放下时取消。 */
+  const expandTimer = useRef<number | null>(null)
+  const cancelExpand = useCallback(() => {
+    if (expandTimer.current === null) return
+    window.clearTimeout(expandTimer.current)
+    expandTimer.current = null
+  }, [])
+  const { handleFolderDragOver, handleDragLeave, handleFolderDrop } = useMaterialDrop(cancelExpand)
+  const scheduleExpand = (id: string) => {
+    if (expandTimer.current !== null || !collapsed.has(id)) return
+    expandTimer.current = window.setTimeout(() => {
+      expandTimer.current = null
+      setCollapsed((current) => {
+        if (!current.has(id)) return current
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+    }, 800)
+  }
   const createDirLabel = (() => {
     if (!createDir) return ''
     if (!byId.has(createDir)) return t('entryNotFound')
@@ -183,10 +202,10 @@ export function MaterialFolderTree({
       {/* 根级「所有素材」：与目录行同款，但不在树里（没有箭头） */}
       <button
         type="button"
-        className={`kb-dir mat-tree-root${selected === '' ? ' active' : ''}${dropFolderId === null ? ' drop-target' : ''}`}
+        className={`kb-dir mat-tree-root${selected === '' ? ' active' : ''}`}
         onClick={() => onFolder(null)}
-        onDragOver={(event) => handleFolderDragOver(null, event)}
-        onDragLeave={(event) => handleFolderDragLeave(null, event)}
+        onDragOver={handleFolderDragOver}
+        onDragLeave={handleDragLeave}
         onDrop={(event) => void handleFolderDrop(null, event)}
       >
         <span className="kb-node-icon folder">{folderSmall}</span>
@@ -210,9 +229,10 @@ export function MaterialFolderTree({
           active: selected === id,
           tail: countOf(id) > 0 ? <em className="mat-tree-badge">{countOf(id)}</em> : null,
           rowProps: {
-            className: dropFolderId === id ? 'drop-target' : undefined,
-            onDragOver: (event) => handleFolderDragOver(id, event),
-            onDragLeave: (event) => handleFolderDragLeave(id, event),
+            onDragOver: (event) => {
+              if (handleFolderDragOver(event)) scheduleExpand(id)
+            },
+            onDragLeave: handleDragLeave,
             onDrop: (event) => void handleFolderDrop(id, event),
           },
         })}

@@ -161,6 +161,7 @@ const api: DesktopApi = {
     },
     tags: () => ipcRenderer.invoke('materials:tags'),
     update: (id, input) => ipcRenderer.invoke('materials:update', id, input),
+    moveMany: (ids, folderId) => ipcRenderer.invoke('materials:move-many', ids, folderId),
     remove: (id) => ipcRenderer.invoke('materials:remove', id),
     libraryRoot: () => ipcRenderer.invoke('materials:library-root'),
     libraryInfo: () => ipcRenderer.invoke('materials:library-info'),

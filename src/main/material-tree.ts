@@ -18,6 +18,11 @@ export function materialKindFromName(name: string): MaterialKind {
 
 export const ignoreMaterialEntry = (name: string) => name.startsWith('.') || name.toLowerCase() === 'node_modules'
 
+/** 最近一次由应用自身写盘的时刻；主进程据此忽略紧随其后的监听回声，只读扫描不受影响。 */
+let lastDiskWriteAt = 0
+export const noteDiskWrite = () => { lastDiskWriteAt = Date.now() }
+export const sinceDiskWrite = () => Date.now() - lastDiskWriteAt
+
 function validateName(name: string): string {
   if (!name.trim() || ignoreMaterialEntry(name) || /[\\/\0]/.test(name) || /^[a-z]:/i.test(name)
     || (process.platform === 'win32' && (/[<>:"|?*]|[. ]$/.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)))) {
@@ -111,6 +116,7 @@ async function withRollback<T>(work: (undo: Undo[]) => Promise<T>): Promise<T> {
 
 async function makeDir(directory: string, undo: Undo[]) {
   await fs.mkdir(directory)
+  noteDiskWrite()
   undo.push(() => fs.rmdir(directory))
 }
 
@@ -118,9 +124,11 @@ async function relocate(source: string, target: string, undo: Undo[], directory 
   if (await statIfPresent(target)) throw new Error('EEXIST: destination exists')
   const move = directory ? fs.rename : moveFile
   await move(source, target)
+  noteDiskWrite()
   undo.push(async () => {
     if (await statIfPresent(source)) throw new Error(`EEXIST: ${source}`)
     await move(target, source)
+    noteDiskWrite()
   })
 }
 
@@ -360,6 +368,7 @@ export class MaterialTree {
           const name = await uniqueName(dir, path.basename(file.path))
           const target = path.join(dir, name)
           await fs.copyFile(file.path, target, constants.COPYFILE_EXCL)
+          noteDiskWrite()
           undo.push(() => fs.unlink(target))
           await fs.utimes(target, source.atime, source.mtime).catch(() => undefined)
           const row = fileRow(randomUUID(), joinRel(parent.rel, name), parent.id, await statOf(target))
@@ -429,6 +438,32 @@ export class MaterialTree {
       this.db.applyMaterialDiskChanges({ files: [fileRow(id, joinRel(base.rel, nextName), folderId, await statOf(target))], edit: { id, input: edit } })
       return this.db.getMaterial(id)
     })
+  }
+
+  /** 批量移动到同一目录：已在目标目录的跳过，全部搬运共用一个回滚，索引一次提交。 */
+  async moveMany(ids: string[], folderId: string | null): Promise<{ moved: number }> {
+    await this.prepare()
+    const base = await this.destination(folderId)
+    const rows: MaterialDiskFile[] = []
+    await withRollback(async (undo) => {
+      for (const id of ids) {
+        const material = this.db.getMaterial(id)
+        if (!material || material.folderId === folderId) continue
+        const old = await this.destination(material.folderId)
+        const name = validateName(path.posix.basename(material.relPath))
+        if (joinRel(old.rel, name) !== material.relPath) throw new Error('ESTALE: inconsistent material path')
+        const source = path.join(old.absolute, name)
+        const row = this.db.materialDiskFiles().find((entry) => entry.id === id)
+        assertKind(await statIfPresent(source), false, row?.diskKey)
+        // 逐个 relocate 后目标文件已落盘，同名的下一个会自动拿到 -2 序号。
+        const nextName = await uniqueName(base.absolute, name)
+        const target = path.join(base.absolute, nextName)
+        await relocate(source, target, undo)
+        rows.push(fileRow(id, joinRel(base.rel, nextName), folderId, await statOf(target)))
+      }
+      if (rows.length) this.db.applyMaterialDiskChanges({ files: rows })
+    })
+    return { moved: rows.length }
   }
 
   private async trashTarget(name: string, undo: Undo[]) {

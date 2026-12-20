@@ -37,7 +37,7 @@ import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookma
 import { AppSettings } from './app-settings'
 import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
 import { expandMaterialImportPaths, isMaterialFileInRoot, migrateMaterialsToGlobal, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
-import { MaterialTree } from './material-tree'
+import { MaterialTree, sinceDiskWrite } from './material-tree'
 import { watchMaterialLibrary } from './material-watch'
 import { getMaterialDetails } from './material-metadata'
 import { importProjectFolder, inspectProjectFolder, type ImportFolderInput } from './project-import'
@@ -397,6 +397,8 @@ function registerIpc(): void {
 
   // 扫描、改目录、导入和切换素材库串行执行，避免观察到搬运一半的文件树。
   let materialQueue: Promise<void> = Promise.resolve()
+  // 应用自身的写盘会触发监听回声；写盘后 0.6 秒内的通知视为回声忽略，避免每次拖动都全库重扫。
+  const selfEcho = () => sinceDiskWrite() < 600
   const runMaterial = <T>(work: (tree: MaterialTree) => Promise<T>): Promise<T> => {
     const result = materialQueue.then(() => work(new MaterialTree(database, appSettings.materialLibraryPath())))
     materialQueue = result.then(() => undefined, () => undefined)
@@ -410,7 +412,7 @@ function registerIpc(): void {
     const sender = watching
     if (!sender || sender.isDestroyed()) return
     stopWatch = watchMaterialLibrary(appSettings.materialLibraryPath(), () => {
-      if (!sender.isDestroyed()) sender.send('materials:changed')
+      if (!sender.isDestroyed() && !selfEcho()) sender.send('materials:changed')
     })
   }
   const unsubscribe = () => {
@@ -492,6 +494,12 @@ function registerIpc(): void {
   ipcMain.handle('materials:update', (_event, id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }) =>
     tracked({ domain: 'materials', subject: 'material', action: 'update', projectId: undefined }, () =>
       runMaterial((tree) => tree.update(id, input))))
+  ipcMain.handle('materials:move-many', (_event, ids: string[], folderId: string | null) => {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((id) => typeof id === 'string')) throw new Error('EINVAL: invalid material ids')
+    if (folderId !== null && typeof folderId !== 'string') throw new Error('EINVAL: invalid folder')
+    return tracked({ domain: 'materials', subject: 'material', action: 'update', projectId: undefined }, () =>
+      runMaterial((tree) => tree.moveMany(ids, folderId)))
+  })
   ipcMain.handle('materials:remove', (_event, id: string) =>
     tracked({ domain: 'materials', subject: 'material', action: 'delete', projectId: undefined }, async () => {
       await runMaterial((tree) => tree.trash(id))

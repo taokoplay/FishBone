@@ -147,6 +147,8 @@ export const assetsMessages = messages({
   cardSize: ["卡片大小", "Card size"],
   currentFolderOnly: ["仅显示当前目录", "Current folder only"],
   currentFolderOnlyHint: ["开启后只显示当前目录这一层的素材；关闭时连同所有子目录一起显示", "When on, show only assets directly in this folder; when off, include all subfolders"],
+  selectedCount: ["已选 {count}", "{count} selected"],
+  movedCount: ["已移动 {count} 个素材", "Moved {count} assets"],
   showFileExtensions: ["显示扩展名标签", "Show file extensions"],
   columnName: ["名称", "Name"],
   filesGroup: ["文件", "Files"],

@@ -8895,6 +8895,55 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 }
 .mat-card:active { cursor: grabbing; }
 .mat-grid:not(.as-list) .mat-card { background: var(--mat-card-bg); }
+.mat-drag-stage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 122px;
+  height: 116px;
+  contain: strict;
+  pointer-events: none;
+}
+.mat-drag-ghost { position: absolute; inset: 0; opacity: 0; }
+.mat-drag-tile {
+  position: absolute;
+  contain: strict;
+  left: 12px;
+  top: 12px;
+  width: 78px;
+  height: 78px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  border: 2px solid #fff;
+  border-radius: 10px;
+  background: var(--mat-card-bg);
+  color: var(--ink-2);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 22%), 0 4px 9px rgb(0 0 0 / 19%);
+}
+.mat-drag-tile:first-child:not(:only-child) { transform: rotate(-10deg); }
+.mat-drag-tile + .mat-drag-tile {
+  left: 30px;
+  top: 24px;
+  transform: rotate(3deg);
+}
+.mat-drag-tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mat-drag-count {
+  position: absolute;
+  top: 12px;
+  right: 5px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #0878ee;
+  color: #fff;
+  font: 600 12px/20px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+}
 .mat-card.selected::after {
   content: '';
   position: absolute;

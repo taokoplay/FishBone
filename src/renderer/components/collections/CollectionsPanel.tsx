@@ -12,8 +12,9 @@ import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { toast } from '../common/Toast'
 import { ContextMenu } from '../common/ContextMenu'
 import { MediaLightbox } from '../inspirations/pendingMedia'
-import { importMaterials, isFileDrag, MATERIAL_DND_MIME, useMaterialDrop } from './useMaterialDrop'
+import { importMaterials, isFileDrag, materialDragPayload, MATERIAL_DND_MIME, MATERIALS_MOVED_EVENT, useMaterialDragPreview, useMaterialDrop } from './useMaterialDrop'
 import { emitMaterialsChanged, useMaterialMedia } from './useMaterialLibrary'
+import { MoveMaterialModal } from './MoveMaterialModal'
 import { COVER_RATIO_CSS, loadPrefs, SIZE_COLUMNS, type MaterialViewPrefs } from './MaterialPrefsPanel'
 import { MaterialPrefsPanel } from './MaterialPrefsPanel'
 import { MaterialFilterPanel } from './MaterialFilterPanel'
@@ -126,7 +127,13 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   const [selectedId, setSelectedId] = useState<string | null>(null)
   /** 当前素材右键菜单的目标与视口坐标。 */
   const [materialMenu, setMaterialMenu] = useState<{ id: string; x: number; y: number } | null>(null)
-  const { dropFolderId, handleFolderDragOver, handleFolderDragLeave, handleFolderDrop } = useMaterialDrop()
+  /** 右键「移动到」的目标素材；null = 弹窗关闭 */
+  const [movingMaterial, setMovingMaterial] = useState<{ ids: string[]; folderId: string | null } | null>(null)
+  /** 多选：Shift 选范围、⌘/Ctrl 点选切换；多选期间不打开抽屉 */
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const anchorIdRef = useRef<string | null>(null)
+  const { handlePanelDragOver, handleFolderDragOver, handleDragLeave, handleFolderDrop } = useMaterialDrop()
+  const { dragStage, setMaterialDragPreview } = useMaterialDragPreview()
   /** 右键删除的两步确认状态，切换素材或关闭菜单时自动复位。 */
   const materialMenuArm = useArmedAction(materialMenu?.id)
   /* 视图偏好（筛选面板）：网格/列表、填充方式、卡片大小、扩展名标签 */
@@ -246,8 +253,72 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   /** 只渲染前 renderCount 条；滚到底部由哨兵自动追加下一批。 */
   const rendered = useMemo(() => visible.slice(0, renderCount), [visible, renderCount])
 
-  /* 切文件夹 / 标签 / 搜索词后重新从首屏开始 */
-  useEffect(() => { setRenderCount(MATERIAL_PAGE) }, [activeFolder, tag, keyword])
+  /** 单击打开抽屉；Shift 选范围，⌘/Ctrl 点选切换。 */
+  const pick = (id: string, event: React.MouseEvent) => {
+    cancelPendingSelect()
+    const anchor = anchorIdRef.current
+    if (event.shiftKey && anchor && anchor !== id) {
+      const order = visible.map((item) => item.id)
+      const from = order.indexOf(anchor)
+      const to = order.indexOf(id)
+      if (from >= 0 && to >= 0) {
+        setSelectedId(null)
+        setSelectedIds(new Set(order.slice(Math.min(from, to), Math.max(from, to) + 1)))
+        return
+      }
+    }
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      setSelectedId(null)
+      anchorIdRef.current = anchor ?? id
+      setSelectedIds((current) => {
+        const next = new Set(current)
+        if (next.has(id)) next.delete(id); else next.add(id)
+        return next
+      })
+      return
+    }
+    anchorIdRef.current = id
+    setSelectedIds(new Set())
+    setSelectedId(id)
+  }
+  const clearMultiSelection = useCallback(() => {
+    anchorIdRef.current = null
+    setSelectedIds((current) => current.size ? new Set<string>() : current)
+  }, [])
+  const hasSelection = selectedIds.size > 0
+  useEffect(() => {
+    if (!hasSelection || view !== 'materials') return
+    // 只响应完整的空白点击，按下卡片开始拖动、操作菜单和弹窗时保留选择。
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0 || !(event.target instanceof Element)) return
+      if (event.target.closest('[data-material-id], button, input, [role="menu"], [role="dialog"], .overlay')) return
+      clearMultiSelection()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) clearMultiSelection()
+    }
+    window.addEventListener('click', onClick, true)
+    window.addEventListener('keydown', onKey)
+    window.addEventListener(MATERIALS_MOVED_EVENT, clearMultiSelection)
+    return () => {
+      window.removeEventListener('click', onClick, true)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener(MATERIALS_MOVED_EVENT, clearMultiSelection)
+    }
+  }, [hasSelection, view, clearMultiSelection])
+  /* 素材被移出或删除后，多选集合只保留仍存在的条目 */
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const kept = [...current].filter((id) => byId.has(id))
+      return kept.length === current.size ? current : new Set(kept)
+    })
+  }, [byId])
+
+  /* 切换素材范围时不保留上一页的选中项，网格和列表互切除外。 */
+  useEffect(() => {
+    clearMultiSelection()
+    setRenderCount(MATERIAL_PAGE)
+  }, [view, activeFolder, tag, keyword, filter, prefs.currentFolderOnly, clearMultiSelection])
 
   /* 滚到距底部 400px 内就追加下一批。按布局选真正的滚动容器（网格 → .collections-grid-scroll，列表 → .mat-list）；
      只在容器完全没溢出时主动补一屏，否则首屏补屏会和 renderCount 变化互相触发直到全量。 */
@@ -290,7 +361,6 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   const mediaUrls = useMaterialMedia(byId, neededMediaIds)
   const lightboxUrl = lightboxItem && mediaUrls[lightboxItem.id]
 
-  const [dragOver, setDragOver] = useState(false)
   const [removing, setRemoving] = useState(false)
   const removeMaterial = async (id: string) => {
     if (removing) return
@@ -320,8 +390,12 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
   const startMaterialDrag = (id: string, event: React.DragEvent<HTMLButtonElement>) => {
     event.stopPropagation()
     event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData(MATERIAL_DND_MIME, id)
-    event.dataTransfer.setData('text/plain', id)
+    /* 拖动已选中的卡片时带上整组多选 */
+    const group = selectedIds.size > 1 && selectedIds.has(id) ? selectedIds : null
+    const ids = group ? [...group] : [id]
+    event.dataTransfer.setData(MATERIAL_DND_MIME, materialDragPayload(ids))
+    event.dataTransfer.setData('text/plain', ids.map((item) => byId.get(item)?.name ?? item).join('\n'))
+    setMaterialDragPreview(event, group)
   }
 
   /** 打开素材右键菜单，并取消可能尚未完成的单击选中计时。 */
@@ -362,19 +436,10 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
 
   return (
     <div
-      className={`collections${dragOver && dropFolderId === undefined ? ' drag-over' : ''}`}
+      className="collections"
       data-drop-label={activeFolderName ? t('importIntoFolder', { name: activeFolderName }) : t('dropToImport')}
-      onDragOver={(event) => {
-        if (!isFileDrag(event)) return
-        event.preventDefault()
-        event.dataTransfer.dropEffect = 'copy'
-        setDragOver(true)
-      }}
-      onDragLeave={(event) => {
-        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-        setDragOver(false)
-      }}
-      onDropCapture={() => setDragOver(false)}
+      onDragOver={handlePanelDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={(event) => {
         if (!isFileDrag(event)) return
         event.preventDefault()
@@ -537,14 +602,14 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
               onSort={toggleSortKey}
               mediaUrls={mediaUrls}
               selectedId={selectedId}
-              onSelect={(id) => { cancelPendingSelect(); setSelectedId(id) }}
+              selectedIds={selectedIds}
+              onSelect={pick}
               onOpenFolder={onFolder}
               onContextMenu={openMaterialMenu}
               onDragStart={startMaterialDrag}
               onFolderDragOver={handleFolderDragOver}
-              onFolderDragLeave={handleFolderDragLeave}
+              onFolderDragLeave={handleDragLeave}
               onFolderDrop={handleFolderDrop}
-              dropFolderId={dropFolderId ?? null}
               extLabel={prefs.extLabel}
               limit={renderCount}
             />
@@ -575,10 +640,10 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
                       key={folder.id}
                       type="button"
                       role="listitem"
-                      className={`mat-folder-card${dropFolderId === folder.id ? ' drop-target' : ''}`}
+                      className="mat-folder-card"
                       onClick={() => onFolder(folder.id)}
-                      onDragOver={(event) => handleFolderDragOver(folder.id, event)}
-                      onDragLeave={(event) => handleFolderDragLeave(folder.id, event)}
+                      onDragOver={handleFolderDragOver}
+                      onDragLeave={handleDragLeave}
                       onDrop={(event) => handleFolderDrop(folder.id, event)}
                       title={t('openFolder', { name: folder.name })}
                     >
@@ -610,7 +675,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
           {visible.length > 0 ? (
             <section>
               {!tag && visibleFolders.length > 0 && (
-                <h4 className="mat-section-title">{t('assets')}{visible.length}</h4>
+                <h4 className="mat-section-title">{t('assets')}{visible.length}{selectedIds.size > 1 ? ` · ${t('selectedCount', { count: selectedIds.size })}` : ''}</h4>
               )}
               <div className="mat-grid" role="list" aria-label={t('assetGrid')} style={{ columns: SIZE_COLUMNS[prefs.size], '--mat-cover-ratio': COVER_RATIO_CSS[prefs.coverRatio] } as CSSProperties}>
                 {rendered.map((item) => {
@@ -622,14 +687,12 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
                       key={item.id}
                       type="button"
                       role="listitem"
-                      className={`mat-card${selectedId === item.id ? ' selected' : ''}`}
+                      className={`mat-card${selectedId === item.id || selectedIds.has(item.id) ? ' selected' : ''}`}
+                      data-material-id={item.id}
                       draggable
                       onDragStart={(event) => startMaterialDrag(item.id, event)}
                       onContextMenu={(event) => openMaterialMenu(item.id, event)}
-                      onClick={() => {
-                        cancelPendingSelect()
-                        setSelectedId(item.id)
-                      }}
+                      onClick={(event) => pick(item.id, event)}
                     >
                       <span className={`mat-thumb${item.kind === 'image' && prefs.fill === 'fit' ? ' natural' : ' cover-mode'}`}>
                         {item.kind === 'image' && url
@@ -641,7 +704,10 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
                             onClick={(event) => {
                               event.stopPropagation()
                               if (event.detail > 1) return
+                              if (event.shiftKey || event.metaKey || event.ctrlKey) { pick(item.id, event); return }
                               cancelPendingSelect()
+                              anchorIdRef.current = item.id
+                              setSelectedIds(new Set())
                               selectTimerRef.current = window.setTimeout(() => {
                                 selectTimerRef.current = null
                                 setSelectedId(item.id)
@@ -695,6 +761,17 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
           ))}
         </div>
         )}
+
+      {dragStage}
+      {movingMaterial && movingMaterial.ids.some((id) => byId.has(id)) && (
+        <MoveMaterialModal
+          materialIds={movingMaterial.ids}
+          currentFolderId={movingMaterial.folderId}
+          folders={folders}
+          onClose={() => setMovingMaterial(null)}
+          onMoved={clearMultiSelection}
+        />
+      )}
 
       {filterAnchor && (
         <MaterialFilterPanel
@@ -758,6 +835,21 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
             </svg>
             <span>{t('showAssetLocation')}</span>
           </button>
+          <button
+            className="menu-item"
+            onClick={() => {
+              const target = materialMenu.id
+              setMaterialMenu(null)
+              const ids = selectedIds.has(target) && selectedIds.size > 1 ? [...selectedIds] : [target]
+              setMovingMaterial({ ids, folderId: byId.get(target)?.folderId ?? null })
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              <path d="M12 10.5v5m0-5-2.5 2.5M12 10.5l2.5 2.5" />
+            </svg>
+            <span>{t('moveTo')}</span>
+          </button>
           <div className="menu-sep" />
           <button
             className={`menu-item danger${materialMenuArm.armedKey === 'delete' ? ' arming' : ''}`}
@@ -781,7 +873,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
 }
 
 /** 列表布局：表头 + 可折叠的「文件夹 / 文件」分组 + 表格行 */
-function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, onSelect, onOpenFolder, onContextMenu, onDragStart, onFolderDragOver, onFolderDragLeave, onFolderDrop, dropFolderId, extLabel, limit, sort, onSort }: {
+function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, selectedIds, onSelect, onOpenFolder, onContextMenu, onDragStart, onFolderDragOver, onFolderDragLeave, onFolderDrop, extLabel, limit, sort, onSort }: {
   /** React 19：ref 作为普通 prop 传入，父层用它监听列表自身的滚动 */
   ref?: React.Ref<HTMLDivElement>
   items: Material[]
@@ -789,20 +881,20 @@ function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, o
   materials: Material[]
   mediaUrls: Record<string, string | null>
   selectedId: string | null
-  onSelect: (id: string) => void
+  /** 多选集合；行高亮时与 selectedId 合并判断 */
+  selectedIds: Set<string>
+  onSelect: (id: string, event: React.MouseEvent) => void
   onOpenFolder: (id: string) => void
   /** 列表素材行的右键菜单入口。 */
   onContextMenu: (id: string, event: React.MouseEvent) => void
   /** 列表素材行的内部拖拽入口。 */
   onDragStart: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
   /** 列表文件夹行的素材拖放进入回调。 */
-  onFolderDragOver: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  onFolderDragOver: React.DragEventHandler<HTMLButtonElement>
   /** 列表文件夹行的素材拖放离开回调。 */
-  onFolderDragLeave: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
+  onFolderDragLeave: React.DragEventHandler<HTMLButtonElement>
   /** 列表文件夹行接收素材拖放的回调。 */
   onFolderDrop: (id: string, event: React.DragEvent<HTMLButtonElement>) => void
-  /** 当前列表文件夹拖放高亮目标。 */
-  dropFolderId: string | null
   extLabel: boolean
   /** 排序后只渲染前 limit 条；滚到列表底部附近由父层追加 */
   limit: number
@@ -876,11 +968,11 @@ function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, o
             <button
               key={folder.id}
               type="button"
-              className={`mat-list-row mat-list-folder-row${dropFolderId === folder.id ? ' drop-target' : ''}`}
+              className="mat-list-row mat-list-folder-row"
               title={t('openFolder', { name: folder.name })}
               onClick={() => onOpenFolder(folder.id)}
-              onDragOver={(event) => onFolderDragOver(folder.id, event)}
-              onDragLeave={(event) => onFolderDragLeave(folder.id, event)}
+              onDragOver={onFolderDragOver}
+              onDragLeave={onFolderDragLeave}
               onDrop={(event) => onFolderDrop(folder.id, event)}
             >
               <span className="mat-list-name">
@@ -919,11 +1011,12 @@ function MaterialList({ ref, items, folders, materials, mediaUrls, selectedId, o
           <button
             key={item.id}
             type="button"
-            className={`mat-list-row${selectedId === item.id ? ' selected' : ''}`}
+            className={`mat-list-row${selectedId === item.id || selectedIds.has(item.id) ? ' selected' : ''}`}
+            data-material-id={item.id}
             draggable
             onDragStart={(event) => onDragStart(item.id, event)}
             onContextMenu={(event) => onContextMenu(item.id, event)}
-            onClick={() => onSelect(item.id)}
+            onClick={(event) => onSelect(item.id, event)}
           >
             <span className="mat-list-name">
               <span className="mat-list-thumb">
