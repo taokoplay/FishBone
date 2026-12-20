@@ -1,8 +1,11 @@
-import { assetsMessages as t } from '../../messages/assets'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { assetError, assetsMessages as t } from '../../messages/assets'
+import { useCallback, useEffect, useState } from 'react'
 import { Dropdown } from '../common/Dropdown'
+import { toast } from '../common/Toast'
 import { chevronGlyph } from '../knowledge/icons'
 import { MaterialFolderTree } from './MaterialFolderTree'
+import { importMaterials } from './useMaterialDrop'
+import { emitMaterialsChanged } from './useMaterialLibrary'
 import type { Material, MaterialFolder } from '../../../shared/models'
 
 /**
@@ -12,15 +15,8 @@ import type { Material, MaterialFolder } from '../../../shared/models'
  */
 export type CollectionsView = 'materials' | 'projects'
 
-/** 素材/文件夹增删改后广播，让侧栏与面板各自刷新 */
-export const MATERIALS_CHANGED_EVENT = 'fb:materials-changed'
-export const emitMaterialsChanged = () => window.dispatchEvent(new Event(MATERIALS_CHANGED_EVENT))
-
 /** 子板块标签按读取时的语言生成，不改变路由值与当前选择。 */
 export const VIEW_LABEL: Record<CollectionsView, string> = { get materials() { return t('savedAssets') }, get projects() { return t('savedApps') } }
-
-/** 树节点事件：面板据此切换选中文件夹 / 触发上传 */
-export const MATERIAL_TREE_EVENT = 'fb:material-tree-action'
 
 const FolderGlyph = ({ open = false }: { open?: boolean }) => (
   <svg width="14" height="14" viewBox="0 0 24 24"
@@ -36,19 +32,16 @@ export function CollectionsSidebar({
   materials,
   activeFolder,
   onFolder,
-  onMoveMaterial,
 }: {
   view: CollectionsView
   onView: (view: CollectionsView) => void
-  /** 文件夹列表（面板加载后下发，保证两栏同源） */
+  /** 目录树与主面板使用同一份素材库快照。 */
   folders: MaterialFolder[]
   /** 全部素材（算每夹计数与搜索匹配） */
   materials: Material[]
   /** 当前选中文件夹 id；null = 全部素材（含未分组） */
   activeFolder: string | null
   onFolder: (id: string | null) => void
-  /** 侧栏文件夹接收素材拖放后的移动操作。 */
-  onMoveMaterial: (materialId: string, folderId: string | null) => Promise<void>
 }) {
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -58,38 +51,38 @@ export function CollectionsSidebar({
   const [createDir, setCreateDir] = useState('')
   const [creating, setCreating] = useState(false)
 
-  const reloadTags = useCallback(() => {
-    /* 计数与封面由面板下发（folders / materials props），这里无需自拉 */
-  }, [])
+  const openCreate = useCallback((parentId: string | null) => {
+    if (creating) return
+    setSearchOpen(false)
+    setCreateName('')
+    setCreateDir(parentId ?? '')
+    setCreateOpen(true)
+  }, [creating])
 
   useEffect(() => {
-    const onCreate = () => { setSearchOpen(false); setCreateOpen(true) }
+    const onCreate = () => openCreate(activeFolder)
     window.addEventListener('fb:material-folder-create', onCreate)
     return () => window.removeEventListener('fb:material-folder-create', onCreate)
-  }, [])
+  }, [activeFolder, openCreate])
 
   const submitFolder = async () => {
     const name = createName.trim()
-    if (!name) return
+    if (creating || !name) return
     setCreating(true)
     try {
       const created = await window.desktopApi?.materials.foldersCreate(name, createDir || null)
-      if (created?.id) {
-        setCreateOpen(false)
-        setCreateName('')
-        setCreateDir('')
-        onFolder(created.id)
-        emitMaterialsChanged()
-      }
+      if (!created?.id) return toast(t('createFolderFailed'))
+      setCreateOpen(false)
+      onFolder(created.id)
+      emitMaterialsChanged()
+    } catch (error) {
+      toast(assetError(error, t('createFolderFailed')))
     } finally {
       setCreating(false)
     }
   }
 
-  /** 每夹直接素材数（不含子夹） */
-  const countOf = useCallback((id: string) => materials.filter((m) => m.folderId === id).length, [materials])
-
-  /* 添加菜单：新建文件夹（根级）/ 上传文件 / 上传文件夹（目录内所有文件） */
+  /* 添加菜单默认定位当前文件夹。 */
   const addItems = [
     {
       key: 'new-folder',
@@ -100,7 +93,7 @@ export function CollectionsSidebar({
           <path d="M12 10.5v5M9.5 13h5" />
         </svg>
       ),
-      onSelect: () => { setSearchOpen(false); setCreateOpen(true) },
+      onSelect: () => openCreate(activeFolder),
     },
     {
       key: 'upload-files',
@@ -111,7 +104,7 @@ export function CollectionsSidebar({
           <path d="M4.5 15v3a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3" strokeLinecap="round" />
         </svg>
       ),
-      onSelect: () => window.dispatchEvent(new CustomEvent(MATERIAL_TREE_EVENT, { detail: { action: 'upload-files', folderId: activeFolder } })),
+      onSelect: () => void importMaterials(activeFolder, 'files'),
     },
     {
       key: 'upload-folder',
@@ -122,7 +115,7 @@ export function CollectionsSidebar({
           <path d="M12 16V9m0 0L8.5 12.5M12 9l3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       ),
-      onSelect: () => window.dispatchEvent(new CustomEvent(MATERIAL_TREE_EVENT, { detail: { action: 'upload-folder', folderId: activeFolder } })),
+      onSelect: () => void importMaterials(activeFolder, 'folder'),
     },
   ]
 
@@ -171,7 +164,7 @@ export function CollectionsSidebar({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') { setSearchOpen(false); setQuery('') }
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) { setSearchOpen(false); setQuery('') }
               }}
             />
           )}
@@ -184,19 +177,13 @@ export function CollectionsSidebar({
             createOpen={createOpen}
             createName={createName}
             createDir={createDir}
-            onCreateName={setCreateName}
-            onCreateDir={setCreateDir}
+            onCreateName={(value) => { if (!creating) setCreateName(value) }}
+            onCreateDir={(value) => { if (!creating) setCreateDir(value) }}
             onCreate={() => void submitFolder()}
-            onCreateClose={() => setCreateOpen(false)}
+            onCreateClose={() => { if (!creating) setCreateOpen(false) }}
             creating={creating}
-            onMoveMaterial={onMoveMaterial}
-            onCreateSubfolder={(parentFolderId) => {
-              setSearchOpen(false)
-              setCreateName('')
-              setCreateDir(parentFolderId)
-              setCreateOpen(true)
-            }}
-            onImportInto={(folderId) => window.dispatchEvent(new CustomEvent(MATERIAL_TREE_EVENT, { detail: { action: 'upload-files', folderId } }))}
+            onCreateSubfolder={openCreate}
+            onImportInto={(folderId) => void importMaterials(folderId, 'files')}
           />
         </>
       ) : (

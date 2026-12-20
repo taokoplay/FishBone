@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, type Dispatch, type SetSta
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import './settings.css'
-import { PROJECT_TYPES, VERSION_STATUS_LABELS, isProjectIconUrl, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment, type MaterialFolder, type Material } from '../shared/models'
+import { PROJECT_TYPES, VERSION_STATUS_LABELS, isProjectIconUrl, type Project, type ReleaseVersionWithBuilds, type Inspiration, type TaskAttachment } from '../shared/models'
 import type { CollectionPathInfo, McpToolProfile } from '../shared/desktop-api'
 import { SkillCompatibility, useMcpSettings } from './components/SkillCompatibility'
 import { BUG_SEVERITY_OPTIONS } from '../shared/task-enums'
@@ -132,8 +132,9 @@ import { ProjectGlyphActive, ProjectGlyphIdle } from './components/common/Projec
 import { ProjectHomeMark } from './components/common/ProjectHomeGlyphs'
 import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { CollectionsGlyph } from './components/collections/CollectionsGlyph'
-import { CollectionsSidebar, MATERIALS_CHANGED_EVENT, VIEW_LABEL, type CollectionsView } from './components/collections/CollectionsSidebar'
+import { CollectionsSidebar, VIEW_LABEL, type CollectionsView } from './components/collections/CollectionsSidebar'
 import { CollectionsPanel } from './components/collections/CollectionsPanel'
+import { useMaterialLibrary } from './components/collections/useMaterialLibrary'
 import { InspirationPool } from './components/inspirations/InspirationPool'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
 import { loadTaskMeta, saveTaskMeta, type TaskMeta } from './components/tasks/taskMeta'
@@ -418,23 +419,11 @@ function App(): React.JSX.Element {
   const [vers, setVers] = useState<ReleaseVersionWithBuilds[]>([])
   /* 灵感：全局池数据与侧栏筛选状态（rows 供侧栏日历/标签共用） */
   const [insRows, setInsRows] = useState<Inspiration[]>([])
-  /* 收藏板块：子板块（素材收藏 / 项目收藏）、文件夹与标签筛选；素材数据由 CollectionsPanel 自加载 */
+  /* 收藏板块：目录树和主面板共用素材快照，仅在收藏页监听磁盘变更。 */
   const [collectionView, setCollectionView] = useState<CollectionsView>('materials')
   const [collectionTag, setCollectionTag] = useState<string | null>(null)
   const [collectionFolder, setCollectionFolder] = useState<string | null>(null)
-  /* 文件夹列表由面板加载后回传给侧栏（两栏同源）；新建文件夹走信号量由面板弹窗执行 */
-  const [collectionFolders, setCollectionFolders] = useState<MaterialFolder[]>([])
-  const [collectionAllCount, setCollectionAllCount] = useState(0)
-  const [collectionMaterials, setCollectionMaterials] = useState<Material[]>([])
-  /** 收藏素材拖入文件夹后的统一更新入口，成功后通知面板和侧栏刷新。 */
-  const moveCollectionMaterial = async (materialId: string, folderId: string | null) => {
-    try {
-      const updated = await window.desktopApi?.materials.update(materialId, { folderId })
-      if (updated) window.dispatchEvent(new Event(MATERIALS_CHANGED_EVENT))
-    } catch {
-      /* 拖放失败不应产生未处理 Promise；素材仍保留在原文件夹。 */
-    }
-  }
+  const collectionLibrary = useMaterialLibrary(module === 'collections' && collectionView === 'materials', setCollectionFolder)
   /** 需求 id → 标题（灵感卡片菜单显示 @需求名） */
   const [requirementNames, setRequirementNames] = useState<Record<string, string>>({})
   /* 项目概况页：当前项目灵感（KPI 计数 + 「灵感」页签自带的数据走 InspirationPool） */
@@ -1852,11 +1841,10 @@ function App(): React.JSX.Element {
         <CollectionsSidebar
           view={collectionView}
           onView={setCollectionView}
-          folders={collectionFolders}
-          materials={collectionMaterials}
+          folders={collectionLibrary.folders}
+          materials={collectionLibrary.materials}
           activeFolder={collectionFolder}
           onFolder={setCollectionFolder}
-          onMoveMaterial={moveCollectionMaterial}
         />
       ) : module === 'settings' ? (
         <aside className="settings-rail">
@@ -3197,9 +3185,8 @@ function App(): React.JSX.Element {
             onTag={setCollectionTag}
             activeFolder={collectionFolder}
             onFolder={setCollectionFolder}
-            foldersOut={setCollectionFolders}
-            allCountOut={setCollectionAllCount}
-            materialsOut={setCollectionMaterials}
+            folders={collectionLibrary.folders}
+            materials={collectionLibrary.materials}
           />
         ) : module === 'inspirations' ? (
           <InspirationPanel

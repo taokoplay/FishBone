@@ -298,12 +298,16 @@ export interface DesktopApi {
     foldersRename(id: string, name: string): Promise<boolean>
     /** 把文件夹（连同子树）移到另一个文件夹下；parentId 为 null 表示移到根级。目标在自己子树内时返回 false。 */
     foldersMove(id: string, parentId: string | null): Promise<boolean>
-    /** 删除文件夹，其下素材退回未分组 */
+    /** 删除目录时素材移到库根，剩余目录结构移入 .trash。 */
     foldersDelete(id: string): Promise<void>
+    /** 在系统文件管理器中选中真实目录。 */
+    foldersReveal(id: string): Promise<void>
     /** 全局素材列表：folderId null=仅未分组 / undefined=全部；筛选在数据层完成 */
     list(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Promise<Material[]>
     /** 扫描素材收藏目录，登记外部放入的文件并同步真实目录树 */
     sync(): Promise<{ added: Material[]; folders: number }>
+    /** 订阅素材库的外部变动；离开素材页时取消。 */
+    onLibraryChanged(callback: () => void): () => void
     /** 全局标签云：按次数降序 */
     tags(): Promise<Array<{ tag: string; count: number }>>
     update(id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }): Promise<Material | null>
@@ -319,13 +323,13 @@ export interface DesktopApi {
     revealRoot(): Promise<{ ok: boolean; error?: string }>
     /** 文件选择器导入（多选）：拷贝进素材库后登记元数据 */
     pickImport(tags?: string[], folderId?: string | null):
-      Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
+      Promise<{ ok: true; added: Material[]; folders?: number; skipped: Array<{ name: string; reason: string }> }>
     /** 侧栏树上传：pickFolder=true 选文件夹递归导入；否则文件多选 */
     pickImportInto(pickFolder: boolean, folderId?: string | null):
-      Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
+      Promise<{ ok: true; added: Material[]; folders?: number; skipped: Array<{ name: string; reason: string }> }>
     /** 拖拽导入：渲染层用 webUtils 取到的文件路径列表 */
     importPaths(paths: string[], tags?: string[], folderId?: string | null):
-      Promise<{ ok: true; added: Material[]; skipped: Array<{ name: string; reason: string }> }>
+      Promise<{ ok: true; added: Material[]; folders?: number; skipped: Array<{ name: string; reason: string }> }>
     /** 在 Finder 中显示素材文件 */
     reveal(id: string): Promise<{ ok: boolean; error?: string }>
     /** 素材文件的 fishbone-media URL（HEIC 由协议内转 JPEG）；missing = 文件已不在磁盘 */

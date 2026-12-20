@@ -14,6 +14,13 @@ export const assetsMessages = messages({
   hoursAgo: ["{count} 小时前", "{count} hr ago"],
   yesterday: ["昨天", "Yesterday"],
   importSummary: ["导入 {count} 个素材{skipped}", "Imported {count} assets{skipped}"],
+  importFoldersSummary: ["导入 {count} 个文件夹{skipped}", "Imported {count} folders{skipped}"],
+  importTreeSummary: ["导入 {count} 个素材、{folders} 个文件夹{skipped}", "Imported {count} assets and {folders} folders{skipped}"],
+  importFailed: ["素材导入失败", "Unable to import assets"],
+  dropPathFailed: ["无法读取拖入的文件或文件夹路径", "Unable to read the dropped file or folder path"],
+  librarySyncFailed: ["素材库同步失败，请检查目录是否可访问", "Unable to sync the asset library. Check that the folder is accessible."],
+  mediaLoadFailed: ["素材预览加载失败", "Unable to load asset previews"],
+  metadataLoadFailed: ["素材元数据加载失败", "Unable to load asset metadata"],
   skippedFiles: ["跳过 {names}", "Skipped {names}"],
   nothingToImport: ["没有可导入的文件", "No importable files"],
   savedApps: ["项目收藏", "Saved apps"],
@@ -41,6 +48,9 @@ export const assetsMessages = messages({
   showAssetLocation: ["打开文件位置", "Open file location"],
   deleteAsset: ["删除素材", "Delete asset"],
   moveAssetFailed: ["素材移动失败", "Unable to move asset"],
+  deleteAssetFailed: ["素材删除失败", "Unable to delete asset"],
+  revealAssetFailed: ["无法打开素材所在位置", "Unable to show the asset in the file manager"],
+  saveAssetFailed: ["素材信息保存失败", "Unable to save asset details"],
   itemCount: ['{count} 项', '{count} items'],
   singleItem: ['{count} 项', '{count} item'],
   assets: ["素材 · ", "Assets · "],
@@ -52,14 +62,23 @@ export const assetsMessages = messages({
   folderName: ["文件夹名称", "Folder name"],
   newSubfolder: ["新建子文件夹", "New subfolder"],
   importIntoFolderMenu: ["导入素材", "Import assets"],
+  createFolderFailed: ["无法创建文件夹", "Unable to create folder"],
+  entryNameInvalid: ["文件或文件夹名称无效，请换个名称", "Invalid file or folder name. Choose a different name."],
+  entryChanged: ["文件或文件夹已在磁盘上更改，请同步后重试", "The file or folder changed on disk. Try again after the library syncs."],
+  invalidEntry: ["文件或文件夹无效，请检查名称和位置", "Invalid file or folder. Check the name and location."],
+  nameConflict: ["目标位置已有同名文件或文件夹", "A file or folder with this name already exists at the destination."],
+  entryNotFound: ["文件或文件夹已不存在", "The file or folder no longer exists."],
+  accessDenied: ["没有权限访问此文件或文件夹", "You do not have permission to access this file or folder."],
   renameFolder: ["重命名", "Rename"],
   renameFolderFailed: ["重命名失败", "Rename failed"],
   deleteFolderMenu: ["删除文件夹（{count} 项）", "Delete folder ({count} items)"],
+  deleteFolderHint: ["此文件夹和子文件夹将被删除，所有素材将移到素材库根目录。", "This folder and its subfolders will be deleted. All assets will move to the library root."],
+  deleteFolderFailed: ["无法删除文件夹", "Unable to delete folder"],
   moveTo: ["移动到", "Move to"],
   moveHere: ["移到这里", "Move here"],
   targetFolder: ["目标文件夹", "Target folder"],
   rootFolder: ["根目录（所有素材）", "Root (all assets)"],
-  moveFolderFailed: ["移动失败：不能移到自己或自己的子文件夹", "Move failed: a folder cannot be moved into itself or its own subfolder"],
+  moveFolderFailed: ["无法移动文件夹，请检查目标位置", "Unable to move folder. Check the destination."],
   filterTitle: ["按标签筛选", "Filter by tag"],
   sortTitle: ["排序", "Sort"],
   filterTags: ["标签", "Tags"],
@@ -180,3 +199,17 @@ export const assetsMessages = messages({
   collapseSection: ["折叠{name}", "Collapse {name}"],
   expandSection: ["展开{name}", "Expand {name}"]
 })
+
+/** Electron 会在远端异常外再包一层方法名，只展示可识别的磁盘错误，不直接暴露路径和 IPC 信息。 */
+export function assetError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error)
+  switch (message.match(/\b(EEXIST|EINVAL|ENOENT|EACCES|EPERM|EROFS|ESTALE|ENAMETOOLONG)\b/)?.[1]) {
+    case 'EEXIST': return assetsMessages('nameConflict')
+    case 'EINVAL': return assetsMessages(message.includes('invalid material name') ? 'entryNameInvalid' : 'invalidEntry')
+    case 'ENAMETOOLONG': return assetsMessages('entryNameInvalid')
+    case 'ESTALE': return assetsMessages('entryChanged')
+    case 'ENOENT': return assetsMessages('entryNotFound')
+    case 'EACCES': case 'EPERM': case 'EROFS': return assetsMessages('accessDenied')
+    default: return fallback
+  }
+}

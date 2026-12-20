@@ -147,8 +147,18 @@ const api: DesktopApi = {
     foldersRename: (id, name) => ipcRenderer.invoke('materials:folders:rename', id, name),
     foldersMove: (id, parentId) => ipcRenderer.invoke('materials:folders:move', id, parentId),
     foldersDelete: (id) => ipcRenderer.invoke('materials:folders:delete', id),
+    foldersReveal: (id) => ipcRenderer.invoke('materials:folders:reveal', id),
     list: (query) => ipcRenderer.invoke('materials:list', query),
     sync: () => ipcRenderer.invoke('materials:sync'),
+    onLibraryChanged: (callback) => {
+      const listener = () => callback()
+      ipcRenderer.on('materials:changed', listener)
+      ipcRenderer.send('materials:watch', true)
+      return () => {
+        ipcRenderer.removeListener('materials:changed', listener)
+        if (ipcRenderer.listenerCount('materials:changed') === 0) ipcRenderer.send('materials:watch', false)
+      }
+    },
     tags: () => ipcRenderer.invoke('materials:tags'),
     update: (id, input) => ipcRenderer.invoke('materials:update', id, input),
     remove: (id) => ipcRenderer.invoke('materials:remove', id),

@@ -289,7 +289,7 @@ export interface MaterialInput {
   source?: 'manual' | 'agent'
 }
 
-/** 素材文件夹（树形逻辑分组，不建磁盘目录；parentId 空 = 根级） */
+/** 素材库真实目录的索引；parentId 空 = 根级。 */
 export interface MaterialFolder {
   id: string
   projectId: string

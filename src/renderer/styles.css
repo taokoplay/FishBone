@@ -9381,7 +9381,7 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 }
 .mat-tree .kb-dir:hover { background: var(--fill-hover); color: var(--ink); }
 .mat-tree .kb-dir.active { background: var(--surface); color: var(--ink); font-weight: 600; }
-.mat-tree .kb-dir.drop-target { outline: 2px solid var(--ink-3, #b9b9b9); outline-offset: -2px; background: var(--chrome-active); }
+.mat-tree .kb-dir.drop-target, .mat-list-folder-row.drop-target { outline: 2px solid var(--ink-3, #b9b9b9); outline-offset: -2px; background: var(--chrome-active); }
 .mat-tree .kb-children { border-left-color: color-mix(in srgb, var(--ink) 14%, transparent); }
 /* 根行「所有素材」不在树里；叶子目录不留箭头占位，根行也与叶子图标列对齐 */
 .mat-tree-root { padding-left: 10px; }

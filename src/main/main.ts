@@ -36,7 +36,9 @@ import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
 import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
-import { expandMaterialImportPaths, importMaterialFiles, migrateMaterialsToGlobal, syncMaterialLibrary, trashMaterialFile, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
+import { expandMaterialImportPaths, isMaterialFileInRoot, migrateMaterialsToGlobal, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
+import { MaterialTree } from './material-tree'
+import { watchMaterialLibrary } from './material-watch'
 import { getMaterialDetails } from './material-metadata'
 import { importProjectFolder, inspectProjectFolder, type ImportFolderInput } from './project-import'
 import { McpService } from './mcp/mcp-service'
@@ -393,6 +395,41 @@ function registerIpc(): void {
   ipcMain.handle('inspirations:update', (_event, id: string, input) => database.updateInspiration(id, input))
   ipcMain.handle('inspirations:remove', (_event, id: string) => database.deleteInspiration(id))
 
+  // 扫描、改目录、导入和切换素材库串行执行，避免观察到搬运一半的文件树。
+  let materialQueue: Promise<void> = Promise.resolve()
+  const runMaterial = <T>(work: (tree: MaterialTree) => Promise<T>): Promise<T> => {
+    const result = materialQueue.then(() => work(new MaterialTree(database, appSettings.materialLibraryPath())))
+    materialQueue = result.then(() => undefined, () => undefined)
+    return result
+  }
+  let watching: Electron.WebContents | undefined
+  let stopWatch: (() => void) | undefined
+  const resetWatch = () => {
+    stopWatch?.()
+    stopWatch = undefined
+    const sender = watching
+    if (!sender || sender.isDestroyed()) return
+    stopWatch = watchMaterialLibrary(appSettings.materialLibraryPath(), () => {
+      if (!sender.isDestroyed()) sender.send('materials:changed')
+    })
+  }
+  const unsubscribe = () => {
+    watching?.removeListener('destroyed', unsubscribe)
+    watching?.removeListener('did-start-loading', unsubscribe)
+    watching = undefined
+    resetWatch()
+  }
+  ipcMain.on('materials:watch', ({ sender }, enabled: boolean) => {
+    if (sender !== mainWindow?.webContents) return
+    unsubscribe()
+    if (!enabled) return
+    watching = sender
+    sender.once('destroyed', unsubscribe)
+    sender.once('did-start-loading', unsubscribe)
+    resetWatch()
+  })
+  app.once('before-quit', unsubscribe)
+
   /** 返回应用级收藏目录；未显式迁移的目录始终由默认项目目录派生。 */
   const collectionPaths = (): CollectionPathInfo => ({
     materials: appSettings.materialLibraryPath(),
@@ -417,7 +454,7 @@ function registerIpc(): void {
     return collectionPaths()
   })
 
-  ipcMain.handle('collections:set-path', async (_event, kind: 'materials' | 'projects', directory: string) => {
+  ipcMain.handle('collections:set-path', (_event, kind: 'materials' | 'projects', directory: string) => runMaterial(async () => {
     if (kind !== 'materials' && kind !== 'projects') return { ok: false as const, error: '收藏目录类型无效' }
     const current = kind === 'materials' ? appSettings.materialLibraryPath() : appSettings.projectCollectionPath()
     const hadCustom = kind === 'materials' ? appSettings.hasMaterialLibraryPath() : appSettings.hasProjectCollectionPath()
@@ -444,23 +481,20 @@ function registerIpc(): void {
         console.error('[collections] 恢复收藏目录设置失败:', (restoreError as Error).message)
       }
       return { ok: false as const, error: (error as Error).message }
-    }
-  })
+    } finally { resetWatch() }
+  }))
 
-  /* ── 素材收藏：全局文件本体在应用级素材库，数据库只存元数据 ── */
+  /* ── 素材收藏：目录和文件以磁盘为准，数据库保存索引和用户元数据 ── */
   ipcMain.handle('materials:list', (_event, query?: { tag?: string; kind?: string; query?: string }) =>
     database.listMaterials(query as Parameters<ProjectDatabase['listMaterials']>[0]))
-  ipcMain.handle('materials:sync', () =>
-    syncMaterialLibrary(database, userDataDir, appSettings.materialLibraryPath()))
+  ipcMain.handle('materials:sync', () => runMaterial((tree) => tree.sync()))
   ipcMain.handle('materials:tags', () => database.listMaterialTags())
   ipcMain.handle('materials:update', (_event, id: string, input: { tags?: string[]; note?: string; rating?: number; status?: string; folderId?: string | null }) =>
     tracked({ domain: 'materials', subject: 'material', action: 'update', projectId: undefined }, () =>
-      database.updateMaterial(id, input)))
+      runMaterial((tree) => tree.update(id, input))))
   ipcMain.handle('materials:remove', (_event, id: string) =>
     tracked({ domain: 'materials', subject: 'material', action: 'delete', projectId: undefined }, async () => {
-      const material = database.getMaterial(id)
-      if (!material) return { ok: true as const }
-      await trashMaterialFile(database, userDataDir, material, appSettings.materialLibraryPath())
+      await runMaterial((tree) => tree.trash(id))
       return { ok: true as const }
     }))
   ipcMain.handle('materials:library-root', () => {
@@ -476,7 +510,7 @@ function registerIpc(): void {
       custom: appSettings.hasMaterialLibraryPath(),
     }
   })
-  ipcMain.handle('materials:migrate-library', async (_event, selectedBase: string) => {
+  ipcMain.handle('materials:migrate-library', (_event, selectedBase: string) => runMaterial(async () => {
     const currentRoot = appSettings.materialLibraryPath()
     const hadCustomRoot = appSettings.hasMaterialLibraryPath()
     try {
@@ -493,14 +527,21 @@ function registerIpc(): void {
         console.error('[materials] 恢复素材库设置失败:', (restoreError as Error).message)
       }
       return { ok: false as const, error: (error as Error).message }
-    }
-  })
+    } finally { resetWatch() }
+  }))
   ipcMain.handle('materials:reveal-root', async () => {
     const root = appSettings.materialLibraryPath()
     await fsp.mkdir(root, { recursive: true })
     shell.openPath(root)
     return { ok: true as const }
   })
+  const importPaths = (paths: string[], folderId?: string | null, tags?: string[]) =>
+    tracked({ domain: 'materials', subject: 'material', action: 'import' }, () => runMaterial(async (tree) => {
+      const expanded = await expandMaterialImportPaths(paths, tree.root)
+      const result = await tree.importFiles(expanded.files, { folderId, tags, preserveTree: true, directories: expanded.directories })
+      return { ok: true as const, ...result, skipped: [...expanded.skipped, ...result.skipped] }
+    }))
+
   /* 素材导入：文件多选后拷贝进素材库，返回入库记录与跳过清单 */
   ipcMain.handle('materials:pick-import', async (_event, tags?: string[], folderId?: string | null) => {
     const result = await dialog.showOpenDialog({
@@ -512,35 +553,17 @@ function registerIpc(): void {
       ],
     })
     if (result.canceled || result.filePaths.length === 0) return { ok: true as const, added: [], skipped: [] }
-    return tracked({ domain: 'materials', subject: 'material', action: 'import' }, async () => {
-      const outcome = await importMaterialFiles(database, userDataDir, result.filePaths.map((p) => ({ path: p, dir: [] })), { tags, folderId, libraryPath: appSettings.materialLibraryPath() })
-      return { ok: true as const, ...outcome }
-    })
+    return importPaths(result.filePaths, folderId, tags)
   })
   /* 渲染层拖拽导入：拖进来的文件路径由 webUtils 取得后传过来 */
   ipcMain.handle('materials:import-paths', (_event, paths: string[], tags?: string[], folderId?: string | null) =>
-    tracked({ domain: 'materials', subject: 'material', action: 'import' }, async () => {
-      const expanded = await expandMaterialImportPaths(paths)
-      /* 拖入目录展开不到文件时留一条主进程日志，便于排查「拖了没反应」（常见是权限或路径不存在）。 */
-      if (expanded.files.length === 0) {
-        console.warn('[materials] 拖入路径未展开出可导入文件:', JSON.stringify({ paths, skipped: expanded.skipped }))
-      }
-      /* 拖入的是目录时按原目录结构建逻辑文件夹树；拖入的是零散文件则直接归到当前文件夹 */
-      const preserveTree = expanded.files.some((file) => file.dir.length > 0)
-      const outcome = await importMaterialFiles(database, userDataDir, expanded.files, { tags, folderId, libraryPath: appSettings.materialLibraryPath(), preserveTree })
-      return { ok: true as const, added: outcome.added, skipped: [...expanded.skipped, ...outcome.skipped] }
-    }))
+    importPaths(paths, folderId, tags))
   /* 侧栏树「上传文件 / 上传文件夹」：文件夹模式选目录后递归收集所有文件（跳过隐藏文件与 .git/node_modules） */
   ipcMain.handle('materials:pick-import-into', async (_event, pickFolder: boolean, folderId?: string | null) => {
     if (pickFolder) {
       const dir = await dialog.showOpenDialog({ title: nativeT('uploadFolder'), properties: ['openDirectory'] })
       if (dir.canceled || dir.filePaths.length === 0) return { ok: true as const, added: [], skipped: [] }
-      const expanded = await expandMaterialImportPaths(dir.filePaths)
-      if (expanded.files.length === 0) return { ok: true as const, added: [], skipped: expanded.skipped }
-      return tracked({ domain: 'materials', subject: 'material', action: 'import' }, async () => {
-        const outcome = await importMaterialFiles(database, userDataDir, expanded.files, { folderId, libraryPath: appSettings.materialLibraryPath(), preserveTree: true })
-        return { ok: true as const, added: outcome.added, skipped: [...expanded.skipped, ...outcome.skipped] }
-      })
+      return importPaths(dir.filePaths, folderId)
     }
     const result = await dialog.showOpenDialog({
       title: nativeT('uploadFiles'),
@@ -551,19 +574,19 @@ function registerIpc(): void {
       ],
     })
     if (result.canceled || result.filePaths.length === 0) return { ok: true as const, added: [], skipped: [] }
-    return tracked({ domain: 'materials', subject: 'material', action: 'import' }, async () => {
-      const outcome = await importMaterialFiles(database, userDataDir, result.filePaths.map((p) => ({ path: p, dir: [] })), { folderId, libraryPath: appSettings.materialLibraryPath() })
-      return { ok: true as const, ...outcome }
-    })
+    return importPaths(result.filePaths, folderId)
   })
-  /* 素材文件夹：纯逻辑分组，删除后其下素材退回未分组 */
+  /* 目录操作只接收索引 id 和单段名称，真实路径在主进程解析。 */
   ipcMain.handle('materials:folders', () => database.listMaterialFolders())
   ipcMain.handle('materials:folders:create', (_event, name: string, parentId?: string | null) =>
     tracked({ domain: 'materials', subject: 'material', action: 'create' }, () =>
-      database.createMaterialFolder(name, parentId)))
-  ipcMain.handle('materials:folders:rename', (_event, id: string, name: string) => database.renameMaterialFolder(id, name))
-  ipcMain.handle('materials:folders:move', (_event, id: string, parentId: string | null) => database.moveMaterialFolder(id, parentId))
-  ipcMain.handle('materials:folders:delete', (_event, id: string) => database.deleteMaterialFolder(id))
+      runMaterial((tree) => tree.createFolder(name, parentId))))
+  ipcMain.handle('materials:folders:rename', (_event, id: string, name: string) => runMaterial((tree) => tree.changeFolder(id, { name })))
+  ipcMain.handle('materials:folders:move', (_event, id: string, parentId: string | null) => runMaterial((tree) => tree.changeFolder(id, { parentId })))
+  ipcMain.handle('materials:folders:delete', (_event, id: string) => runMaterial((tree) => tree.deleteFolder(id)))
+  ipcMain.handle('materials:folders:reveal', (_event, id: string) => runMaterial(async (tree) => {
+    shell.showItemInFolder(await tree.folderPath(id))
+  }))
   ipcMain.handle('materials:reveal', (_event, id: string) => {
     const material = database.getMaterial(id)
     if (!material) return { ok: false as const, error: nativeT('missingAsset') }
@@ -998,7 +1021,7 @@ function registerIpc(): void {
     return directory
   }
 
-  ipcMain.handle('fs:set-default-dir', async (_event, dir: string) => {
+  ipcMain.handle('fs:set-default-dir', (_event, dir: string) => runMaterial(async () => {
     const raw = String(dir ?? '').trim()
     if (!raw) return { error: '存储目录不能为空' }
     const nextDefault = path.resolve(raw.replace(/^~(?=$|[\\/])/, os.homedir()))
@@ -1015,8 +1038,8 @@ function registerIpc(): void {
       return { path: appSettings.setDefaultProjectDir(nextDefault) }
     } catch (error) {
       return { error: (error as Error).message }
-    }
-  })
+    } finally { resetWatch() }
+  }))
 
   ipcMain.handle('fs:ensure-folder', async (_event, baseDir: string, projectName: string, mode?: 'create-default' | 'create-explicit') => {
     try {
@@ -1493,7 +1516,7 @@ function registerMediaProtocol(): void {
       // 附件存的是相对 userData/attachments 的路径，这里补全为绝对路径
       const decoded = path.isAbsolute(target) ? target : path.resolve(attachmentsRoot, target)
       const inAttachments = isInsideRoot(decoded, attachmentsRoot)
-      const inMaterialLibrary = materialRoots().some((root) => isInsideRoot(decoded, root))
+      const inMaterialLibrary = materialRoots().some((root) => isMaterialFileInRoot(decoded, root))
       if (!vault.isMediaAllowed(decoded) && !inAttachments && !inMaterialLibrary) {
         return new Response('Forbidden', { status: 403 })
       }
@@ -1671,7 +1694,9 @@ app.whenReady().then(async () => {
   // 启动时把旧版按项目保存的收藏迁移到应用级素材库；迁移失败会回滚文件并保留旧记录重试。
   try {
     await fsp.mkdir(appSettings.projectCollectionPath(), { recursive: true })
-    await migrateMaterialsToGlobal(database, userDataDir, appSettings.materialLibraryPath())
+    if (!database.materialTreeMigrated()) {
+      await migrateMaterialsToGlobal(database, userDataDir, appSettings.materialLibraryPath())
+    }
   } catch (error) {
     console.warn('[materials] 全局迁移未完成，应用继续启动:', (error as Error).message)
   }

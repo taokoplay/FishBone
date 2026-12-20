@@ -61,6 +61,23 @@ export type TaskBatchRow = Pick<Requirement | Bug, 'id' | 'title' | 'status' | '
 type TaskStatusCount = { status: string; count: number }
 type AttachmentMutation = (current: readonly TaskAttachment[]) => TaskAttachment[]
 
+/** 磁盘索引只含定位信息，不能用扫描结果覆盖用户备注、标签、评分或收集时间。 */
+export type MaterialDiskFolder = { id: string; name: string; parentId: string | null; diskKey: string | null }
+export type MaterialDiskFile = Pick<Material, 'id' | 'relPath' | 'name' | 'kind' | 'size' | 'mtimeMs' | 'folderId'> & {
+  diskKey: string | null
+  missingPath?: string | null
+  tags?: string[]
+  source?: Material['source']
+}
+export interface MaterialDiskChanges {
+  folders?: MaterialDiskFolder[]
+  removeFolders?: string[]
+  files?: MaterialDiskFile[]
+  missing?: string[]
+  migrated?: boolean
+  edit?: { id: string; input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status'>> }
+}
+
 const attachmentTables: Record<AttachmentOwnerKind, string> = {
   inspiration: 'db_inspirations',
   requirement: 'db_requirements',
@@ -150,6 +167,10 @@ interface Storage {
   updateInspiration(id: string, input: InspirationInput): Inspiration | null
   deleteInspiration(id: string): void
   /** 素材收藏是全局数据；folderId null=未分组，undefined=全部。 */
+  materialTreeMigrated(): boolean
+  materialDiskFolders(): MaterialDiskFolder[]
+  materialDiskFiles(): MaterialDiskFile[]
+  applyMaterialDiskChanges(changes: MaterialDiskChanges): void
   listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }>
   createMaterialFolder(name: string, parentId?: string | null): { id: string; name: string }
   renameMaterialFolder(id: string, name: string): boolean
@@ -516,6 +537,9 @@ class SqliteStorage implements Storage {
     /* 素材状态默认「待整理」：旧库里没填状态的素材一并回填 */
     this.db.prepare("UPDATE db_materials SET status = ? WHERE status IS NULL OR TRIM(status) = ''").run(MATERIAL_STATUS_DEFAULT)
     this.addColumnIfMissing('db_material_folders', 'parentId', 'TEXT')
+    this.addColumnIfMissing('db_material_folders', 'diskKey', 'TEXT')
+    this.addColumnIfMissing('db_materials', 'diskKey', 'TEXT')
+    this.addColumnIfMissing('db_materials', 'missingPath', 'TEXT')
     this.db.exec('CREATE INDEX IF NOT EXISTS db_materials_folder ON db_materials(folderId)')
     /* 素材列表默认按 updateTime 倒序；上万条时没有索引要整表排序（旧索引带 projectId 前导列用不上）。 */
     this.db.exec('CREATE INDEX IF NOT EXISTS db_materials_update ON db_materials(updateTime)')
@@ -1456,12 +1480,53 @@ class SqliteStorage implements Storage {
 
   /** 素材元数据行 → Wire 对象（tags JSON 拆数组，驼峰时间字段） */
   private mapMaterial(row: Record<string, unknown>): Material {
+    const { diskKey, missingPath, ...data } = row
     return {
-      ...(row as unknown as Material),
+      ...(data as unknown as Material),
       tags: parseArray(row.tags) ?? [],
       createdAt: (row.createTime as string) ?? '',
       updatedAt: (row.updateTime as string) ?? '',
     }
+  }
+
+  materialTreeMigrated(): boolean {
+    return !!this.db.prepare("SELECT 1 FROM db_meta WHERE key = 'material_tree_v1'").get()
+  }
+
+  materialDiskFolders(): MaterialDiskFolder[] {
+    return this.db.prepare('SELECT id, name, parentId, diskKey FROM db_material_folders ORDER BY createTime').all() as MaterialDiskFolder[]
+  }
+
+  materialDiskFiles(): MaterialDiskFile[] {
+    return this.db.prepare('SELECT id, relPath, name, kind, size, mtimeMs, folderId, diskKey, missingPath FROM db_materials').all() as MaterialDiskFile[]
+  }
+
+  applyMaterialDiskChanges(changes: MaterialDiskChanges): void {
+    this.db.transaction(() => {
+      const now = new Date().toISOString()
+      const remove = this.db.prepare('DELETE FROM db_material_folders WHERE id = ?')
+      for (const id of changes.removeFolders ?? []) remove.run(id)
+      const folder = this.db.prepare(`INSERT INTO db_material_folders (id, projectId, name, parentId, diskKey, createTime)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, parentId=excluded.parentId, diskKey=excluded.diskKey`)
+      for (const row of changes.folders ?? []) folder.run(row.id, MATERIAL_GLOBAL_PROJECT_ID, row.name, row.parentId, row.diskKey, now)
+      // 外部移走的素材保留元数据，释放原路径；先腾出所有变更路径，交换文件名也不会撞唯一索引。
+      const detach = this.db.prepare("UPDATE db_materials SET missingPath=relPath, relPath='.missing/' || id, folderId=NULL WHERE id=? AND missingPath IS NULL")
+      for (const id of changes.missing ?? []) detach.run(id)
+      const release = this.db.prepare("UPDATE db_materials SET relPath='.pending/' || id WHERE id=? AND relPath<>?")
+      for (const row of changes.files ?? []) release.run(row.id, row.relPath)
+      const file = this.db.prepare(`INSERT INTO db_materials
+        (id, projectId, folderId, relPath, name, kind, size, mtimeMs, diskKey, tags, status, source, createTime, updateTime)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET folderId=excluded.folderId, relPath=excluded.relPath,
+          name=excluded.name, kind=excluded.kind, size=excluded.size, mtimeMs=excluded.mtimeMs,
+          diskKey=excluded.diskKey, missingPath=NULL`)
+      for (const row of changes.files ?? []) {
+        file.run(row.id, MATERIAL_GLOBAL_PROJECT_ID, row.folderId ?? null, row.relPath, row.name, row.kind,
+          row.size, row.mtimeMs ?? null, row.diskKey, jsonOrNull(row.tags), MATERIAL_STATUS_DEFAULT, row.source ?? 'manual', now, now)
+      }
+      if (changes.edit) this.updateMaterial(changes.edit.id, changes.edit.input)
+      if (changes.migrated) this.db.prepare("INSERT OR IGNORE INTO db_meta (key,value) VALUES ('material_tree_v1','1')").run()
+    }).immediate()
   }
 
   listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
@@ -1535,7 +1600,7 @@ class SqliteStorage implements Storage {
 
   listMaterials(query?: { tag?: string; kind?: MaterialKind; query?: string; folderId?: string | null }): Material[] {
     const rows = this.db
-      .prepare('SELECT * FROM db_materials ORDER BY updateTime DESC')
+      .prepare('SELECT * FROM db_materials WHERE missingPath IS NULL ORDER BY updateTime DESC')
       .all() as Array<Record<string, unknown>>
     let items = rows.map((row) => this.mapMaterial(row))
     /* folderId: undefined = 全部；null = 仅未分组；字符串 = 指定文件夹 */
@@ -1578,14 +1643,19 @@ class SqliteStorage implements Storage {
   }
 
   getMaterial(id: string): Material | null {
-    const row = this.db.prepare('SELECT * FROM db_materials WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    const row = this.db.prepare('SELECT * FROM db_materials WHERE id = ? AND missingPath IS NULL').get(id) as Record<string, unknown> | undefined
     return row ? this.mapMaterial(row) : null
   }
 
   getMaterials(ids: string[]): Material[] {
     if (ids.length === 0) return []
+    if (ids.length > 900) {
+      const result: Material[] = []
+      for (let i = 0; i < ids.length; i += 900) result.push(...this.getMaterials(ids.slice(i, i + 900)))
+      return result
+    }
     const placeholders = ids.map(() => '?').join(',')
-    const rows = this.db.prepare(`SELECT * FROM db_materials WHERE id IN (${placeholders})`).all(...ids) as Array<Record<string, unknown>>
+    const rows = this.db.prepare(`SELECT * FROM db_materials WHERE missingPath IS NULL AND id IN (${placeholders})`).all(...ids) as Array<Record<string, unknown>>
     const byId = new Map(rows.map((row) => [row.id as string, this.mapMaterial(row)]))
     return ids.map((id) => byId.get(id)).filter((item): item is Material => Boolean(item))
   }
@@ -2634,6 +2704,49 @@ class MemoryStorage implements Storage {
 
   private readonly materials: Material[] = []
   private readonly materialFolders = new Map<string, { id: string; projectId: string; name: string; parentId: string | null; createTime: string }>()
+  private materialTreeReady = false
+  private readonly diskKeys = new Map<string, string | null>()
+  private readonly detached = new Map<string, Material>()
+
+  materialTreeMigrated(): boolean { return this.materialTreeReady }
+  materialDiskFolders(): MaterialDiskFolder[] {
+    return [...this.materialFolders.values()].map(({ id, name, parentId }) => ({ id, name, parentId, diskKey: this.diskKeys.get(id) ?? null }))
+  }
+  materialDiskFiles(): MaterialDiskFile[] {
+    return [...this.materials, ...this.detached.values()].map((m) => ({
+      ...m, diskKey: this.diskKeys.get(m.id) ?? null, missingPath: this.detached.has(m.id) ? m.relPath : null,
+    }))
+  }
+  applyMaterialDiskChanges(changes: MaterialDiskChanges): void {
+    const now = new Date().toISOString()
+    for (const id of changes.removeFolders ?? []) {
+      this.materialFolders.delete(id)
+      this.diskKeys.delete(id)
+    }
+    for (const { id, name, parentId, diskKey } of changes.folders ?? []) {
+      const createTime = this.materialFolders.get(id)?.createTime ?? now
+      this.materialFolders.set(id, { id, name, parentId, createTime, projectId: MATERIAL_GLOBAL_PROJECT_ID })
+      this.diskKeys.set(id, diskKey)
+    }
+    const active = new Map(this.materials.map((m) => [m.id, m]))
+    for (const id of changes.missing ?? []) {
+      const old = active.get(id)
+      if (old) this.detached.set(id, old)
+      active.delete(id)
+    }
+    for (const { diskKey, missingPath, tags, source, ...row } of changes.files ?? []) {
+      const old = active.get(row.id) ?? this.detached.get(row.id)
+      const base = old ?? { projectId: MATERIAL_GLOBAL_PROJECT_ID, createdAt: now, updatedAt: now,
+        tags: tags ?? [], source: source ?? 'manual', status: MATERIAL_STATUS_DEFAULT }
+      active.set(row.id, { ...base, ...row })
+      this.detached.delete(row.id)
+      this.diskKeys.set(row.id, diskKey)
+    }
+    this.materials.length = 0
+    for (const item of active.values()) this.materials.push(item)
+    if (changes.edit) this.updateMaterial(changes.edit.id, changes.edit.input)
+    if (changes.migrated) this.materialTreeReady = true
+  }
 
   listMaterialFolders(): Array<{ id: string; name: string; parentId: string | null; createdAt: string; count: number; coverMediaId: string | null }> {
     const stats = new Map<string, { count: number; coverMediaId: string | null }>()
@@ -2768,6 +2881,8 @@ class MemoryStorage implements Storage {
   deleteMaterial(id: string): void {
     const index = this.materials.findIndex((item) => item.id === id)
     if (index >= 0) this.materials.splice(index, 1)
+    this.diskKeys.delete(id)
+    this.detached.delete(id)
   }
 
   /**
@@ -3251,6 +3366,10 @@ export class ProjectDatabase {
   updateInspiration(id: string, input: InspirationInput): Inspiration | null { return this.storage.updateInspiration(id, input) }
   deleteInspiration(id: string): void { this.storage.deleteInspiration(id) }
   listMaterialFolders() { return this.storage.listMaterialFolders() }
+  materialTreeMigrated() { return this.storage.materialTreeMigrated() }
+  materialDiskFolders() { return this.storage.materialDiskFolders() }
+  materialDiskFiles() { return this.storage.materialDiskFiles() }
+  applyMaterialDiskChanges(changes: MaterialDiskChanges) { this.storage.applyMaterialDiskChanges(changes) }
   createMaterialFolder(name: string, parentId?: string | null) { return this.storage.createMaterialFolder(name, parentId) }
   renameMaterialFolder(id: string, name: string) { return this.storage.renameMaterialFolder(id, name) }
   moveMaterialFolder(id: string, parentId: string | null) { return this.storage.moveMaterialFolder(id, parentId) }
