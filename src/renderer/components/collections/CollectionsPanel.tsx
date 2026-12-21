@@ -11,6 +11,7 @@ import { useDrawerResize } from '../common/useDrawerResize'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { toast } from '../common/Toast'
 import { ContextMenu } from '../common/ContextMenu'
+import { Popover } from '../common/Popover'
 import { MediaLightbox } from '../inspirations/pendingMedia'
 import { importMaterials, isFileDrag, materialDragPayload, MATERIAL_DND_MIME, MATERIALS_MOVED_EVENT, useMaterialDragPreview, useMaterialDrop } from './useMaterialDrop'
 import { emitMaterialsChanged, useMaterialMedia } from './useMaterialLibrary'
@@ -22,6 +23,7 @@ import {
   applyFilter, applySort, KIND_OPTIONS, loadFilter, loadSort, RATING_OPTIONS, saveFilter, saveSort, SORT_OPTIONS,
   type MaterialFilter, type MaterialSort, type MaterialSortKey,
 } from './materialFilters'
+import { SavedAppsPanel } from './saved-apps/SavedAppsPanel'
 
 /** 网格卡片与抽屉里按类型显示的小图标（不依赖 Icon 注册表，避免漏注册） */
 const KIND_GLYPH: Record<Exclude<MaterialKind, 'image'>, { label: string; path: string }> = {
@@ -406,30 +408,8 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
     setMaterialMenu({ id, x: event.clientX, y: event.clientY })
   }
 
-  /* ── 项目收藏占位 ── */
-  if (view === 'projects') {
-    return (
-      <div className="collections collections-projects">
-        <header className="calls-head cockpit-head-row">
-          <div className="cockpit-head-text">
-            <div className="cockpit-date">{t('savedApps')}</div>
-            <h1>{t('competitorsAndMarketInsights')}</h1>
-            <p className="cockpit-sub">{t('saveAppsAndCompareNamesScreenshotsAndRatings')}</p>
-          </div>
-        </header>
-        <section className="dash-panel collections-planned">
-          <span className="collections-planned-star" aria-hidden="true">
-            <svg width="42" height="40" viewBox="0 0 567.876 544" fill="currentColor">
-              <path d="M537.261 177.984L399.723 143.511C397.18 142.875 394.99 141.251 393.578 139.061L318.345 18.971C315.095 13.814 310.716 9.435 305.559 6.185C286.627 -5.683 261.62 0.039 249.752 18.971L174.379 139.131C172.966 141.321 170.776 142.946 168.233 143.582L30.695 178.055C24.761 179.538 19.251 182.364 14.518 186.32C-2.648 200.66 -4.908 226.232 9.432 243.397L33.167 271.795L63.26 274.479C205.673 287.195 331.272 375.92 391.034 506.111L404.386 535.145L419.22 541.079C424.871 543.339 431.017 544.328 437.163 543.904C459.486 542.35 476.298 523.065 474.815 500.742L465.066 359.319C464.854 356.706 465.702 354.162 467.397 352.114L558.383 243.397C562.339 238.735 565.094 233.154 566.648 227.221C572.087 205.393 558.948 183.423 537.261 177.984Z" />
-            </svg>
-          </span>
-          <h3>{t('planned')}</h3>
-          <p>{t('theFirstReleaseWillSupportAppStoreSearch')}</p>
-          <p className="collections-planned-hint">{t('startSavingAssetsNowSavedAppsAreComing')}</p>
-        </section>
-      </div>
-    )
-  }
+  /* ── 项目收藏 ── */
+  if (view === 'projects') return <SavedAppsPanel />
 
   /* ── 素材收藏 ── */
   const activeFolderName = activeFolder ? folders.find((f) => f.id === activeFolder)?.name : null
@@ -798,6 +778,7 @@ export function CollectionsPanel({ view, tag, onTag, activeFolder, onFolder, fol
           material={selected}
           url={mediaUrls[selected.id]}
           folders={folders}
+          allTags={allTags}
           onClose={() => setSelectedId(null)}
           onReveal={() => void revealMaterial(selected.id)}
           onRemove={() => removeMaterial(selected.id)}
@@ -1098,10 +1079,11 @@ function DrawerSection({ title, collapsed, onToggle, children }: {
 }
 
 /** 素材详情抽屉：预览 + 配色 + 基础信息 / 标签 / 描述 / 元数据（按文件格式显示不同字段） */
-function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, removing, onZoomImage }: {
+function MaterialDrawer({ material, url, folders, allTags, onClose, onReveal, onRemove, removing, onZoomImage }: {
   material: Material
   url: string | null | undefined
   folders: MaterialFolder[]
+  allTags: string[]
   onClose: () => void
   onReveal: () => void
   onRemove: () => void
@@ -1114,17 +1096,24 @@ function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, r
     min: 380,
   })
   useDrawerTabReporter({ label: material.name, close: onClose }, drawerWidth)
+  const [tagPickerOpen, setTagPickerOpen] = useState(false)
+  const tagAddRef = useRef<HTMLButtonElement>(null)
+  const drawerBodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       /* 放大预览在最上层：Esc 先由放大预览处理，不能顺带关闭下面的素材抽屉 */
       if (document.querySelector('.ins-lightbox')) return
+      if (tagPickerOpen) {
+        setTagPickerOpen(false)
+        return
+      }
       onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, tagPickerOpen])
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -1167,6 +1156,7 @@ function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, r
   }, [material.id, material.relPath, material.mtimeMs, material.size])
 
   const toggleSection = (key: keyof typeof collapsed) => {
+    if (key === 'tags' && !collapsed.tags) setTagPickerOpen(false)
     setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
@@ -1193,12 +1183,22 @@ function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, r
     setStatus(material.status || MATERIAL_STATUS_DEFAULT)
   }, [material.id, storedTags, material.note, material.rating, material.status])
 
-  const addTag = () => {
-    const name = tagDraft.trim().replace(/^#/, '')
-    if (!name || tags.includes(name)) { setTagDraft(''); return }
-    setTags((prev) => [...prev, name])
+  const addTag = (value: string) => {
+    const name = value.trim().replace(/^#/, '')
+    if (!name) { setTagDraft(''); return }
+    setTags((prev) => (prev.includes(name) ? prev : [...prev, name]))
     setTagDraft('')
   }
+
+  /* 已有标签来自整个素材库；当前未保存的新标签也并入候选，便于取消勾选。 */
+  const tagChoices = useMemo(() => {
+    const names = new Set(allTags)
+    for (const tag of tags) names.add(tag)
+    return [...names].sort((a, b) => a.localeCompare(b, getLocale()))
+  }, [allTags, tags])
+  const tagDraftName = tagDraft.trim().replace(/^#/, '')
+  const tagQuery = tagDraftName.toLowerCase()
+  const visibleTagChoices = tagChoices.filter((tag) => !tagQuery || tag.toLowerCase().includes(tagQuery))
 
   const save = async () => {
     if (saving || removing) return
@@ -1320,7 +1320,7 @@ function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, r
 
   return (
     <DrawerShell width={drawerWidth} resizing={resizing} onResizeStart={startResize}>
-        <div className="task-drawer-body mat-drawer-body">
+        <div className="task-drawer-body mat-drawer-body" ref={drawerBodyRef}>
           {/* 居中预览：图片按原比例完整显示 */}
           <div className={`mat-preview${material.kind === 'image' ? ' natural' : ''}`}>
             {material.kind === 'image' && url && <img src={url} alt={material.name} draggable={false} onDoubleClick={onZoomImage} />}
@@ -1395,24 +1395,75 @@ function MaterialDrawer({ material, url, folders, onClose, onReveal, onRemove, r
           {/* 标签 */}
           <DrawerSection title={t('tags')} collapsed={collapsed.tags} onToggle={() => toggleSection('tags')}>
             <div className="mat-tags">
+              <button
+                ref={tagAddRef}
+                type="button"
+                className="mat-tag-add"
+                aria-haspopup="listbox"
+                aria-expanded={tagPickerOpen}
+                onClick={() => {
+                  setTagPickerOpen((open) => !open)
+                  setTagDraft('')
+                }}
+              >{t('addTag')}</button>
               {tags.map((name) => (
                 <span key={name} className="mat-tag-chip">
                   #{name}
                   <button type="button" aria-label={t('removeTag', { name: name })} onClick={() => setTags((prev) => prev.filter((t) => t !== name))}>×</button>
                 </span>
               ))}
-              <input
-                className="mat-tag-input"
-                placeholder={t('addATagAndPressEnter')}
-                value={tagDraft}
-                onChange={(event) => setTagDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-                  if (event.key === 'Enter') { event.preventDefault(); addTag() }
-                  if (event.key === 'Backspace' && !tagDraft && tags.length > 0) setTags((prev) => prev.slice(0, -1))
-                }}
-                onBlur={addTag}
-              />
+              <Popover
+                open={tagPickerOpen}
+                anchor={tagAddRef.current}
+                width={240}
+                estimatedHeight={280}
+                maxHeight={280}
+                boundaryRef={drawerBodyRef}
+                className="tag-picker-popover"
+                onOutsideClick={() => { setTagPickerOpen(false); setTagDraft('') }}
+              >
+                <input
+                  className="tag-picker-search"
+                  autoFocus
+                  value={tagDraft}
+                  placeholder={t('tagPlaceholder')}
+                  aria-label={t('tags')}
+                  onChange={(event) => setTagDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      if (tagDraftName) addTag(tagDraftName)
+                    }
+                  }}
+                />
+                <div className="tag-picker-list" role="listbox" aria-multiselectable="true" aria-label={t('tags')}>
+                  {visibleTagChoices.map((name) => {
+                    const selected = tags.includes(name)
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className={`tag-picker-item${selected ? ' selected' : ''}`}
+                        onClick={() => {
+                          if (selected) setTags((current) => current.filter((tag) => tag !== name))
+                          else addTag(name)
+                        }}
+                      >
+                        <span className="tag-picker-check" aria-hidden="true">{selected ? '✓' : ''}</span>
+                        <span className="tag-picker-label">{name}</span>
+                      </button>
+                    )
+                  })}
+                  {visibleTagChoices.length === 0 && (
+                    <div className="tag-picker-empty">
+                      {tagDraftName ? t('createTag', { value: tagDraftName }) : t('noExistingTags')}
+                    </div>
+                  )}
+                </div>
+              </Popover>
             </div>
           </DrawerSection>
 

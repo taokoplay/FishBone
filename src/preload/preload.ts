@@ -179,6 +179,26 @@ const api: DesktopApi = {
     paths: () => ipcRenderer.invoke('collections:paths'),
     setPath: (kind, directory) => ipcRenderer.invoke('collections:set-path', kind, directory),
   },
+  savedApps: {
+    list: () => ipcRenderer.invoke('savedApps:list'),
+    detail: (id) => ipcRenderer.invoke('savedApps:detail', id),
+    previewApp: (appleId, country) => ipcRenderer.invoke('savedApps:preview-app', appleId, country),
+    chart: (country, chart, options) => ipcRenderer.invoke('savedApps:chart', country, chart, options),
+    reviews: (appleId, country, options) => ipcRenderer.invoke('savedApps:reviews', appleId, country, options),
+    versions: (appleId, country, options) => ipcRenderer.invoke('savedApps:versions', appleId, country, options),
+    translateTexts: (texts, target) => ipcRenderer.invoke('savedApps:translate', texts, target),
+    search: (term, country) => ipcRenderer.invoke('savedApps:search', term, country),
+    previewLinks: (text, defaultCountry) => ipcRenderer.invoke('savedApps:preview-links', text, defaultCountry),
+    addMany: (items) => ipcRenderer.invoke('savedApps:add-many', items),
+    update: (id, input) => ipcRenderer.invoke('savedApps:update', id, input),
+    remove: (id) => ipcRenderer.invoke('savedApps:remove', id),
+    refresh: (id, countries) => ipcRenderer.invoke('savedApps:refresh', id, countries),
+    onChanged: (callback) => {
+      const listener = () => callback()
+      ipcRenderer.on('savedApps:changed', listener)
+      return () => { ipcRenderer.removeListener('savedApps:changed', listener) }
+    },
+  },
   versions: {
     list: (projectId) => ipcRenderer.invoke('versions:list', projectId),
     page: (projectId, query) => ipcRenderer.invoke('versions:page', projectId, query),

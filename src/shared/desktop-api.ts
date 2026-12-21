@@ -35,6 +35,11 @@ import type { CaptureAutoConfirm } from './capture'
 import type { VersionFilterOptions, VersionPageQuery, VersionPageResult } from './version-page'
 import type { TaskFilterOptions, TaskKind, TaskPageQuery, TaskPageResult } from './task-page'
 import type { SaveVersionAppStoreCopyInput, VersionAppStoreCopyView } from './appstore-copy'
+import type {
+  SavedApp, SavedAppChartResult, SavedAppChartType, SavedAppDetail, SavedAppImportItem,
+  SavedAppImportResult, SavedAppLinkPreview, SavedAppReviewSort, SavedAppReviewsResult,
+  SavedAppSearchResult, SavedAppSummary, SavedAppVersionsResult,
+} from './saved-apps'
 
 /** MCP 凭证可见的工具范围与写权限独立。 */
 export type McpToolProfile = 'core' | 'full'
@@ -346,6 +351,37 @@ export interface DesktopApi {
     paths(): Promise<CollectionPathInfo>
     /** 修改一个收藏目录；素材目录会由主进程迁移现有文件。 */
     setPath(kind: 'materials' | 'projects', directory: string): Promise<{ ok: true; paths: CollectionPathInfo } | { ok: false; error: string }>
+  }
+  /** 项目收藏：App Store 排行、收藏与多国商店信息（全局收藏数据） */
+  savedApps: {
+    /** 收藏摘要列表（含已抓取国家、当前排名与抓取中状态） */
+    list(): Promise<SavedAppSummary[]>
+    /** 单个 App 的完整快照（含未上架国家） */
+    detail(id: string): Promise<SavedAppDetail | null>
+    /** 未收藏 App 的临时预览：按 appleId + country 做一次 lookup，不写库；返回只有该国快照的 detail 形态 */
+    previewApp(appleId: string, country: string): Promise<SavedAppDetail | null>
+    /** 读取 / 抓取某国某榜（15 分钟缓存；force 强制刷新） */
+    chart(country: string, chart: SavedAppChartType, options?: { force?: boolean }): Promise<SavedAppChartResult>
+    /** 某国 App Store 用户评价（分页，每页 20 条；sort 默认 recent；force 跳过 30 分钟缓存） */
+    reviews(appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean }): Promise<SavedAppReviewsResult>
+    /** 版本历史（通常最近 25 条左右；force 跳过 30 分钟缓存） */
+    versions(appleId: string, country: string, options?: { force?: boolean }): Promise<SavedAppVersionsResult>
+    /** 批量翻译纯文本（简介 / 更新日志 / 评价）；目标语言 zh-CN 或 en；原文即目标语言的条目 skipped=true */
+    translateTexts(texts: string[], target: 'zh-CN' | 'en'): Promise<Array<{ text: string; translated: string; skipped: boolean }>>
+    /** 按名称 / 开发者 / App ID 搜索 App Store */
+    search(term: string, country: string): Promise<SavedAppSearchResult[]>
+    /** 解析并校验链接 / App ID（批量 lookup，不写库） */
+    previewLinks(text: string, defaultCountry: string): Promise<SavedAppLinkPreview[]>
+    /** 写入收藏并后台抓取来源国 + 常用市场 */
+    addMany(items: SavedAppImportItem[]): Promise<SavedAppImportResult>
+    /** 修改标签 / 备注 */
+    update(id: string, input: { note?: string; tags?: string[] }): Promise<SavedApp | null>
+    /** 移除收藏及其快照 */
+    remove(id: string): Promise<{ ok: true }>
+    /** 刷新已抓取国家（或指定国家）并等待完成 */
+    refresh(id: string, countries?: string[]): Promise<SavedAppDetail | null>
+    /** 收藏数据或抓取状态变化时推送（主窗口） */
+    onChanged(callback: () => void): () => void
   }
   tasks: {
     /** 任务清单（需求 / BUG）分页：排序、筛选、分页由数据层完成 */

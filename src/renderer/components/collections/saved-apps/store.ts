@@ -1,0 +1,137 @@
+import { useSyncExternalStore } from 'react'
+import { APP_STORE_STOREFRONTS } from '../../../../shared/appstore-storefronts'
+import {
+  isSavedAppChartType,
+  type SavedAppChartType,
+  type SavedAppSummary,
+} from '../../../../shared/saved-apps'
+
+/**
+ * 项目收藏的跨组件状态：侧栏（视图 / 标签 / 计数）与内容区（排行榜 / 我的收藏）共用。
+ * 榜单缓存、搜索与筛选是视图局部状态；这里只放两边都要读、或切换视图后要保留的值。
+ */
+export type SavedAppsView = 'ranking' | 'saved'
+
+export interface SavedAppsState {
+  /** 内容区当前展示：各国排行榜 / 我的收藏 */
+  view: SavedAppsView
+  /** 侧栏点中的标签筛选（null = 全部）；只作用于我的收藏 */
+  tag: string | null
+  /** 收藏摘要列表（SavedAppsPanel 加载后写入，侧栏计数与标签也读它） */
+  saved: SavedAppSummary[]
+  listLoaded: boolean
+  listLoading: boolean
+  listError: string | null
+  /** 排行榜当前国家 / 榜单（切回排行榜时沿用上次选择） */
+  country: string
+  chart: SavedAppChartType
+  /** 侧栏点「全部收藏」时自增，SavedView 据此清空搜索与筛选 */
+  resetTick: number
+}
+
+const COUNTRY_KEY = 'fb.savedApps.country'
+const CHART_KEY = 'fb.savedApps.chart'
+
+function readCountry(): string {
+  try {
+    const saved = localStorage.getItem(COUNTRY_KEY)
+    if (saved && APP_STORE_STOREFRONTS.some((item) => item.code === saved)) return saved
+  } catch { /* 本地存储不可用时用默认国家 */ }
+  return 'us'
+}
+
+function readChart(): SavedAppChartType {
+  try {
+    const saved = localStorage.getItem(CHART_KEY)
+    if (isSavedAppChartType(saved)) return saved
+  } catch { /* 同上 */ }
+  return 'top-free'
+}
+
+let state: SavedAppsState = {
+  view: 'ranking',
+  tag: null,
+  saved: [],
+  listLoaded: false,
+  listLoading: false,
+  listError: null,
+  country: readCountry(),
+  chart: readChart(),
+  resetTick: 0,
+}
+
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  for (const listener of listeners) listener()
+}
+
+function setState(patch: Partial<SavedAppsState>): void {
+  state = { ...state, ...patch }
+  emit()
+}
+
+export function subscribeSavedApps(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export function getSavedAppsState(): SavedAppsState {
+  return state
+}
+
+export function useSavedAppsStore(): SavedAppsState {
+  return useSyncExternalStore(subscribeSavedApps, getSavedAppsState, getSavedAppsState)
+}
+
+export function setSavedAppsView(view: SavedAppsView): void {
+  if (state.view === view) return
+  setState({ view })
+}
+
+export function openRankings(): void {
+  if (state.view === 'ranking') return
+  setState({ view: 'ranking' })
+}
+
+/** 侧栏「全部收藏」：回到我的收藏并清空搜索 / 筛选（由 resetTick 通知 SavedView）。 */
+export function openAllSaved(): void {
+  setState({ view: 'saved', tag: null, resetTick: state.resetTick + 1 })
+}
+
+/** 侧栏标签点击：切到我的收藏并按标签筛选；再点同一个标签取消。 */
+export function toggleSavedAppsTag(tag: string): void {
+  setState({ view: 'saved', tag: state.tag === tag ? null : tag })
+}
+
+export function setSavedAppsTag(tag: string | null): void {
+  if (state.tag === tag) return
+  setState({ tag })
+}
+
+export function setSavedAppsCountry(country: string): void {
+  if (state.country === country) return
+  try { localStorage.setItem(COUNTRY_KEY, country) } catch { /* ignore */ }
+  setState({ country })
+}
+
+export function setSavedAppsChart(chart: SavedAppChartType): void {
+  if (state.chart === chart) return
+  try { localStorage.setItem(CHART_KEY, chart) } catch { /* ignore */ }
+  setState({ chart })
+}
+
+export function patchSavedAppsList(patch: Partial<Pick<SavedAppsState, 'saved' | 'listLoaded' | 'listLoading' | 'listError'>>): void {
+  setState(patch)
+}
+
+/** 侧栏标签统计：按出现次数降序，次数相同按当前语言排序。 */
+export function savedAppsTagCounts(saved: SavedAppSummary[], locale: string): Array<{ tag: string; count: number }> {
+  const counts = new Map<string, number>()
+  for (const app of saved) {
+    for (const tag of app.tags ?? []) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, locale))
+}

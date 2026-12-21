@@ -22,6 +22,10 @@ import { probeGitRepo, gitMultiStats, discoverGitRepos, readGitSnapshot } from '
 import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, queryGitHeatmap, readLatestSnapshots, localHourKey, type GitSnapshotProgress } from './git-snapshots'
 import { ProjectDatabase } from './db/project-database'
 import { listVersionAppStoreCopyViews, saveVersionAppStoreCopy } from './appstore-copy'
+import { SavedAppsService } from './appstore/saved-apps'
+import { SavedAppImages } from './appstore/app-images'
+import { TranslateService } from './appstore/translate'
+import type { SavedAppChartType, SavedAppImportItem, SavedAppReviewSort } from '../shared/saved-apps'
 import type { SaveVersionAppStoreCopyInput } from '../shared/appstore-copy'
 import { storeAttachment } from './attachment-storage'
 import { VaultService, setVaultDirectoryAccessHook } from './vault/vault-service'
@@ -145,6 +149,14 @@ else if (!isMcpHttpMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
+const savedAppImages = new SavedAppImages(database, () => appSettings.projectCollectionPath())
+/** 项目收藏：App Store 排行 / 多国商店信息；抓取与收藏变化后通知主窗口刷新。 */
+const savedApps = new SavedAppsService(database, {
+  images: savedAppImages,
+  isOnline: () => net.isOnline(),
+  onChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('savedApps:changed') },
+})
+const savedAppsTranslator = new TranslateService({ database })
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const knowledgeSearch = getKnowledgeSearch(database, vault, vaultPermissions, userDataDir)
@@ -466,7 +478,12 @@ function registerIpc(): void {
         /* 路径变更必须由主进程搬运文件，避免数据库记录与文件位置分裂。 */
         await migrateMaterialsToGlobal(database, userDataDir, appSettings.materialLibraryPath(), [current])
       } else {
-        appSettings.setProjectCollectionPath(directory)
+        const raw = String(directory ?? '').trim()
+        if (!raw) throw new Error('项目收藏目录不能为空')
+        const destination = path.resolve(raw.replace(/^~(?=$|[\\/])/, os.homedir()))
+        await savedAppImages.copyTo(destination)
+        appSettings.setProjectCollectionPath(destination)
+        savedAppImages.backfill()
       }
       return { ok: true as const, paths: collectionPaths() }
     } catch (error) {
@@ -485,6 +502,21 @@ function registerIpc(): void {
       return { ok: false as const, error: (error as Error).message }
     } finally { resetWatch() }
   }))
+
+  /* ── 项目收藏：App Store 排行与多国商店信息（全局收藏） ── */
+  ipcMain.handle('savedApps:list', () => savedApps.list())
+  ipcMain.handle('savedApps:detail', (_event, id: string) => savedApps.detail(id))
+  ipcMain.handle('savedApps:preview-app', (_event, appleId: string, country: string) => savedApps.previewApp(appleId, country))
+  ipcMain.handle('savedApps:chart', (_event, country: string, chart: SavedAppChartType, options?: { force?: boolean }) => savedApps.chart(country, chart, options))
+  ipcMain.handle('savedApps:reviews', (_event, appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean }) => savedApps.reviews(appleId, country, options))
+  ipcMain.handle('savedApps:versions', (_event, appleId: string, country: string, options?: { force?: boolean }) => savedApps.versions(appleId, country, options))
+  ipcMain.handle('savedApps:translate', (_event, texts: string[], target: 'zh-CN' | 'en') => savedAppsTranslator.translate(texts, target))
+  ipcMain.handle('savedApps:search', (_event, term: string, country: string) => savedApps.search(term, country))
+  ipcMain.handle('savedApps:preview-links', (_event, text: string, defaultCountry: string) => savedApps.previewLinks(text, defaultCountry))
+  ipcMain.handle('savedApps:add-many', (_event, items: SavedAppImportItem[]) => savedApps.addMany(items))
+  ipcMain.handle('savedApps:update', (_event, id: string, input: { note?: string; tags?: string[] }) => savedApps.update(id, input))
+  ipcMain.handle('savedApps:remove', (_event, id: string) => savedApps.remove(id))
+  ipcMain.handle('savedApps:refresh', (_event, id: string, countries?: string[]) => savedApps.refresh(id, countries))
 
   /* ── 素材收藏：目录和文件以磁盘为准，数据库保存索引和用户元数据 ── */
   ipcMain.handle('materials:list', (_event, query?: { tag?: string; kind?: string; query?: string }) =>
@@ -1042,8 +1074,14 @@ function registerIpc(): void {
         const nextMaterialPath = path.join(nextDefault, 'Asset', 'Collect')
         await migrateMaterialsToGlobal(database, userDataDir, nextMaterialPath, [previousMaterialPath])
       }
-      if (!projectWasCustom) await fsp.mkdir(path.join(nextDefault, 'Asset', 'App'), { recursive: true })
-      return { path: appSettings.setDefaultProjectDir(nextDefault) }
+      if (!projectWasCustom) {
+        const nextAppPath = path.join(nextDefault, 'Asset', 'App')
+        await fsp.mkdir(nextAppPath, { recursive: true })
+        await savedAppImages.copyTo(nextAppPath)
+      }
+      const next = appSettings.setDefaultProjectDir(nextDefault)
+      if (!projectWasCustom) savedAppImages.backfill()
+      return { path: next }
     } catch (error) {
       return { error: (error as Error).message }
     } finally { resetWatch() }
@@ -1518,6 +1556,7 @@ function registerMediaProtocol(): void {
   protocol.handle('fishbone-media', async (request) => {
     try {
       const url = new URL(request.url)
+      if (url.hostname === 'saved-app') return await savedAppImages.response(url)
       const target = url.searchParams.get('path')
       if (!target) return new Response('Missing path', { status: 400 })
       const attachmentsRoot = path.join(userDataDir, 'attachments')
@@ -1738,6 +1777,7 @@ app.whenReady().then(async () => {
   registerUpdater()
   attachTaokoPlayWindow = registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
+  savedAppImages.backfill()
   for (const project of database.listProjects()) if (project.vaultRoot) knowledgeSearch.schedule(project.id)
   void syncMcpHttp()
   app.on('activate', () => {

@@ -31,6 +31,21 @@ import {
   type VersionPageResult,
 } from '../../shared/version-page'
 import type { VersionAppStoreCopy } from '../../shared/appstore-copy'
+import type {
+  SavedApp,
+  SavedAppChartEntry,
+  SavedAppChartSource,
+  SavedAppChartType,
+  SavedAppRank,
+  SavedAppReview,
+  SavedAppReviewSort,
+  SavedAppReviewsResult,
+  SavedAppSource,
+  SavedAppStorefrontSnapshot,
+  SavedAppVersionEntry,
+  SavedAppVersionsResult,
+} from '../../shared/saved-apps'
+import { isSavedAppChartType } from '../../shared/saved-apps'
 
 /**
  * 存储抽象：优先使用 SQLite 持久化。
@@ -77,6 +92,36 @@ export interface MaterialDiskChanges {
   migrated?: boolean
   edit?: { id: string; input: Partial<Pick<MaterialInput, 'tags' | 'note' | 'rating' | 'status'>> }
 }
+
+/** 新建收藏：id / 时间戳 / 默认空字段由数据库补。 */
+export interface SavedAppCreateInput {
+  appleId: string
+  bundleId?: string
+  primaryStorefront: string
+  name?: string
+  developer?: string
+  iconUrl?: string
+  source: SavedAppSource
+}
+
+/** 只更新传入字段；undefined 表示不动，null 可显式清空 lastSyncedAt / syncError。 */
+export type SavedAppPatch = Partial<Pick<SavedApp, 'bundleId' | 'primaryStorefront' | 'name' | 'developer' | 'iconUrl' | 'note' | 'tags' | 'lastSyncedAt' | 'syncError'>>
+
+export interface SavedAppChartRecord {
+  entries: SavedAppChartEntry[]
+  fetchedAt: string
+  source: SavedAppChartSource
+}
+
+type SavedAppCache<T> = { at: number; value: T }
+
+/** 榜单名次行：SavedAppRank + 所属 appleId（service 按 appleId 分组后剥掉）。 */
+export type SavedAppRankRow = SavedAppRank & { appleId: string }
+
+/** 列表只要这些标量字段；详情再读取描述、更新日志和截图等。 */
+export type SavedAppSnapshotSummary = Pick<SavedAppStorefrontSnapshot,
+  'appleId' | 'country' | 'available' | 'name' | 'primaryGenre' | 'rating' | 'ratingCount' | 'price' | 'priceText' | 'version' | 'updatedAt'
+>
 
 const attachmentTables: Record<AttachmentOwnerKind, string> = {
   inspiration: 'db_inspirations',
@@ -231,6 +276,27 @@ interface Storage {
   upsertVaultPermission(permission: VaultPermission): VaultPermission
   deleteVaultPermission(projectId: string, path: string): void
   deleteVaultPermissionsForProject(projectId: string): void
+  /* 项目收藏（全局表，不按项目隔离；resetAll 不清，和素材一样保留） */
+  listSavedApps(): SavedApp[]
+  getSavedApp(id: string): SavedApp | null
+  getSavedAppByAppleId(appleId: string): SavedApp | null
+  createSavedApp(input: SavedAppCreateInput): SavedApp
+  updateSavedApp(id: string, patch: SavedAppPatch): SavedApp | null
+  deleteSavedApp(id: string): void
+  listSavedAppSnapshotSummaries(): SavedAppSnapshotSummary[]
+  listSavedAppSnapshots(appleId: string): SavedAppStorefrontSnapshot[]
+  upsertSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): void
+  deleteSavedAppSnapshots(appleId: string): void
+  getSavedAppReviews(appleId: string, country: string, sort: SavedAppReviewSort, offset: number): SavedAppCache<SavedAppReviewsResult> | null
+  putSavedAppReviews(value: SavedAppReviewsResult, at: number): void
+  getSavedAppVersions(appleId: string, country: string): SavedAppCache<SavedAppVersionsResult> | null
+  putSavedAppVersions(value: SavedAppVersionsResult, at: number): void
+  getSavedAppTranslation(textHash: string, target: string): string | null
+  putSavedAppTranslation(textHash: string, target: string, translated: string): void
+  getSavedAppChart(country: string, chart: SavedAppChartType): SavedAppChartRecord | null
+  putSavedAppChart(country: string, chart: SavedAppChartType, entries: SavedAppChartEntry[], fetchedAt: string, source: SavedAppChartSource): void
+  replaceSavedAppRanks(country: string, chart: SavedAppChartType, entries: Array<{ appleId: string; rank: number }>, fetchedAt: string): void
+  listSavedAppRanks(appleIds: string[]): SavedAppRankRow[]
   resetAll(): void
 }
 
@@ -288,6 +354,54 @@ function parseAttachments(value: unknown): TaskAttachment[] | undefined {
 
 const jsonOrNull = (value?: unknown[] | string[] | null) =>
   value && value.length > 0 ? JSON.stringify(value) : null
+
+/** 收藏来源 JSON 容错：坏数据当链接来源，不让整个列表打不开。 */
+function parseSavedAppSource(raw: unknown): SavedAppSource {
+  if (typeof raw === 'string' && raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const value = parsed as Record<string, unknown>
+        const type = value.type === 'chart' || value.type === 'link' || value.type === 'search' ? value.type : 'link'
+        const source: SavedAppSource = { type }
+        if (typeof value.country === 'string') source.country = value.country
+        if (isSavedAppChartType(value.chart)) source.chart = value.chart
+        if (typeof value.rank === 'number' && Number.isFinite(value.rank)) source.rank = value.rank
+        return source
+      }
+    } catch {
+      /* 坏 JSON 当链接来源 */
+    }
+  }
+  return { type: 'link' }
+}
+
+/** 榜单缓存 entries JSON 容错：非数组 / 坏 JSON 返回空榜。 */
+function parseSavedAppChartEntries(raw: unknown): SavedAppChartEntry[] {
+  if (typeof raw !== 'string' || !raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((item): item is SavedAppChartEntry => {
+      if (!item || typeof item !== 'object') return false
+      const value = item as Record<string, unknown>
+      return typeof value.appleId === 'string' && typeof value.rank === 'number'
+    })
+  } catch {
+    return []
+  }
+}
+
+/** 评价 / 版本的空数组是有效结果；坏行按未命中处理，允许服务重新拉取。 */
+function parseSavedAppEntries<T>(raw: unknown, valid: (item: Record<string, unknown>) => boolean): T[] | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const entries: unknown = JSON.parse(raw)
+    return Array.isArray(entries) && entries.every(item => item && typeof item === 'object' && valid(item)) ? entries : null
+  } catch {
+    return null
+  }
+}
 
 /** 旧状态值（中英并存）映射到容器状态枚举 */
 function mapLegacyVersionStatus(raw: string): ReleaseVersionStatus {
@@ -500,6 +614,97 @@ const SCHEMA = `
     updateTime TEXT NOT NULL,
     PRIMARY KEY (projectId, path)
   );
+  /* 项目收藏（App Store 排行与收录）：全局表，不按项目隔离；resetAll 不清 */
+  CREATE TABLE IF NOT EXISTS db_saved_apps (
+    id TEXT PRIMARY KEY,
+    appleId TEXT NOT NULL UNIQUE,
+    bundleId TEXT NOT NULL DEFAULT '',
+    primaryStorefront TEXT NOT NULL DEFAULT 'us',
+    name TEXT NOT NULL DEFAULT '',
+    developer TEXT NOT NULL DEFAULT '',
+    iconUrl TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    tags TEXT,
+    source TEXT NOT NULL DEFAULT '{}',
+    addedAt TEXT NOT NULL,
+    updatedAt TEXT NOT NULL,
+    lastSyncedAt TEXT,
+    syncError TEXT
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_storefronts (
+    appleId TEXT NOT NULL,
+    country TEXT NOT NULL,
+    available INTEGER NOT NULL DEFAULT 1,
+    name TEXT NOT NULL DEFAULT '',
+    developer TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    releaseNotes TEXT NOT NULL DEFAULT '',
+    rating REAL NOT NULL DEFAULT 0,
+    ratingCount INTEGER NOT NULL DEFAULT 0,
+    price REAL NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT '',
+    priceText TEXT NOT NULL DEFAULT '',
+    genres TEXT,
+    primaryGenre TEXT NOT NULL DEFAULT '',
+    ageRating TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    releaseDate TEXT NOT NULL DEFAULT '',
+    updatedAt TEXT NOT NULL DEFAULT '',
+    sizeBytes INTEGER NOT NULL DEFAULT 0,
+    minOS TEXT NOT NULL DEFAULT '',
+    languageCodes TEXT,
+    screenshotUrls TEXT,
+    ipadScreenshotUrls TEXT,
+    artworkUrl TEXT NOT NULL DEFAULT '',
+    trackViewUrl TEXT NOT NULL DEFAULT '',
+    sellerName TEXT NOT NULL DEFAULT '',
+    fetchedAt TEXT NOT NULL,
+    PRIMARY KEY(appleId, country)
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_reviews (
+    appleId TEXT NOT NULL,
+    country TEXT NOT NULL,
+    sort TEXT NOT NULL,
+    pageOffset INTEGER NOT NULL,
+    nextOffset INTEGER,
+    reviews TEXT NOT NULL,
+    fetchedAt INTEGER NOT NULL,
+    PRIMARY KEY(appleId, country, sort, pageOffset)
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_versions (
+    appleId TEXT NOT NULL,
+    country TEXT NOT NULL,
+    versions TEXT NOT NULL,
+    fetchedAt INTEGER NOT NULL,
+    PRIMARY KEY(appleId, country)
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_translations (
+    textHash TEXT NOT NULL,
+    target TEXT NOT NULL,
+    translated TEXT NOT NULL,
+    PRIMARY KEY(textHash, target)
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_charts (
+    country TEXT NOT NULL,
+    chart TEXT NOT NULL,
+    entries TEXT NOT NULL,
+    fetchedAt TEXT NOT NULL,
+    source TEXT NOT NULL,
+    PRIMARY KEY(country, chart)
+  );
+  CREATE TABLE IF NOT EXISTS db_saved_app_ranks (
+    appleId TEXT NOT NULL,
+    country TEXT NOT NULL,
+    chart TEXT NOT NULL,
+    rank INTEGER NOT NULL,
+    fetchedAt TEXT NOT NULL,
+    PRIMARY KEY(appleId, country, chart)
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_apps_apple ON db_saved_apps(appleId);
+  CREATE INDEX IF NOT EXISTS idx_saved_apps_added ON db_saved_apps(addedAt);
+  CREATE INDEX IF NOT EXISTS idx_saved_apps_updated ON db_saved_apps(updatedAt);
+  CREATE INDEX IF NOT EXISTS idx_saved_app_storefronts_country ON db_saved_app_storefronts(country);
+  CREATE INDEX IF NOT EXISTS idx_saved_app_ranks_chart ON db_saved_app_ranks(country, chart);
 `
 
 class SqliteStorage implements Storage {
@@ -2271,8 +2476,303 @@ class SqliteStorage implements Storage {
     this.db.prepare('DELETE FROM db_version_copy WHERE versionId = ?').run(versionId)
   }
 
+  /* ── 项目收藏（App Store 排行与收录）：全局表 ── */
+
+  private mapSavedApp(row: Record<string, unknown>): SavedApp {
+    return {
+      id: String(row.id ?? ''),
+      appleId: String(row.appleId ?? ''),
+      bundleId: String(row.bundleId ?? ''),
+      primaryStorefront: String(row.primaryStorefront ?? 'us'),
+      name: String(row.name ?? ''),
+      developer: String(row.developer ?? ''),
+      iconUrl: String(row.iconUrl ?? ''),
+      note: String(row.note ?? ''),
+      tags: parseArray(row.tags) ?? [],
+      source: parseSavedAppSource(row.source),
+      addedAt: String(row.addedAt ?? ''),
+      updatedAt: String(row.updatedAt ?? ''),
+      lastSyncedAt: row.lastSyncedAt == null ? null : String(row.lastSyncedAt),
+      syncError: row.syncError == null ? null : String(row.syncError),
+    }
+  }
+
+  private mapSavedAppSnapshot(row: Record<string, unknown>): SavedAppStorefrontSnapshot {
+    return {
+      appleId: String(row.appleId ?? ''),
+      country: String(row.country ?? ''),
+      available: Number(row.available ?? 0) === 1,
+      name: String(row.name ?? ''),
+      developer: String(row.developer ?? ''),
+      description: String(row.description ?? ''),
+      releaseNotes: String(row.releaseNotes ?? ''),
+      rating: Number(row.rating ?? 0),
+      ratingCount: Number(row.ratingCount ?? 0),
+      price: Number(row.price ?? 0),
+      currency: String(row.currency ?? ''),
+      priceText: String(row.priceText ?? ''),
+      genres: parseArray(row.genres) ?? [],
+      primaryGenre: String(row.primaryGenre ?? ''),
+      ageRating: String(row.ageRating ?? ''),
+      version: String(row.version ?? ''),
+      releaseDate: String(row.releaseDate ?? ''),
+      updatedAt: String(row.updatedAt ?? ''),
+      sizeBytes: Number(row.sizeBytes ?? 0),
+      minOS: String(row.minOS ?? ''),
+      languageCodes: parseArray(row.languageCodes) ?? [],
+      screenshotUrls: parseArray(row.screenshotUrls) ?? [],
+      ipadScreenshotUrls: parseArray(row.ipadScreenshotUrls) ?? [],
+      artworkUrl: String(row.artworkUrl ?? ''),
+      trackViewUrl: String(row.trackViewUrl ?? ''),
+      sellerName: String(row.sellerName ?? ''),
+      fetchedAt: String(row.fetchedAt ?? ''),
+    }
+  }
+
+  listSavedApps(): SavedApp[] {
+    const rows = this.db.prepare('SELECT * FROM db_saved_apps ORDER BY addedAt DESC, rowid DESC').all() as Array<Record<string, unknown>>
+    return rows.map((row) => this.mapSavedApp(row))
+  }
+
+  getSavedApp(id: string): SavedApp | null {
+    const row = this.db.prepare('SELECT * FROM db_saved_apps WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    return row ? this.mapSavedApp(row) : null
+  }
+
+  getSavedAppByAppleId(appleId: string): SavedApp | null {
+    const row = this.db.prepare('SELECT * FROM db_saved_apps WHERE appleId = ?').get(appleId) as Record<string, unknown> | undefined
+    return row ? this.mapSavedApp(row) : null
+  }
+
+  createSavedApp(input: SavedAppCreateInput): SavedApp {
+    if (this.getSavedAppByAppleId(input.appleId)) throw new Error(`该 App 已收藏：${input.appleId}`)
+    const now = new Date().toISOString()
+    const id = randomUUID()
+    this.db.prepare(
+      `INSERT INTO db_saved_apps (id, appleId, bundleId, primaryStorefront, name, developer, iconUrl, note, tags, source, addedAt, updatedAt, lastSyncedAt, syncError)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, NULL, NULL)`,
+    ).run(
+      id,
+      input.appleId,
+      input.bundleId ?? '',
+      input.primaryStorefront,
+      input.name ?? '',
+      input.developer ?? '',
+      input.iconUrl ?? '',
+      JSON.stringify(input.source ?? { type: 'link' }),
+      now,
+      now,
+    )
+    const row = this.db.prepare('SELECT * FROM db_saved_apps WHERE id = ?').get(id) as Record<string, unknown>
+    return this.mapSavedApp(row)
+  }
+
+  updateSavedApp(id: string, patch: SavedAppPatch): SavedApp | null {
+    const existing = this.db.prepare('SELECT * FROM db_saved_apps WHERE id = ?').get(id) as Record<string, unknown> | undefined
+    if (!existing) return null
+    const current = this.mapSavedApp(existing)
+    const next = {
+      bundleId: patch.bundleId !== undefined ? patch.bundleId : current.bundleId,
+      primaryStorefront: patch.primaryStorefront !== undefined ? patch.primaryStorefront : current.primaryStorefront,
+      name: patch.name !== undefined ? patch.name : current.name,
+      developer: patch.developer !== undefined ? patch.developer : current.developer,
+      iconUrl: patch.iconUrl !== undefined ? patch.iconUrl : current.iconUrl,
+      note: patch.note !== undefined ? patch.note : current.note,
+      tags: patch.tags !== undefined ? patch.tags : current.tags,
+      lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
+      syncError: patch.syncError !== undefined ? patch.syncError : current.syncError,
+    }
+    this.db.prepare(
+      `UPDATE db_saved_apps SET bundleId = ?, primaryStorefront = ?, name = ?, developer = ?, iconUrl = ?, note = ?, tags = ?, lastSyncedAt = ?, syncError = ?, updatedAt = ? WHERE id = ?`,
+    ).run(
+      next.bundleId, next.primaryStorefront, next.name, next.developer, next.iconUrl, next.note,
+      jsonOrNull(next.tags), next.lastSyncedAt, next.syncError, new Date().toISOString(), id,
+    )
+    const row = this.db.prepare('SELECT * FROM db_saved_apps WHERE id = ?').get(id) as Record<string, unknown>
+    return this.mapSavedApp(row)
+  }
+
+  deleteSavedApp(id: string): void {
+    /* 榜单、名次、按原文复用的译文为公共缓存。 */
+    this.db.transaction(() => {
+      const row = this.db.prepare('SELECT appleId FROM db_saved_apps WHERE id = ?').get(id) as { appleId: string } | undefined
+      if (!row) return
+      this.db.prepare('DELETE FROM db_saved_apps WHERE id = ?').run(id)
+      this.db.prepare('DELETE FROM db_saved_app_storefronts WHERE appleId = ?').run(row.appleId)
+      this.db.prepare('DELETE FROM db_saved_app_reviews WHERE appleId = ?').run(row.appleId)
+      this.db.prepare('DELETE FROM db_saved_app_versions WHERE appleId = ?').run(row.appleId)
+    }).immediate()
+  }
+
+  listSavedAppSnapshotSummaries(): SavedAppSnapshotSummary[] {
+    const rows = this.db.prepare(`
+      SELECT appleId, country, available, name, primaryGenre, rating, ratingCount, price, priceText, version, updatedAt
+      FROM db_saved_app_storefronts
+    `).all() as Array<Omit<SavedAppSnapshotSummary, 'available'> & { available: number }>
+    return rows.map(row => ({ ...row, available: row.available === 1 }))
+  }
+
+  listSavedAppSnapshots(appleId: string): SavedAppStorefrontSnapshot[] {
+    const rows = this.db.prepare('SELECT * FROM db_saved_app_storefronts WHERE appleId = ? ORDER BY country').all(appleId) as Array<Record<string, unknown>>
+    return rows.map((row) => this.mapSavedAppSnapshot(row))
+  }
+
+  upsertSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): void {
+    this.db.prepare(
+      `INSERT INTO db_saved_app_storefronts (
+        appleId, country, available, name, developer, description, releaseNotes, rating, ratingCount, price, currency, priceText,
+        genres, primaryGenre, ageRating, version, releaseDate, updatedAt, sizeBytes, minOS, languageCodes,
+        screenshotUrls, ipadScreenshotUrls, artworkUrl, trackViewUrl, sellerName, fetchedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(appleId, country) DO UPDATE SET
+        available = excluded.available, name = excluded.name, developer = excluded.developer,
+        description = excluded.description, releaseNotes = excluded.releaseNotes,
+        rating = excluded.rating, ratingCount = excluded.ratingCount, price = excluded.price,
+        currency = excluded.currency, priceText = excluded.priceText, genres = excluded.genres,
+        primaryGenre = excluded.primaryGenre, ageRating = excluded.ageRating, version = excluded.version,
+        releaseDate = excluded.releaseDate, updatedAt = excluded.updatedAt, sizeBytes = excluded.sizeBytes,
+        minOS = excluded.minOS, languageCodes = excluded.languageCodes, screenshotUrls = excluded.screenshotUrls,
+        ipadScreenshotUrls = excluded.ipadScreenshotUrls, artworkUrl = excluded.artworkUrl,
+        trackViewUrl = excluded.trackViewUrl, sellerName = excluded.sellerName, fetchedAt = excluded.fetchedAt`,
+    ).run(
+      snapshot.appleId, snapshot.country, snapshot.available ? 1 : 0, snapshot.name, snapshot.developer,
+      snapshot.description, snapshot.releaseNotes, snapshot.rating, snapshot.ratingCount, snapshot.price,
+      snapshot.currency, snapshot.priceText, jsonOrNull(snapshot.genres), snapshot.primaryGenre,
+      snapshot.ageRating, snapshot.version, snapshot.releaseDate, snapshot.updatedAt, snapshot.sizeBytes,
+      snapshot.minOS, jsonOrNull(snapshot.languageCodes), jsonOrNull(snapshot.screenshotUrls),
+      jsonOrNull(snapshot.ipadScreenshotUrls), snapshot.artworkUrl, snapshot.trackViewUrl,
+      snapshot.sellerName, snapshot.fetchedAt,
+    )
+  }
+
+  deleteSavedAppSnapshots(appleId: string): void {
+    this.db.prepare('DELETE FROM db_saved_app_storefronts WHERE appleId = ?').run(appleId)
+  }
+
+  getSavedAppReviews(appleId: string, country: string, sort: SavedAppReviewSort, offset: number): SavedAppCache<SavedAppReviewsResult> | null {
+    const row = this.db.prepare(
+      'SELECT reviews, nextOffset, fetchedAt FROM db_saved_app_reviews WHERE appleId = ? AND country = ? AND sort = ? AND pageOffset = ?',
+    ).get(appleId, country, sort, offset) as { reviews: string; nextOffset: number | null; fetchedAt: number } | undefined
+    if (!row || !Number.isFinite(row.fetchedAt)) return null
+    const { nextOffset } = row
+    if (nextOffset !== null && (!Number.isSafeInteger(nextOffset) || nextOffset < 0)) return null
+    const reviews = parseSavedAppEntries<SavedAppReview>(row.reviews, item =>
+      typeof item.id === 'string' && typeof item.author === 'string' && Number.isFinite(item.rating) &&
+      typeof item.title === 'string' && typeof item.content === 'string' && typeof item.date === 'string' && typeof item.isEdited === 'boolean',
+    )
+    return reviews ? { at: row.fetchedAt, value: { appleId, country, sort, offset, nextOffset, reviews } } : null
+  }
+
+  putSavedAppReviews(value: SavedAppReviewsResult, at: number): void {
+    this.db.prepare(
+      `INSERT INTO db_saved_app_reviews (appleId, country, sort, pageOffset, nextOffset, reviews, fetchedAt) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(appleId, country, sort, pageOffset) DO UPDATE SET
+         nextOffset = excluded.nextOffset, reviews = excluded.reviews, fetchedAt = excluded.fetchedAt`,
+    ).run(value.appleId, value.country, value.sort, value.offset, value.nextOffset, JSON.stringify(value.reviews), at)
+  }
+
+  getSavedAppVersions(appleId: string, country: string): SavedAppCache<SavedAppVersionsResult> | null {
+    const row = this.db.prepare(
+      'SELECT versions, fetchedAt FROM db_saved_app_versions WHERE appleId = ? AND country = ?',
+    ).get(appleId, country) as { versions: string; fetchedAt: number } | undefined
+    if (!row || !Number.isFinite(row.fetchedAt)) return null
+    const versions = parseSavedAppEntries<SavedAppVersionEntry>(row.versions, item =>
+      typeof item.version === 'string' && typeof item.releaseDate === 'string' && typeof item.releaseNotes === 'string',
+    )
+    return versions ? { at: row.fetchedAt, value: { appleId, country, versions } } : null
+  }
+
+  putSavedAppVersions(value: SavedAppVersionsResult, at: number): void {
+    this.db.prepare(
+      `INSERT INTO db_saved_app_versions (appleId, country, versions, fetchedAt) VALUES (?, ?, ?, ?)
+       ON CONFLICT(appleId, country) DO UPDATE SET versions = excluded.versions, fetchedAt = excluded.fetchedAt`,
+    ).run(value.appleId, value.country, JSON.stringify(value.versions), at)
+  }
+
+  getSavedAppTranslation(textHash: string, target: string): string | null {
+    const row = this.db.prepare(
+      'SELECT translated FROM db_saved_app_translations WHERE textHash = ? AND target = ?',
+    ).get(textHash, target) as { translated: string } | undefined
+    return typeof row?.translated === 'string' && row.translated.trim() ? row.translated : null
+  }
+
+  putSavedAppTranslation(textHash: string, target: string, translated: string): void {
+    this.db.prepare(
+      `INSERT INTO db_saved_app_translations (textHash, target, translated) VALUES (?, ?, ?)
+       ON CONFLICT(textHash, target) DO UPDATE SET translated = excluded.translated`,
+    ).run(textHash, target, translated)
+  }
+
+  getSavedAppChart(country: string, chart: SavedAppChartType): SavedAppChartRecord | null {
+    const row = this.db.prepare('SELECT * FROM db_saved_app_charts WHERE country = ? AND chart = ?').get(country, chart) as Record<string, unknown> | undefined
+    if (!row) return null
+    return {
+      entries: parseSavedAppChartEntries(row.entries),
+      fetchedAt: String(row.fetchedAt ?? ''),
+      source: row.source === 'legacy-rss' ? 'legacy-rss' : 'marketing-tools',
+    }
+  }
+
+  putSavedAppChart(country: string, chart: SavedAppChartType, entries: SavedAppChartEntry[], fetchedAt: string, source: SavedAppChartSource): void {
+    this.db.prepare(
+      `INSERT INTO db_saved_app_charts (country, chart, entries, fetchedAt, source) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(country, chart) DO UPDATE SET entries = excluded.entries, fetchedAt = excluded.fetchedAt, source = excluded.source`,
+    ).run(country, chart, JSON.stringify(entries), fetchedAt, source)
+  }
+
+  replaceSavedAppRanks(country: string, chart: SavedAppChartType, entries: Array<{ appleId: string; rank: number }>, fetchedAt: string): void {
+    const insert = this.db.prepare('INSERT OR REPLACE INTO db_saved_app_ranks (appleId, country, chart, rank, fetchedAt) VALUES (?, ?, ?, ?, ?)')
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM db_saved_app_ranks WHERE country = ? AND chart = ?').run(country, chart)
+      const seen = new Set<string>()
+      for (const entry of entries) {
+        if (!entry.appleId || seen.has(entry.appleId)) continue
+        seen.add(entry.appleId)
+        insert.run(entry.appleId, country, chart, entry.rank, fetchedAt)
+      }
+    }).immediate()
+  }
+
+  listSavedAppRanks(appleIds: string[]): SavedAppRankRow[] {
+    const ids = [...new Set(appleIds.filter((id) => typeof id === 'string' && id !== ''))]
+    if (ids.length === 0) return []
+    const rows: SavedAppRankRow[] = []
+    for (let offset = 0; offset < ids.length; offset += 900) {
+      const chunk = ids.slice(offset, offset + 900)
+      const placeholders = chunk.map(() => '?').join(',')
+      const found = this.db
+        .prepare(`SELECT appleId, country, chart, rank, fetchedAt FROM db_saved_app_ranks WHERE appleId IN (${placeholders}) ORDER BY appleId, country, chart, rank`)
+        .all(...chunk) as Array<Record<string, unknown>>
+      for (const row of found) {
+        rows.push({
+          appleId: String(row.appleId ?? ''),
+          country: String(row.country ?? ''),
+          chart: row.chart as SavedAppChartType,
+          rank: Number(row.rank ?? 0),
+          fetchedAt: String(row.fetchedAt ?? ''),
+        })
+      }
+    }
+    return rows
+  }
+
   resetAll(): void {
     this.db.exec('DELETE FROM db_requirements; DELETE FROM db_bugs; DELETE FROM db_inspirations; DELETE FROM db_version_builds; DELETE FROM db_version_copy; DELETE FROM db_versions; DELETE FROM db_projects; DELETE FROM db_project_categories; DELETE FROM db_vault_permissions;')
+  }
+}
+
+/** 内存存储对外返回副本，避免调用方改到内部数组。 */
+function cloneSavedApp(app: SavedApp): SavedApp {
+  return { ...app, tags: [...app.tags], source: { ...app.source } }
+}
+
+function cloneSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): SavedAppStorefrontSnapshot {
+  return {
+    ...snapshot,
+    genres: [...snapshot.genres],
+    languageCodes: [...snapshot.languageCodes],
+    screenshotUrls: [...snapshot.screenshotUrls],
+    ipadScreenshotUrls: [...snapshot.ipadScreenshotUrls],
   }
 }
 
@@ -2307,6 +2807,13 @@ class MemoryStorage implements Storage {
   private readonly vers: ReleaseVersion[] = []
   private readonly builds: VersionBuild[] = []
   private readonly copies: VersionAppStoreCopy[] = []
+  private readonly savedApps: SavedApp[] = []
+  private readonly savedAppSnapshots: SavedAppStorefrontSnapshot[] = []
+  private readonly savedAppReviews = new Map<string, SavedAppCache<SavedAppReviewsResult>>()
+  private readonly savedAppVersions = new Map<string, SavedAppCache<SavedAppVersionsResult>>()
+  private readonly savedAppTranslations = new Map<string, string>()
+  private readonly savedAppCharts: Array<SavedAppChartRecord & { country: string; chart: SavedAppChartType }> = []
+  private readonly savedAppRanks: SavedAppRankRow[] = []
 
   /** 版本容器版本号文本（快照用） */
   private containerVersionText(versionId: string | null | undefined): string | null {
@@ -3193,6 +3700,172 @@ class MemoryStorage implements Storage {
     }
   }
 
+  /* ── 项目收藏（App Store 排行与收录）：全局表；resetAll 不清 ── */
+
+  listSavedApps(): SavedApp[] {
+    return this.savedApps
+      .map((app, index) => ({ app, index }))
+      .sort((a, b) => {
+        if (a.app.addedAt !== b.app.addedAt) return a.app.addedAt < b.app.addedAt ? 1 : -1
+        return b.index - a.index
+      })
+      .map(({ app }) => cloneSavedApp(app))
+  }
+
+  getSavedApp(id: string): SavedApp | null {
+    const found = this.savedApps.find((app) => app.id === id)
+    return found ? cloneSavedApp(found) : null
+  }
+
+  getSavedAppByAppleId(appleId: string): SavedApp | null {
+    const found = this.savedApps.find((app) => app.appleId === appleId)
+    return found ? cloneSavedApp(found) : null
+  }
+
+  createSavedApp(input: SavedAppCreateInput): SavedApp {
+    if (this.getSavedAppByAppleId(input.appleId)) throw new Error(`该 App 已收藏：${input.appleId}`)
+    const now = new Date().toISOString()
+    const app: SavedApp = {
+      id: randomUUID(),
+      appleId: input.appleId,
+      bundleId: input.bundleId ?? '',
+      primaryStorefront: input.primaryStorefront,
+      name: input.name ?? '',
+      developer: input.developer ?? '',
+      iconUrl: input.iconUrl ?? '',
+      note: '',
+      tags: [],
+      source: { ...input.source },
+      addedAt: now,
+      updatedAt: now,
+      lastSyncedAt: null,
+      syncError: null,
+    }
+    this.savedApps.push(app)
+    return cloneSavedApp(app)
+  }
+
+  updateSavedApp(id: string, patch: SavedAppPatch): SavedApp | null {
+    const index = this.savedApps.findIndex((app) => app.id === id)
+    if (index < 0) return null
+    const current = this.savedApps[index]
+    const next: SavedApp = {
+      ...current,
+      bundleId: patch.bundleId !== undefined ? patch.bundleId : current.bundleId,
+      primaryStorefront: patch.primaryStorefront !== undefined ? patch.primaryStorefront : current.primaryStorefront,
+      name: patch.name !== undefined ? patch.name : current.name,
+      developer: patch.developer !== undefined ? patch.developer : current.developer,
+      iconUrl: patch.iconUrl !== undefined ? patch.iconUrl : current.iconUrl,
+      note: patch.note !== undefined ? patch.note : current.note,
+      tags: patch.tags !== undefined ? [...patch.tags] : [...current.tags],
+      lastSyncedAt: patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : current.lastSyncedAt,
+      syncError: patch.syncError !== undefined ? patch.syncError : current.syncError,
+      updatedAt: new Date().toISOString(),
+    }
+    this.savedApps[index] = next
+    return cloneSavedApp(next)
+  }
+
+  deleteSavedApp(id: string): void {
+    const index = this.savedApps.findIndex((app) => app.id === id)
+    if (index < 0) return
+    const appleId = this.savedApps[index].appleId
+    this.savedApps.splice(index, 1)
+    this.deleteSavedAppSnapshots(appleId)
+    for (const cache of [this.savedAppReviews, this.savedAppVersions]) {
+      for (const [key, entry] of cache) {
+        if (entry.value.appleId === appleId) cache.delete(key)
+      }
+    }
+  }
+
+  listSavedAppSnapshotSummaries(): SavedAppSnapshotSummary[] {
+    return this.savedAppSnapshots.map(({ appleId, country, available, name, primaryGenre, rating, ratingCount, price, priceText, version, updatedAt }) => ({
+      appleId, country, available, name, primaryGenre, rating, ratingCount, price, priceText, version, updatedAt,
+    }))
+  }
+
+  listSavedAppSnapshots(appleId: string): SavedAppStorefrontSnapshot[] {
+    return this.savedAppSnapshots
+      .filter((snapshot) => snapshot.appleId === appleId)
+      .sort((a, b) => (a.country < b.country ? -1 : a.country > b.country ? 1 : 0))
+      .map(cloneSavedAppSnapshot)
+  }
+
+  upsertSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): void {
+    const index = this.savedAppSnapshots.findIndex((item) => item.appleId === snapshot.appleId && item.country === snapshot.country)
+    const copy = cloneSavedAppSnapshot(snapshot)
+    if (index >= 0) this.savedAppSnapshots[index] = copy
+    else this.savedAppSnapshots.push(copy)
+  }
+
+  deleteSavedAppSnapshots(appleId: string): void {
+    for (let i = this.savedAppSnapshots.length - 1; i >= 0; i--) {
+      if (this.savedAppSnapshots[i].appleId === appleId) this.savedAppSnapshots.splice(i, 1)
+    }
+  }
+
+  getSavedAppReviews(appleId: string, country: string, sort: SavedAppReviewSort, offset: number): SavedAppCache<SavedAppReviewsResult> | null {
+    const entry = this.savedAppReviews.get(JSON.stringify([appleId, country, sort, offset]))
+    return entry ? structuredClone(entry) : null
+  }
+
+  putSavedAppReviews(value: SavedAppReviewsResult, at: number): void {
+    const key = JSON.stringify([value.appleId, value.country, value.sort, value.offset])
+    this.savedAppReviews.set(key, { at, value: structuredClone(value) })
+  }
+
+  getSavedAppVersions(appleId: string, country: string): SavedAppCache<SavedAppVersionsResult> | null {
+    const entry = this.savedAppVersions.get(JSON.stringify([appleId, country]))
+    return entry ? structuredClone(entry) : null
+  }
+
+  putSavedAppVersions(value: SavedAppVersionsResult, at: number): void {
+    this.savedAppVersions.set(JSON.stringify([value.appleId, value.country]), { at, value: structuredClone(value) })
+  }
+
+  getSavedAppTranslation(textHash: string, target: string): string | null {
+    return this.savedAppTranslations.get(JSON.stringify([textHash, target])) ?? null
+  }
+
+  putSavedAppTranslation(textHash: string, target: string, translated: string): void {
+    this.savedAppTranslations.set(JSON.stringify([textHash, target]), translated)
+  }
+
+  getSavedAppChart(country: string, chart: SavedAppChartType): SavedAppChartRecord | null {
+    const found = this.savedAppCharts.find((item) => item.country === country && item.chart === chart)
+    if (!found) return null
+    return { entries: found.entries.map((entry) => ({ ...entry })), fetchedAt: found.fetchedAt, source: found.source }
+  }
+
+  putSavedAppChart(country: string, chart: SavedAppChartType, entries: SavedAppChartEntry[], fetchedAt: string, source: SavedAppChartSource): void {
+    const index = this.savedAppCharts.findIndex((item) => item.country === country && item.chart === chart)
+    const record = { country, chart, entries: entries.map((entry) => ({ ...entry })), fetchedAt, source }
+    if (index >= 0) this.savedAppCharts[index] = record
+    else this.savedAppCharts.push(record)
+  }
+
+  replaceSavedAppRanks(country: string, chart: SavedAppChartType, entries: Array<{ appleId: string; rank: number }>, fetchedAt: string): void {
+    for (let i = this.savedAppRanks.length - 1; i >= 0; i--) {
+      if (this.savedAppRanks[i].country === country && this.savedAppRanks[i].chart === chart) this.savedAppRanks.splice(i, 1)
+    }
+    const seen = new Set<string>()
+    for (const entry of entries) {
+      if (!entry.appleId || seen.has(entry.appleId)) continue
+      seen.add(entry.appleId)
+      this.savedAppRanks.push({ appleId: entry.appleId, country, chart, rank: entry.rank, fetchedAt })
+    }
+  }
+
+  listSavedAppRanks(appleIds: string[]): SavedAppRankRow[] {
+    if (appleIds.length === 0) return []
+    const wanted = new Set(appleIds)
+    return this.savedAppRanks
+      .filter((row) => wanted.has(row.appleId))
+      .map((row) => ({ ...row }))
+      .sort((a, b) => a.appleId.localeCompare(b.appleId) || a.country.localeCompare(b.country) || a.chart.localeCompare(b.chart) || a.rank - b.rank)
+  }
+
   resetAll(): void {
     this.categories.length = 0
     this.projects.length = 0
@@ -3411,6 +4084,39 @@ export class ProjectDatabase {
   listVersionCopies(versionId: string): VersionAppStoreCopy[] { return this.storage.listVersionCopies(versionId) }
   putVersionCopy(copy: VersionAppStoreCopy): void { this.storage.putVersionCopy(copy) }
   deleteVersionCopies(versionId: string): void { this.storage.deleteVersionCopies(versionId) }
+  /* 项目收藏（App Store 排行与收录）：全局表 */
+  listSavedApps(): SavedApp[] { return this.storage.listSavedApps() }
+  getSavedApp(id: string): SavedApp | null { return this.storage.getSavedApp(id) }
+  getSavedAppByAppleId(appleId: string): SavedApp | null { return this.storage.getSavedAppByAppleId(appleId) }
+  createSavedApp(input: SavedAppCreateInput): SavedApp { return this.storage.createSavedApp(input) }
+  updateSavedApp(id: string, patch: SavedAppPatch): SavedApp | null { return this.storage.updateSavedApp(id, patch) }
+  deleteSavedApp(id: string): void { this.storage.deleteSavedApp(id) }
+  listSavedAppSnapshotSummaries(): SavedAppSnapshotSummary[] { return this.storage.listSavedAppSnapshotSummaries() }
+  listSavedAppSnapshots(appleId: string): SavedAppStorefrontSnapshot[] { return this.storage.listSavedAppSnapshots(appleId) }
+  upsertSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): void { this.storage.upsertSavedAppSnapshot(snapshot) }
+  deleteSavedAppSnapshots(appleId: string): void { this.storage.deleteSavedAppSnapshots(appleId) }
+  getSavedAppReviews(appleId: string, country: string, sort: SavedAppReviewSort, offset: number): SavedAppCache<SavedAppReviewsResult> | null {
+    return this.storage.getSavedAppReviews(appleId, country, sort, offset)
+  }
+  putSavedAppReviews(value: SavedAppReviewsResult, at: number): void { this.storage.putSavedAppReviews(value, at) }
+  getSavedAppVersions(appleId: string, country: string): SavedAppCache<SavedAppVersionsResult> | null {
+    return this.storage.getSavedAppVersions(appleId, country)
+  }
+  putSavedAppVersions(value: SavedAppVersionsResult, at: number): void { this.storage.putSavedAppVersions(value, at) }
+  getSavedAppTranslation(textHash: string, target: string): string | null {
+    return this.storage.getSavedAppTranslation(textHash, target)
+  }
+  putSavedAppTranslation(textHash: string, target: string, translated: string): void {
+    this.storage.putSavedAppTranslation(textHash, target, translated)
+  }
+  getSavedAppChart(country: string, chart: SavedAppChartType): SavedAppChartRecord | null { return this.storage.getSavedAppChart(country, chart) }
+  putSavedAppChart(country: string, chart: SavedAppChartType, entries: SavedAppChartEntry[], fetchedAt: string, source: SavedAppChartSource): void {
+    this.storage.putSavedAppChart(country, chart, entries, fetchedAt, source)
+  }
+  replaceSavedAppRanks(country: string, chart: SavedAppChartType, entries: Array<{ appleId: string; rank: number }>, fetchedAt: string): void {
+    this.storage.replaceSavedAppRanks(country, chart, entries, fetchedAt)
+  }
+  listSavedAppRanks(appleIds: string[]): SavedAppRankRow[] { return this.storage.listSavedAppRanks(appleIds) }
   updateProject(id: string, input: ProjectInput): Project | null {
     if (input.category == null) return this.storage.updateProject(id, input)
     const category = categoryName(input.category, true)

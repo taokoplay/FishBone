@@ -6,6 +6,7 @@ import { chevronGlyph } from '../knowledge/icons'
 import { MaterialFolderTree } from './MaterialFolderTree'
 import { importMaterials } from './useMaterialDrop'
 import { emitMaterialsChanged } from './useMaterialLibrary'
+import { SavedAppsSidebar } from './saved-apps/SavedAppsSidebar'
 import type { Material, MaterialFolder } from '../../../shared/models'
 
 /**
@@ -187,10 +188,7 @@ export function CollectionsSidebar({
           />
         </>
       ) : (
-        <>
-          <h3>{t('savedApps')}</h3>
-          <div className="collections-tags-empty">{t('saveAppsToFollowAppStoreIntegrationWill')}</div>
-        </>
+        <SavedAppsSidebar onView={onView} />
       )}
 
       {/* 底部子板块切换器（样式同知识库 Vault 切换） */}
