@@ -1979,7 +1979,7 @@ function App(): React.JSX.Element {
                 ><Icon name="dots" size={16} /></button>}
                 open={menuFor === p.id}
                 onOpenChange={(next) => setMenuFor(next ? p.id : null)}
-                align="right"
+                align="left"
                 width={168}
                 items={[
                   {
