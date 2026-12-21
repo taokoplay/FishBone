@@ -1970,6 +1970,7 @@ function App(): React.JSX.Element {
                 <span className={`chev${expanded === p.id ? ' open' : ''}`}><Icon name="chev" size={14} /></span>
               </button>
               <Dropdown
+                triggerClassName="project-row-more"
                 trigger={<button
                   type="button"
                   className={`row-more${menuFor === p.id ? ' active' : ''}`}

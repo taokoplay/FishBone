@@ -714,11 +714,17 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 
 .project-row-wrap { position: relative; }
 
-.row-more {
+/* Dropdown 的包裹 span 就是浮层锚点。⋯ 按钮本身绝对定位时 span 会塌成 0×0 停在行尾左侧，
+   菜单就跑到项目栏左下角；把定位放到锚点 span 上，菜单才会贴着 ⋯ 按钮展开。 */
+.project-row-more {
   position: absolute;
   top: 50%;
   right: 28px;
   transform: translateY(-50%);
+  display: flex;
+}
+
+.row-more {
   width: 24px;
   height: 24px;
   border-radius: 6px;
