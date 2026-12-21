@@ -46,6 +46,16 @@ app.addVersionBuild({ versionId: v051, kind: 'beta', buildNumber: '3', status: '
 app.addVersionBuild({ versionId: v200, kind: 'internal', buildNumber: '4', status: 'planning', notes: '还没开始' })
 app.addVersionBuild({ versionId: v123, kind: 'beta', buildNumber: '5', status: 'testing', notes: '稳定性回归' })
 
+/* 版本号排序的回归数据：Build 号与录入顺序（创建时间）故意不一致。
+   真实案例：用心读书 v3.0.0 下 Build 14 比 Build 15 晚录入，按创建时间会把 14 排到 15 前面。
+   另加两位数 9/10 与历史点分 Build 号，验证按 Build 号自然序而不是字符串序。 */
+app.addVersionBuild({ versionId: v060, kind: 'beta', buildNumber: '15', status: 'testing' })
+app.addVersionBuild({ versionId: v060, kind: 'beta', buildNumber: '14', status: 'testing' })
+app.addVersionBuild({ versionId: v060, kind: 'internal', buildNumber: '9', status: 'released' })
+app.addVersionBuild({ versionId: v060, kind: 'internal', buildNumber: '10', status: 'released' })
+app.addVersionBuild({ versionId: v060, kind: 'beta', buildNumber: '1.2.13', status: 'released' })
+app.addVersionBuild({ versionId: v060, kind: 'beta', buildNumber: '1.2.9', status: 'released' })
+
 const containers = app.listVersions(pid)
 const resolvers = {
   containerIdOfRequirement: () => undefined,
@@ -112,6 +122,27 @@ for (const filter of filters) {
     }
   }
 }
+
+/* 版本号排序：同一版本容器里的测试包子行必须按 Build 号自然序同向排列（不受录入时间影响） */
+const buildOrderOf = (sortKey, sortDir) => app.pageVersions(pid, { tab: 'all', sortKey, sortDir, limit: 100, offset: 0 }).rows
+  .filter((row) => row.kind === 'build' && row.container.id === v060)
+  .map((row) => row.build.buildNumber)
+assert.deepEqual(
+  buildOrderOf('version', 'desc'),
+  ['15', '14', '10', '9', '2', '1.2.13', '1.2.9', '1'],
+  '版本号降序时测试包子行应按 Build 号自然序从大到小（15 在 14 上，10 在 9 上）',
+)
+assert.deepEqual(
+  buildOrderOf('version', 'asc'),
+  ['1', '1.2.9', '1.2.13', '2', '9', '10', '14', '15'],
+  '版本号升序时测试包子行应按 Build 号自然序从小到大',
+)
+/* 其他排序保持原语义：测试包子行仍按创建时间倒序（录入越晚越靠前） */
+assert.deepEqual(
+  buildOrderOf('created', 'desc'),
+  ['1.2.9', '1.2.13', '10', '9', '14', '15', '2', '1'],
+  '按创建时间降序时测试包子行应保持创建时间倒序，不应改成 Build 号序',
+)
 
 /* 分页不重复、不丢行：同一查询逐页拼接应等于一次取全 */
 for (const tab of tabs) {

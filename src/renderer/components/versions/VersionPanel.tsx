@@ -479,7 +479,7 @@ export function VersionPanel({ projectId, projectTypes, reqs, bugs, selectedId, 
   /** 分页：按「行」（版本行 + 内测/公测行）分页，一次只渲染一页，避免几百行同屏卡顿 */
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0])
-  /** 版本列表排序：手动顺序（默认，可拖拽调整） / 创建时间 / 发布时间（与任务清单共用同一套表头） */
+  /** 版本列表排序：版本号（默认） / 创建时间 / 发布时间（与任务清单共用同一套表头） */
   const [sort, toggleSort] = useTableSort<VersionSortKey>('version')
 
   /** 抽屉：kind=version 看版本自身内容；kind=build 看某个测试包 */

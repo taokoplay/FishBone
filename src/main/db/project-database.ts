@@ -11,7 +11,7 @@ import type {
 } from '../../shared/models'
 import type { VersionBuildInput, VersionContainerInput, InspirationInput, ProjectDraft } from '../../shared/desktop-api'
 import { MATERIAL_GLOBAL_PROJECT_ID, MATERIAL_STATUS_DEFAULT } from '../../shared/models'
-import { compareVersionNumbers, versionSortKey } from '../../shared/version-order'
+import { buildSortKey, compareVersionNumbers, versionSortKey } from '../../shared/version-order'
 import {
   pageTaskRows,
   taskFilterOptionsOf,
@@ -715,6 +715,8 @@ class SqliteStorage implements Storage {
     this.db = new DatabaseCtor(databasePath)
     /* 版本号排序键交给 SQL：SQL 没有逐段数值比较，这里复用 shared/version-order 的同一套解析 */
     this.db.function('version_sort', { deterministic: true }, (value: unknown) => versionSortKey(String(value ?? '')))
+    /* 测试包 Build 号的自然序键：与 shared/version-order 的 compareBuildNumbers 同源 */
+    this.db.function('build_sort', { deterministic: true }, (value: unknown) => buildSortKey(String(value ?? '')))
     /* 重要程度归一化：历史中文值 / BUG 严重程度 → 0–3，供排序与「未填沉底」 */
     this.db.function('task_rank', { deterministic: true }, (value: unknown) => taskRankOfValue(value === null || value === undefined ? null : String(value)))
     this.db.exec(SCHEMA)
@@ -2026,6 +2028,7 @@ class SqliteStorage implements Storage {
    * 排序和筛选全部在 SQL 里完成，语义与 shared/version-page.ts 的纯函数逐条对齐：
    * 版本号用 version_sort()（零填充键），空值永远沉底，同值按创建时间倒序，
    * 再用 rowOrder（版本行 0 / 子行 1）保证父子相邻、可跨页。
+   * 按版本号排序时，同一容器里的测试包子行按 build_sort()（Build 号自然序）同向排列。
    */
   pageVersions(projectId: string, query: VersionPageQuery): VersionPageResult {
     const keyword = (query.search ?? '').trim().toLowerCase()
@@ -2099,11 +2102,13 @@ class SqliteStorage implements Storage {
       rowset AS (
         SELECT s.id AS versionId, NULL AS buildId, 0 AS rowOrder, s.status AS rowStatus,
           s.createTime AS containerCreateTime, s.createTime AS rowCreateTime, s.id AS rowId,
+          NULL AS buildNumber,
           version_sort(s.version) AS containerVersion,
           CASE @sortKey WHEN 'version' THEN version_sort(s.version) WHEN 'created' THEN s.createTime ELSE s.releaseIso END AS sortValue
         FROM scoped s
         UNION ALL
         SELECT s.id, b.id, 1, b.status, s.createTime, b.createTime, b.rowid,
+          b.buildNumber,
           version_sort(s.version),
           CASE @sortKey WHEN 'version' THEN version_sort(s.version) WHEN 'created' THEN s.createTime ELSE s.releaseIso END
         FROM scoped s
@@ -2122,7 +2127,10 @@ class SqliteStorage implements Storage {
         CASE WHEN @sortDir = 'desc' THEN sortValue END DESC,
         CASE WHEN @sortDir = 'asc' THEN sortValue END ASC,
         containerCreateTime DESC, containerVersion DESC, versionId ASC,
-        rowOrder ASC, rowCreateTime DESC, rowId DESC
+        rowOrder ASC,
+        CASE WHEN @sortKey = 'version' AND @sortDir = 'desc' THEN build_sort(buildNumber) END DESC,
+        CASE WHEN @sortKey = 'version' AND @sortDir = 'asc' THEN build_sort(buildNumber) END ASC,
+        rowCreateTime DESC, rowId DESC
       LIMIT @limit OFFSET @offset`).all(params) as Array<{ versionId: string; buildId: string | null }>
 
     /* total 就是当前状态页的计数，不再单独跑一次 COUNT（省掉一遍 CTE） */
@@ -3427,10 +3435,12 @@ class MemoryStorage implements Storage {
       .sort((a, b) => compareVersionNumbers(b.version, a.version) || b.createdAt.localeCompare(a.createdAt))
       .map((container) => ({
         ...container,
+        /* 与 SQLite 的 versionContainers 一致：创建时间倒序，同一时间后录入的在前（版本号排序时再按 Build 号重排） */
         builds: this.builds
-          .filter((build) => build.versionId === container.id)
-          .sort((a, b) => b.buildNumber.localeCompare(a.buildNumber))
-          .map((build) => inheritBuildMetadata(build, container)),
+          .map((build, index) => ({ build, index }))
+          .filter(({ build }) => build.versionId === container.id)
+          .sort((a, b) => b.build.createdAt.localeCompare(a.build.createdAt) || b.index - a.index)
+          .map(({ build }) => inheritBuildMetadata(build, container)),
         requirementCount: this.reqs.filter((r) => r.versionId === container.id && r.projectId === projectId).length,
         bugCount: this.bugs.filter((b) => b.versionId === container.id && b.projectId === projectId).length,
       }))

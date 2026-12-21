@@ -16,7 +16,7 @@ import {
   type VersionBuild,
 } from './models'
 import { buildInTab, statusMatchesTab, type VersionListEntry } from './version-tab-scope'
-import { compareVersionNumbers, versionSortKey } from './version-order'
+import { compareBuildNumbers, compareVersionNumbers, versionSortKey } from './version-order'
 
 export type VersionPageTab = 'all' | 'open' | 'released' | 'deprecated'
 export type VersionPageSortKey = 'version' | 'created' | 'released'
@@ -214,6 +214,16 @@ function compareContainers(
 }
 
 /**
+ * 按版本号排序时，容器里的测试包子行也按 Build 号同向排列（大的在前 / 小的在前）；
+ * 其他排序（创建时间 / 发布时间）仍按容器内原有顺序（数据层为创建时间倒序）。
+ */
+function orderedBuilds(container: ReleaseVersionWithBuilds, query: VersionPageQuery): VersionBuild[] {
+  if (query.sortKey !== 'version') return container.builds
+  const direction = query.sortDir === 'desc' ? -1 : 1
+  return [...container.builds].sort((left, right) => direction * compareBuildNumbers(left.buildNumber, right.buildNumber))
+}
+
+/**
  * 纯函数参考实现：内存兜底与 SQL 实现都用它做对照。
  * 返回的行序列 = 当前页的行；total 是当前状态页 + 筛选下的总行数；counts 是四个状态页各自的行数。
  */
@@ -232,6 +242,7 @@ export function pageVersionRows(
   const scoped = containers
     .filter((container) => containerMatchesScope(container, query, resolved))
     .sort((left, right) => compareContainers(left, right, query))
+    .map((container) => ({ ...container, builds: orderedBuilds(container, query) }))
 
   const counts: VersionPageCounts = {
     all: entriesForTab(scoped, 'all', keyword, type).length,

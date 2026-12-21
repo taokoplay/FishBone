@@ -3,7 +3,7 @@
    默认表按「主.次.修订」从大到小；单个位数时与「去掉点当整数」完全一致，
    多位数段不能掉进 0.1.10 > 0.10.0 这种坑。 */
 const assert = require('node:assert')
-const { compareVersionNumbers } = require('../dist/shared/version-order.js')
+const { compareVersionNumbers, compareBuildNumbers } = require('../dist/shared/version-order.js')
 
 /* 1. 常规版本号：大的在前 */
 assert(compareVersionNumbers('3.0.0', '2.7.1') > 0, '3.0.0 应大于 2.7.1')
@@ -42,4 +42,21 @@ const latest = ['2.6.5', '1.0.0', '3.0.0', '2.7.1']
   .reduce((best, current) => (best === null || compareVersionNumbers(current, best) > 0 ? current : best), null)
 assert.equal(latest, '3.0.0', '「最新版本」应取版本号最大的那条')
 
-console.log('verify-version-order: 7 组断言全部通过（版本号逐段比较，默认降序；最新版本取最大）')
+/* 8. 测试包 Build 号：自然序（数字段按数值），不能是字符串序；历史点分 Build 号同样按数值排 */
+assert(compareBuildNumbers('15', '14') > 0, 'Build 15 应大于 Build 14')
+assert(compareBuildNumbers('10', '9') > 0, 'Build 10 应大于 Build 9（不能按字符串把 10 排到 9 前面）')
+assert(compareBuildNumbers('1.2.13', '1.2.9') > 0, '点分 Build 1.2.13 应大于 1.2.9')
+assert(compareBuildNumbers('2', '1.2.9') > 0, 'Build 2 应大于 Build 1.2.9')
+assert.equal(compareBuildNumbers('14', '14'), 0, '相同 Build 号应返回 0')
+assert.deepEqual(
+  ['1', '15', '9', '1.2.13', '14', '10', '2', '1.2.9'].sort((a, b) => compareBuildNumbers(b, a)),
+  ['15', '14', '10', '9', '2', '1.2.13', '1.2.9', '1'],
+  'Build 号降序应为自然序从大到小',
+)
+assert.deepEqual(
+  ['1', '15', '9', '1.2.13', '14', '10', '2', '1.2.9'].sort(compareBuildNumbers),
+  ['1', '1.2.9', '1.2.13', '2', '9', '10', '14', '15'],
+  'Build 号升序应为自然序从小到大',
+)
+
+console.log('verify-version-order: 8 组断言全部通过（版本号逐段比较，默认降序；Build 号自然序；最新版本取最大）')
