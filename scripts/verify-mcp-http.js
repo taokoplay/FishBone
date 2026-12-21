@@ -155,12 +155,16 @@ async function main() {
     assert.match(dbText, /外键与字段映射/)
     assert.match(dbText, /没有 FK 徽标/)
 
-    const input = { name: 'HTTP 建档', category: '建档回归', types: ['SDK'] }
+    const input = {
+      name: 'HTTP 建档', category: '建档回归', types: ['SDK'],
+      meta: { 英文名称: 'HTTP Forge', 文档: 'https://example.com/docs', 包名: { SPM: 'HTTPForge' }, 空值: '' },
+    }
     const createProject = (args) => client.callTool({ name: 'create_project', arguments: args }, undefined, { timeout })
     const rejected = await createProject(input)
     assert.equal(rejected.isError, true, '只读模式不可创建项目或目录')
     assert.match(rejected.content[0].text, /只读模式/)
-    await assert.rejects(fs.stat(customStorage), { code: 'ENOENT' })
+    /* 启动时会把收藏目录建在默认存储目录下（Asset/App），这里只断言没有建出项目目录 */
+    await assert.rejects(fs.stat(path.join(customStorage, input.name)), { code: 'ENOENT' })
     const configPath = path.join(profile, 'mcp.json')
     const config = JSON.parse(await fs.readFile(configPath, 'utf8'))
     await fs.writeFile(configPath, JSON.stringify({ ...config, allowWrite: true }))
@@ -171,12 +175,18 @@ async function main() {
       assert.equal(denied.isError, true)
       assert.match(denied.content[0].text, /凭证.*只读/)
     }
-    await assert.rejects(fs.stat(customStorage), { code: 'ENOENT' })
+    await assert.rejects(fs.stat(path.join(customStorage, input.name)), { code: 'ENOENT' })
     assert.notEqual((await secondClient.callTool({ name: 'list_projects', arguments: {} }, undefined, { timeout })).isError, true)
 
+    const badMeta = await createProject({ ...input, name: '坏资料', meta: { 官网: { nested: { deeper: 'x' } } } })
+    assert.equal(badMeta.isError, true, 'create_project 必须拒绝两层以上分组')
     const created = await createProject(input)
     assert.notEqual(created.isError, true, created.content[0].text)
     const project = JSON.parse(created.content[0].text)
+    assert.equal(project.meta['英文名称'], 'HTTP Forge', 'create_project 应写入 meta')
+    assert.equal(project.meta.文档, 'https://example.com/docs')
+    assert.deepEqual(project.meta.包名, { SPM: 'HTTPForge' })
+    assert.equal('空值' in project.meta, false, 'meta 空值键应被忽略')
     assert.equal(project.directory, path.join(customStorage, input.name), '省略 directory 时采用客户端默认存储目录')
     // 真实 HTTP 每次请求创建独立 server，预览必须能跨请求复核，不能通过换凭证提交。
     const callJson = async (peer, name, args) => {
@@ -192,7 +202,10 @@ async function main() {
     assert.ok((await callJson(secondClient, 'batch_update_tasks', batch)).previewToken)
     assert.match((await secondClient.callTool({ name: 'batch_update_tasks', arguments: commit })).content[0].text, /只读/)
     assert.match((await coreClient.callTool({ name: 'batch_update_tasks', arguments: batch })).content[0].text, /核心/)
-    assert.equal((await callJson(coreClient, 'get_project_context', { project: project.name })).bugs.byStatus.open, 1)
+    const contextBefore = await callJson(coreClient, 'get_project_context', { project: project.name })
+    assert.equal(contextBefore.bugs.byStatus.open, 1)
+    assert.equal(contextBefore.project.meta['英文名称'], 'HTTP Forge', 'get_project_context 应返回 meta')
+    assert.equal(contextBefore.project.meta.文档, 'https://example.com/docs')
     assert.equal((await callJson(client, 'batch_update_tasks', commit)).updatedCount, 1)
     assert.equal((await callJson(coreClient, 'get_project_context', { project: project.id })).bugs.byStatus.in_progress, 1)
     assert.equal((await client.callTool({ name: 'batch_update_tasks', arguments: commit })).isError, true)

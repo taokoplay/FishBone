@@ -113,6 +113,7 @@ export async function getProjectContext(
       status: project.status,
       types: PROJECT_TYPES.filter((type) => project.types?.includes(type)),
       languages: project.languages ?? [],
+      meta: project.meta ?? null,
     },
     requirements,
     bugs,

@@ -17,6 +17,7 @@ export type { McpToolEntry, McpToolParam } from './mcp-tools'
 import type { Bug, Project, Requirement } from '../../shared/models'
 import { PROJECT_TYPES } from '../../shared/models'
 import { collectMarkdownHeadingsWithLines } from '../../shared/markdown-outline'
+import { validateProjectMeta } from '../../shared/project-meta-standard'
 import { normalizeVaultPath, resolveVaultAccess } from '../../shared/vault-permissions'
 import type { ProjectDatabase, ProjectInput } from '../db/project-database'
 import { createProjectInDefaultFolder } from '../project-folder'
@@ -166,6 +167,7 @@ export function createFishboneMcpServer(
       '项目记忆是每个项目独立的 Markdown 规范/索引（get_project_context 的 memory 字段）：处理项目问题前先读；有知识库索引就先按索引定位，再 search_knowledge / read_document；用户要求更新时才用 update_project 传 memory（整段覆盖）。',
       '只在用户明确要求收录，或用户拍板的新功能 / 重要方案 / 可复现功能 BUG 时用 propose_capture；普通代码修改、样式微调、重构和实现细节不要自动建需求，同一需求只记一条。关闭用 propose_close，优先 taskId，需手动确认。用原凭证和 proposalId 调 get_proposal_status，只有 approved 表示已写入。',
       '知识库主题用 search_knowledge，按命中行号和 revision 回读。粘贴 project=<ID> path=<路径> 直接 read_document；读锁按不存在处理。',
+      '项目资料（meta）用 get_project_context / list_projects 读；App 对外发布至少「英文名称」「下载地址」（多条渠道建同名分组），有 Git 仓库就填，并补 Bundle ID / 包名；Web 用「访问地址」、SDK 用「包名」「文档」。规范见 fishbone-skills 的 project-meta 专题。update_project 的 meta 是整对象替换，先读再合并。',
       '版本勾选了 iOS 且写了中文「内容介绍」后，要为这版做 App Store「版本新增内容」的多语言译文：目标语言 = 项目「支持语言」(languages) 去掉中文原文（未配置支持语言时兜底 en-US）。create_version / update_version 返回的 appStoreCopy.translations 里 pending / needs-update 的，按 fishbone-skills 的 appstore-copy 规则逐语言翻译（纯文本、≤4000 字符、不编造），用 save_version_copy 带 locale + sourceHash 交稿；GUI 里建的版本用 list_version_copy_tasks 领取。不要用 update_version 改 notes 来放译文；项目支持语言可用 update_project 的 languages 设置。',
       profile === 'core'
         ? `「核心」档共 ${CORE_TOOL_NAMES.length} 个工具，支持 add_attachment。目录引用可按主题搜索；需要完整目录、知识库直写、版本管理或移除附件，请切换「全部」档重连。`
@@ -293,6 +295,8 @@ export function createFishboneMcpServer(
           if (!typesCheck.ok) return fail(typesCheck.error)
           const languagesCheck = validateProjectLanguages(args.languages)
           if (!languagesCheck.ok) return fail(languagesCheck.error)
+          const metaCheck = args.meta === undefined ? null : validateProjectMeta(args.meta)
+          if (metaCheck && !metaCheck.ok) return fail(metaCheck.error)
           const directory = typeof args.directory === 'string' ? args.directory.trim() : ''
           const category = typeof args.category === 'string' ? args.category.trim() : ''
           begin()
@@ -302,6 +306,7 @@ export function createFishboneMcpServer(
             category: category || undefined,
             types: typesCheck.types.length > 0 ? typesCheck.types : undefined,
             languages: languagesCheck.languages.length > 0 ? languagesCheck.languages : undefined,
+            meta: metaCheck?.ok ? metaCheck.meta : undefined,
           }
           let project: Project
           if (directory) {
@@ -319,6 +324,7 @@ export function createFishboneMcpServer(
             directory: project.directory ?? null,
             types: project.types ?? [],
             languages: project.languages ?? [],
+            meta: project.meta ?? null,
             note: '新项目尚未绑定知识库：文档类工具暂不可用于该项目，绑定 Vault 请在客户端中操作',
           })
         }
@@ -350,16 +356,9 @@ export function createFishboneMcpServer(
             patch.icon = icon
           }
           if (args.meta !== undefined) {
-            if (!args.meta || typeof args.meta !== 'object' || Array.isArray(args.meta)) {
-              return fail('meta 需为键值对对象（如 {"官网": "https://…", "Bundle ID": "com.x.y"}），分组值是字符串键值对象，传 {} 清空')
-            }
-            const values = Object.values(args.meta as Record<string, unknown>)
-            const valid = values.every((value) => typeof value === 'string' || (
-              Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-              && Object.values(value as Record<string, unknown>).every((field) => typeof field === 'string')
-            ))
-            if (!valid) return fail('meta 的每一项需为字符串，或为字段名到字符串值的分组对象（只支持一层分组）')
-            patch.meta = args.meta as Project['meta']
+            const metaCheck = validateProjectMeta(args.meta)
+            if (!metaCheck.ok) return fail(metaCheck.error)
+            patch.meta = metaCheck.meta
           }
           if (args.memory !== undefined) patch.memory = String(args.memory)
           if (Object.keys(patch).length === 0) return fail('没有要修改的字段：name、description、category、types、languages、icon、meta、memory 至少提供一个')

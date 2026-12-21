@@ -15,7 +15,6 @@ const retainedValues = {
   'components/tasks/TaskEditor.tsx': /^(## 复现步骤|复现概率：|修复版本：|关闭原因：|其他)$/,
   'components/HomeTrendChart.tsx': /^(需求|灵感|提交|新增|删除|次|行)$/,
   'components/ProjectCategorySettings.tsx': /^(全部项目|未分类)$/,
-  'components/ProjectMetaCard.tsx': /^(官网|包名|仓库)$/,
   'components/ReleaseTimeline.tsx': /^(正式|公测|内测)$/,
   'components/common/deviceTypeIcons.ts': /^(安卓 APP|鸿蒙 APP|微信小程序|Mac 桌面端|Windows 桌面端|安卓桌面端)$/,
   'components/common/git-stats.ts': /^[日一二三四五六]$/,

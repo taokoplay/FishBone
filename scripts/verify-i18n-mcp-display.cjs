@@ -15,6 +15,7 @@ const allowedFiles = new Set([
   'src/main/mcp/mcp-document-guide.ts',
   'src/shared/models.ts',
   'src/shared/appstore-copy.ts',
+  'src/shared/project-meta-standard.ts',
   'src/shared/i18n/locale.ts',
   'src/renderer/i18n.ts',
   'src/renderer/messages/mcp-display.ts',

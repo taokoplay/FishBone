@@ -1,7 +1,7 @@
 ---
 name: fishbone-skills
-version: 39
-updated: 2026-12-19
+version: 40
+updated: 2026-12-21
 minApp: 0.7.0
 description: FishBone MCP 意图与安全路由。盘点默认只读；明确登记走任务池，讨论结论可提交确认提议，两条链二选一。按需读取专题处理需求、BUG、灵感、版本、知识库及技能安装。
 ---
@@ -65,6 +65,7 @@ description: FishBone MCP 意图与安全路由。盘点默认只读；明确登
 | 知识库检索、文档、DBML、OpenAPI | `fishbone://skills/fishbone-skills/references/knowledge.md` |
 | 正式版、测试包、条目关联与发版说明 | `fishbone://skills/fishbone-skills/references/versions.md` |
 | iOS 版本的 App Store 多语言「版本新增内容」 | `fishbone://skills/fishbone-skills/references/appstore-copy.md` |
+| 项目资料（meta）的标准字段与按类型清单 | `fishbone://skills/fishbone-skills/references/project-meta.md` |
 | 状态证据、知识库去重、项目体检与验收 | `fishbone://skills/fishbone-skills/references/maintenance.md` |
 
 ## 能力与兼容

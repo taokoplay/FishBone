@@ -5296,47 +5296,126 @@ font-size: 11px;
 
 
 .dash-meta-edit { display: flex; flex-direction: column; gap: 8px; }
+.dash-meta-group, .dash-meta-drag-preview {
+  --meta-grip-width: 20px;
+  --meta-action-gap: 4px;
+}
 .dash-meta-group {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
+  min-width: 0;
+  padding: 12px var(--meta-action-gap);
   border: 1px solid var(--line);
   border-radius: 10px;
   background: color-mix(in srgb, var(--ink) 2.5%, transparent);
 }
-.dash-meta-group-head { display: flex; align-items: center; gap: 8px; }
-.dash-meta-group-name {
-  flex: 1;
+.dash-meta-group-head { display: grid; grid-template-columns: var(--meta-grip-width) minmax(0, 1fr) auto; align-items: center; }
+.dash-meta-group, .dash-meta-group-head, .dash-meta-row { position: relative; }
+.dash-meta-grip, .dash-meta-group-grip {
+  width: var(--meta-grip-width); height: 30px;
+  display: grid; place-items: center; border-radius: 5px;
+  color: var(--muted); opacity: .7; cursor: grab; touch-action: none; user-select: none;
+}
+.dash-meta-group-grip { color: var(--ink-2); }
+.dash-meta-row:hover .dash-meta-grip, .dash-meta-group-head:hover .dash-meta-group-grip,
+:is(.dash-meta-grip, .dash-meta-group-grip):focus-visible { opacity: 1; }
+:is(.dash-meta-grip, .dash-meta-group-grip):is(:hover, :active) { color: var(--ink); background: var(--rail-hover); }
+:is(.dash-meta-grip, .dash-meta-group-grip):active, .meta-drag-source :is(.dash-meta-grip, .dash-meta-group-grip) { cursor: grabbing; }
+.meta-drag-source > * { opacity: .4; }
+.dash-meta-edit .meta-drop-target { outline: 1px solid var(--type-req); outline-offset: -1px; }
+.dash-meta-edit .meta-drop-blocked { outline: 1px solid var(--danger); outline-offset: -1px; }
+.dash-meta-drag-preview, .dash-meta-drop-line {
+  position: fixed; left: 0; top: 0; pointer-events: none; user-select: none;
+}
+.dash-meta-drag-preview {
+  z-index: 110; background: var(--mat-card-bg); border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--divider), 0 3px 10px rgba(0,0,0,.14);
+  transform: scale(1); transform-origin: center; will-change: transform, translate;
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), box-shadow 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.dash-meta-drag-preview.lifted {
+  transform: scale(1.008);
+  box-shadow: 0 0 0 1px var(--divider), 0 10px 28px rgba(0,0,0,.22);
+}
+.dash-meta-drag-preview.dash-meta-row {
+  border-radius: 7px;
+  box-shadow: 0 0 0 3px var(--mat-card-bg), 0 0 0 4px var(--divider), 0 4px 12px rgba(0,0,0,.14);
+}
+.dash-meta-drag-preview.dash-meta-row.lifted {
+  transform: scale(1.02);
+  box-shadow: 0 0 0 3px var(--mat-card-bg), 0 0 0 4px var(--divider), 0 10px 24px rgba(0,0,0,.22);
+}
+.dash-meta-drag-preview.blocked { outline: 2px solid var(--danger); outline-offset: 2px; }
+.dash-meta-drop-line {
+  z-index: 109; height: 2px; border-radius: 1px; background: var(--type-req);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface) 75%, transparent);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), width 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* 拖影遮住插入线时，两端的圆点仍标出真实落点。 */
+.dash-meta-drop-line::before, .dash-meta-drop-line::after {
+  content: ''; position: absolute; top: -2px; width: 6px; height: 6px;
+  border-radius: 50%; background: inherit;
+}
+.dash-meta-drop-line::before { left: -2px; }
+.dash-meta-drop-line::after { right: -2px; }
+/* 松手后先透明化真实控件（不能用 visibility，否则刚聚焦的手柄会失焦），等拖影滑到落点再显出来。 */
+.dash-meta-edit .meta-settle-target { opacity: 0; }
+.dash-meta-group-name, .dash-meta-row .combo-input, .dash-meta-value {
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
-  font-weight: 600;
-  outline: none;
 }
-.dash-meta-group-name::placeholder { color: var(--muted); font-weight: 400; }
-.dash-meta-group-name:focus { border-color: var(--ink-2); }
-.dash-meta-group-actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.dash-meta-row { display: grid; grid-template-columns: 200px minmax(0, 1fr) 30px; gap: 8px; align-items: center; max-width: 720px; }
-.dash-meta-key, .dash-meta-value {
-  height: 30px; padding: 0 10px;
-  border: 1px solid var(--line); border-radius: 8px;
-  background: var(--surface); color: var(--ink); font-size: 12.5px; outline: none;
+.dash-meta-group-name { grid-column: 2; width: 100%; height: 32px; }
+.dash-meta-edit input::placeholder, .dash-meta-drag-preview input::placeholder { color: var(--muted); }
+.dash-meta-group-actions { display: flex; align-items: center; margin-left: var(--meta-action-gap); }
+.dash-meta-row { display: grid; grid-template-columns: var(--meta-grip-width) 200px minmax(0, 1fr) 30px; row-gap: 8px; align-items: center; }
+.dash-meta-row .combo-input { padding-right: 26px; }
+.dash-meta-value-wrap { position: relative; min-width: 0; margin-inline: 8px var(--meta-action-gap); }
+.dash-meta-value { width: 100%; }
+.dash-meta-convert { position: absolute; right: 1px; top: 0; }
+.dash-meta-value-wrap:has(.dash-meta-convert) input { padding-right: 32px; }
+@media (hover: hover) {
+  .dash-meta-row .combo-wrap:not(:hover, :focus-within) .combo-chev,
+  .dash-meta-row:not(:hover, :focus-within) .dash-meta-convert { opacity: 0; pointer-events: none; }
 }
-.dash-meta-key { font-size: 12px; color: var(--ink-2); }
-.dash-meta-key:focus, .dash-meta-value:focus { border-color: var(--ink-2); }
-.dash-meta-icon {
-  display: inline-grid; place-items: center;
-  width: 30px; height: 30px; padding: 0; border: 0; background: none; color: var(--muted);
+.dash-meta-edit > .task-create { align-self: flex-start; }
+.dash-meta-edit input { scroll-margin-block: 10px 32px; }
+.dash-meta-edit input:focus, .project-languages-field .project-langs-search:focus {
+  outline: none; border-color: var(--syntax-key); box-shadow: 0 0 0 2px color-mix(in srgb, var(--type-req) 18%, transparent);
 }
-.dash-meta-icon:hover { color: var(--danger); background: var(--danger-soft); }
-.dash-meta-icon.dash-meta-group-add:hover { color: var(--ink); background: var(--modal-well); }
+.dash-meta-edit input[aria-invalid='true'] { border-color: var(--danger); }
+.dash-meta-error { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--danger); }
+.dash-meta-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; color: var(--muted); }
+.dash-meta-icon.delete:hover { color: var(--danger); background: var(--danger-soft); }
+.dash-meta-edit button:focus-visible, .dash-meta-missing-edit:focus-visible {
+  outline: 2px solid var(--syntax-key); outline-offset: 1px;
+}
+.dash-meta-edit :is(.dash-meta-grip, .dash-meta-group-grip):focus-visible { outline-offset: -2px; }
+.dash-meta-edit .meta-drag-source :is(.dash-meta-grip, .dash-meta-group-grip) { outline: none; }
+@media (prefers-reduced-motion: reduce) {
+  .dash-meta-drag-preview, .dash-meta-drop-line { transition: none; }
+  .dash-meta-drag-preview.lifted { transform: scale(1); }
+}
+.dash-meta-missing {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 0 12px;
+  padding-block: 6px;
+  border-block: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--rail-icon);
+}
+.dash-meta-missing strong { font-weight: 600; color: var(--ink-2); }
+.dash-meta-missing-edit { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; margin-left: auto; color: var(--syntax-key); }
 
 /* ── 项目记忆（概况页「记忆」页签）：每项目一份 Markdown，随 get_project_context 传给 AI ── */
 .dash-panel.dash-memory { gap: 12px; padding: 0; background: transparent; }
@@ -7183,23 +7262,28 @@ font-size: 11px;
   font-weight: 600;
 }
 
-/* 编辑项目弹窗顶部的 tabs 行：左 tabs、右「添加一项」（只在扩展信息页签） */
+/* 编辑项目弹窗顶部的 tabs 与当前页签操作 */
 .project-modal-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
   margin: 2px 0 14px;
 }
+.project-modal { max-width: calc(100vw - 28px); }
+.project-modal-bar .project-modal-tabs { max-width: 100%; overflow-x: auto; }
 /* 弹窗里不走 --chrome-active / --fill（深色下等于弹窗底，会融成一片），用弹窗层级变量 */
 .project-modal-bar .task-tabs { background: var(--modal-well); }
 .project-modal-bar .task-tabs button.active { background: var(--modal-raised); }
-.project-modal-bar .task-create { background: var(--modal-well); }
-.project-modal-bar .task-create:hover { background: var(--modal-well-hover); }
+.project-modal :is(.project-modal-bar, .dash-meta-edit) .task-create { background: var(--modal-well); }
+.project-modal :is(.project-modal-bar, .dash-meta-edit) .task-create:hover { background: var(--modal-well-hover); }
 
 /* 弹窗内下拉挂在 body：需位于项目弹窗遮罩（.overlay z100）之上，同 .project-category-menu；
  * Dropdown 把 menuClassName 放在内层 .dropdown-menu，这里用 :has() 选中外层浮层 */
-.popover-layer:has(> .dropdown-menu.project-modal-menu) { z-index: 101; }
+.popover-layer.project-modal-menu, .popover-layer:has(> .dropdown-menu.project-modal-menu) { z-index: 101; }
+.combo-popover.project-modal-menu .menu-item.active { background: var(--fill); color: var(--ink); }
+.combo-popover.project-modal-menu .menu-item.selected { font-weight: 600; }
 
 /* 测试包抽屉：关联需求 / BUG 范围 */
 .ver-scope-block {
@@ -9595,7 +9679,8 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
   max-height: 274px; overflow-y: auto; padding: 6px;
   border: 1px solid var(--line); border-radius: 10px; background: var(--modal-well, var(--surface));
 }
-.project-languages-field .field-hint { margin: 0; }
+.project-languages-field .field-hint { margin: 0; line-height: 1.5; color: var(--rail-icon); }
+.project-langs-target { overflow-wrap: anywhere; }
 .project-lang {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: 34px; padding: 4px 8px; border: 1px solid transparent; border-radius: 7px;
@@ -9603,7 +9688,9 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 }
 .project-lang:hover { background: var(--fill); color: var(--ink); }
 .project-lang.active { background: var(--fill); border-color: var(--line); color: var(--ink); font-weight: 600; }
-.project-lang-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-lang-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-lang-source { flex: none; font-size: 11px; font-weight: 500; color: var(--syntax-key); }
+.project-lang:focus-visible { outline: 2px solid var(--syntax-key); outline-offset: -2px; }
 .project-lang-code { flex: none; font-size: 10.5px; color: var(--muted); font-weight: 400; }
 .project-langs-empty { grid-column: 1 / -1; margin: 0; padding: 10px 4px; font-size: 12px; color: var(--muted); }
 
@@ -9612,6 +9699,20 @@ button.stat-card:hover { background: var(--fill-hover); transform: translateY(-1
 .project-modal .field .set-select { height: 34px; box-sizing: border-box; }
 .project-modal .field input, .project-modal .field textarea { box-sizing: border-box; }
 
+@media (max-width: 540px) {
+  .project-modal { padding-inline: 16px; }
+  .project-modal-bar .project-modal-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .project-modal-tabs button { justify-content: center; white-space: normal; text-align: center; padding-inline: 5px; height: auto; min-height: 30px; }
+  .project-modal-bar .task-create { margin-left: auto; }
+  .dash-meta-row { grid-template-columns: var(--meta-grip-width) minmax(0, 1fr) 30px; row-gap: 4px; }
+  .dash-meta-row .combo-wrap { margin-right: var(--meta-action-gap); }
+  .dash-meta-row .dash-meta-value-wrap { grid-area: 2 / 2 / 3 / -1; margin-inline: 0; }
+  .dash-meta-row + .dash-meta-row { margin-top: 6px; }
+  .project-langs-list { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* 版本抽屉底部：复制放最左，取消 / 保存在右（沿用 .task-drawer-foot 的右对齐） */
 .task-drawer-foot .ver-copy-foot { margin-right: auto; }
 .task-drawer-foot .ver-copy-foot:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+
+/* ══════════════════════════════════════════════════════════════════════════

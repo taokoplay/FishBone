@@ -51,6 +51,7 @@
     "verify:version-page": "node scripts/verify-version-page.js",
     "verify:task-page": "node scripts/verify-task-page.js",
     "verify:project-sort": "node scripts/verify-project-sort.cjs",
+    "verify:project-meta": "node scripts/verify-project-meta-standard.cjs && node scripts/verify-project-meta-ui.cjs",
     "bench:lists": "node scripts/bench-lists.js",
     "verify:openapi-detect": "node scripts/verify-openapi-detect.js",
     "verify:openapi-fields": "node scripts/verify-openapi-fields.js",

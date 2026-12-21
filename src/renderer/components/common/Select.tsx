@@ -150,7 +150,12 @@ interface ComboProps {
   options: string[]
   /** 可选的展示标签；搜索同时支持标签和原值，回调始终返回原值。 */
   optionLabel?: (value: string) => string
+  optionNote?: (value: string) => string | undefined
   onChange: (value: string) => void
+  /** 行内编辑实时同步草稿；只有选中候选或回车才触发 onChange。 */
+  onInputChange?: (value: string) => void
+  inputProps?: Pick<React.InputHTMLAttributes<HTMLInputElement>, 'aria-label' | 'aria-invalid' | 'aria-describedby'>
+  menuClassName?: string
   placeholder?: string
   /** 允许输入未在候选里的自由文本 */
   freeText?: boolean
@@ -166,7 +171,10 @@ interface ComboProps {
 }
 
 /** 可输入的快捷选择框：点开显示候选，输入即模糊匹配，无匹配时保留输入文本 */
-export function ComboBox({ value, options, optionLabel, onChange, placeholder, freeText = true, menuWidth = 200, menuMaxWidth, clearable = false, boundary, boundaryRef }: ComboProps) {
+export function ComboBox({
+  value, options, optionLabel, optionNote, onChange, onInputChange, inputProps, menuClassName,
+  placeholder, freeText = true, menuWidth = 200, menuMaxWidth, clearable = false, boundary, boundaryRef,
+}: ComboProps) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(value)
   const [active, setActive] = useState(0)
@@ -174,6 +182,15 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
   const wrapRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const showClear = clearable && value !== ''
+  const initialActive = onInputChange ? -1 : 0
+
+  const expand = () => {
+    if (open && onInputChange) return
+    setDraft(value)
+    setTyped(false)
+    setActive(initialActive)
+    setOpen(true)
+  }
 
   useEffect(() => { setDraft(value) }, [value])
 
@@ -196,17 +213,18 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
       if (wrapRef.current?.contains(target)) return
       if (target.closest?.('[data-popover]')) return
       // 点击外部：保留手工输入
-      if (freeText) onChange(draft.trim())
+      if (freeText && !onInputChange) onChange(draft.trim())
       setOpen(false)
     }
     window.addEventListener('mousedown', onDown)
     return () => window.removeEventListener('mousedown', onDown)
-  }, [open, draft, freeText, onChange])
+  }, [open, draft, freeText, onChange, onInputChange])
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      if (!open) { setOpen(true); return }
+      if (!open) { expand(); setActive(0); return }
       setActive((index) => Math.min(filtered.length - 1, index + 1))
       return
     }
@@ -228,19 +246,34 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
       commit(draft.trim())
       return
     }
-    if (event.key === 'Escape') { setOpen(false); setDraft(value); setTyped(false); return }
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation()
+      setOpen(false)
+      setDraft(value)
+      setTyped(false)
+    }
   }
 
   return (
     <div className={`combo-wrap${showClear ? ' clearable' : ''}`} ref={wrapRef}>
       <input
+        {...inputProps}
         ref={inputRef}
         className="combo-input"
+        aria-expanded={open}
+        autoComplete="off"
         value={open && typed ? draft : optionLabel?.(value) ?? value}
         placeholder={placeholder}
-        onClick={() => { setOpen(true); setDraft(value); setTyped(false); setActive(0); inputRef.current?.focus() }}
-        onFocus={() => { setOpen(true); setDraft(value); setTyped(false) }}
-        onChange={(event) => { setDraft(event.target.value); setTyped(true); setActive(0); if (!open) setOpen(true) }}
+        onClick={expand}
+        onFocus={expand}
+        onBlur={onInputChange ? () => setOpen(false) : undefined}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          setTyped(true)
+          setActive(initialActive)
+          setOpen(true)
+          onInputChange?.(event.target.value)
+        }}
         onKeyDown={onKeyDown}
       />
       {showClear && (
@@ -254,7 +287,13 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
           <path d="M6 6l12 12M18 6 6 18" />
         </svg>
       )}
-      <svg className="combo-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" onClick={() => setOpen((v) => !v)}>
+      <svg className="combo-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => {
+          if (open) { setOpen(false); return }
+          inputRef.current?.focus()
+          expand()
+        }}>
         <path d="m6 9 6 6 6-6" />
       </svg>
       <Popover
@@ -264,7 +303,7 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
         minWidth={menuWidth}
         estimatedHeight={Math.min(320, 40 + filtered.length * 30)}
         maxHeight={320}
-        className="combo-popover"
+        className={`combo-popover${menuClassName ? ` ${menuClassName}` : ''}`}
         boundary={boundary}
         boundaryRef={boundaryRef}
       >
@@ -274,9 +313,11 @@ export function ComboBox({ value, options, optionLabel, onChange, placeholder, f
             type="button"
             className={`menu-item${option === value ? ' selected' : ''}${index === active ? ' active' : ''}`}
             onMouseEnter={() => setActive(index)}
+            onMouseDown={event => event.preventDefault()}
             onClick={() => commit(option)}
           >
             <span className="set-select-option">{optionLabel?.(option) ?? option}</span>
+            {optionNote && <span className="dropdown-item-count">{optionNote(option)}</span>}
           </button>
         ))}
         {filtered.length === 0 && (

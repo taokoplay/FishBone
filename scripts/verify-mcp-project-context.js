@@ -14,6 +14,8 @@ async function verify(root) {
   const db = new ProjectDatabase(path.join(root, 'fixture.sqlite')) // 仅使用临时 SQLite。
   assert.equal(db.kind, 'sqlite', '禁止以内存兜底掩盖 Electron ABI 问题')
   const project = db.createProject({ name: '摘要验收', description: '项目背景', types: ['Web'], directory: root }, { seedSampleData: false }) // 主项目，不注入样例。
+  const projectMeta = { 官网: 'https://example.com', 下载地址: { 'App Store': 'https://apps.apple.com/app/id0000000000', TestFlight: 'https://testflight.apple.com/join/verify' } } // 扩展信息与原样返回的边界。
+  db.updateProject(project.id, { meta: projectMeta, languages: ['zh-Hans', 'en-US', 'ja'] }) // 语言与 meta 都必须进入单项目概览。
   const other = db.createProject({ name: '其它项目' }, { seedSampleData: false }) // 验证项目隔离。
   const vault = new VaultService(db) // 绑定临时库的真实服务。
   const permissions = new VaultPermissionService(db) // 同一临时数据库上的权限服务。
@@ -50,6 +52,8 @@ async function verify(root) {
   assert.equal(result.versions.releasedTotal, 2)
   assert(!result.versions.active.some((item) => item.id === obsolete.id))
   assert.equal(result.project.description, '项目背景')
+  assert.deepEqual(result.project.meta, projectMeta, 'get_project_context 应返回扩展信息')
+  assert.deepEqual(result.project.languages, ['zh-Hans', 'en-US', 'ja'], 'get_project_context 应返回支持语言')
   assert.equal(result.requirements.other, 0)
   assert.equal(result.bugs.other, 0)
 

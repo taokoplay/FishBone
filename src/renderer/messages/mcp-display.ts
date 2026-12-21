@@ -266,24 +266,25 @@ const toolDisplay: Readonly<Record<string, {
     }
   },
   "list_projects": {
-    "summary": "List project IDs, names, categories, supported devices, and descriptions. Local paths are not returned.",
+    "summary": "List project IDs, names, categories, supported devices, supported languages, details metadata, and descriptions. Local paths are not returned.",
     "params": {}
   },
   "get_project_context": {
-    "summary": "Read project background, task counts, version summaries, and knowledge base overview; use list_tasks or search_knowledge for content.",
+    "summary": "Read project background (including supported languages and details metadata), memory, task counts, version summaries, and knowledge base overview; use list_tasks or search_knowledge for content.",
     "params": {
       "project": "Project ID or unique name; no default project is selected automatically."
     }
   },
   "create_project": {
-    "summary": "Create a project with optional description, category, and supported devices. Use default storage unless a folder is specified; link the knowledge base in the app.",
+    "summary": "Create a project with optional description, category, supported devices, supported languages, and details metadata. Use default storage unless a folder is specified; link the knowledge base in the app.",
     "params": {
       "name": "Project name (required).",
       "description": "Project description.",
       "category": "Project category as free text; created automatically if it does not exist.",
       "directory": "Project folder, only when explicitly specified by the user. Otherwise, use a project folder under the current default storage directory.",
       "types": "Supported device types; at least one is recommended. Version device types must come from this selection.",
-      "languages": "Supported App Store languages (Apple locale shortcodes such as zh-Hans, en-US, ja); drives the version content language dropdown and translation target languages."
+      "languages": "Supported App Store languages (Apple locale shortcodes such as zh-Hans, en-US, ja); drives the version content language dropdown and translation target languages.",
+      "meta": "Optional project details (meta) for a new project. Use a string for a single value; when there are several values of the same kind (for example download channels), use a one-level object under the same field name. App: English name, download links, Bundle ID / package name, Git repo when available; Web: visit URL; SDK: package name and docs. Empty keys and values are ignored."
     }
   },
   "update_project": {
@@ -296,7 +297,7 @@ const toolDisplay: Readonly<Record<string, {
       "types": "New supported device types; omit to keep them, or use [] to clear them.",
       "languages": "New supported languages (Apple App Store locale shortcodes); omit to keep them or use [] to clear them. Determines the version content language dropdown and translation targets.",
       "icon": "Project icon as a data:image/...;base64,... URL; an empty string removes it.",
-      "meta": "Replace all project metadata. A string value is a property such as website; an object of string values is a group such as Server information. One nesting level only. Use {} to clear it; empty keys and values are ignored.",
+      "meta": "Replace all project details (meta); read the current meta first and merge. A string value is a property; an object of string values is a one-level group under the same field name (for example several download channels). App: English name, download links, Bundle ID / package name, Git repo when available; Web: visit URL; SDK: package name and docs. One nesting level only. Use {} to clear it; empty keys and values are ignored.",
       "memory": "Project memory (Markdown): coding conventions, knowledge index, and so on; replaces the entire text. An empty string clears it."
     }
   },

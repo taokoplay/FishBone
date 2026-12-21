@@ -102,13 +102,13 @@ import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettin
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
 import { UpdateToast } from './components/UpdateToast'
-import { MetaGroupsEditor, ProjectMetaCard, metaToGroups, groupsToMeta, validateMetaGroups, type MetaGroup } from './components/ProjectMetaCard'
+import { MetaGroupsEditor, ProjectMetaCard, metaToGroups, groupsToMeta, validateMetaGroups, type MetaGroup, type MetaFocus } from './components/ProjectMetaCard'
 import { ProjectMemoryCard } from './components/ProjectMemoryCard'
 import { CodeStatsPage } from './components/GitStatsCard'
 import { StatCards } from './components/common/StatCard'
 import { ProjectReposEditor } from './components/ProjectReposEditor'
 import { ProjectLanguagesField } from './components/ProjectLanguagesField'
-import type { ProjectRepo } from '../shared/models'
+import type { ProjectRepo, ProjectType } from '../shared/models'
 import type { WindowMaterial } from '../shared/desktop-api'
 
 import { VaultPermissionSettings } from './components/VaultPermissionSettings'
@@ -545,7 +545,7 @@ function App(): React.JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [form, setForm] = useState({
-    name: '', category: '', iconImage: '', desc: '', directory: '', types: [] as string[], languages: [] as string[],
+    name: '', category: '', iconImage: '', desc: '', directory: '', types: [] as ProjectType[], languages: [] as string[],
     /* 资料行原样保存（含空行），提交时再清洗；对象形态会让刚加的空行立刻消失 */
     metaGroups: [] as MetaGroup[],
     /* Git 仓库列表（开发配置 tab，可多仓） */
@@ -554,6 +554,7 @@ function App(): React.JSX.Element {
   /* 开发配置 tab：探测状态由 ProjectReposEditor 内聚，这里不再持有 */
   /* 弹窗内的页签：基本信息 / 设备与语言 / 项目资料 / 开发配置；新建默认停在基本信息 */
   const [projectModalTab, setProjectModalTab] = useState<'basic' | 'platform' | 'meta' | 'dev'>('basic')
+  const [metaFocus, setMetaFocus] = useState<MetaFocus | null>(null)
   /* 开发配置 tab 的「添加仓库」下拉挂载点：ProjectReposEditor portal 到 tabs 行右侧 */
   const [devActionSlot, setDevActionSlot] = useState<HTMLDivElement | null>(null)
   const [dragOver, setDragOver] = useState(false)
@@ -1350,6 +1351,7 @@ function App(): React.JSX.Element {
 
   function openCreate() {
     setForm({ name: '', category: categoryFilter ?? '', iconImage: '', desc: '', directory: defaultDir, types: [], languages: [], metaGroups: metaToGroups({}), gitRepos: [] })
+    setMetaFocus(null)
     setIconTouched(false)
     setFormError('')
     setEditingId(null)
@@ -1372,6 +1374,7 @@ function App(): React.JSX.Element {
       gitRepos: (p.gitRepos ?? []).map((repo) => ({ ...repo })),
     })
     setFormError('')
+    setMetaFocus(null)
     setIconTouched(false)
     setProjectModalTab(tab)
     setEditingId(p.id)
@@ -1380,6 +1383,20 @@ function App(): React.JSX.Element {
     const raw = await window.desktopApi?.projects.iconData(p.id).catch(() => undefined)
     /* 取回来时用户可能已经关掉弹窗：只在「仍是这个项目且还没填图标」时补上 */
     if (raw) setForm((f) => (f.iconImage === '' ? { ...f, iconImage: raw } : f))
+  }
+
+  function changeMetaGroups(groups: MetaGroup[], focus?: MetaFocus) {
+    setForm(f => ({ ...f, metaGroups: groups }))
+    setMetaFocus(focus ?? null)
+  }
+
+  function addMetaGroup() {
+    const names = new Set(form.metaGroups.flatMap(group => group.name.trim() ? [group.name.trim()] : group.rows.map(row => row.key.trim())))
+    const base = projectsT('newGroup')
+    let name = base
+    let suffix = 2
+    while (names.has(name)) name = `${base} ${suffix++}`
+    changeMetaGroups([...form.metaGroups, { name, rows: [{ key: '', value: '' }] }], { group: form.metaGroups.length })
   }
 
   async function submitForm() {
@@ -1395,7 +1412,8 @@ function App(): React.JSX.Element {
     const metaError = validateMetaGroups(form.metaGroups)
     if (metaError) {
       setProjectModalTab('meta')
-      setFormError(projectsT(metaError))
+      setMetaFocus(metaError.focus)
+      setFormError('')
       return
     }
 
@@ -1440,7 +1458,7 @@ function App(): React.JSX.Element {
       /* undefined = 保持不变；'' = 清除；data:... = 换成新图标 */
       icon: iconTouched ? form.iconImage : undefined,
       directory: directory || undefined,
-      types: form.types.length > 0 ? (form.types as Project['types']) : undefined,
+      types: form.types,
       languages: form.languages,
       /* 整对象替换；空键 / 空值由数据层清理 */
       meta: groupsToMeta(form.metaGroups),
@@ -3018,6 +3036,8 @@ function App(): React.JSX.Element {
                 meta={active.meta}
                 description={active.description}
                 types={active.types}
+                languages={active.languages}
+                onEdit={() => openEdit(active, 'meta')}
               />
             )}
 
@@ -3326,14 +3346,7 @@ function App(): React.JSX.Element {
           <button type="button" role="tab" aria-selected={projectModalTab === 'dev'} className={projectModalTab === 'dev' ? 'active' : ''} onClick={() => setProjectModalTab('dev')}>{shellT('development')}</button>
         </div>
         {projectModalTab === 'meta' && (
-          <button type="button" className="task-create" onClick={() => setForm((f) => {
-            const names = new Set(f.metaGroups.map((group) => group.name.trim()))
-            const base = projectsT('newGroup')
-            let name = base
-            let suffix = 2
-            while (names.has(name)) name = `${base} ${suffix++}`
-            return { ...f, metaGroups: [...f.metaGroups, { name, rows: [{ key: '', value: '' }] }] }
-          })}>
+          <button type="button" className="task-create" onClick={addMetaGroup}>
             <Icon name="plus" size={14} />{projectsT('addGroup')}
           </button>
         )}
@@ -3451,15 +3464,16 @@ function App(): React.JSX.Element {
       </div>
 
 
-          <ProjectLanguagesField value={form.languages} onChange={(languages) => setForm((f) => ({ ...f, languages }))} />
+          <ProjectLanguagesField value={form.languages} types={form.types} onChange={(languages) => setForm((f) => ({ ...f, languages }))} />
         </>
       ) : projectModalTab === 'meta' ? (
-        <div className="field">
-          <MetaGroupsEditor
-            groups={form.metaGroups}
-            onChange={(groups) => setForm((f) => ({ ...f, metaGroups: groups }))}
-          />
-        </div>
+        <MetaGroupsEditor
+          types={form.types}
+          groups={form.metaGroups}
+          onChange={changeMetaGroups}
+          focus={metaFocus}
+          onFocusHandled={() => setMetaFocus(null)}
+        />
       ) : (
         <ProjectReposEditor
           repos={form.gitRepos}
