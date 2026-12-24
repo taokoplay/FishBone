@@ -515,8 +515,20 @@
 .calls-todo-time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* ── 项目抽屉：筛选 + 表格化流水（时间 / 状态 / 凭证 / 动作） ── */
-.calls-pdrawer-filter { display: flex; align-items: center; gap: 10px; }
-.calls-pdrawer-filter .set-tabs { margin: 0; }
+.calls-pdrawer-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.calls-pdrawer-filter .set-select-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+.calls-pdrawer-filter .set-select {
+  /* 按内容宽度显示，不再撑满整行；过长时省略 */
+  max-width: 164px;
+}
 .calls-pdrawer-table {
   border: 1px solid var(--line);
   border-radius: 10px;

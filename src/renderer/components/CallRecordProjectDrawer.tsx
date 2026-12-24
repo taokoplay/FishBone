@@ -1,38 +1,20 @@
 import { settingsT as t } from '../messages/settings'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CallRecord, CallStats } from '../../shared/activity'
+import type { CallRecord } from '../../shared/activity'
 import type { Project as ProjectModel } from '../../shared/models'
 import { useDrawerTabReporter } from './common/DrawerTabContext'
-import { ACTION_LABELS } from './CallRecordStats.labels'
+import { Select } from './common/Select'
+import { PHASE_LABELS, callActionLabel, formatCallTime } from './CallsRecordList'
 
 const DRAWER_WIDTH = 520
 
-const PHASE_LABELS: Record<string, string> = {
-  get started() { return t('inProgress') }, get succeeded() { return t('succeeded') }, get failed() { return t('failed') }, get partial() { return t('partiallySucceeded') }, get unknown() { return t('interrupted') },
-}
-
-const KNOWLEDGE_LABELS: Record<string, string> = {
-  get read_document() { return t('readDocument') },
-  get list_documents() { return t('listDocuments') },
-  get search_documents() { return t('searchDocuments') },
-}
-
-function fmtTime(timestamp: number): string {
-  const date = new Date(timestamp)
-  const pad = (value: number) => String(value).padStart(2, '0')
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-/** 动作短语：知识库操作显示具体操作，其他按「动作 + 对象」 */
-function actionLabel(item: CallRecord): string {
-  return item.knowledgeOperation
-    ? KNOWLEDGE_LABELS[item.knowledgeOperation]
-    : t('actionSubject', { action: ACTION_LABELS[item.action] ?? item.action, subject: item.subject === 'other' ? '' : t('documents') })
-}
-
-/** 从原始记录取动作筛选键；切换显示语言不会改变选中的业务范围。 */
+/**
+ * 从原始记录取动作筛选键；切换显示语言不会改变选中的业务范围。
+ * 普通读取文档与知识库 read_document 归入同一项（中文界面都显示为「读取文档」）。
+ */
 function actionKey(item: CallRecord): string {
-  return JSON.stringify([item.knowledgeOperation ?? '', item.action, item.subject])
+  const operation = item.knowledgeOperation === 'read_document' ? '' : (item.knowledgeOperation ?? '')
+  return JSON.stringify([operation, item.action, item.subject])
 }
 
 /** 无凭证桌面操作使用固定筛选键，凭证名称保持用户原文。 */
@@ -51,7 +33,7 @@ interface Props {
 
 /**
  * 项目调用明细抽屉：点项目统计表的一行，看这个项目的调用流水。
- * 头部小计（预聚合统计），凭证筛选，表格列：时间 / 状态 / 凭证 / 动作。
+ * 顶部按凭证、动作筛选，表格列：时间 / 状态 / 凭证 / 动作。
  */
 export function CallRecordProjectDrawer({ project, records, onClose, onOpenRecord }: Props) {
   const rows0 = records.filter((item) => item.projectId === project.id)
@@ -91,26 +73,28 @@ export function CallRecordProjectDrawer({ project, records, onClose, onOpenRecor
     <aside ref={drawerRef} className="task-drawer calls-detail-drawer" style={{ width: `min(${DRAWER_WIDTH}px, 92vw)` }} role="dialog" aria-label={t('callDetails', { name: project.name })}>
       <div className="task-drawer-body calls-detail-body">
         <div className="calls-pdrawer-filter">
-          <div className="set-tabs">
-            {[['all', t('all')], ...clients.map((name) => [name, name === 'source:gui' ? t('desktop') : name.slice('credential:'.length)] as const)].map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                className={`set-tab${client === value ? ' active' : ''}`}
-                onClick={() => setClient(value)}
-              >{label}</button>
-            ))}
-          </div>
-          <div className="set-tabs">
-            {[['all', t('all')], ...actions.map(([key, row]) => [key, actionLabel(row)] as const)].map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                className={`set-tab${action === value ? ' active' : ''}`}
-                onClick={() => setAction(value)}
-              >{label}</button>
-            ))}
-          </div>
+          <Select
+            value={client}
+            options={[
+              { value: 'all', label: t('allCredentials') },
+              ...clients.map((name) => ({ value: name, label: name === 'source:gui' ? t('desktop') : name.slice('credential:'.length) })),
+            ]}
+            onChange={setClient}
+            aria-label={t('credential')}
+            menuWidth={200}
+            align="left"
+          />
+          <Select
+            value={action}
+            options={[
+              { value: 'all', label: t('allActions') },
+              ...actions.map(([key, row]) => ({ value: key, label: callActionLabel(row) })),
+            ]}
+            onChange={setAction}
+            aria-label={t('action')}
+            menuWidth={200}
+            align="left"
+          />
         </div>
 
         <div className="calls-pdrawer-table">
@@ -130,10 +114,10 @@ export function CallRecordProjectDrawer({ project, records, onClose, onOpenRecor
               title={item.phase === 'succeeded' && item.action !== 'delete' ? t('viewRecordDetails') : undefined}
               onClick={() => { if (item.phase === 'succeeded' && item.action !== 'delete') onOpenRecord(item) }}
             >
-              <span className="c-time">{fmtTime(item.updatedAt)}</span>
+              <span className="c-time">{formatCallTime(item.updatedAt)}</span>
               <span className={`c-phase ${item.phase}`}>{PHASE_LABELS[item.phase]}</span>
               <span className="c-client" title={item.client ?? ''}>{item.client ?? (item.source === 'gui' ? t('desktop') : t('unknown'))}</span>
-              <span className="c-action">{actionLabel(item)}</span>
+              <span className="c-action">{callActionLabel(item)}</span>
             </button>
           ))}
         </div>
