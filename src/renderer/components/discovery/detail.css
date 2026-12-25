@@ -122,6 +122,12 @@
 .dd-article { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .dd-article-media { display: flex; flex-direction: column; gap: 8px; }
 .dd-article-media-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+.dd-cache-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.dd-cache-state { min-width: 0; overflow-wrap: anywhere; }
+.dd-cache-line[data-cache-state='cached'] .dd-cache-state { color: var(--ink-2); }
+.dd-cache-line[data-cache-state='failed'] .dd-cache-state, .dd-cache-line[data-cache-state='partial'] .dd-cache-state { color: var(--danger); }
+.dd-cache-open { flex: none; color: var(--syntax-key); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; }
+.dd-cache-open:hover { color: var(--ink); }
 .dd-article-download { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink-2); border: 1px solid var(--line); background: var(--surface); border-radius: 7px; padding: 5px 9px; }
 .dd-article-download:hover:not(:disabled) { background: var(--fill); color: var(--ink); }
 .dd-article-download:disabled { opacity: .55; cursor: default; }

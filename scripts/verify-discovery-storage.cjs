@@ -75,6 +75,12 @@ function seed(db) {
   repo.putCached('query', result)
   repo.getCached('query').items[0].title = 'mutated'
   repo.findItem(item.uid).groupIds.length = 0
+  repo.putDetailTab(item.uid, '内容', { items: [], rows: [{ title: 'cached article' }], fetchedAt: '2026-03-01T00:00:00.000Z' }, '2026-03-01T00:00:00.000Z')
+  repo.putDetailTab(item.uid, '评论', { items: [], rows: [{ content: 'cached comment' }] }, '2026-03-01T00:01:00.000Z')
+  repo.putMedia({
+    uid: item.uid, title: 'Repo', dir: 'Repo-12345678', updatedAt: '2026-03-01T00:00:00.000Z',
+    slots: { 'image-0': { kind: 'image', url: 'https://sns-webpic-qc.xhscdn.com/a.jpg?sig=1', urlKey: '/a.jpg', file: 'image-0.jpg', mime: 'image/jpeg', bytes: 3, cachedAt: '2026-03-01T00:00:00.000Z' } },
+  })
   db.resetAll()
 }
 
@@ -109,6 +115,16 @@ function verify(db) {
   assert.equal(result.logs.at(-1).status, '4')
   assert.deepEqual(repo.getCached('query'), { items: [item], fetchedAt: '2026-03-01', next: 'page2' })
   assert.equal(repo.getCached('missing'), null)
+  assert.deepEqual(repo.getDetail(item.uid).tabs['内容'].result.rows, [{ title: 'cached article' }], 'tab snapshots survive restart')
+  assert.deepEqual(repo.getDetail(item.uid).tabs['评论'].result.rows, [{ content: 'cached comment' }], 'tabs keep separate snapshots')
+  assert.equal(repo.getMedia(item.uid).slots['image-0'].file, 'image-0.jpg', 'media record survives restart')
+  assert.equal(repo.listMedia().length, 1)
+  repo.putDetailTab(item.uid, '内容', { items: [], rows: [{ title: 'updated article' }] }, '2026-03-02T00:00:00.000Z')
+  assert.deepEqual(Object.keys(repo.getDetail(item.uid).tabs), ['内容', '评论'], 'updating one tab keeps the other snapshot')
+  assert.equal(repo.getDetail(item.uid).tabs['内容'].result.rows[0].title, 'updated article')
+  repo.clearDetailsForSource('other'); assert.ok(repo.getDetail(item.uid), 'another source edit keeps the snapshot')
+  repo.clearDetailsForSource(preset.id); assert.equal(repo.getDetail(item.uid), null, 'editing the source request or parser clears its snapshots')
+  repo.putDetailTab(item.uid, '内容', { items: [], rows: [{ title: 'stored before remove' }] }, '2026-03-03T00:00:00.000Z')
   if (db.kind === 'sqlite') {
     const sql = db.storage.db
     const row = sql.prepare("SELECT data FROM db_discovery WHERE section = 'apple' AND id = ?").get(appleUid)
@@ -203,6 +219,7 @@ function verify(db) {
   assert.match(repo.state(presets, []).events[0].detail, /old.*new/)
   mutate({ type: 'remove', uid: item.uid })
   assert.equal(repo.findItem(item.uid), null)
+  assert.equal(repo.getDetail(item.uid), null, 'removing a favorite drops its stored detail snapshots')
   assert.deepEqual(repo.state(presets, []).events, [])
   console.log(`PASS ${db.kind}: discovery rules, favorites, native Apple overlays, updates, cache, logs and reset`)
 }

@@ -4,6 +4,9 @@ import { cleanDiscoveryPage, defaultDiscoveryPage } from '../../shared/discovery
 import type {
   DiscoveryAction, DiscoveryEvent, DiscoveryGroup, DiscoveryItem, DiscoveryLog, DiscoveryResult, DiscoveryRule, DiscoveryState,
 } from '../../shared/discovery'
+import type {
+  DiscoveryMediaCacheRecord, DiscoverySavedDetail,
+} from '../../shared/discovery-cache'
 import type { SqliteConnection } from '../db/project-database'
 
 type UserFields = Extract<DiscoveryAction, { type: 'edit' }>['patch']
@@ -29,6 +32,8 @@ interface Records {
   event: DiscoveryEvent
   log: DiscoveryLog
   cache: DiscoveryResult
+  media: DiscoveryMediaCacheRecord
+  detail: DiscoverySavedDetail
 }
 type Section = keyof Records
 const limits: Partial<Record<Section, number>> = { event: 500, log: 100, cache: 100 }
@@ -227,6 +232,49 @@ export class DiscoveryRepository {
     this.rows.write(() => this.rows.set('cache', key, result))
   }
 
+  /** Tab snapshots are kept separately from the 15-minute query cache so saved details survive offline. */
+  getDetail(uid: string): DiscoverySavedDetail | null {
+    const detail = this.rows.get('detail', uid)
+    return detail && typeof detail.tabs === 'object' ? detail : null
+  }
+
+  putDetailTab(uid: string, tab: string, result: DiscoveryResult, at = new Date().toISOString()): void {
+    this.rows.write(() => {
+      const current = this.getDetail(uid) ?? { uid, tabs: {}, updatedAt: at }
+      current.tabs[tab] = { result: structuredClone(result), fetchedAt: result.fetchedAt ?? at }
+      current.updatedAt = at
+      this.rows.set('detail', uid, current)
+    })
+  }
+
+  /** Editing a source's request or parser invalidates its saved tab snapshots, not the media cache. */
+  clearDetailsForSource(sourceId: string): void {
+    const prefix = `${sourceId}:`
+    this.rows.write(() => {
+      for (const detail of this.rows.list('detail')) {
+        if (detail.uid.startsWith(prefix)) this.rows.delete('detail', detail.uid)
+      }
+    })
+  }
+
+  /** Media cache records live in the same SQLite database as favorites; files stay outside the DB. */
+  getMedia(uid: string): DiscoveryMediaCacheRecord | null {
+    const record = this.rows.get('media', uid)
+    return record && record.slots && typeof record.slots === 'object' ? record : null
+  }
+
+  putMedia(record: DiscoveryMediaCacheRecord): void {
+    this.rows.set('media', record.uid, record)
+  }
+
+  listMedia(): DiscoveryMediaCacheRecord[] {
+    return this.rows.list('media')
+  }
+
+  deleteMedia(uid: string): void {
+    this.rows.delete('media', uid)
+  }
+
   log(entry: DiscoveryLog): void {
     this.rows.write(() => this.rows.set('log', randomUUID(), entry))
   }
@@ -348,6 +396,7 @@ export class DiscoveryRepository {
 
   private remove(uid: string): void {
     this.rows.delete(uid.startsWith(applePrefix) ? 'apple' : 'item', uid)
+    this.rows.delete('detail', uid)
     for (const event of this.rows.list('event')) {
       if (event.uid === uid) this.rows.delete('event', event.id)
     }

@@ -27,6 +27,7 @@ import { DiscoveryService } from './discovery/service'
 import { DiscoveryAccountStore } from './discovery/accounts'
 import { createDiscoveryAccountCipher } from './discovery/account-cipher'
 import { DiscoveryIconCache } from './discovery/icon-cache'
+import { DiscoveryMediaCache } from './discovery/media-cache'
 import { openCookieLoginWindow } from './discovery/login-window'
 import { downloadDiscoveryMedia } from './discovery/media-download'
 import { isXhsLoginUrl, verifyXhsLogin } from './discovery/xiaohongshu'
@@ -173,10 +174,12 @@ const savedAppsTranslator = new TranslateService({ database })
 const discoveryAccountCipher = createDiscoveryAccountCipher(userDataDir, safeStorage)
 const discoveryAccounts = new DiscoveryAccountStore({ dir: userDataDir, seal: discoveryAccountCipher.seal, unseal: discoveryAccountCipher.unseal })
 const discoveryIcons = new DiscoveryIconCache(path.join(userDataDir, 'discovery-icons'))
+const discoveryMedia = new DiscoveryMediaCache(path.join(userDataDir, 'discovery-media'), database.discovery)
 const discovery = new DiscoveryService(database, savedApps, {
   changed: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('discovery:changed') },
   accounts: discoveryAccounts,
   icons: discoveryIcons,
+  media: discoveryMedia,
   confirmHost: async domain => {
     if (!mainWindow || mainWindow.isDestroyed()) return false
     const result = await dialog.showMessageBox(mainWindow, {
@@ -569,6 +572,15 @@ function registerIpc(): void {
   ipcMain.handle('discovery:download-media', (event, input: DiscoveryDownloadInput) => {
     authorizeDiscovery(event)
     return downloadDiscoveryMedia(input, BrowserWindow.fromWebContents(event.sender) ?? mainWindow)
+  })
+  ipcMain.handle('discovery:media-cache-lookup', (event, input) => { authorizeDiscovery(event); return discoveryMedia.lookup(input) })
+  ipcMain.handle('discovery:cache-media', (event, input) => { authorizeDiscovery(event); return discoveryMedia.cache(input) })
+  ipcMain.handle('discovery:open-media-cache', async (event, uid?: string) => {
+    authorizeDiscovery(event)
+    const folder = discoveryMedia.folderPath(uid)
+    await fsp.mkdir(folder, { recursive: true })
+    const error = await shell.openPath(folder)
+    if (error) throw new Error(error)
   })
 
   /* ── 项目收藏：App Store 排行与多国商店信息（全局收藏） ── */
@@ -1661,6 +1673,7 @@ function registerMediaProtocol(): void {
       const url = new URL(request.url)
       if (url.hostname === 'saved-app') return await savedAppImages.response(url)
       if (url.hostname === 'discovery-icon') return await discoveryIcons.response(url)
+      if (url.hostname === 'discovery-media') return await discoveryMedia.response(request)
       const target = url.searchParams.get('path')
       if (!target) return new Response('Missing path', { status: 400 })
       const attachmentsRoot = path.join(userDataDir, 'attachments')
@@ -1882,6 +1895,7 @@ app.whenReady().then(async () => {
   attachTaokoPlayWindow = registerTaokoPlay(userDataDir, () => mainWindow)
   createWindow()
   savedAppImages.backfill()
+  void discoveryMedia.reconcile().catch(error => console.warn('[discovery] 媒体缓存整理失败:', error))
   for (const project of database.listProjects()) if (project.vaultRoot) knowledgeSearch.schedule(project.id)
   void syncMcpHttp()
   app.on('activate', () => {

@@ -11,6 +11,7 @@ import { discoveryRequestHost, filterCategory, queryDiscovery } from './network'
 import { githubDetail } from './github'
 import { DiscoveryAccountStore, type ResolvedDiscoveryAccount } from './accounts'
 import type { DiscoveryIconCache } from './icon-cache'
+import type { DiscoveryMediaCache } from './media-cache'
 
 const stamp = () => new Date().toISOString()
 const uidApple = (id: string) => discoveryUid('apple', 'app', id)
@@ -50,6 +51,7 @@ interface Options {
   now?: () => number
   accounts?: DiscoveryAccountStore
   icons?: DiscoveryIconCache
+  media?: DiscoveryMediaCache
 }
 export class DiscoveryService {
   private readonly defaults = discoveryPresets()
@@ -137,6 +139,7 @@ export class DiscoveryService {
   private invalidate(id: string) {
     for (const [key,p] of this.pending) if (p.source===id) this.cancel(key)
     for (const [uid,x] of this.previews) if (x.src===id) this.previews.delete(uid)
+    this.db.discovery.clearDetailsForSource(id)
     this.permissions.clear()
   }
   cancel(key: string) { this.pending.get(key)?.controller.abort(); this.pending.delete(key) }
@@ -189,7 +192,9 @@ export class DiscoveryService {
           if(command.type==='remove')await this.apple.remove(app.id)
           else if(command.patch.tags!==undefined||command.patch.note!==undefined)await this.apple.update(app.id,command.patch)
         }
-        repo.mutate(command,this.defaults);break
+        repo.mutate(command,this.defaults)
+        if(command.type==='remove')await this.options.media?.forget(uid)
+        break
       }
       case 'saveGroup':case 'removeGroup':case 'read':repo.mutate(command,this.defaults);break
       default:throw Error('未知发现操作')
@@ -252,6 +257,11 @@ export class DiscoveryService {
     this.cancel(id);const controller=new AbortController();this.pending.set(id,{source:q.source,controller})
     const {signal}=controller
     try{
+      const tab = q.kind === 'tab' ? rule.tabs.find(row => row.label === q.tab) : undefined
+      const savedDetail = q.kind === 'tab' && q.item ? repo.getDetail(q.item.uid) : null
+      const snapshot = q.kind === 'tab' && q.tab ? savedDetail?.tabs[q.tab] : undefined
+      // Favorites keep their last rendered article: reopen it before account/network checks so it still works offline.
+      if(!q.force&&tab?.kind==='article'&&snapshot?.result.rows?.length)return this.remember({...snapshot.result,cached:true})
       const native = nativeOperation(rule, q)
       const operation = !native && q.kind === 'list' ? ruleOperation({ ...q, rule }, q.kind) : undefined
       // Credentials belong only to account-scoped requests. Public charts, search and public details stay anonymous.
@@ -278,6 +288,9 @@ export class DiscoveryService {
         signal.throwIfAborted()
         result.fetchedAt ??= new Date(this.now()).toISOString()
         if (cacheable && Buffer.byteLength(JSON.stringify(result)) <= 2 * 1024 * 1024) repo.putCached(hash, result)
+        if (q.kind === 'tab' && q.item && q.tab && !q.cursor && Buffer.byteLength(JSON.stringify(result)) <= 2 * 1024 * 1024) {
+          if (!snapshot?.result.rows?.length || result.rows?.length) repo.putDetailTab(q.item.uid, q.tab, result)
+        }
         repo.log({ source: rule.id, at: stamp(), ok: true, status: q.kind })
         return this.remember(result)
       }catch(err){
@@ -288,7 +301,8 @@ export class DiscoveryService {
           this.accountChanged()
           throw new Error('账号登录已失效，请在来源页重新登录')
         }
-        if(cached&&!input.force)return this.remember({...cached,cached:true,status:'stale'})
+        const fallback = cached ?? (q.kind === 'tab' ? snapshot?.result : undefined)
+        if(fallback&&!input.force)return this.remember({...fallback,cached:true,status:'stale'})
         throw err
       }
     }finally{if(this.pending.get(id)?.controller===controller)this.pending.delete(id)}

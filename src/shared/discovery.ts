@@ -1,4 +1,8 @@
 /** Discovery stores declarative rules, never executable source or credential values. */
+import type {
+  DiscoveryCacheMediaInput, DiscoveryCacheMediaResult, DiscoveryCachedMediaFile,
+} from './discovery-cache'
+
 export type DiscoveryType = 'app' | 'repo' | 'note' | 'post' | 'article'
 export type DiscoveryTabKind = 'overview' | 'compare' | 'ranking' | 'reviews' | 'versions' | 'revenue' | 'readme' | 'release' | 'issues' | 'body' | 'article' | 'comments' | 'author' | 'gallery' | 'video' | 'trend' | 'text' | 'fields' | 'json'
 export type DiscoveryMode = 'source' | 'free' | 'paid' | 'rating' | 'count' | 'metric' | 'recent' | 'name'
@@ -96,6 +100,12 @@ export interface DiscoveryApi {
   loginAccount(input:DiscoveryLoginInput):Promise<DiscoveryAccountState | null>
   /** Choose a folder and save the requested trusted media files there. */
   downloadMedia(input:DiscoveryDownloadInput):Promise<DiscoveryDownloadResult>
+  /** Read already-cached local URLs for this article's media; never touches the network. */
+  lookupMediaCache(input:DiscoveryCacheMediaInput):Promise<DiscoveryCachedMediaFile[]>
+  /** Download and cache missing article media; resolves when the attempt finishes. */
+  cacheMedia(input:DiscoveryCacheMediaInput):Promise<DiscoveryCacheMediaResult>
+  /** Open the app-managed discovery media cache folder (or one cached item). */
+  openMediaCache(uid?:string):Promise<void>
   removeAccount(id:string):Promise<DiscoveryAccountState>
   selectAccount(channel:string,id:string|null):Promise<DiscoveryAccountState>
 }

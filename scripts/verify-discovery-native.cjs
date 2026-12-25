@@ -94,6 +94,12 @@ https.get = function (input, options, callback) {
   sendFake(cb, 404, {}); return ev
 }
 const xhsRequests = []
+const xhsMediaFetches = []
+const mediaCacheRoot = path.join(profile, 'discovery-media')
+const cachedMediaFiles = () => fs.existsSync(mediaCacheRoot)
+  ? fs.readdirSync(mediaCacheRoot, { withFileTypes: true }).filter(entry => entry.isDirectory())
+      .flatMap(entry => fs.readdirSync(path.join(mediaCacheRoot, entry.name)).map(name => ({ dir: entry.name, name, size: fs.statSync(path.join(mediaCacheRoot, entry.name, name)).size })))
+  : []
 const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
 const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, type: 'video', title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
 https.request = function (input, options, callback) {
@@ -168,6 +174,7 @@ const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {
   const url = String(input)
   if (/^https?:\/\/[^/]*xhscdn\.com\//i.test(url)) {
+    xhsMediaFetches.push(url)
     if (url.includes('video')) return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')), { status: 200, headers: { 'content-type': 'video/mp4' } }))
     const file = url.includes('avatar') ? 'xhs-avatar.png' : url.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
     return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', file)), { status: 200, headers: { 'content-type': 'image/png' } }))
@@ -868,6 +875,12 @@ async function until(label, read, ms = 20000) {
   await click('.db-xhs-card .db-open')
   await until('xhs image detail', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   await until('xhs article images', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.complete && img.naturalWidth>0) })()'), 15000)
+  await until('xhs image cache complete', () => ui('document.querySelector(".dd-drawer .dd-cache-line")?.dataset.cacheState === "cached"'), 20000)
+  await until('xhs cached images use local protocol', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.src.startsWith("fishbone-media://discovery-media/") && img.complete && img.naturalWidth>0) })()'), 15000)
+  assert.equal(openDialogResult, null, 'auto-cache does not open a folder picker')
+  assert.deepEqual(cachedMediaFiles().filter(f => f.name.startsWith('image-')).map(f => f.size).sort((a, b) => a - b), [fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-2.png')).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-1.png')).size].sort((a, b) => a - b), 'opening detail auto-caches both images with original bytes')
+  await until('previous toast cleared before cached shot', () => ui('!document.querySelector(".toast-item")'), 6000)
+  await shot('08b0-discovery-xhs-media-cached')
   assert.deepEqual(await ui('[...document.querySelectorAll(".dd-drawer .dd-tabs button")].map(n=>n.innerText.trim())'), ['内容', '评论', '作者'], 'XHS detail exposes article, comments and author blocks')
   assert.match(await text('.dd-topics'), /#设计/)
   assert.match(await text('.dd-stats'), /1\.2万/)
@@ -878,6 +891,7 @@ async function until(label, read, ms = 20000) {
   // Image click reuses the shared project MediaLightbox and portals it to the document body.
   await click('.dd-image-open')
   await until('xhs shared lightbox', () => ui('(() => { const box = document.querySelector("body > .ins-lightbox"); const img = box?.querySelector("img"); return !!img && img.complete && img.naturalWidth > 0 })()'), 15000)
+  assert.match(await ui('document.querySelector("body > .ins-lightbox img")?.getAttribute("src") || ""'), /^fishbone-media:\/\/discovery-media\//, 'shared lightbox reuses the cached local image')
   assert.equal(await ui('!!document.querySelector(".dd-drawer .ins-lightbox")'), false, 'shared lightbox mounts outside the detail drawer')
   await shot('08b1-discovery-xhs-lightbox')
   await wait(150)
@@ -906,6 +920,25 @@ async function until(label, read, ms = 20000) {
   await ui('document.querySelector(".db-search input").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 }))')
   await until('xhs drawer closed by outside click', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
+  // Reopen from the local result cache: images come from the cache protocol and the feed API is not called again.
+  const xhsImageUid = 'red:note:67fca12045'
+  const feedBeforeReopen = xhsRequests.filter(r => r.url.endsWith('/api/sns/web/v1/feed')).length
+  await click('.db-xhs-card .db-open')
+  await until('xhs cached detail reopened', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 10000)
+  await until('xhs cached images reopened locally', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.src.startsWith("fishbone-media://discovery-media/") && img.complete && img.naturalWidth>0) })()'), 15000)
+  assert.equal(xhsRequests.filter(r => r.url.endsWith('/api/sns/web/v1/feed')).length, feedBeforeReopen, 'reopening a cached detail does not refetch the feed API')
+  assert.match(await text('.dd-query'), /缓存/, 'reopened detail reports its cached state')
+  await until('download toast cleared before cached shot', () => ui('!document.querySelector(".toast-item")'), 6000)
+  await shot('08b2b-discovery-xhs-cached-detail')
+  // Saving pins the cache; removing the favorite drops the files and cached result together.
+  await click('.dd-foot .btn-primary')
+  await until('xhs image saved', async () => (await state()).items.some(item => item.uid === xhsImageUid), 15000)
+  assert.ok(cachedMediaFiles().some(file => file.name === 'image-0.png'), 'saving a favorite keeps its cached media')
+  await mutate({ type: 'remove', uid: xhsImageUid })
+  await until('xhs image favorite cache cleared', () => cachedMediaFiles().length === 0, 15000)
+  assert.equal((await state()).items.some(item => item.uid === xhsImageUid), false, 'removing the favorite removes it from the database')
+  await click('.dd-head button[aria-label="关闭详情"]')
+  await until('xhs drawer closed after cache checks', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   await setInput('.db-search input', '设计')
   await click('.db-search button[type=submit]')
   await until('xhs search result', () => ui('document.querySelectorAll(".db-xhs-card").length === 1 && document.querySelector(".db-xhs-card .db-open")?.innerText.includes("设计素材库：搜索结果")'), 15000)
@@ -917,10 +950,22 @@ async function until(label, read, ms = 20000) {
   await click('.db-xhs-card .db-open')
   await until('xhs video detail', () => ui('!!document.querySelector(".dd-drawer video.dd-video") && document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   await until('xhs video metadata', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return !!v && v.readyState >= 1 && v.duration > 1 })()'), 20000)
-  assert.match(await ui('document.querySelector(".dd-drawer video.dd-video")?.getAttribute("src") || ""'), /\/stream\/xhs-video\.mp4$/, 'video selector picks the progressive EF4 mp4 instead of the fmp4 segment')
+  await until('xhs video cache complete', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); const line=document.querySelector(".dd-drawer .dd-cache-line"); return !!v && line?.dataset.cacheState === "cached" && v.src.startsWith("fishbone-media://discovery-media/") && v.readyState >= 1 && v.duration > 1 })()'), 30000)
+  assert.ok(xhsMediaFetches.some(url => new URL(url).pathname.endsWith('/stream/xhs-video.mp4')), 'video selector picks the progressive EF4 mp4 for caching, not the fmp4 segment')
+  assert.ok(xhsMediaFetches.every(url => !url.includes('.m4s')), 'fmp4 segments are never fetched')
+  assert.equal(cachedMediaFiles().filter(file => file.name === 'video-0.mp4').length, 1, 'opening the video detail auto-caches the mp4')
+  assert.equal(cachedMediaFiles().find(file => file.name === 'video-0.mp4').size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')).size, 'cached video matches fixture bytes')
+  await ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); v.muted = true; v.currentTime = 0.8 })()')
+  await until('xhs cached video seek', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return v.currentTime >= 0.79 && !v.error })()'), 10000)
+  const localPlay = await ui('(async () => { const v=document.querySelector(".dd-drawer video.dd-video"); v.muted = true; try { await v.play(); await new Promise(resolve => setTimeout(resolve, 300)); return { paused: v.paused, time: v.currentTime, error: v.error ? v.error.message : null } } catch (error) { return { error: String(error) } } })()')
+  assert.equal(localPlay.error, null, 'cached video plays through the local protocol')
+  assert.equal(localPlay.paused, false, 'cached video is playing')
+  assert.ok(localPlay.time > 0.05, 'cached video advances its playback position')
+  await ui('document.querySelector(".dd-drawer video.dd-video").pause()')
   assert.equal(await ui('document.querySelectorAll(".dd-drawer .dd-image-tile").length'), 0, 'video note does not show its cover as an image grid')
   assert.match(await text('.dd-drawer .dd-head'), /小红书/)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the search note token and id')
+  await until('favorite toast cleared before video shot', () => ui('!document.querySelector(".toast-item")'), 6000)
   await shot('08b3-discovery-xhs-video-detail')
   const videoDir = path.join(tmp, 'xhs-video-download')
   fs.mkdirSync(videoDir, { recursive: true })
