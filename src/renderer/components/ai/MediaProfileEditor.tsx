@@ -18,7 +18,7 @@ import { Select } from '../common/Select'
 import { Icon, Switch } from '../common/ui'
 import { AiSecretInput } from './AiSecretInput'
 import { ProviderLogo } from './ProviderLogo'
-import { useDrawerOutsideClose } from './useDrawerOutsideClose'
+import { useDrawerOutsideClose } from '../common/useDrawerOutsideClose'
 import {
   aiErrorText,
   credentialPayload,

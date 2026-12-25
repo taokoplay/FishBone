@@ -20,7 +20,7 @@ import { Icon, Switch } from '../common/ui'
 import { AiSecretInput } from './AiSecretInput'
 import { OfficialModelsDialog } from './OfficialModelsDialog'
 import { ProviderLogo } from './ProviderLogo'
-import { useDrawerOutsideClose } from './useDrawerOutsideClose'
+import { useDrawerOutsideClose } from '../common/useDrawerOutsideClose'
 import {
   aiErrorText,
   credentialPayload,

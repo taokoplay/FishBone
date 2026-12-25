@@ -18,6 +18,7 @@ import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { confirmDialog } from '../common/confirm'
+import { useDrawerOutsideClose } from '../common/useDrawerOutsideClose'
 import { toast } from '../common/Toast'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import { DiscoveryArticle } from './DiscoveryArticle'
@@ -300,6 +301,7 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
     onClose()
   }
   useDrawerTabReporter({ label: item.title, kind: sourceName, close }, width)
+  useDrawerOutsideClose(close)
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return

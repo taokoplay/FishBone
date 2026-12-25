@@ -894,8 +894,14 @@ async function until(label, read, ms = 20000) {
   await until('xhs download result', () => ui('!!document.querySelector(".dd-download-result") && document.querySelector(".dd-download-result").innerText.includes("已下载")'), 10000)
   await shot('08b2-discovery-xhs-download')
   openDialogResult = null
-  await click('.dd-head button[aria-label="关闭详情"]')
-  await until('xhs drawer closed after image detail', () => ui('!document.querySelector(".dd-drawer")'), 15000)
+  // Outside-click close: clicks inside the drawer and on its resize grip keep it open; clicking the page closes it.
+  for (const selector of ['.dd-hero h2', '.task-drawer-grip', '.dd-article-text']) {
+    await ui('document.querySelector(' + JSON.stringify(selector) + ').dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 }))')
+  }
+  await wait(120)
+  assert.equal(await ui('!!document.querySelector(".dd-drawer")'), true, 'inside clicks and the resize grip keep the discovery drawer open')
+  await ui('document.querySelector(".db-search input").dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 }))')
+  await until('xhs drawer closed by outside click', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
   await setInput('.db-search input', '设计')
   await click('.db-search button[type=submit]')
