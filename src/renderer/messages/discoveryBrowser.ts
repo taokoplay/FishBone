@@ -25,6 +25,8 @@ export const discoveryBrowserT = messages({
   app: ['应用', 'Apps'],
   repo: ['仓库', 'Repos'],
   note: ['笔记', 'Notes'],
+  album: ['专辑', 'Albums'],
+  albumNoteCount: ['{count} 篇笔记', '{count} notes'],
   article: ['文章', 'Articles'],
   post: ['产品', 'Products'],
   types: ['内容类型', 'Content type'],
@@ -164,6 +166,9 @@ export function discoveryLabel(source: string, label: string): string {
     if (source === 'github' && label === '最近更新') return 'Recently updated'
     if (source === 'github' && label === '我的 Star') return 'My stars'
     if (source === 'github' && label === '我的项目') return 'My repos'
+    if (source === 'red' && label === '我的收藏') return 'My saved'
+    if (source === 'red' && label === '我的点赞') return 'My likes'
+    if (source === 'red' && label === '我的专辑') return 'My albums'
   }
   return label
 }

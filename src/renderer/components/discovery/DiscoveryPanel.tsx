@@ -57,6 +57,11 @@ export function useDiscoveryWorkspace(active:boolean) {
     setEditing({rule,focus,creating:!state.rules.some(x=>x.id===rule.id)})
   }
   const onOpen = (item:DiscoveryItem) => {
+    // 收藏专辑不是笔记：点击专辑卡片直接打开小红书专辑页，避免把它送进笔记详情接口。
+    if(item.src==='red'&&item.extra?.some(field=>field.key==='albumId')&&item.url){
+      void window.desktopApi.app.openUrl(item.url).catch(()=>toast(t('failed')))
+      return
+    }
     setPopup(null);setDetail(item)
     if(state.events.some(event=>event.uid===item.uid&&!event.read))void mutate({type:'read',uid:item.uid}).catch(()=>{})
   }

@@ -8,6 +8,8 @@ const linkOnly = (rule: DiscoveryRule) => rule.id === 'play'
 const xhsMethods: Record<string, string> = {
   '/api/sns/web/v1/search/notes': 'POST', '/api/sns/web/v2/search/notes': 'POST',
   '/api/sns/web/v1/feed': 'POST', '/api/sns/web/v1/homefeed': 'POST', '/api/sns/web/v2/comment/page': 'GET',
+  '/api/sns/web/v2/note/collect/page': 'GET', '/api/sns/web/v1/note/like/page': 'GET',
+  '/api/sns/web/v1/board/user': 'GET', '/api/sns/web/v1/board/note': 'GET',
 }
 
 // Keep the declaration independent of current requests: adding a chart to an old rule

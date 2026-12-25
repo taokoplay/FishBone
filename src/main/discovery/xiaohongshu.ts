@@ -4,7 +4,7 @@
  * and validates which Xiaohongshu endpoints a rule is allowed to call.
  */
 import { CryptoConfig, Xhshow } from '@ikenxuan/xhshow-ts'
-import { randomBytes, randomInt } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import type { DiscoveryRequest } from '../../shared/discovery'
 import { publicJson } from './public-http'
 
@@ -25,7 +25,15 @@ const endpoints: Record<string, { method: 'GET' | 'POST'; kinds: QueryKind[]; ta
   '/api/sns/web/v1/feed': { method: 'POST', kinds: ['lookup', 'tab'], tabs: ['body', 'article', 'gallery'] },
   '/api/sns/web/v1/homefeed': { method: 'POST', kinds: ['list'] },
   '/api/sns/web/v2/comment/page': { method: 'GET', kinds: ['tab'], tabs: ['comments'] },
+  '/api/sns/web/v2/note/collect/page': { method: 'GET', kinds: ['list'] },
+  '/api/sns/web/v1/note/like/page': { method: 'GET', kinds: ['list'] },
+  '/api/sns/web/v1/board/user': { method: 'GET', kinds: ['list'] },
+  '/api/sns/web/v1/board/note': { method: 'GET', kinds: ['list'] },
 }
+
+/** These account-scoped read endpoints need the signed-in user's numeric id. */
+const selfScopedPaths = new Set(['/api/sns/web/v2/note/collect/page', '/api/sns/web/v1/note/like/page', '/api/sns/web/v1/board/user'])
+export function xhsNeedsSelfUserId(pathname: string): boolean { return selfScopedPaths.has(pathname) }
 
 let client: Xhshow | undefined
 const signer = () => client ??= new Xhshow(xhsConfig)
@@ -153,7 +161,7 @@ export function isXhsLoginUrl(raw: string | undefined): boolean {
 }
 
 /** Confirm the browser cookie belongs to a signed-in session before saving the account. */
-export async function verifyXhsLogin(cookie: string, fetchImpl?: typeof fetch): Promise<{ username?: string }> {
+export async function verifyXhsLogin(cookie: string, fetchImpl?: typeof fetch): Promise<{ username?: string; userId?: string }> {
   const target = new URL(`https://${XHS_API_HOST}/api/sns/web/v2/user/me`)
   const signed = signXhsRequest(target, 'GET', null, cookie)
   const { data } = await publicJson(target, AbortSignal.timeout(12000), fetchImpl, signed.headers, { method: 'GET', site: '小红书' })
@@ -161,10 +169,34 @@ export async function verifyXhsLogin(cookie: string, fetchImpl?: typeof fetch): 
   const envelope = data as Row
   const info = envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data) ? envelope.data as Row : {}
   if (info.guest === true) throw new Error('登录尚未完成')
+  const userId = String(info.user_id ?? info.userId ?? info.userid ?? '').trim()
+  if (userId) selfUserIds.set(selfUserIdKey(cookie), userId)
   const rawUser = info.user_info ?? info.user ?? info
   const user = rawUser && typeof rawUser === 'object' && !Array.isArray(rawUser) ? rawUser as Row : {}
   const name = [user.nickname, user.nick_name, user.nickName, info.nickname].find(v => typeof v === 'string' && v.trim())
-  return name ? { username: String(name).trim().slice(0, 80) } : {}
+  return { ...(name ? { username: String(name).trim().slice(0, 80) } : {}), ...(userId ? { userId } : {}) }
+}
+
+// `/note/collect/page`, `/note/like/page` and `/board/user` need the signed-in numeric user id.
+// Cache it per credential so paging and switching account modules do not call /user/me every time.
+const selfUserIds = new Map<string, string>()
+const selfUserIdKey = (credential: string) => createHash('sha256').update(credential).digest('hex')
+
+export async function xhsSelfUserId(credential: string, fetchImpl?: typeof fetch, signal?: AbortSignal): Promise<string> {
+  const key = selfUserIdKey(credential)
+  const cached = selfUserIds.get(key)
+  if (cached) return cached
+  const target = new URL(`https://${XHS_API_HOST}/api/sns/web/v2/user/me`)
+  const signed = signXhsRequest(target, 'GET', null, credential)
+  const { data } = await publicJson(target, signal ?? AbortSignal.timeout(12000), fetchImpl, signed.headers, { method: 'GET', site: '小红书' })
+  assertXhsPayload(data)
+  const envelope = data as Row
+  const info = envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data) ? envelope.data as Row : {}
+  if (info.guest === true) throw new Error('账号凭据无效或已过期：小红书登录已失效，请在账号管理中重新登录')
+  const userId = String(info.user_id ?? info.userId ?? info.userid ?? '').trim()
+  if (!userId || userId.length > 64) throw new Error('无法获取当前小红书账号 ID，请在账号管理中重新登录')
+  selfUserIds.set(key, userId)
+  return userId
 }
 
 /** Covers are returned as http CDN URLs; only the HTTPS xhscdn origin is trusted for display/cache. */

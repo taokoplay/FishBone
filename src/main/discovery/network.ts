@@ -7,7 +7,7 @@ import { planRuleRequest, ruleOperation } from '../../shared/discovery-runtime'
 import { paramVariables, resolveDiscoveryParams } from '../../shared/discovery-params'
 import { checkGithubRequest, githubDetail, githubItem, githubPayload } from './github'
 import { publicJson, publicTarget } from './public-http'
-import { assertXhsPayload, checkXhsRequest, signXhsRequest, xhsImageUrl, xhsLinkToken, xhsRequestId, xhsSearchId, xhsSearchSource, xhsShareUrl } from './xiaohongshu'
+import { assertXhsPayload, checkXhsRequest, signXhsRequest, xhsImageUrl, xhsLinkToken, xhsNeedsSelfUserId, xhsRequestId, xhsSearchId, xhsSearchSource, xhsSelfUserId, xhsShareUrl } from './xiaohongshu'
 import type { ResolvedDiscoveryAccount } from './accounts'
 
 type Row = Record<string, unknown>
@@ -227,6 +227,7 @@ function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): D
       title: display(row.title), author: display(row.author), url: itemUrl(rule, String(id), { ...row, ...plan.linkVars }), raw }
     if (rule.id === 'red') {
       item.url = xhsShareUrl(item.url, raw)
+      if (typeof row.albumId === 'string' && row.albumId) item.url = `https://www.xiaohongshu.com/board/${encodeURIComponent(String(id))}`
       const cover = xhsImageUrl(row.iconUrl)
       if (cover) item.iconUrl = cover
       const avatar = xhsImageUrl(row.authorAvatar)
@@ -258,6 +259,10 @@ export async function queryDiscovery(rule: DiscoveryRule, q: DiscoveryQuery, sig
   let data: unknown, headers: Headers
   if (request.xhs) {
     if (!account) throw new Error('该来源需要登录账号，请先在来源页添加账号')
+    if (xhsNeedsSelfUserId(request.target.pathname)) {
+      const userId = await xhsSelfUserId(account.credential, fetchImpl, signal)
+      request.target.searchParams.set('user_id', userId)
+    }
     const signed = signXhsRequest(request.target, request.request.method, request.body, account.credential)
     const result = await publicJson(request.target, signal, fetchImpl, signed.headers, { method: signed.method, body: signed.body, site: '小红书' })
     data = result.data; headers = result.headers

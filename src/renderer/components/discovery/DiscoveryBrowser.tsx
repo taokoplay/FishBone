@@ -30,6 +30,8 @@ const itemTypes: DiscoveryType[] = ['app', 'repo', 'note', 'post', 'article']
 type Layout = 'list' | 'grid'
 type NameOf = (src: string) => string
 
+const isAlbumItem = (item: DiscoveryItem) => item.src === 'red' && !!item.extra?.some(field => field.key === 'albumId')
+
 function dayLabel(date: Date) {
   const today = new Date()
   const year = today.getFullYear()
@@ -65,6 +67,7 @@ function ItemActions({ item, saved, enabled, groups, onOpen, onRefresh, mutate }
   item: DiscoveryItem; saved?: DiscoveryItem; enabled: boolean; groups: DiscoveryGroup[]
 }) {
   const [busy, setBusy] = useState(false)
+  if (isAlbumItem(item)) return null
   const run = async (operation: () => Promise<void>, success?: string) => {
     if (busy) return
     setBusy(true)
@@ -162,7 +165,7 @@ const libraryColumns = ['title', 'category', 'metric', 'tags', 'updatedAt', 'act
 
 function xhsCoverAspect(item: DiscoveryItem): string | number {
   const card = item.raw?.note_card as Record<string, unknown> | undefined
-  const cover = card?.cover as Record<string, unknown> | undefined
+  const cover = (card?.cover ?? item.raw?.cover) as Record<string, unknown> | undefined
   const width = Number(cover?.width), height = Number(cover?.height)
   if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
     return Math.min(1.9, Math.max(0.62, width / height))
@@ -195,18 +198,21 @@ function Items({ items, byUid, enabled, source, page, ranked, nameOf, iconOf, la
       {items.map(item => {
         const saved = byUid.get(item.uid)
         const card = item.raw?.note_card as Record<string, unknown> | undefined
-        const video = card?.type === 'video'
-        return <article key={item.uid} className="db-xhs-card">
+        const album = isAlbumItem(item)
+        const video = card?.type === 'video' || item.raw?.type === 'video'
+        return <article key={item.uid} className={`db-xhs-card${album ? ' db-xhs-album' : ''}`}>
           <div className="db-xhs-cover" style={{ aspectRatio: xhsCoverAspect(item) }}>
             <span className="db-xhs-cover-fallback"><DiscoveryIcon source={item.src} icon={iconOf(item.src)} size={56} /></span>
             {item.iconUrl && <img src={item.iconUrl} alt="" loading="lazy" draggable={false} onError={event => { event.currentTarget.style.display = 'none' }} />}
-            {video && <span className="db-xhs-play" aria-hidden="true"><IconPlayerPlay size={14} /></span>}
-            <div className="db-xhs-actions"><ItemActions item={item} saved={saved} enabled={enabled.has(item.src)} groups={groups} onOpen={onOpen} onRefresh={onRefresh} mutate={mutate} /></div>
+            {video && !album && <span className="db-xhs-play" aria-hidden="true"><IconPlayerPlay size={14} /></span>}
+            {!album && <div className="db-xhs-actions"><ItemActions item={item} saved={saved} enabled={enabled.has(item.src)} groups={groups} onOpen={onOpen} onRefresh={onRefresh} mutate={mutate} /></div>}
           </div>
           <button type="button" className="db-open db-xhs-title" title={item.title} aria-label={t('open', { name: item.title })} onClick={() => onOpen(item)}>{item.title}</button>
           <div className="db-xhs-meta">
-            <span className="db-xhs-author"><XhsAuthorAvatar item={item} /><span className="db-clip" title={item.author}>{item.author}</span></span>
-            {item.metric && <span className="db-xhs-likes" title={item.metric}><IconHeart size={14} /><span>{item.metric}</span></span>}
+            <span className="db-xhs-author">{album ? <span className="db-xhs-avatar" aria-hidden="true"><IconFolder size={14} /></span> : <XhsAuthorAvatar item={item} />}<span className="db-clip" title={item.author}>{item.author}</span></span>
+            {item.metric && (album
+              ? <span className="db-xhs-likes" title={t('albumNoteCount', { count: item.metric })}><span>{t('albumNoteCount', { count: item.metric })}</span></span>
+              : <span className="db-xhs-likes" title={item.metric}><IconHeart size={14} /><span>{item.metric}</span></span>)}
           </div>
         </article>
       })}

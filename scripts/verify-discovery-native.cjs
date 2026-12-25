@@ -82,7 +82,12 @@ https.get = function (input, options, callback) {
     sendFake(cb, 404, { message: 'Not Found' }); return ev
   }
   if (url.hostname === 'edith.xiaohongshu.com') {
+    xhsRequests.push({ url: url.href, method: 'GET', headers: options && typeof options === 'object' ? (options.headers || {}) : {}, body: '' })
     if (url.pathname === '/api/sns/web/v2/comment/page') { sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } }); return ev }
+    if (url.pathname === '/api/sns/web/v2/user/me') { sendFake(cb, 200, { code: 0, success: true, data: { guest: false, user_id: 'me-uid', nickname: '小红书账号' } }); return ev }
+    if (url.pathname === '/api/sns/web/v2/note/collect/page') { sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsSavedNote], cursor: '', has_more: false } }); return ev }
+    if (url.pathname === '/api/sns/web/v1/note/like/page') { sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsLikedNote], cursor: '', has_more: false } }); return ev }
+    if (url.pathname === '/api/sns/web/v1/board/user') { sendFake(cb, 200, { code: 0, success: true, data: { board_count: xhsBoards.length, boards: xhsBoards } }); return ev }
     sendFake(cb, 404, { code: 404, success: false }); return ev
   }
   if (url.hostname === 'example.org') {
@@ -103,6 +108,9 @@ const cachedMediaFiles = () => fs.existsSync(mediaCacheRoot)
   : []
 const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
 const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, type: 'video', title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
+const xhsSavedNote = { note_id: '67fca12047', display_title: '我的收藏笔记', type: 'normal', xsec_token: 'saved-token', user: { user_id: 'author-2', nickname: '收藏作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '42', collected_count: '3', comment_count: '1' }, cover: { url: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png', width: 360, height: 480 } }
+const xhsLikedNote = { note_id: '67fca12048', display_title: '我的点赞笔记', type: 'video', xsec_token: 'liked-token', user: { user_id: 'author-3', nickname: '点赞作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '99' }, cover: { url: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 } }
+const xhsBoards = [{ id: 'board-1', name: '我的专辑一', desc: '示例专辑', total: 12, images: ['http://sns-webpic-qc.xhscdn.com/2026/cover-1.png'], user: { userid: 'me-uid', nickname: '小红书账号', images: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' } }, { id: 'board-2', name: '我的专辑二', desc: '示例专辑', total: 3, images: ['http://sns-webpic-qc.xhscdn.com/2026/cover-2.png'], user: { userid: 'me-uid', nickname: '小红书账号', images: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' } }]
 https.request = function (input, options, callback) {
   const url = new URL(String(input)); const cb = typeof options === 'function' ? options : callback; const opts = options && typeof options === 'object' ? options : {}
   const ev = new EventEmitter(); let body = ''; let ended = false
@@ -132,6 +140,10 @@ https.request = function (input, options, callback) {
       }
       sendFake(cb, 200, { code: 0, success: true, data: { items: [{ id: found.id, model_type: 'note', note_card: card }] } })
     } else if (url.pathname === '/api/sns/web/v2/comment/page') sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
+    else if (url.pathname === '/api/sns/web/v2/user/me') sendFake(cb, 200, { code: 0, success: true, data: { guest: false, user_id: 'me-uid', nickname: '小红书账号' } })
+    else if (url.pathname === '/api/sns/web/v2/note/collect/page') sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsSavedNote], cursor: '', has_more: false } })
+    else if (url.pathname === '/api/sns/web/v1/note/like/page') sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsLikedNote], cursor: '', has_more: false } })
+    else if (url.pathname === '/api/sns/web/v1/board/user') sendFake(cb, 200, { code: 0, success: true, data: { board_count: xhsBoards.length, boards: xhsBoards } })
     else sendFake(cb, 404, { code: 404, success: false })
     return ev
   }
@@ -892,6 +904,33 @@ async function until(label, read, ms = 20000) {
   const collectionInfo = await ui('window.desktopApi.collections.paths()')
   assert.equal(collectionInfo.discovery, mediaCacheRoot, 'discovery collection path replaces the old app folder with Asset/Find')
   assert.equal('projects' in collectionInfo, false, 'the old app collection folder setting is gone')
+  // Account modules: signed-in Xiaohongshu exposes saved notes, liked notes and albums.
+  await click('.source-account-btn')
+  await until('xhs account modules', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的收藏")) && [...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的点赞")) && [...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的专辑"))'))
+  assert.match(await text('.dropdown-menu'), /账号模块[\s\S]*我的收藏[\s\S]*我的点赞[\s\S]*我的专辑/)
+  await clickText('.dropdown-menu .menu-item', '我的收藏')
+  await until('xhs saved chart', () => ui('document.querySelector(".db-xhs-card .db-xhs-title")?.innerText.includes("我的收藏笔记")'), 15000)
+  assert.equal(await ui('[...document.querySelectorAll(".sa-chart-tab")].some(n => n.innerText.includes("我的收藏"))'), false, 'account modules stay out of top-level chart tabs')
+  assert.equal(await ui('document.querySelector(".db-xhs-card .db-xhs-likes")?.innerText.includes("42")'), true, 'saved note card shows its like count')
+  assert.ok(xhsRequests.some(r => r.url.includes('/api/sns/web/v2/note/collect/page') && r.url.includes('user_id=me-uid') && r.headers['x-s']?.startsWith('XYS_')), 'saved notes request is signed and user-scoped')
+  await shot('08a-discovery-xhs-account-saved')
+  await click('.source-account-btn')
+  await until('xhs likes module', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的点赞"))'))
+  await clickText('.dropdown-menu .menu-item', '我的点赞')
+  await until('xhs liked chart', () => ui('document.querySelector(".db-xhs-card .db-xhs-title")?.innerText.includes("我的点赞笔记")'), 15000)
+  assert.equal(await ui('!!document.querySelector(".db-xhs-card .db-xhs-play")'), true, 'flat liked video note keeps its video marker')
+  assert.ok(xhsRequests.some(r => r.url.includes('/api/sns/web/v1/note/like/page') && r.url.includes('user_id=me-uid')), 'liked notes request is user-scoped')
+  await click('.source-account-btn')
+  await until('xhs albums module', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的专辑"))'))
+  await clickText('.dropdown-menu .menu-item', '我的专辑')
+  await until('xhs albums chart', () => ui('document.querySelectorAll(".db-xhs-card.db-xhs-album").length === 2 && document.querySelector(".db-xhs-card.db-xhs-album .db-xhs-title")?.innerText.includes("我的专辑一")'), 15000)
+  assert.equal(await ui('document.querySelector(".db-xhs-card.db-xhs-album .db-xhs-likes")?.innerText.includes("12 篇笔记")'), true, 'album card shows its note count')
+  assert.equal(await ui('!!document.querySelector(".db-xhs-card.db-xhs-album .db-xhs-actions")'), false, 'album cards do not expose note-only save actions')
+  assert.ok(xhsRequests.some(r => r.url.includes('/api/sns/web/v1/board/user') && r.url.includes('user_id=me-uid')), 'albums request is user-scoped')
+  await shot('08a2-discovery-xhs-account-albums')
+  assert.equal(xhsRequests.filter(r => r.url.includes('/api/sns/web/v2/user/me')).length, 1, 'the current user id is resolved once for all account modules')
+  await clickText('.sa-chart-tab', '推荐')
+  await until('xhs feed restored', () => ui('document.querySelectorAll(".db-xhs-card").length === 1 && document.querySelector(".db-xhs-card .db-open")?.innerText.includes("如何搭建自己的设计素材库")'), 15000)
   // Feed note opens as an image article: two trusted CDN images, topics, stats and metadata.
   await click('.db-xhs-card .db-open')
   await until('xhs image detail', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)

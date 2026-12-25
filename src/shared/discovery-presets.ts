@@ -51,6 +51,15 @@ const xhsSearchRequest = (): DiscoveryRequest => ({
   pagination: { kind: 'page', pageKey: 'page', sizeKey: 'page_size', size: 20, nextPath: 'data.has_more' },
 })
 const xhsCommentRequest = (): DiscoveryRequest => ({ method: 'GET', path: '/api/sns/web/v2/comment/page', query: { note_id: '{id}', cursor: '', top_comment_id: '', xsec_token: '{detail.xsec_token}' } })
+const xhsOwnNotesRequest = (path: string): DiscoveryRequest => ({
+  method: 'GET', path, query: { cursor: '{cursor}', num: '{limit}' },
+  pagination: { kind: 'cursor', pageKey: 'cursor', sizeKey: 'num', size: 20, nextPath: 'data.cursor' },
+})
+const xhsBoardsRequest = (): DiscoveryRequest => ({
+  method: 'GET', path: '/api/sns/web/v1/board/user',
+  query: { page: '{page}', num: '{limit}' },
+  pagination: { kind: 'page', pageKey: 'page', sizeKey: 'num', size: 30 },
+})
 const xhsArticleParser = (): DiscoveryParser => ({
   root: 'data.items[0].note_card',
   fields: [
@@ -73,6 +82,37 @@ const xhsArticleParser = (): DiscoveryParser => ({
     field('type', 'type', false, 'string'),
   ],
   sample: { data: { items: [{ note_card: { type: 'video', title: '示例视频笔记', desc: '示例正文：把零散的灵感整理成可检索的素材库。', ip_location: '上海', time: 1767225600000, user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/sample/avatar.webp' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12', share_count: '7' }, tag_list: [{ name: '设计' }, { name: '素材库' }], cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp' }, image_list: [{ url_default: 'http://sns-webpic-qc.xhscdn.com/sample/1.webp', width: 1181, height: 1575 }], video: { capa: { duration: 40 }, media: { stream: { h264: [{ master_url: 'http://sns-video-qc.xhscdn.com/sample/video.mp4', width: 720, height: 1324, duration: 40292 }] } } } } }] } },
+})
+const xhsAccountNoteParser = (): DiscoveryParser => ({
+  root: 'data.notes', dedupeKey: 'note_id',
+  fields: [
+    field('id', 'note_id', true),
+    field('title', 'display_title', true, 'string', '未命名笔记'),
+    field('author', 'user.nickname', false, 'string', '', { fallbackPaths: ['user.nick_name'] }),
+    field('authorAvatar', 'user.avatar'),
+    field('metric', 'interact_info.liked_count', false, 'string', '', { fallbackPaths: ['interact_info.likedCount'], label: '赞' }),
+    field('category', 'type', false, 'string', '', { transform: 'enum', argument: 'normal=图文,video=视频' }),
+    field('iconUrl', 'cover.url', false, 'string', '', { fallbackPaths: ['cover.info_list[0].url', 'cover.url_default'] }),
+    field('collected', 'interact_info.collected_count', false, 'string', '', { label: '收藏' }),
+    field('comments', 'interact_info.comment_count', false, 'string', '', { label: '评论' }),
+    field('shares', 'interact_info.share_count', false, 'string', '', { label: '分享' }),
+  ],
+  sample: { data: { notes: [{ note_id: '67fca12045', display_title: '我的收藏示例', type: 'normal', xsec_token: 'sample', xsec_source: 'pc_note', user: { user_id: 'u1', nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/sample/avatar.webp' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12', share_count: '7' }, cover: { url: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp', width: 360, height: 480 } }], cursor: '', has_more: false } },
+})
+const xhsBoardParser = (): DiscoveryParser => ({
+  root: 'data.boards', dedupeKey: 'id',
+  fields: [
+    field('id', 'id', true),
+    field('title', 'name', true, 'string', '未命名专辑'),
+    field('author', 'user.nickname', false, 'string', '', { fallbackPaths: ['user.nick_name'] }),
+    field('authorAvatar', 'user.images', false, 'string', '', { fallbackPaths: ['user.avatar'] }),
+    field('metric', 'total', false, 'number'),
+    field('description', 'desc'),
+    field('iconUrl', 'images[0]', false, 'string', '', { fallbackPaths: ['image', 'imageb[0]'] }),
+    field('albumId', 'id', false, 'string'),
+    field('albumCount', 'total', false, 'number', '', { label: '笔记数' }),
+  ],
+  sample: { data: { boards: [{ id: '66687da8000000001703e630', name: '我的专辑示例', desc: '示例专辑', total: 12, images: ['http://sns-na-i1.xhscdn.com/sample/album.webp'], user: { userid: 'u1', nickname: '示例作者', images: 'https://sns-avatar-qc.xhscdn.com/sample/avatar.webp' } }], board_count: 1 } },
 })
 const xhsCommentsParser = (): DiscoveryParser => ({
   root: 'data.comments',
@@ -146,8 +186,13 @@ export function discoveryPresets(): DiscoveryRule[] {
       { value:'general', label:'综合', labelEn:'General' }, { value:'time_descending', label:'最新', labelEn:'Latest' },
       { value:'popularity_descending', label:'最多点赞', labelEn:'Most liked' }, { value:'comment_descending', label:'最多评论', labelEn:'Most commented' }, { value:'collect_descending', label:'最多收藏', labelEn:'Most saved' },
     ] }],
-    auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed'], required:true },
-    charts:[chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser())], categories:[],
+    auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed','saved','liked','albums'], required:true },
+    charts:[
+      chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser()),
+      { ...chart('我的收藏','source',xhsOwnNotesRequest('/api/sns/web/v2/note/collect/page'),xhsAccountNoteParser()), requiresAccount:true },
+      { ...chart('我的点赞','source',xhsOwnNotesRequest('/api/sns/web/v1/note/like/page'),xhsAccountNoteParser()), requiresAccount:true },
+      { ...chart('我的专辑','source',xhsBoardsRequest(),xhsBoardParser()), requiresAccount:true },
+    ], categories:[],
     tabs:[tab('内容','article',xhsFeedRequest(),xhsArticleParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
   }
   return structuredClone([apple, github, play, red].map(withPage))
