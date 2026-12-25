@@ -56,16 +56,12 @@
 .dr-controls { justify-content: flex-end; color: var(--ink); overflow: visible; }
 .dr-controls .task-more { background: none; }
 .dr-controls .task-more:hover { background: var(--fill); }
-.dr-logs-overlay { position: fixed; inset: 0; z-index: 110; display: flex; justify-content: flex-start; background: rgba(15, 15, 15, 0.28); animation: dr-logs-fade .16s ease-out; }
-.dr-logs-drawer { --dr-well: color-mix(in srgb, var(--fill) 56%, var(--surface)); --dr-muted: color-mix(in srgb, var(--muted) 70%, var(--ink-2)); width: min(440px, calc(100vw - 24px)); height: 100%; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--line); box-shadow: 14px 0 38px rgba(0, 0, 0, 0.18); animation: dr-logs-in .18s ease-out; }
-.dr-logs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 20px 16px; border-bottom: 1px solid var(--line); }
+.dr-logs-drawer { --dr-well: color-mix(in srgb, var(--fill) 56%, var(--surface)); --dr-muted: color-mix(in srgb, var(--muted) 70%, var(--ink-2)); font-size: 13px; }
+.dr-logs-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 18px 20px 14px; border-bottom: 1px solid var(--line); }
 .dr-logs-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
 .dr-logs-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px 24px; }
 .dr-logs-body .dr-log { padding-block: 12px; }
 .dr-logs-body .dr-log:first-child { border-top: 0; }
-@keyframes dr-logs-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes dr-logs-in { from { transform: translateX(-28px); opacity: .4; } to { transform: none; opacity: 1; } }
-body.reduce-effects .dr-logs-overlay, body.reduce-effects .dr-logs-drawer { animation: none; }
 .dr-log { font-size: 12px; align-items: baseline; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 10px; }
 .dr-log svg { flex-shrink: 0; align-self: center; }
 .dr-log time { margin-left: auto; color: var(--muted); white-space: nowrap; }

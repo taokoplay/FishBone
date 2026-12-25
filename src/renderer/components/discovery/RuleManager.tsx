@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { IconArrowBackUp, IconCheck, IconDownload, IconFileImport, IconHistory, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
 import type { DiscoveryAction, DiscoveryMutate, DiscoveryRule, DiscoveryRuleFocus, DiscoveryState } from '../../../shared/discovery'
 import { normalizeRule } from '../../../shared/discovery-engine'
 import { getLocale } from '../../i18n'
 import { intervalKey, ruleT as t } from '../../messages/discoveryRules'
 import { RowMenu } from '../common/RowMenu'
+import { DrawerShell } from '../common/DrawerShell'
+import { useDrawerResize } from '../common/useDrawerResize'
+import { useDrawerTabReporter } from '../common/DrawerTabContext'
+import { useDrawerOutsideClose } from '../common/useDrawerOutsideClose'
 import { confirmDialog } from '../common/confirm'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import './rules.css'
@@ -28,37 +31,34 @@ function download(rule: DiscoveryRule) {
 
 
 export function RuleLogsDrawer({ state, open, onClose }: { state: DiscoveryState; open: boolean; onClose: () => void }) {
+  const { width, resizing, startResize } = useDrawerResize({ storageKey: 'fb.discoveryRuleLogsWidth', defaultWidth: 440 })
+  useDrawerTabReporter(open ? { label: t('logs'), pushContent: true, close: onClose } : null, width)
+  useDrawerOutsideClose(open ? onClose : () => {})
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
-      event.preventDefault()
-      onClose()
+      if (!document.querySelector('.overlay, [data-popover], .ins-lightbox')) { event.preventDefault(); onClose() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
   if (!open) return null
-  return createPortal(
-    <div className="dr-logs-overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
-      <aside className="dr-logs-drawer" role="dialog" aria-modal="true" aria-label={t('logs')}>
-        <header className="dr-logs-head">
-          <h2><IconHistory size={18} />{t('logs')}<span className="dr-count">{state.logs.length}</span></h2>
-          <button type="button" className="dr-icon" title={t('close')} aria-label={t('close')} onClick={onClose}><IconX size={16} /></button>
-        </header>
-        <div className="dr-logs-body">
-          {!state.logs.length && <div className="dr-empty">{t('noLogs')}</div>}
-          {state.logs.map((log, i) => <div key={i} className="dr-log">
-            {log.ok ? <IconCheck className="dr-success" size={16} /> : <IconX className="dr-error" size={16} />}
-            <b>{state.rules.find(r => r.id === log.source)?.name ?? log.source}</b>
-            <span>{log.status}</span><time>{new Date(log.at).toLocaleString(getLocale())}</time>
-          </div>)}
-        </div>
-      </aside>
-    </div>,
-    document.body,
-  )
+  return <DrawerShell width={width} resizing={resizing} onResizeStart={startResize} className="dr-logs-drawer">
+    <header className="dr-logs-head">
+      <h2><IconHistory size={18} />{t('logs')}<span className="dr-count">{state.logs.length}</span></h2>
+      <button type="button" className="dr-icon" title={t('close')} aria-label={t('close')} onClick={onClose}><IconX size={16} /></button>
+    </header>
+    <div className="dr-logs-body">
+      {!state.logs.length && <div className="dr-empty">{t('noLogs')}</div>}
+      {state.logs.map((log, i) => <div key={i} className="dr-log">
+        {log.ok ? <IconCheck className="dr-success" size={16} /> : <IconX className="dr-error" size={16} />}
+        <b>{state.rules.find(r => r.id === log.source)?.name ?? log.source}</b>
+        <span>{log.status}</span><time>{new Date(log.at).toLocaleString(getLocale())}</time>
+      </div>)}
+    </div>
+  </DrawerShell>
 }
 
 export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) {
