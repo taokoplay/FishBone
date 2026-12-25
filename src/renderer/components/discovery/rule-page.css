@@ -28,6 +28,7 @@
 .dr-page-tool + .dr-page-style { border-top: 1px solid var(--line); padding-top: 14px; }
 .dr-page-style small { margin-left: 6px; }
 .dr-page-style .task-tabs button { justify-content: center; min-width: 55px; padding-inline: 8px; height: 25px; font-size: 12px; }
+.dr-page-detail-hint { margin: 8px 0 0; white-space: normal; line-height: 1.5; }
 
 @container (max-width: 754px) {
   .dr-page-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }

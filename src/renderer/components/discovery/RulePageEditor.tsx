@@ -128,6 +128,18 @@ function Toolbar({ page, effective, update }: { page: DiscoveryPage; effective: 
         ))}
       </div>
     </div>
+    <div className="dr-page-style dr-page-detail-layout">
+      <span>{t('detailLayout')}</span>
+      <div className="task-tabs" role="group" aria-label={t('detailLayout')}>
+        {(['tabs', 'stack'] as const).map(detailLayout => (
+          <button key={detailLayout} type="button" data-detail-layout={detailLayout} aria-pressed={page.detailLayout === detailLayout}
+            className={page.detailLayout === detailLayout ? 'active' : ''} onClick={() => update({ detailLayout })}>
+            {t(detailLayout === 'tabs' ? 'detailTabs' : 'detailStack')}
+          </button>
+        ))}
+      </div>
+    </div>
+    <p className="dr-request-hint dr-page-detail-hint">{t('detailLayoutHint')}</p>
   </div>
 }
 

@@ -28,8 +28,9 @@ import { DiscoveryAccountStore } from './discovery/accounts'
 import { createDiscoveryAccountCipher } from './discovery/account-cipher'
 import { DiscoveryIconCache } from './discovery/icon-cache'
 import { openCookieLoginWindow } from './discovery/login-window'
+import { downloadDiscoveryMedia } from './discovery/media-download'
 import { isXhsLoginUrl, verifyXhsLogin } from './discovery/xiaohongshu'
-import type { DiscoveryAccountInput, DiscoveryAction, DiscoveryLoginInput, DiscoveryParamValues, DiscoveryQuery, DiscoveryRule } from '../shared/discovery'
+import type { DiscoveryAccountInput, DiscoveryAction, DiscoveryDownloadInput, DiscoveryLoginInput, DiscoveryParamValues, DiscoveryQuery, DiscoveryRule } from '../shared/discovery'
 import { SavedAppImages } from './appstore/app-images'
 import { TranslateService } from './appstore/translate'
 import type { SavedAppChartType, SavedAppImportItem, SavedAppReviewSort } from '../shared/saved-apps'
@@ -565,6 +566,10 @@ function registerIpc(): void {
   })
   ipcMain.handle('discovery:remove-account', (event, id: string) => { authorizeDiscovery(event); return discovery.removeAccount(id) })
   ipcMain.handle('discovery:select-account', (event, channel: string, id: string | null) => { authorizeDiscovery(event); return discovery.selectAccount(channel, id) })
+  ipcMain.handle('discovery:download-media', (event, input: DiscoveryDownloadInput) => {
+    authorizeDiscovery(event)
+    return downloadDiscoveryMedia(input, BrowserWindow.fromWebContents(event.sender) ?? mainWindow)
+  })
 
   /* ── 项目收藏：App Store 排行与多国商店信息（全局收藏） ── */
   ipcMain.handle('savedApps:list', () => savedApps.list())

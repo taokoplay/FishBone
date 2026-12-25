@@ -23,6 +23,7 @@ export function defaultDiscoveryPage(rule: DiscoveryRule): DiscoveryPage {
     toolbar: linkOnly(rule) ? ['search', 'sort', 'layout'] : tools.filter(tool => tool !== (apple ? 'layout' : 'bulk')),
     categories: apple ? 'tabs' : 'menu',
     layout: rule.id === 'red' ? 'grid' : 'list',
+    detailLayout: 'tabs',
     columns: fields.map(field => {
       if (rule.id === 'github' && field === 'metric') return { field, label: 'Star', labelEn: 'Stars' }
       if (rule.id === 'red' && field === 'author') return { field, label: '作者', labelEn: 'Author' }
@@ -78,6 +79,7 @@ export function cleanDiscoveryPage(value: unknown, rule: DiscoveryRule): Discove
     toolbar: selection(page.toolbar, tools, '工具栏项目'),
     categories: choice(page.categories, ['tabs', 'menu'], '分类展示方式'),
     layout: choice(page.layout, ['list', 'grid'], '结果布局'),
+    detailLayout: choice(page.detailLayout, ['tabs', 'stack'], '详情布局'),
     columns: distinct(columns, row => row.field, '结果列'),
   }
 }

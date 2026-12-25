@@ -1,6 +1,6 @@
 /** Discovery stores declarative rules, never executable source or credential values. */
 export type DiscoveryType = 'app' | 'repo' | 'note' | 'post' | 'article'
-export type DiscoveryTabKind = 'overview' | 'compare' | 'ranking' | 'reviews' | 'versions' | 'revenue' | 'readme' | 'release' | 'issues' | 'body' | 'comments' | 'author' | 'gallery' | 'video' | 'trend' | 'text' | 'fields' | 'json'
+export type DiscoveryTabKind = 'overview' | 'compare' | 'ranking' | 'reviews' | 'versions' | 'revenue' | 'readme' | 'release' | 'issues' | 'body' | 'article' | 'comments' | 'author' | 'gallery' | 'video' | 'trend' | 'text' | 'fields' | 'json'
 export type DiscoveryMode = 'source' | 'free' | 'paid' | 'rating' | 'count' | 'metric' | 'recent' | 'name'
 export type DiscoveryValueType = 'string' | 'number' | 'boolean' | 'list' | 'json'
 export interface DiscoveryField {
@@ -29,11 +29,13 @@ export interface DiscoveryParam {
 export type DiscoveryPageAction = 'configure' | 'add'
 export type DiscoveryPageTool = 'params' | 'charts' | 'categories' | 'search' | 'status' | 'refresh' | 'bulk' | 'filter' | 'sort' | 'layout'
 export interface DiscoveryPageColumn { field: string; label?: string; labelEn?: string }
+export type DiscoveryDetailLayout = 'tabs' | 'stack'
 export interface DiscoveryPage {
   actions: DiscoveryPageAction[]
   toolbar: DiscoveryPageTool[]
   categories: 'tabs' | 'menu'
   layout: 'list' | 'grid'
+  detailLayout: DiscoveryDetailLayout
   columns: DiscoveryPageColumn[]
 }
 export type DiscoveryAccountKind = 'cookie' | 'token'
@@ -80,6 +82,8 @@ export interface DiscoveryQuery {
   country?:string; page?:number; cursor?:string; limit?:number; force?:boolean; requestId?:string; params?:DiscoveryParamValues; accountId?:string; capability?:string
 }
 export interface DiscoveryResult {items:DiscoveryItem[]; rows?:Record<string,unknown>[]; next?:string; status?:string; cached?:boolean; fetchedAt?:string; filtered?:number}
+export interface DiscoveryDownloadInput { urls: string[]; name?: string }
+export interface DiscoveryDownloadResult { canceled: boolean; files: string[]; folder?: string; errors?: string[] }
 export interface DiscoveryApi {
   state():Promise<DiscoveryState>
   mutate(command:DiscoveryAction):Promise<DiscoveryState>
@@ -90,6 +94,8 @@ export interface DiscoveryApi {
   saveAccount(input:DiscoveryAccountInput):Promise<DiscoveryAccountState>
   /** Open an isolated browser window, capture the signed-in cookie and save it as an account. */
   loginAccount(input:DiscoveryLoginInput):Promise<DiscoveryAccountState | null>
+  /** Choose a folder and save the requested trusted media files there. */
+  downloadMedia(input:DiscoveryDownloadInput):Promise<DiscoveryDownloadResult>
   removeAccount(id:string):Promise<DiscoveryAccountState>
   selectAccount(channel:string,id:string|null):Promise<DiscoveryAccountState>
 }

@@ -84,7 +84,7 @@ export function matchLink(rule: DiscoveryRule, url: string): Record<string, stri
 }
 
 const modes = ['source', 'free', 'paid', 'rating', 'count', 'metric', 'recent', 'name'] as const
-const kinds = ['overview', 'compare', 'ranking', 'reviews', 'versions', 'revenue', 'readme', 'release', 'issues', 'body', 'comments', 'author', 'gallery', 'video', 'trend', 'text', 'fields', 'json'] as const
+const kinds = ['overview', 'compare', 'ranking', 'reviews', 'versions', 'revenue', 'readme', 'release', 'issues', 'body', 'article', 'comments', 'author', 'gallery', 'video', 'trend', 'text', 'fields', 'json'] as const
 const requiredFields: Record<string, string[]> = {
   base: ['title'], charts: ['id', 'title'], categories: ['match'], reviews: ['content'], comments: ['content'],
   versions: ['version'], release: ['version'], issues: ['title'], gallery: ['image'], video: ['video'], text: ['value'], fields: ['value'], json: ['value'],

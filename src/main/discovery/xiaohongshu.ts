@@ -22,7 +22,7 @@ export const XHS_USER_AGENT = xhsConfig.PUBLIC_USERAGENT
 const endpoints: Record<string, { method: 'GET' | 'POST'; kinds: QueryKind[]; tabs?: TabKind[] }> = {
   '/api/sns/web/v1/search/notes': { method: 'POST', kinds: ['search'] },
   '/api/sns/web/v2/search/notes': { method: 'POST', kinds: ['search'] },
-  '/api/sns/web/v1/feed': { method: 'POST', kinds: ['lookup', 'tab'], tabs: ['body', 'gallery'] },
+  '/api/sns/web/v1/feed': { method: 'POST', kinds: ['lookup', 'tab'], tabs: ['body', 'article', 'gallery'] },
   '/api/sns/web/v1/homefeed': { method: 'POST', kinds: ['list'] },
   '/api/sns/web/v2/comment/page': { method: 'GET', kinds: ['tab'], tabs: ['comments'] },
 }

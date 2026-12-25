@@ -51,8 +51,28 @@ const xhsSearchRequest = (): DiscoveryRequest => ({
   pagination: { kind: 'page', pageKey: 'page', sizeKey: 'page_size', size: 20, nextPath: 'data.has_more' },
 })
 const xhsCommentRequest = (): DiscoveryRequest => ({ method: 'GET', path: '/api/sns/web/v2/comment/page', query: { note_id: '{id}', cursor: '', top_comment_id: '', xsec_token: '{detail.xsec_token}' } })
-const xhsBodyParser = (): DiscoveryParser => ({ ...parser('data.items[0].note_card', field('content', 'desc'), field('title', 'title'), field('author', 'user.nickname')), sample: { data: { items: [{ note_card: { title: '示例标题', desc: '示例正文', user: { nickname: '示例作者' } } }] } } })
-const xhsGalleryParser = (): DiscoveryParser => ({ ...parser('data.items[0].note_card.image_list', field('image', 'url_default', true, 'string', '', { fallbackPaths: ['url', 'url_pre', 'urlPre', 'urlDefault'] })), sample: { data: { items: [{ note_card: { image_list: [{ url_default: 'https://example.org/cover.jpg' }] } }] } } })
+const xhsArticleParser = (): DiscoveryParser => ({
+  root: 'data.items[0].note_card',
+  fields: [
+    field('title', 'title', false, 'string'),
+    field('content', 'desc'),
+    field('author', 'user.nickname', false, 'string', '', { fallbackPaths: ['user.nick_name', 'user.nickName'] }),
+    field('authorAvatar', 'user.avatar', false, 'string', '', { fallbackPaths: ['user.avatar_url', 'user.avatarUrl'] }),
+    field('date', 'time', false, 'string', '', { transform: 'date', argument: 'YYYY-MM-DD HH:mm' }),
+    field('location', 'ip_location', false, 'string', '', { label: 'IP 属地' }),
+    field('tags', 'tag_list', false, 'list', '', { label: '话题' }),
+    field('likes', 'interact_info.liked_count', false, 'string', '', { fallbackPaths: ['interact_info.likedCount'], label: '赞' }),
+    field('collects', 'interact_info.collected_count', false, 'string', '', { fallbackPaths: ['interact_info.collectedCount'], label: '收藏' }),
+    field('comments', 'interact_info.comment_count', false, 'string', '', { fallbackPaths: ['interact_info.commentCount'], label: '评论' }),
+    field('shares', 'interact_info.share_count', false, 'string', '', { fallbackPaths: ['interact_info.shareCount'], label: '分享' }),
+    field('images', 'image_list', false, 'json'),
+    field('video', 'video.media.stream.h264[0].master_url', false, 'string', '', { fallbackPaths: ['video.media.stream.h265[0].master_url', 'video.media.stream.av1[0].master_url', 'video.media.stream.h266[0].master_url', 'video.media.url'] }),
+    field('poster', 'cover.url_default', false, 'string', '', { fallbackPaths: ['cover.url_pre', 'cover.url', 'image_list[0].url_default', 'image_list[0].url_pre'] }),
+    field('duration', 'video.capa.duration', false, 'number'),
+    field('type', 'type', false, 'string'),
+  ],
+  sample: { data: { items: [{ note_card: { type: 'video', title: '示例视频笔记', desc: '示例正文：把零散的灵感整理成可检索的素材库。', ip_location: '上海', time: 1767225600000, user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/sample/avatar.webp' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12', share_count: '7' }, tag_list: [{ name: '设计' }, { name: '素材库' }], cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp' }, image_list: [{ url_default: 'http://sns-webpic-qc.xhscdn.com/sample/1.webp', width: 1181, height: 1575 }], video: { capa: { duration: 40 }, media: { stream: { h264: [{ master_url: 'http://sns-video-qc.xhscdn.com/sample/video.mp4', width: 720, height: 1324, duration: 40292 }] } } } } }] } },
+})
 const xhsCommentsParser = (): DiscoveryParser => ({
   root: 'data.comments',
   fields: [field('content', 'content', true), field('author', 'user_info.nickname', false, 'string', '', { fallbackPaths: ['user.nickname', 'user_info.nick_name'] }), field('stars', 'like_count', false, 'string', '', { fallbackPaths: ['likeCount'] }), field('date', 'create_time', false, 'string', '', { transform: 'date' })],
@@ -127,7 +147,7 @@ export function discoveryPresets(): DiscoveryRule[] {
     ] }],
     auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed'], required:true },
     charts:[chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser())], categories:[],
-    tabs:[tab('正文','body',xhsFeedRequest(),xhsBodyParser()), tab('图片','gallery',xhsFeedRequest(),xhsGalleryParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
+    tabs:[tab('内容','article',xhsFeedRequest(),xhsArticleParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
   }
   return structuredClone([apple, github, play, red].map(withPage))
 }

@@ -74,10 +74,32 @@ export const discoveryDetailT = messages({
   matches: ['匹配到 {count} 项', '{count} results'],
   noResults: ['没有找到匹配项', 'No results'],
   done: ['完成', 'Done'],
+  media: ['媒体', 'Media'],
+  likes: ['赞', 'Likes'],
+  collects: ['收藏', 'Saves'],
+  shares: ['分享', 'Shares'],
+  published: ['发布时间', 'Published'],
+  location: ['IP 属地', 'IP location'],
+  topics: ['话题', 'Topics'],
+  download: ['下载', 'Download'],
+  downloadAll: ['下载全部（{count}）', 'Download all ({count})'],
+  downloadImage: ['下载图片', 'Download image'],
+  downloadVideo: ['下载视频', 'Download video'],
+  downloading: ['正在下载…', 'Downloading…'],
+  downloaded: ['已下载 {count} 个文件到 {folder}', 'Downloaded {count} files to {folder}'],
+  downloadFailed: ['下载失败', 'Download failed'],
+  downloadFolder: ['下载目录', 'Download folder'],
+  openFolder: ['打开文件夹', 'Open folder'],
+  viewImage: ['查看图片', 'View image'],
+  noMedia: ['暂无图片或视频', 'No images or video'],
+  videoFallback: ['无法播放时可下载后查看', 'If playback fails, download and open the video'],
+  articleEmpty: ['暂无正文内容', 'No content'],
+  commentsCount: ['{count} 条评论', '{count} comments'],
+  commentsLabel: ['评论', 'Comments'],
 })
 
 const builtInTabs = new Map([
-  ['概览', 'Overview'], ['版本发布', 'Releases'], ['正文', 'Post'], ['图片', 'Images'], ['评论', 'Comments'],
+  ['概览', 'Overview'], ['版本发布', 'Releases'], ['正文', 'Post'], ['内容', 'Content'], ['图片', 'Images'], ['评论', 'Comments'],
   ['作者', 'Author'], ['版本', 'Versions'], ['评价', 'Reviews'], ['来源数据', 'Source data'],
 ])
 

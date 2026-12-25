@@ -46,7 +46,7 @@ const layoutText = {
 const modes: DiscoveryMode[] = ['source', 'free', 'paid', 'rating', 'count', 'metric', 'recent', 'name']
 const kinds: DiscoveryTabKind[] = [
   'overview', 'compare', 'ranking', 'reviews', 'versions', 'revenue', 'readme', 'release', 'issues',
-  'body', 'comments', 'author', 'gallery', 'video', 'trend', 'text', 'fields', 'json',
+  'body', 'article', 'comments', 'author', 'gallery', 'video', 'trend', 'text', 'fields', 'json',
 ]
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 const reason = (e: unknown) => e instanceof SyntaxError ? t('badJson') : e instanceof Error ? e.message : t('failed')

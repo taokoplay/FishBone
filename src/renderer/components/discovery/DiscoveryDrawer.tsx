@@ -20,6 +20,7 @@ import { useDrawerTabReporter } from '../common/DrawerTabContext'
 import { confirmDialog } from '../common/confirm'
 import { toast } from '../common/Toast'
 import { DiscoveryIcon } from './DiscoveryIcon'
+import { DiscoveryArticle } from './DiscoveryArticle'
 import './detail.css'
 
 type Row = Record<string, unknown>
@@ -224,6 +225,7 @@ function TabRows({ rows, tab, item }: Pick<TabProps, 'tab' | 'item'> & { rows: R
     const data = rows.length > 1 ? rows : Object.keys(first).length === 1 && 'value' in first ? first.value : first
     return <pre className="dd-code">{JSON.stringify(data, null, 2)}</pre>
   }
+  if (tab.kind === 'article') return <DiscoveryArticle item={item} row={first} />
   return <>{rows.map((row, index) => <article className="dd-record" key={index}>
     <RowContent row={row} item={item} tab={tab} index={index} />
   </article>)}</>
@@ -281,6 +283,8 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
   const sourceName = discoveryLabel(rule.id, rule.name)
   const tabs = rule.tabs.filter(tab => visibleDiscoveryTab(tab, item))
   if (!tabs.length) tabs.push({ kind: 'overview', label: t('overview'), path: '', field: '', enabled: true })
+  const stacked = rule.page?.detailLayout === 'stack'
+  const articleDetail = tabs.some(tab => tab.kind === 'article')
   const [label, setLabel] = useState('')
   const active = tabs.find(tab => tab.label === label) ?? tabs[0]
   const [busy, setBusy] = useState(false)
@@ -360,12 +364,17 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
         </div>
         {href && <button className="dd-tool" title={t('copy')} aria-label={t('copy')} onClick={copy}><IconLink size={18} /></button>}
       </div>
-      {!!item.extra?.length && <Fields entries={item.extra.map(f => [f.label || f.key, f.value])} />}
-      <div className="dd-tabs">{tabs.map(tab => <button key={tab.label} aria-pressed={tab === active}
-        onClick={() => { setLabel(tab.label); scroll.current?.scrollTo({ top: 0 }) }}>{discoveryTabLabel(tab.label)}</button>)}</div>
-      {!rule.enabled && (active.path || active.request?.path) ? <p className="dd-meta">{t('paused')}</p>
-        : <DiscoveryTabContent item={item} tab={active} query={query} />}
-      {saved && active === tabs[0] && <section className="dd-saved">
+      {!!item.extra?.length && !articleDetail && <Fields entries={item.extra.map(f => [f.label || f.key, f.value])} />}
+      {!stacked && <div className="dd-tabs">{tabs.map(tab => <button key={tab.label} aria-pressed={tab === active}
+        onClick={() => { setLabel(tab.label); scroll.current?.scrollTo({ top: 0 }) }}>{discoveryTabLabel(tab.label)}</button>)}</div>}
+      {stacked ? <div className="dd-stack">{tabs.map(tab => <section className="dd-block" key={tab.label}>
+        <h3 className="dd-block-title">{discoveryTabLabel(tab.label)}</h3>
+        {!rule.enabled && (tab.path || tab.request?.path) ? <p className="dd-meta">{t('paused')}</p>
+          : <DiscoveryTabContent item={item} tab={tab} query={query} />}
+      </section>)}</div>
+        : !rule.enabled && (active.path || active.request?.path) ? <p className="dd-meta">{t('paused')}</p>
+          : <DiscoveryTabContent item={item} tab={active} query={query} />}
+      {saved && (stacked || active === tabs[0]) && <section className="dd-saved">
         <h4 className="dd-heading">{t('mySaved')}</h4>
         {!!state.groups.length && <div className="dd-groups"><span>{t('groups')}</span>
           {state.groups.map(group => {

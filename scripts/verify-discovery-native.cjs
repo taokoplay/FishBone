@@ -95,7 +95,7 @@ https.get = function (input, options, callback) {
 }
 const xhsRequests = []
 const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
-const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
+const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, type: 'video', title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
 https.request = function (input, options, callback) {
   const url = new URL(String(input)); const cb = typeof options === 'function' ? options : callback; const opts = options && typeof options === 'object' ? options : {}
   const ev = new EventEmitter(); let body = ''; let ended = false
@@ -109,7 +109,18 @@ https.request = function (input, options, callback) {
     else if (url.pathname === '/api/sns/web/v1/search/notes') sendFake(cb, 200, { code: 0, success: true, data: { items: [xhsSearch], has_more: false } })
     else if (url.pathname === '/api/sns/web/v1/feed') {
       const found = payload.source_note_id === xhsSearch.id ? xhsSearch : xhsFeed
-      sendFake(cb, 200, { code: 0, success: true, data: { items: [{ id: found.id, model_type: 'note', note_card: { ...found.note_card, title: found.note_card.title, desc: '详情正文：从素材收集到分类的完整流程。', image_list: [{ url_default: 'https://example.org/xhs-cover.jpg' }] } }] } })
+      const videoNote = found.id === xhsSearch.id
+      const card = {
+        ...found.note_card, title: found.note_card.title, desc: '详情正文：从素材收集到分类的完整流程。',
+        ip_location: '上海', time: 1767225600000,
+        interact_info: { ...found.note_card.interact_info, share_count: '7' },
+        tag_list: [{ name: '设计' }, { name: '素材库' }],
+        image_list: videoNote
+          ? [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 }]
+          : [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-1.png', width: 360, height: 480 }, { url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 }],
+        ...(videoNote ? { video: { capa: { duration: 2 }, media: { stream: { h264: [{ master_url: 'https://sns-video-qc.xhscdn.com/stream/xhs-video.mp4', width: 360, height: 640, duration: 2000 }] } } } } : {}),
+      }
+      sendFake(cb, 200, { code: 0, success: true, data: { items: [{ id: found.id, model_type: 'note', note_card: card }] } })
     } else if (url.pathname === '/api/sns/web/v2/comment/page') sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
     else sendFake(cb, 404, { code: 404, success: false })
     return ev
@@ -119,13 +130,42 @@ https.request = function (input, options, callback) {
 Object.defineProperty(dialog, 'showMessageBox', { configurable: true, value: async (...args) => { dialogCalls.push(args); return { response: consent ? 1 : 0 } } })
 Object.defineProperty(dialog, 'showOpenDialog', { configurable: true, value: async () => openDialogResult ?? { canceled: true, filePaths: [] } })
 
-app.whenReady().then(() => {
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (_details, done) => done({ cancel: true }))
+let mediaServerUrl = ''
+let mediaServerReady
+app.whenReady().then(async () => {
+  const mediaServer = http.createServer((request, response) => {
+    const name = request.url === '/media/xhs-video.mp4' ? 'xhs-video.mp4' : request.url === '/media/xhs-cover-2.png' ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
+    const file = path.join(__dirname, 'fixtures', name)
+    const size = fs.statSync(file).size
+    const type = name.endsWith('.mp4') ? 'video/mp4' : 'image/png'
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range || '')
+    if (range) {
+      const start = Number(range[1]), end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1
+      response.writeHead(206, { 'content-type': type, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${size}`, 'accept-ranges': 'bytes' })
+      fs.createReadStream(file, { start, end }).pipe(response)
+    } else {
+      response.writeHead(200, { 'content-type': type, 'content-length': size, 'accept-ranges': 'bytes' })
+      fs.createReadStream(file).pipe(response)
+    }
+  })
+  await new Promise(resolve => mediaServer.listen(0, '127.0.0.1', resolve))
+  mediaServerUrl = `http://127.0.0.1:${mediaServer.address().port}`
+  mediaServerReady = Promise.resolve()
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (details, done) => {
+    const target = new URL(details.url)
+    if (details.url.startsWith(mediaServerUrl + '/media/')) return done({})
+    if (target.protocol === 'https:' && (target.hostname === 'xhscdn.com' || target.hostname.endsWith('.xhscdn.com'))) {
+      const name = target.pathname.includes('video') ? 'xhs-video.mp4' : target.pathname.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
+      return done({ redirectURL: `${mediaServerUrl}/media/${name}` })
+    }
+    done({ cancel: true })
+  })
 })
 const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {
   const url = String(input)
   if (/^https?:\/\/[^/]*xhscdn\.com\//i.test(url)) {
+    if (url.includes('video')) return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')), { status: 200, headers: { 'content-type': 'video/mp4' } }))
     const file = url.includes('avatar') ? 'xhs-avatar.png' : url.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
     return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', file)), { status: 200, headers: { 'content-type': 'image/png' } }))
   }
@@ -140,6 +180,7 @@ async function until(label, read, ms = 20000) {
 }
 ;(async () => {
   await app.whenReady()
+  await mediaServerReady
   const main = await until('main window', () => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()))
   const ui = async (script) => { try { return await main.webContents.executeJavaScript(script) } catch (error) { console.error('UI SCRIPT FAILED:', script); throw error } }
   const shot = async (name) => { if (!OUT) return; fs.mkdirSync(OUT, { recursive: true }); await wait(360); fs.writeFileSync(path.join(OUT, name + '.png'), (await main.webContents.capturePage()).toPNG()) }
@@ -820,6 +861,29 @@ async function until(label, read, ms = 20000) {
   await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书账号")'), 15000)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=abcdefghijklmnopqrstuvwxyz/.test(r.headers.Cookie) && /web_session=login-session-value/.test(r.headers.Cookie)), 'XHS feed is signed with the cookie captured by the built-in browser')
   await shot('08-discovery-xhs-feed')
+  // Feed note opens as an image article: two trusted CDN images, topics, stats and metadata.
+  await click('.db-xhs-card .db-open')
+  await until('xhs image detail', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
+  await until('xhs article images', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.complete && img.naturalWidth>0) })()'), 15000)
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dd-drawer .dd-tabs button")].map(n=>n.innerText.trim())'), ['内容', '评论', '作者'], 'XHS detail exposes article, comments and author blocks')
+  assert.match(await text('.dd-topics'), /#设计/)
+  assert.match(await text('.dd-stats'), /1\.2万/)
+  assert.match(await text('.dd-article-meta'), /2026-01-01 00:00/)
+  assert.match(await text('.dd-article-meta'), /上海/)
+  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-feed-token') && r.body.includes('67fca12045')), 'feed detail request carries note token and id')
+  await shot('08b-discovery-xhs-detail')
+  const downloadDir = path.join(tmp, 'xhs-downloads')
+  fs.mkdirSync(downloadDir, { recursive: true })
+  openDialogResult = { canceled: false, filePaths: [downloadDir] }
+  await click('.dd-article-download-all')
+  await until('xhs image downloads', () => fs.readdirSync(downloadDir).filter(name => name.endsWith('.png')).length === 2, 20000)
+  const imageSizes = fs.readdirSync(downloadDir).filter(name => name.endsWith('.png')).map(name => fs.statSync(path.join(downloadDir, name)).size).sort((a, b) => a - b)
+  assert.deepEqual(imageSizes, [fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-2.png')).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-1.png')).size].sort((a, b) => a - b), 'download all saves both article images with fixture bytes')
+  await until('xhs download result', () => ui('!!document.querySelector(".dd-download-result") && document.querySelector(".dd-download-result").innerText.includes("已下载")'), 10000)
+  await shot('08b2-discovery-xhs-download')
+  openDialogResult = null
+  await click('.dd-head button[aria-label="关闭详情"]')
+  await until('xhs drawer closed after image detail', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
   await setInput('.db-search input', '设计')
   await click('.db-search button[type=submit]')
@@ -828,14 +892,22 @@ async function until(label, read, ms = 20000) {
   const searchCall = xhsRequests.find(r => r.url.endsWith('/api/sns/web/v1/search/notes'))
   assert.ok(searchCall && JSON.parse(searchCall.body).keyword === '设计', 'search request carries keyword')
   await shot('08a-discovery-xhs-search')
+  // The search note is a video; the same article block switches to a native player.
   await click('.db-xhs-card .db-open')
-  await until('xhs detail body', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
+  await until('xhs video detail', () => ui('!!document.querySelector(".dd-drawer video.dd-video") && document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
+  await until('xhs video metadata', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return !!v && v.readyState >= 1 && v.duration > 1 })()'), 20000)
+  assert.equal(await ui('document.querySelectorAll(".dd-drawer .dd-image-tile").length'), 0, 'video note does not show its cover as an image grid')
   assert.match(await text('.dd-drawer .dd-head'), /小红书/)
-  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the note token and id')
-  await shot('08b-discovery-xhs-detail')
-  await clickText('.dd-drawer .dd-tabs button', '图片')
-  await until('xhs gallery', () => ui('!!document.querySelector(".dd-drawer .dd-record .dd-link")'), 15000)
-  assert.match(await ui('document.querySelector(".dd-drawer .dd-record .dd-link")?.title || ""'), /xhs-cover\.jpg/)
+  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the search note token and id')
+  await shot('08b3-discovery-xhs-video-detail')
+  const videoDir = path.join(tmp, 'xhs-video-download')
+  fs.mkdirSync(videoDir, { recursive: true })
+  openDialogResult = { canceled: false, filePaths: [videoDir] }
+  await click('.dd-article-download-all')
+  await until('xhs video download', () => fs.readdirSync(videoDir).some(name => name.endsWith('.mp4')), 20000)
+  const videoFile = path.join(videoDir, fs.readdirSync(videoDir).find(name => name.endsWith('.mp4')))
+  assert.equal(fs.statSync(videoFile).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')).size, 'downloaded video matches fixture bytes')
+  openDialogResult = null
   await clickText('.dd-drawer .dd-tabs button', '评论')
   await until('xhs comments', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("这套分类方法很实用")'), 15000)
   await shot('08c-discovery-xhs-comments')
@@ -846,6 +918,18 @@ async function until(label, read, ms = 20000) {
   await click('.dd-head button[aria-label="关闭详情"]')
   await until('xhs drawer closed', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   assert.deepEqual([...new Set(requests.map((u) => new URL(u).hostname))].sort(), ['api.github.com', 'edith.xiaohongshu.com', 'example.org'])
+  // Detail blocks can also be stacked in configured tab order instead of switched by tabs.
+  const redForStack = (await state()).rules.find(r => r.id === 'red')
+  await mutate({ type: 'saveRule', rule: { ...redForStack, page: { ...redForStack.page, detailLayout: 'stack' } } })
+  // Saving a rule clears the transient detail previews; refill them from the search result before opening.
+  await query({ source: 'red', kind: 'search', keyword: '设计' })
+  await click('.db-xhs-card .db-open')
+  await until('xhs stacked detail', () => ui('document.querySelectorAll(".dd-stack .dd-block").length === 3 && !document.querySelector(".dd-tabs") && !!document.querySelector(".dd-stack .dd-article")'), 15000)
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dd-stack .dd-block-title")].map(n => n.innerText.trim())'), ['内容', '评论', '作者'])
+  await shot('08b4-discovery-xhs-stacked')
+  await assert.rejects(() => ui('window.desktopApi.discovery.downloadMedia({urls:["https://evil.example/x.png"]})'), /允许的域名/, 'download rejects untrusted media hosts')
+  await click('.dd-head button[aria-label="关闭详情"]')
+  await until('xhs drawer closed after stacked detail', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   await mutate({ type: 'saveRule', rule: xhsOriginalRule })
   loginServer.closeAllConnections?.()
   await new Promise(resolve => loginServer.close(resolve))

@@ -255,14 +255,18 @@ test('Xiaohongshu homefeed paginates by cursor and switches refresh_type', async
   assert.equal(calls[1].body.refresh_type, 3)
 })
 
-test('Xiaohongshu lookup, body, gallery and comments use signed per-note requests', async () => {
+test('Xiaohongshu lookup, article media, and comments use signed per-note requests', async () => {
   const searchCall = await xhsQuery({ kind: 'search', keyword: '设计' }, async () => Response.json({ code: 0, success: true, data: { items: [xhsNote()], has_more: false } }))
   const item = searchCall.items[0]
   const calls = []
   const fake = async (input, init) => {
     const url = new URL(input); const body = init.body ? JSON.parse(init.body) : undefined; calls.push({ url, init, body })
     if (url.pathname === '/api/sns/web/v1/feed') return Response.json({ code: 0, success: true, data: { items: [{ id: '67fca12045', model_type: 'note', note_card: {
-      ...xhsNote().note_card, title: '详情标题', desc: '详情正文', image_list: [{ url_default: 'https://example.org/cover.jpg' }],
+      ...xhsNote().note_card, type: 'video', title: '详情标题', desc: '详情正文', ip_location: '上海', time: 1767225600000,
+      interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12', share_count: '7' },
+      tag_list: [{ name: '设计' }, { name: '素材库' }],
+      image_list: [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/1.webp', width: 1181, height: 1575 }, { url_default: 'https://sns-webpic-qc.xhscdn.com/2026/2.webp', width: 1080, height: 1440 }],
+      video: { capa: { duration: 40 }, media: { stream: { h264: [{ master_url: 'https://sns-video-qc.xhscdn.com/stream/sample.mp4' }] } } },
     } }] } })
     if (url.pathname === '/api/sns/web/v2/comment/page') return Response.json({ code: 0, success: true, data: { comments: [{ id: 'c1', content: '好看', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
     throw new Error('unexpected request ' + url.pathname)
@@ -275,10 +279,24 @@ test('Xiaohongshu lookup, body, gallery and comments use signed per-note request
   assert.equal(calls[0].body.xsec_token, 'tok123==')
   assert.equal(calls[0].body.xsec_source, 'pc_search')
   assert.ok(calls[0].init.headers['x-rap-param'])
-  const body = await xhsQuery({ kind: 'tab', item: lookup.items[0], tab: '正文' }, fake)
-  assert.deepEqual(body.rows, [{ content: '详情正文', title: '详情标题', author: '示例作者' }])
-  const gallery = await xhsQuery({ kind: 'tab', item, tab: '图片' }, fake)
-  assert.deepEqual(gallery.rows, [{ image: 'https://example.org/cover.jpg' }])
+  const article = await xhsQuery({ kind: 'tab', item: lookup.items[0], tab: '内容' }, fake)
+  assert.equal(article.rows.length, 1)
+  const row = article.rows[0]
+  assert.equal(row.title, '详情标题')
+  assert.equal(row.content, '详情正文')
+  assert.equal(row.author, '示例作者')
+  assert.equal(row.authorAvatar, 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png')
+  assert.equal(row.date, '2026-01-01 00:00')
+  assert.equal(row.location, '上海')
+  assert.deepEqual(row.tags.map(tag => tag.name), ['设计', '素材库'])
+  assert.equal(row.likes, '1.2万')
+  assert.equal(row.collects, '348')
+  assert.equal(row.comments, '12')
+  assert.equal(row.shares, '7')
+  assert.equal(row.images.length, 2)
+  assert.equal(row.video, 'https://sns-video-qc.xhscdn.com/stream/sample.mp4')
+  assert.equal(row.poster, 'http://sns-webpic-qc.xhscdn.com/2026/cover.webp')
+  assert.equal(row.duration, 40)
   const comments = await xhsQuery({ kind: 'tab', item, tab: '评论' }, fake)
   assert.equal(comments.rows.length, 1)
   assert.equal(comments.rows[0].content, '好看')
