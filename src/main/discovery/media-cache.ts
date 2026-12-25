@@ -96,17 +96,24 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 
 export class DiscoveryMediaCache {
   private readonly pending = new Map<string, PendingCache>()
+  private readonly root: () => string
   private readonly maxTotalBytes: number
   private readonly fetchImpl: typeof fetch
 
   constructor(
-    private readonly root: string,
+    root: string | (() => string),
     private readonly repo: DiscoveryRepository,
     fetchImpl: typeof fetch = globalThis.fetch,
     options: { maxTotalBytes?: number } = {},
   ) {
+    this.root = typeof root === 'function' ? root : () => root
     this.fetchImpl = fetchImpl
     this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES
+  }
+
+  /** Current collection cache directory; follows the configurable discovery collection path. */
+  rootPath(): string {
+    return path.resolve(this.root())
   }
 
   /** Directory opened from the detail UI. Missing records fall back to the cache root. */
@@ -118,11 +125,11 @@ export class DiscoveryMediaCache {
         if (folder) return folder
       } catch { /* fall back to the root for malformed input */ }
     }
-    return path.resolve(this.root)
+    return this.rootPath()
   }
 
   private insideRoot(...parts: string[]): string | null {
-    const root = path.resolve(this.root)
+    const root = this.rootPath()
     const target = path.resolve(root, ...parts)
     return target === root || target.startsWith(root + path.sep) ? target : null
   }
@@ -195,7 +202,7 @@ export class DiscoveryMediaCache {
     const uid = clean.uid
     const previous = this.repo.getMedia(uid)
     const folder = previous?.dir ?? `${clean.title || 'discovery'}-${createHash('sha256').update(uid).digest('hex').slice(0, 8)}`
-    const root = path.resolve(this.root)
+    const root = this.rootPath()
     const directory = this.insideRoot(folder)
     if (!directory || directory === root) throw new Error('缓存目录无效')
     const now = new Date().toISOString()
@@ -367,7 +374,7 @@ export class DiscoveryMediaCache {
 
   private async removeRecord(record: DiscoveryMediaCacheRecord): Promise<void> {
     const directory = this.insideRoot(record.dir)
-    if (directory && directory !== path.resolve(this.root)) await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined)
+    if (directory && directory !== this.rootPath()) await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined)
     this.repo.deleteMedia(record.uid)
   }
 

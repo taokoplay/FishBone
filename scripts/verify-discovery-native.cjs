@@ -95,7 +95,8 @@ https.get = function (input, options, callback) {
 }
 const xhsRequests = []
 const xhsMediaFetches = []
-const mediaCacheRoot = path.join(profile, 'discovery-media')
+const mediaCacheRoot = path.join(projects, 'Asset', 'Find')
+const favoritesFile = path.join(mediaCacheRoot, 'favorites.json')
 const cachedMediaFiles = () => fs.existsSync(mediaCacheRoot)
   ? fs.readdirSync(mediaCacheRoot, { withFileTypes: true }).filter(entry => entry.isDirectory())
       .flatMap(entry => fs.readdirSync(path.join(mediaCacheRoot, entry.name)).map(name => ({ dir: entry.name, name, size: fs.statSync(path.join(mediaCacheRoot, entry.name, name)).size })))
@@ -888,6 +889,9 @@ async function until(label, read, ms = 20000) {
   await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书账号")'), 15000)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=abcdefghijklmnopqrstuvwxyz/.test(r.headers.Cookie) && /web_session=login-session-value/.test(r.headers.Cookie)), 'XHS feed is signed with the cookie captured by the built-in browser')
   await shot('08-discovery-xhs-feed')
+  const collectionInfo = await ui('window.desktopApi.collections.paths()')
+  assert.equal(collectionInfo.discovery, mediaCacheRoot, 'discovery collection path replaces the old app folder with Asset/Find')
+  assert.equal('projects' in collectionInfo, false, 'the old app collection folder setting is gone')
   // Feed note opens as an image article: two trusted CDN images, topics, stats and metadata.
   await click('.db-xhs-card .db-open')
   await until('xhs image detail', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
@@ -948,8 +952,17 @@ async function until(label, read, ms = 20000) {
   await click('.dd-foot .btn-primary')
   await until('xhs image saved', async () => (await state()).items.some(item => item.uid === xhsImageUid), 15000)
   assert.ok(cachedMediaFiles().some(file => file.name === 'image-0.png'), 'saving a favorite keeps its cached media')
+  await until('favorites manifest contains saved item', () => {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(favoritesFile, 'utf8'))
+      return manifest.items.some(item => item.uid === xhsImageUid) && Array.isArray(manifest.groups) && manifest.version === 1
+    } catch { return false }
+  }, 10000)
   await mutate({ type: 'remove', uid: xhsImageUid })
   await until('xhs image favorite cache cleared', () => cachedMediaFiles().length === 0, 15000)
+  await until('favorites manifest drops removed item', () => {
+    try { return !JSON.parse(fs.readFileSync(favoritesFile, 'utf8')).items.some(item => item.uid === xhsImageUid) } catch { return false }
+  }, 10000)
   assert.equal((await state()).items.some(item => item.uid === xhsImageUid), false, 'removing the favorite removes it from the database')
   await click('.dd-head button[aria-label="关闭详情"]')
   await until('xhs drawer closed after cache checks', () => ui('!document.querySelector(".dd-drawer")'), 15000)
@@ -1019,6 +1032,8 @@ async function until(label, read, ms = 20000) {
   await until('settings rail', () => ui('!!document.querySelector(".settings-rail")'))
   const settingsLabels = await ui('[...document.querySelectorAll(".settings-rail .rail-nav-item")].map(n => n.innerText.trim())')
   assert.ok(settingsLabels.includes('发现规则'), 'settings integrations must expose discovery rules')
+  await until('discovery collection setting', () => ui('document.querySelector(".settings-content")?.innerText.includes("发现收藏目录") && document.querySelector(".settings-content")?.innerText.includes("Asset/Find")'), 10000)
+  assert.equal(await ui('[...document.querySelectorAll(".set-item-path .t")].some(n => n.innerText.includes("项目收藏目录"))'), false, 'the old app collection folder setting is removed')
   await clickText('.settings-rail .rail-nav-item', '发现规则')
   await until('settings discovery rules', () => ui('!!document.querySelector(".settings-discovery-rules .dr-manager")'), 15000)
   assert.equal((await text('.settings-content h4')).trim(), '发现规则')

@@ -583,10 +583,10 @@ function App(): React.JSX.Element {
   const [projectSubmitting, setProjectSubmitting] = useState(false)
   const projectSubmittingRef = useRef(false)
   const [info, setInfo] = useState<AppInfo | null>(null)
-  /** 设置页显示应用级素材收藏和项目收藏目录。 */
+  /** 设置页显示应用级素材收藏和发现收藏目录。 */
   const [collectionPaths, setCollectionPaths] = useState<CollectionPathInfo | null>(null)
   /** 收藏目录迁移进行中时锁定对应按钮，避免并发搬运文件。 */
-  const [collectionPathMoving, setCollectionPathMoving] = useState<'materials' | 'projects' | null>(null)
+  const [collectionPathMoving, setCollectionPathMoving] = useState<'materials' | 'discovery' | null>(null)
   /** 更新渠道；null 表示尚未读取。App Store 版不渲染任何更新入口 */
   const [updateChannel, setUpdateChannel] = useState<UpdateChannel | null>(null)
   /** Windows 11 窗口材质：Mica / 亚克力 / 关闭（只在 22H2+ 提供） */
@@ -1334,7 +1334,7 @@ function App(): React.JSX.Element {
   }
 
   /** 选择收藏目录并由主进程持久化；素材目录还会同步搬运已有文件。 */
-  async function changeCollectionPath(kind: 'materials' | 'projects') {
+  async function changeCollectionPath(kind: 'materials' | 'discovery') {
     const api = window.desktopApi
     if (!api?.collections || collectionPathMoving) return
     setCollectionPathMoving(kind)
@@ -2188,15 +2188,15 @@ function App(): React.JSX.Element {
                     </div>
                     <div className="set-item set-item-path">
                       <div className="set-item-path-main">
-                        <div className="t">{shellT('projectCollectionPath')}</div>
-                        <div className="d">{shellT('projectCollectionPathHint')}</div>
-                        <code className="set-path set-path-inline" title={collectionPaths?.projects}>{collectionPaths?.projects || shellT('reading')}</code>
+                        <div className="t">{shellT('discoveryCollectionPath')}</div>
+                        <div className="d">{shellT('discoveryCollectionPathHint')}</div>
+                        <code className="set-path set-path-inline" title={collectionPaths?.discovery}>{collectionPaths?.discovery || shellT('reading')}</code>
                       </div>
                       <button
                         className="set-btn"
                         disabled={collectionPathMoving !== null}
-                        onClick={() => void changeCollectionPath('projects')}
-                      >{collectionPathMoving === 'projects' ? shellT('collectionPathMoving') : shellT('collectionPathMove')}</button>
+                        onClick={() => void changeCollectionPath('discovery')}
+                      >{collectionPathMoving === 'discovery' ? shellT('collectionPathMoving') : shellT('collectionPathMove')}</button>
                     </div>
                   </div>
 

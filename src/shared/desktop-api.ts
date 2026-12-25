@@ -121,11 +121,11 @@ export type ProjectFolderInspection =
 /** 应用级收藏目录快照；默认路径会跟随默认项目目录，显式迁移后固定。 */
 export interface CollectionPathInfo {
   materials: string
-  projects: string
+  discovery: string
   materialsDefault: string
-  projectsDefault: string
+  discoveryDefault: string
   materialsCustom: boolean
-  projectsCustom: boolean
+  discoveryCustom: boolean
 }
 
 export interface ProjectImportInput {
@@ -356,10 +356,10 @@ export interface DesktopApi {
     details(id: string): Promise<MaterialDetails | null>
   }
   collections: {
-    /** 读取素材收藏和项目收藏的当前目录及默认目录。 */
+    /** 读取素材收藏和发现收藏的当前目录及默认目录。 */
     paths(): Promise<CollectionPathInfo>
-    /** 修改一个收藏目录；素材目录会由主进程迁移现有文件。 */
-    setPath(kind: 'materials' | 'projects', directory: string): Promise<{ ok: true; paths: CollectionPathInfo } | { ok: false; error: string }>
+    /** 修改一个收藏目录；现有素材或发现收藏内容会由主进程迁移。 */
+    setPath(kind: 'materials' | 'discovery', directory: string): Promise<{ ok: true; paths: CollectionPathInfo } | { ok: false; error: string }>
   }
   discovery: DiscoveryApi
   /** 项目收藏：App Store 排行、收藏与多国商店信息（全局收藏数据） */

@@ -14,8 +14,12 @@ interface AppSettingsData {
   materialLibraryPath?: string
   /** 素材收藏目录；缺失时跟随默认项目目录使用 Asset/Collect。 */
   materialCollectionPath?: string
-  /** 项目收藏目录；缺失时跟随默认项目目录使用 Asset/App。 */
+  /** 旧版项目收藏目录（App 图标与截图）；只用于一次性迁移到发现收藏目录。 */
   projectCollectionPath?: string
+  /** 发现收藏目录；缺失时跟随默认项目目录使用 Asset/Find。 */
+  discoveryCollectionPath?: string
+  /** 旧版 App 图标/截图和发现缓存是否已迁入发现收藏目录。 */
+  discoveryCollectionMigrated?: boolean
   /** Windows 11 窗口材质（mica / acrylic / none）；未设置时由主进程按系统能力取默认值 */
   windowMaterial?: WindowMaterial
   /** Agent 收录浮窗：倒计时结束自动确认；缺省开启 */
@@ -82,7 +86,12 @@ export class AppSettings {
     return path.join(this.defaultProjectDir(), 'Asset', 'Collect')
   }
 
-  /** 返回未单独迁移时的项目收藏默认目录。 */
+  /** 返回未单独迁移时的发现收藏默认目录。 */
+  defaultDiscoveryCollectionPath(): string {
+    return path.join(this.defaultProjectDir(), 'Asset', 'Find')
+  }
+
+  /** 旧版项目收藏（App 图标/截图）的默认目录，仅供一次性迁移读取。 */
   defaultProjectCollectionPath(): string {
     return path.join(this.defaultProjectDir(), 'Asset', 'App')
   }
@@ -100,15 +109,36 @@ export class AppSettings {
       .some((value) => typeof value === 'string' && value.trim().length > 0)
   }
 
-  /** 返回项目收藏目录；未迁移时跟随默认项目目录。 */
-  projectCollectionPath(): string {
+  /** 返回发现收藏目录；未单独设置时跟随默认项目目录。 */
+  discoveryCollectionPath(): string {
+    const configured = typeof this.data.discoveryCollectionPath === 'string' ? this.data.discoveryCollectionPath.trim() : ''
+    return configured || this.defaultDiscoveryCollectionPath()
+  }
+
+  /** 判断用户是否显式设置过发现收藏目录。 */
+  hasDiscoveryCollectionPath(): boolean {
+    return typeof this.data.discoveryCollectionPath === 'string' && this.data.discoveryCollectionPath.trim().length > 0
+  }
+
+  /** 旧版项目收藏目录（仅用于读取尚未迁移的 App 图片）。 */
+  legacyProjectCollectionPath(): string {
     const configured = typeof this.data.projectCollectionPath === 'string' ? this.data.projectCollectionPath.trim() : ''
     return configured || this.defaultProjectCollectionPath()
   }
 
-  /** 判断用户是否显式迁移过项目收藏目录。 */
-  hasProjectCollectionPath(): boolean {
-    return typeof this.data.projectCollectionPath === 'string' && this.data.projectCollectionPath.trim().length > 0
+  /** 旧版发现缓存/App 图片是否已迁入用户可见的发现收藏目录。 */
+  discoveryCollectionMigrated(): boolean {
+    return this.data.discoveryCollectionMigrated === true
+  }
+
+  markDiscoveryCollectionMigrated(): void {
+    this.data.discoveryCollectionMigrated = true
+    this.persist()
+  }
+
+  clearLegacyProjectCollectionPath(): void {
+    delete this.data.projectCollectionPath
+    this.persist()
   }
 
   /** 保存素材收藏目录；创建目录并返回规范化后的绝对路径。 */
@@ -120,21 +150,21 @@ export class AppSettings {
     return target
   }
 
-  /** 保存项目收藏目录；创建目录并返回规范化后的绝对路径。 */
-  setProjectCollectionPath(value: string): string {
-    const target = this.normalizeAndCreateDirectory(value, '项目收藏目录不能为空')
-    this.data.projectCollectionPath = target
+  /** 保存发现收藏目录；创建目录并返回规范化后的绝对路径。 */
+  setDiscoveryCollectionPath(value: string): string {
+    const target = this.normalizeAndCreateDirectory(value, '发现收藏目录不能为空')
+    this.data.discoveryCollectionPath = target
     this.persist()
     return target
   }
 
-  /** 清除两个收藏目录的显式位置，使它们恢复为跟随默认项目目录。 */
-  clearCollectionPath(kind: 'materials' | 'projects'): void {
+  /** 清除收藏目录的显式位置，使它们恢复为跟随默认项目目录。 */
+  clearCollectionPath(kind: 'materials' | 'discovery'): void {
     if (kind === 'materials') {
       delete this.data.materialCollectionPath
       delete this.data.materialLibraryPath
     } else {
-      delete this.data.projectCollectionPath
+      delete this.data.discoveryCollectionPath
     }
     this.persist()
   }

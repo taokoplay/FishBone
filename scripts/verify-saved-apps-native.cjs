@@ -478,12 +478,12 @@ async function until(label, read, ms = 20000) {
   const hasLocalImage = selector => ui('(() => { const img = document.querySelector(' + JSON.stringify(selector) + '); return img?.src.startsWith("fishbone-media://saved-app/") && img.naturalWidth === 1 })()')
   await until('local saved icon', () => hasLocalImage('.sa-saved-row .sa-app-icon img'))
   await until('local detail screenshot', () => hasLocalImage('.sa-shot img'))
-  const appRoot = path.join(projects, 'Asset', 'App', APPS.d.appleId)
+  const appRoot = path.join(projects, 'Asset', 'Find', APPS.d.appleId)
   const pngCount = dir => fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => n.endsWith('.png')).length : 0
   await until('all screenshots persisted', () => pngCount(path.join(appRoot, 'cn', 'iphone')) === 3 && pngCount(path.join(appRoot, 'cn', 'ipad')) === 2)
   assert.equal(pngCount(appRoot), 1)
   const relocated = path.join(tmp, 'relocated-apps')
-  const migrated = await ui('window.desktopApi.collections.setPath("projects", ' + JSON.stringify(relocated) + ')')
+  const migrated = await ui('window.desktopApi.collections.setPath("discovery", ' + JSON.stringify(relocated) + ')')
   assert.equal(migrated.ok, true, migrated.error)
   assert.equal(pngCount(path.join(relocated, APPS.d.appleId, 'cn', 'iphone')), 3)
   assert.equal(pngCount(path.join(relocated, APPS.d.appleId, 'cn', 'ipad')), 2)
@@ -854,7 +854,7 @@ await click('.sa-drawer-bar .sa-icon-btn:not(.sa-edit-tabs)')
   assert.ok(originalPage.tools.includes('refresh') && originalPage.columns.includes('category'))
   const customPage = {
     actions: ['configure'], toolbar: ['search', 'charts', 'params'],
-    categories: 'tabs', layout: 'list', columns: [
+    categories: 'tabs', layout: 'list', detailLayout: 'tabs', columns: [
       { field: 'title', label: '产品名称' }, { field: 'rating', label: '用户评分' },
       { field: 'publisher', label: '发行方' }, { field: 'price' }, { field: 'rank' }, { field: 'actions' },
     ],

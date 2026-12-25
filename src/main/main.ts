@@ -28,6 +28,7 @@ import { DiscoveryAccountStore } from './discovery/accounts'
 import { createDiscoveryAccountCipher } from './discovery/account-cipher'
 import { DiscoveryIconCache } from './discovery/icon-cache'
 import { DiscoveryMediaCache } from './discovery/media-cache'
+import { copyDiscoveryCollection, migrateDiscoveryCollection, writeDiscoveryFavorites } from './discovery/collection'
 import { openCookieLoginWindow } from './discovery/login-window'
 import { downloadDiscoveryMedia } from './discovery/media-download'
 import { isXhsLoginUrl, verifyXhsLogin } from './discovery/xiaohongshu'
@@ -162,21 +163,27 @@ const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
 /** 设置 → 模型渠道：模型与媒体服务配置；凭据仅以密文写入本机。 */
 const aiConfig = new AiConfigStore({ dir: userDataDir, safeStorage })
-const savedAppImages = new SavedAppImages(database, () => appSettings.projectCollectionPath())
+const savedAppImages = new SavedAppImages(database, () => appSettings.discoveryCollectionPath())
 /** 项目收藏：App Store 排行 / 多国商店信息；抓取与收藏变化后通知主窗口刷新。 */
 const savedApps = new SavedAppsService(database, {
   currentRule: (): DiscoveryRule => discovery.appleRule(),
   images: savedAppImages,
   isOnline: () => net.isOnline(),
-  onChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('savedApps:changed') },
+  onChanged: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('savedApps:changed')
+    scheduleFavoritesExport()
+  },
 })
 const savedAppsTranslator = new TranslateService({ database })
 const discoveryAccountCipher = createDiscoveryAccountCipher(userDataDir, safeStorage)
 const discoveryAccounts = new DiscoveryAccountStore({ dir: userDataDir, seal: discoveryAccountCipher.seal, unseal: discoveryAccountCipher.unseal })
 const discoveryIcons = new DiscoveryIconCache(path.join(userDataDir, 'discovery-icons'))
-const discoveryMedia = new DiscoveryMediaCache(path.join(userDataDir, 'discovery-media'), database.discovery)
+const discoveryMedia = new DiscoveryMediaCache(() => appSettings.discoveryCollectionPath(), database.discovery)
 const discovery = new DiscoveryService(database, savedApps, {
-  changed: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('discovery:changed') },
+  changed: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('discovery:changed')
+    scheduleFavoritesExport()
+  },
   accounts: discoveryAccounts,
   icons: discoveryIcons,
   media: discoveryMedia,
@@ -189,6 +196,21 @@ const discovery = new DiscoveryService(database, savedApps, {
     return result.response === 1
   },
 })
+
+let favoritesExportTimer: NodeJS.Timeout | null = null
+async function exportDiscoveryFavorites(): Promise<void> {
+  await writeDiscoveryFavorites(appSettings.discoveryCollectionPath(), discovery.state())
+}
+/** Debounced mirror of the database favorites in favorites.json inside the discovery collection folder. */
+function scheduleFavoritesExport(delay = 120): void {
+  if (favoritesExportTimer) clearTimeout(favoritesExportTimer)
+  favoritesExportTimer = setTimeout(() => {
+    favoritesExportTimer = null
+    void exportDiscoveryFavorites().catch(error => console.warn('[discovery] 写入发现收藏目录失败:', error))
+  }, delay)
+  favoritesExportTimer.unref?.()
+}
+
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const knowledgeSearch = getKnowledgeSearch(database, vault, vaultPermissions, userDataDir)
@@ -479,11 +501,11 @@ function registerIpc(): void {
   /** 返回应用级收藏目录；未显式迁移的目录始终由默认项目目录派生。 */
   const collectionPaths = (): CollectionPathInfo => ({
     materials: appSettings.materialLibraryPath(),
-    projects: appSettings.projectCollectionPath(),
+    discovery: appSettings.discoveryCollectionPath(),
     materialsDefault: appSettings.defaultMaterialCollectionPath(),
-    projectsDefault: appSettings.defaultProjectCollectionPath(),
+    discoveryDefault: appSettings.defaultDiscoveryCollectionPath(),
     materialsCustom: appSettings.hasMaterialLibraryPath(),
-    projectsCustom: appSettings.hasProjectCollectionPath(),
+    discoveryCustom: appSettings.hasDiscoveryCollectionPath(),
   })
 
   /** 确保两个收藏目录存在，避免设置页选择器打开不存在的默认路径。 */
@@ -491,7 +513,7 @@ function registerIpc(): void {
     const paths = collectionPaths()
     await Promise.all([
       fsp.mkdir(paths.materials, { recursive: true }),
-      fsp.mkdir(paths.projects, { recursive: true }),
+      fsp.mkdir(paths.discovery, { recursive: true }),
     ])
   }
 
@@ -500,10 +522,10 @@ function registerIpc(): void {
     return collectionPaths()
   })
 
-  ipcMain.handle('collections:set-path', (_event, kind: 'materials' | 'projects', directory: string) => runMaterial(async () => {
-    if (kind !== 'materials' && kind !== 'projects') return { ok: false as const, error: '收藏目录类型无效' }
-    const current = kind === 'materials' ? appSettings.materialLibraryPath() : appSettings.projectCollectionPath()
-    const hadCustom = kind === 'materials' ? appSettings.hasMaterialLibraryPath() : appSettings.hasProjectCollectionPath()
+  ipcMain.handle('collections:set-path', (_event, kind: 'materials' | 'discovery', directory: string) => runMaterial(async () => {
+    if (kind !== 'materials' && kind !== 'discovery') return { ok: false as const, error: '收藏目录类型无效' }
+    const current = kind === 'materials' ? appSettings.materialLibraryPath() : appSettings.discoveryCollectionPath()
+    const hadCustom = kind === 'materials' ? appSettings.hasMaterialLibraryPath() : appSettings.hasDiscoveryCollectionPath()
     try {
       if (kind === 'materials') {
         appSettings.setMaterialCollectionPath(directory)
@@ -511,11 +533,13 @@ function registerIpc(): void {
         await migrateMaterialsToGlobal(database, userDataDir, appSettings.materialLibraryPath(), [current])
       } else {
         const raw = String(directory ?? '').trim()
-        if (!raw) throw new Error('项目收藏目录不能为空')
+        if (!raw) throw new Error('发现收藏目录不能为空')
         const destination = path.resolve(raw.replace(/^~(?=$|[\\/])/, os.homedir()))
-        await savedAppImages.copyTo(destination)
-        appSettings.setProjectCollectionPath(destination)
+        /* 整个发现收藏目录一起搬运：favorites.json、媒体缓存、已收藏 App 的图标与截图。 */
+        await copyDiscoveryCollection(current, destination)
+        appSettings.setDiscoveryCollectionPath(destination)
         savedAppImages.backfill()
+        scheduleFavoritesExport(0)
       }
       return { ok: true as const, paths: collectionPaths() }
     } catch (error) {
@@ -524,9 +548,9 @@ function registerIpc(): void {
           if (hadCustom) appSettings.setMaterialCollectionPath(current)
           else appSettings.clearCollectionPath('materials')
         } else if (hadCustom) {
-          appSettings.setProjectCollectionPath(current)
+          appSettings.setDiscoveryCollectionPath(current)
         } else {
-          appSettings.clearCollectionPath('projects')
+          appSettings.clearCollectionPath('discovery')
         }
       } catch (restoreError) {
         console.error('[collections] 恢复收藏目录设置失败:', (restoreError as Error).message)
@@ -1161,20 +1185,23 @@ function registerIpc(): void {
     const nextDefault = path.resolve(raw.replace(/^~(?=$|[\\/])/, os.homedir()))
     const previousMaterialPath = appSettings.materialLibraryPath()
     const materialWasCustom = appSettings.hasMaterialLibraryPath()
-    const projectWasCustom = appSettings.hasProjectCollectionPath()
+    const previousDiscoveryPath = appSettings.discoveryCollectionPath()
+    const discoveryWasCustom = appSettings.hasDiscoveryCollectionPath()
     try {
       /* 默认收藏目录随项目根变化；先准备并迁移，最后才写入新根目录，失败时不留下半套设置。 */
       if (!materialWasCustom) {
         const nextMaterialPath = path.join(nextDefault, 'Asset', 'Collect')
         await migrateMaterialsToGlobal(database, userDataDir, nextMaterialPath, [previousMaterialPath])
       }
-      if (!projectWasCustom) {
-        const nextAppPath = path.join(nextDefault, 'Asset', 'App')
-        await fsp.mkdir(nextAppPath, { recursive: true })
-        await savedAppImages.copyTo(nextAppPath)
+      if (!discoveryWasCustom) {
+        const nextDiscoveryPath = path.join(nextDefault, 'Asset', 'Find')
+        await copyDiscoveryCollection(previousDiscoveryPath, nextDiscoveryPath)
       }
       const next = appSettings.setDefaultProjectDir(nextDefault)
-      if (!projectWasCustom) savedAppImages.backfill()
+      if (!discoveryWasCustom) {
+        savedAppImages.backfill()
+        scheduleFavoritesExport(0)
+      }
       return { path: next }
     } catch (error) {
       return { error: (error as Error).message }
@@ -1860,9 +1887,15 @@ app.whenReady().then(async () => {
   if (!isPrimary) return
   // 沙箱：先恢复用户选过的项目目录 / Vault 的访问权，再让任何模块去读盘
   restoreDirectoryBookmarks()
+  // 一次性把旧项目收藏（App 图片）和旧 userData 发现缓存迁入用户可见的发现收藏目录。
+  try {
+    await migrateDiscoveryCollection(appSettings, userDataDir)
+  } catch (error) {
+    console.warn('[discovery] 发现收藏目录迁移未完成，应用继续启动:', (error as Error).message)
+  }
   // 启动时把旧版按项目保存的收藏迁移到应用级素材库；迁移失败会回滚文件并保留旧记录重试。
   try {
-    await fsp.mkdir(appSettings.projectCollectionPath(), { recursive: true })
+    await fsp.mkdir(appSettings.discoveryCollectionPath(), { recursive: true })
     if (!database.materialTreeMigrated()) {
       await migrateMaterialsToGlobal(database, userDataDir, appSettings.materialLibraryPath())
     }
@@ -1901,6 +1934,7 @@ app.whenReady().then(async () => {
   createWindow()
   savedAppImages.backfill()
   void discoveryMedia.reconcile().catch(error => console.warn('[discovery] 媒体缓存整理失败:', error))
+  void exportDiscoveryFavorites().catch(error => console.warn('[discovery] 写入发现收藏目录失败:', error))
   for (const project of database.listProjects()) if (project.vaultRoot) knowledgeSearch.schedule(project.id)
   void syncMcpHttp()
   app.on('activate', () => {
@@ -1917,6 +1951,10 @@ app.whenReady().then(async () => {
     pet.dispose()
     if (mcpHttpServer) { void mcpHttpServer.close(); mcpHttpServer = null }
     if (keyFlushTimer) { clearTimeout(keyFlushTimer); keyFlushTimer = null; void persistAccessKeys() }
+    if (favoritesExportTimer) {
+      clearTimeout(favoritesExportTimer); favoritesExportTimer = null
+      void exportDiscoveryFavorites().catch(error => console.warn('[discovery] 写入发现收藏目录失败:', error))
+    }
   })
   if (pet.enabled) {
     try { await pet.setEnabled(true) } catch (error) { console.error('[pet] 启动失败', error); await pet.setEnabled(false) }
