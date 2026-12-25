@@ -186,6 +186,7 @@ const api: DesktopApi = {
     cancel: id => ipcRenderer.invoke('discovery:cancel', id),
     accounts: () => ipcRenderer.invoke('discovery:accounts'),
     saveAccount: input => ipcRenderer.invoke('discovery:save-account', input),
+    loginAccount: input => ipcRenderer.invoke('discovery:login-account', input),
     removeAccount: id => ipcRenderer.invoke('discovery:remove-account', id),
     selectAccount: (channel, id) => ipcRenderer.invoke('discovery:select-account', channel, id),
     onChanged: callback => {

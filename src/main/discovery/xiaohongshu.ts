@@ -6,6 +6,7 @@
 import { CryptoConfig, Xhshow } from '@ikenxuan/xhshow-ts'
 import { randomBytes, randomInt } from 'node:crypto'
 import type { DiscoveryRequest } from '../../shared/discovery'
+import { publicJson } from './public-http'
 
 type Row = Record<string, unknown>
 type QueryKind = 'list' | 'search' | 'lookup' | 'tab'
@@ -141,6 +142,29 @@ export function xhsLinkToken(url: URL): { xsec_token: string; xsec_source: strin
   if (!token) return null
   if (token.length > 512 || /[\s\x00-\x1f\x7f]/.test(token) || !/^[a-z][a-z0-9_]{1,20}$/i.test(source)) return null
   return { xsec_token: token, xsec_source: source }
+}
+
+export function isXhsLoginUrl(raw: string | undefined): boolean {
+  if (!raw) return false
+  try {
+    const host = new URL(raw).hostname.toLowerCase()
+    return host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')
+  } catch { return false }
+}
+
+/** Confirm the browser cookie belongs to a signed-in session before saving the account. */
+export async function verifyXhsLogin(cookie: string, fetchImpl?: typeof fetch): Promise<{ username?: string }> {
+  const target = new URL(`https://${XHS_API_HOST}/api/sns/web/v2/user/me`)
+  const signed = signXhsRequest(target, 'GET', null, cookie)
+  const { data } = await publicJson(target, AbortSignal.timeout(12000), fetchImpl, signed.headers, { method: 'GET', site: '小红书' })
+  assertXhsPayload(data)
+  const envelope = data as Row
+  const info = envelope.data && typeof envelope.data === 'object' && !Array.isArray(envelope.data) ? envelope.data as Row : {}
+  if (info.guest === true) throw new Error('登录尚未完成')
+  const rawUser = info.user_info ?? info.user ?? info
+  const user = rawUser && typeof rawUser === 'object' && !Array.isArray(rawUser) ? rawUser as Row : {}
+  const name = [user.nickname, user.nick_name, user.nickName, info.nickname].find(v => typeof v === 'string' && v.trim())
+  return name ? { username: String(name).trim().slice(0, 80) } : {}
 }
 
 /** Append the per-note security token to the public link so reopening and refresh keep working. */

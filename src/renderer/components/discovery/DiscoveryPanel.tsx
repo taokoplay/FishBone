@@ -26,7 +26,7 @@ type Popup = 'new' | 'add' | 'apple' | null
 /** The rail and body live in separate slots of the desktop shell. */
 export function useDiscoveryWorkspace(active:boolean) {
   const locale = useLocale()
-  const { state, view, setView, error, query, mutate, refresh, reload, paramValues, selectParam, accountState, saveAccount, removeAccount, selectAccount } = useDiscovery(active)
+  const { state, view, setView, error, query, mutate, refresh, reload, paramValues, selectParam, accountState, saveAccount, loginAccount, removeAccount, selectAccount } = useDiscovery(active)
   const [detail,setDetail] = useState<DiscoveryItem | null>(null)
   const [popup,setPopup] = useState<Popup>(null)
   const [editing,setEditing] = useState<Editing | null>(null)
@@ -80,7 +80,7 @@ export function useDiscoveryWorkspace(active:boolean) {
   const activeAccountId=sourceRule?(accountState.active[sourceRule.id]??null):null
   const accountVersion=sourceRule?`${sourceRule.id}:${activeAccountId??''}:${sourceAccounts.find(account=>account.id===activeAccountId)?.updatedAt??''}`:`${view.kind}:${view.id??''}`
   const accountActive=!!sourceRule?.auth&&sourceAccounts.some(account=>account.id===activeAccountId&&account.status==='active')
-  const accountControl=sourceRule?.auth?<AccountControl rule={sourceRule} accounts={sourceAccounts} activeId={activeAccountId} onSelect={selectAccount} onSave={saveAccount} onRemove={removeAccount}/>:undefined
+  const accountControl=sourceRule?.auth?<AccountControl rule={sourceRule} accounts={sourceAccounts} activeId={activeAccountId} onSelect={selectAccount} onSave={saveAccount} onLogin={loginAccount} onRemove={removeAccount}/>:undefined
   const item=detail&&(state.items.find(x=>x.uid===detail.uid)??detail)
   const browserProps:DiscoveryBrowserProps={state,view,onView,query,mutate,onOpen,onAdd:()=>setPopup('add'),onRule,onRefresh:refresh}
   const close=()=>setDetail(null)
@@ -101,7 +101,7 @@ export function useDiscoveryWorkspace(active:boolean) {
         {state.rules.filter(r=>['apple','github','play','red'].includes(r.id)).map(r=><button key={r.id} onClick={()=>onRule(r)}><DiscoveryIcon source={r.id} icon={r.icon}/><span className="discovery-template-label">{r.id==='red'&&locale==='en'?'Xiaohongshu':r.name}</span><IconChevronRight size={16}/></button>)}
       </div>
     </Modal>}
-    {popup==='add'&&<AddDiscovery {...{state,query,mutate,onOpen}} accountState={accountState} saveAccount={saveAccount} removeAccount={removeAccount} selectAccount={selectAccount} sourceId={view.kind==='source'?view.id:undefined} onClose={()=>setPopup(null)} onApple={()=>void onApple()}/>}
+    {popup==='add'&&<AddDiscovery {...{state,query,mutate,onOpen}} accountState={accountState} saveAccount={saveAccount} loginAccount={loginAccount} removeAccount={removeAccount} selectAccount={selectAccount} sourceId={view.kind==='source'?view.id:undefined} onClose={()=>setPopup(null)} onApple={()=>void onApple()}/>}
     {popup==='apple'&&<ImportAppModal defaultCountry={countryParam?savedAppsRuleCountry(appleRule):'us'} countryParam={countryParam}
       rule={appleRule} query={query} params={appleParams}
       saved={appleItems} onClose={()=>setPopup(null)} onImported={reload} onViewSaved={()=>onView({kind:'library'})}/>}

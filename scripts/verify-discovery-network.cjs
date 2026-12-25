@@ -15,6 +15,7 @@ require.extensions['.ts'] = (module, filename) => {
   module._compile(ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions }).outputText, filename)
 }
 const { discoveryRequestHost, queryDiscovery } = require('../src/main/discovery/network.ts')
+const { verifyXhsLogin } = require('../src/main/discovery/xiaohongshu.ts')
 const { discoveryPresets, newDiscoveryRule } = require('../src/shared/discovery-presets.ts')
 const { normalizeRule } = require('../src/shared/discovery-engine.ts')
 const { AppleStoreClient } = require('../src/main/appstore/apple-client.ts')
@@ -282,6 +283,20 @@ test('Xiaohongshu lookup, body, gallery and comments use signed per-note request
   assert.equal(commentCall.url.searchParams.get('xsec_token'), 'tok123==')
   assert.equal(commentCall.init.headers['x-rap-param'], undefined)
   assert.ok(commentCall.init.headers['x-s'])
+})
+
+test('Xiaohongshu login verification requires a non-guest session and returns the nickname', async () => {
+  const calls = []
+  const verify = await verifyXhsLogin(xhsAccount.credential, async (input, init) => {
+    const url = new URL(input); calls.push({ url, init })
+    assert.equal(url.pathname, '/api/sns/web/v2/user/me')
+    assert.ok(init.headers['x-s'])
+    return Response.json({ code: 0, success: true, data: { guest: false, user_id: 'u-1', nickname: '小红书用户' } })
+  })
+  assert.equal(verify.username, '小红书用户')
+  await assert.rejects(verifyXhsLogin(xhsAccount.credential, async () => Response.json({ code: 0, success: true, data: { guest: true } })), /登录尚未完成/)
+  await assert.rejects(verifyXhsLogin(xhsAccount.credential, async () => Response.json({ code: -101, success: false })), /账号凭据无效或已过期/)
+  assert.equal(calls.length, 1)
 })
 
 test('Xiaohongshu enforces account cookies, read-only endpoints and friendly API errors', async () => {

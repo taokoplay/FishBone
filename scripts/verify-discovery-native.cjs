@@ -6,6 +6,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const http = require('node:http')
 const https = require('node:https')
 const { EventEmitter } = require('node:events')
 const { Readable } = require('node:stream')
@@ -774,16 +775,38 @@ async function until(label, read, ms = 20000) {
   assert.deepEqual(await sourcePage(), originalDemo)
   console.log('PASS 自定义页面布局：旧视图清理 / 网络卡片字段与顺序 / 隐藏参数 / 列表回退')
 
-  // Xiaohongshu is a signed online source: missing login fails before network, then a cookie account enables browse/search/detail.
+  // Xiaohongshu is a signed online source: missing login fails before network; a local login page exercises the built-in browser cookie capture.
   const xhsMissing = await ui("window.desktopApi.discovery.query({source:'red',kind:'list',chart:'推荐'}).then(() => '', (error) => error.message)")
   assert.match(xhsMissing, /需要登录账号/)
   assert.equal(requests.some((u) => u.includes('xiaohongshu')), false)
-  const xhsSaved = await ui("window.desktopApi.discovery.saveAccount({channel:'red',name:'小红书测试账号',kind:'cookie',value:'a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; web_session=session-1; webBuild=6.57.6'})")
-  assert.equal(xhsSaved.active.red != null, true)
+  const loginServer = http.createServer((_request, response) => {
+    setTimeout(() => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'set-cookie': ['a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; Path=/; Max-Age=3600', 'web_session=login-session-value; Path=/; Max-Age=3600'] })
+      response.end('<!doctype html><meta charset="utf-8"><title>登录测试</title><p>登录测试页面</p>')
+    }, 300)
+  })
+  await new Promise(resolve => loginServer.listen(0, '127.0.0.1', resolve))
+  const loginPort = loginServer.address().port
+  const xhsOriginalRule = (await state()).rules.find(r => r.id === 'red')
+  await mutate({ type: 'saveRule', rule: { ...xhsOriginalRule, auth: { ...xhsOriginalRule.auth, loginUrl: `http://127.0.0.1:${loginPort}/login` } } })
+  await wait(600) // let the discovery:changed reload settle before opening the account dialog
   await click('.db-nav[title="小红书"]')
+  await until('xhs no-account error', () => ui('document.querySelector(".db-error")?.innerText.includes("需要登录账号")'), 15000)
+  await click('.source-page-head .source-account-btn')
+  await until('xhs account modal', () => ui('!!document.querySelector(".dd-account-modal")'))
+  assert.ok(await ui('!!document.querySelector(".dd-account-modal [data-account-login=browser]")'), 'cookie sources offer built-in browser login')
+  await wait(600)
+  await shot('08d-discovery-xhs-browser-login')
+  await click('.dd-account-modal [data-account-login=browser]')
+  await until('xhs login window', () => BrowserWindow.getAllWindows().some(win => win !== main && (win.getTitle().includes('登录') || win.webContents.getURL().startsWith('http://127.0.0.1:'))), 15000)
+  await until('xhs browser account saved', async () => {
+    const accountsNow = await ui('window.desktopApi.discovery.accounts()')
+    return accountsNow.accounts.some(account => account.channel === 'red' && account.status === 'active')
+  }, 30000)
+  await until('xhs account modal closed after login', () => ui('!document.querySelector(".dd-account-modal")'), 15000)
   await until('xhs feed cards', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("如何搭建自己的设计素材库")'), 15000)
-  await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书测试账号")'), 15000)
-  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=/.test(r.headers.Cookie)), 'XHS feed is signed and uses the account cookie')
+  await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书账号")'), 15000)
+  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=abcdefghijklmnopqrstuvwxyz/.test(r.headers.Cookie) && /web_session=login-session-value/.test(r.headers.Cookie)), 'XHS feed is signed with the cookie captured by the built-in browser')
   await shot('08-discovery-xhs-feed')
   assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
   await setInput('.db-search input', '设计')
@@ -810,7 +833,10 @@ async function until(label, read, ms = 20000) {
   await click('.dd-head button[aria-label="关闭详情"]')
   await until('xhs drawer closed', () => ui('!document.querySelector(".dd-drawer")'), 15000)
   assert.deepEqual([...new Set(requests.map((u) => new URL(u).hostname))].sort(), ['api.github.com', 'edith.xiaohongshu.com', 'example.org'])
-  console.log('PASS 规则：三模块 / 对象不匹配拦截 / 保存回退 / 自定义域名拒绝与允许 / 小红书签名在线浏览');
+  await mutate({ type: 'saveRule', rule: xhsOriginalRule })
+  loginServer.closeAllConnections?.()
+  await new Promise(resolve => loginServer.close(resolve))
+  console.log('PASS 规则：三模块 / 对象不匹配拦截 / 保存回退 / 自定义域名拒绝与允许 / 小红书浏览器登录与签名在线浏览');
 
   // Settings → Integrations → Discovery rules reuses the complete rule manager and editor.
   await click('.fn-settings')

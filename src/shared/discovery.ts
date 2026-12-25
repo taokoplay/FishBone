@@ -52,6 +52,7 @@ export interface DiscoveryAccountInput {
   capabilities?: string[]; value?: string
 }
 export interface DiscoveryAccountState { accounts: DiscoveryAccountSummary[]; active: Record<string, string | null> }
+export interface DiscoveryLoginInput { channel: string; accountId?: string; name?: string; username?: string }
 export interface DiscoveryRule {
   id: string; name: string; icon?: string; type: DiscoveryType; version: string; enabled: boolean; interval: string; recipeVersion?: number
   domain: string; apiDomain: string; linkPatterns: string[]; path: string; request: DiscoveryRequest; searchRequest?: DiscoveryRequest
@@ -87,6 +88,8 @@ export interface DiscoveryApi {
   onChanged(listener:()=>void):()=>void
   accounts():Promise<DiscoveryAccountState>
   saveAccount(input:DiscoveryAccountInput):Promise<DiscoveryAccountState>
+  /** Open an isolated browser window, capture the signed-in cookie and save it as an account. */
+  loginAccount(input:DiscoveryLoginInput):Promise<DiscoveryAccountState | null>
   removeAccount(id:string):Promise<DiscoveryAccountState>
   selectAccount(channel:string,id:string|null):Promise<DiscoveryAccountState>
 }

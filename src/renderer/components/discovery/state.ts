@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryAction, DiscoveryItem, DiscoveryParamValues, DiscoveryQuery, DiscoveryState, DiscoveryView } from '../../../shared/discovery'
+import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryAction, DiscoveryItem, DiscoveryLoginInput, DiscoveryParamValues, DiscoveryQuery, DiscoveryState, DiscoveryView } from '../../../shared/discovery'
 import { discoveryParamDefaults } from '../../../shared/discovery-params'
 import { clearSavedAppsCountryPreference, savedAppsCountryParam, savedAppsRuleCountry } from '../collections/saved-apps/store'
 import { rememberedParams, saveParamPreferences } from './paramPreferences'
@@ -82,6 +82,11 @@ export function useDiscovery(active: boolean) {
     setAccountState(next)
     return next
   }, [])
+  const loginAccount = useCallback(async (input: DiscoveryLoginInput) => {
+    const next = await api().loginAccount(input)
+    if (next) setAccountState(next)
+    return next
+  }, [])
   const removeAccount = useCallback(async (id: string) => {
     const next = await api().removeAccount(id)
     setAccountState(next)
@@ -134,5 +139,5 @@ export function useDiscovery(active: boolean) {
     }
     toast(t(count===list.length?'refreshSuccess':'refreshSome', {count,errors:list.length-count}))
   }
-  return {view,setView,state,error,mutate,query,refresh,reload,paramValues,selectParam,accountState,saveAccount,removeAccount,selectAccount}
+  return {view,setView,state,error,mutate,query,refresh,reload,paramValues,selectParam,accountState,saveAccount,loginAccount,removeAccount,selectAccount}
 }

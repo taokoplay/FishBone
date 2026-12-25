@@ -27,7 +27,9 @@ import { DiscoveryService } from './discovery/service'
 import { DiscoveryAccountStore } from './discovery/accounts'
 import { createDiscoveryAccountCipher } from './discovery/account-cipher'
 import { DiscoveryIconCache } from './discovery/icon-cache'
-import type { DiscoveryAccountInput, DiscoveryAction, DiscoveryParamValues, DiscoveryQuery, DiscoveryRule } from '../shared/discovery'
+import { openCookieLoginWindow } from './discovery/login-window'
+import { isXhsLoginUrl, verifyXhsLogin } from './discovery/xiaohongshu'
+import type { DiscoveryAccountInput, DiscoveryAction, DiscoveryLoginInput, DiscoveryParamValues, DiscoveryQuery, DiscoveryRule } from '../shared/discovery'
 import { SavedAppImages } from './appstore/app-images'
 import { TranslateService } from './appstore/translate'
 import type { SavedAppChartType, SavedAppImportItem, SavedAppReviewSort } from '../shared/saved-apps'
@@ -538,6 +540,29 @@ function registerIpc(): void {
   ipcMain.handle('discovery:cancel', (event, id: string) => { authorizeDiscovery(event); discovery.cancel(id) })
   ipcMain.handle('discovery:accounts', event => { authorizeDiscovery(event); return discovery.accountState() })
   ipcMain.handle('discovery:save-account', (event, input: DiscoveryAccountInput) => { authorizeDiscovery(event); return discovery.saveAccount(input) })
+  ipcMain.handle('discovery:login-account', async (event, input: DiscoveryLoginInput) => {
+    authorizeDiscovery(event)
+    if (!input || typeof input.channel !== 'string' || !input.channel || (input.name !== undefined && typeof input.name !== 'string')
+      || (input.username !== undefined && typeof input.username !== 'string') || (input.accountId !== undefined && typeof input.accountId !== 'string')) {
+      throw new Error('账号登录参数无效')
+    }
+    const rule = discovery.state().rules.find(item => item.id === input.channel)
+    if (!rule?.auth || rule.auth.type !== 'cookie' || !rule.auth.loginUrl) throw new Error('该来源不支持内置浏览器登录')
+    const existing = input.accountId ? discovery.accountState().accounts.find(account => account.id === input.accountId) : undefined
+    if (input.accountId && (!existing || existing.channel !== rule.id)) throw new Error('账号与来源不匹配')
+    const captured = await openCookieLoginWindow({
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+      rule, title: `${nativeT('discoveryLoginTitle')} · ${rule.name}`, timeoutMs: 5 * 60 * 1000,
+      verify: isXhsLoginUrl(rule.auth.loginUrl) ? verifyXhsLogin : undefined,
+    })
+    if (!captured) return null
+    const name = (input.name?.trim() || existing?.name || captured.username || rule.auth.label || rule.name).slice(0, 64)
+    const username = (input.username?.trim() || existing?.username || captured.username || '').slice(0, 80)
+    return discovery.saveAccount({
+      ...(existing ? { id: existing.id } : {}), channel: rule.id, name,
+      ...(username ? { username } : {}), kind: 'cookie', value: captured.cookie,
+    })
+  })
   ipcMain.handle('discovery:remove-account', (event, id: string) => { authorizeDiscovery(event); return discovery.removeAccount(id) })
   ipcMain.handle('discovery:select-account', (event, channel: string, id: string | null) => { authorizeDiscovery(event); return discovery.selectAccount(channel, id) })
 

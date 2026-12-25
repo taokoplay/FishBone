@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { IconCheck, IconChevronDown, IconExternalLink, IconLock, IconPencil, IconPlus, IconTrash, IconUser } from '@tabler/icons-react'
-import type { DiscoveryAccountInput, DiscoveryAccountSummary, DiscoveryRule } from '../../../shared/discovery'
+import { IconCheck, IconChevronDown, IconExternalLink, IconLock, IconPencil, IconPlus, IconTrash, IconUser, IconWorld } from '@tabler/icons-react'
+import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryAccountSummary, DiscoveryLoginInput, DiscoveryRule } from '../../../shared/discovery'
 import { discoveryBrowserT as t } from '../../messages/discoveryBrowser'
 import { useLocale } from '../../use-locale'
 import { Modal } from '../Modal'
@@ -24,6 +24,7 @@ export interface AccountControlProps {
   activeId: string | null
   onSelect: (channel: string, id: string | null) => Promise<unknown>
   onSave: (input: DiscoveryAccountInput) => Promise<unknown>
+  onLogin: (input: DiscoveryLoginInput) => Promise<DiscoveryAccountState | null>
   onRemove: (id: string) => Promise<unknown>
   /** Account-scoped views rendered inside this account menu instead of the public tab bar. */
   modules?: AccountMenuModule[]
@@ -35,7 +36,7 @@ function statusText(account: DiscoveryAccountSummary): string {
   return ''
 }
 
-export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onRemove, modules = [] }: AccountControlProps) {
+export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onLogin, onRemove, modules = [] }: AccountControlProps) {
   useLocale()
   const auth = rule.auth
   const [open, setOpen] = useState(false)
@@ -44,12 +45,14 @@ export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onR
   const [username, setUsername] = useState('')
   const [credential, setCredential] = useState('')
   const [saving, setSaving] = useState(false)
+  const [browserBusy, setBrowserBusy] = useState(false)
   const [error, setError] = useState('')
   if (!auth) return null
   const active = accounts.find(account => account.id === activeId)
   const activeModule = modules.find(module => module.active)
   const triggerText = active ? (activeModule ? `${active.name} · ${activeModule.label}` : active.name) : t('account')
   const kindLabel = auth.type === 'cookie' ? t('accountCookie') : t('accountToken')
+  const canBrowserLogin = auth.type === 'cookie' && !!auth.loginUrl && !!auth.cookieNames?.length
 
   function beginNew() {
     setEditing('new'); setName(''); setUsername(''); setCredential(''); setError('')
@@ -86,6 +89,27 @@ export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onR
     } catch (cause) { setError(describeError(cause)) }
     finally { setSaving(false) }
   }
+  async function browserLogin() {
+    if (browserBusy || !canBrowserLogin) return
+    const editingAccount = editing && editing !== 'new' ? editing : undefined
+    // Leave the name empty when the user has not entered one; main will prefer the signed-in nickname.
+    const accountName = name.trim() || editingAccount?.name || ''
+    const accountUsername = username.trim() || editingAccount?.username || ''
+    setBrowserBusy(true); setError('')
+    try {
+      const next = await onLogin({
+        channel: rule.id,
+        ...(editingAccount ? { accountId: editingAccount.id } : {}),
+        ...(accountName ? { name: accountName } : {}),
+        ...(accountUsername ? { username: accountUsername } : {}),
+      })
+      if (!next) return
+      setOpen(false); setEditing(null); setCredential(''); setError('')
+      toast(t('accountSaved'))
+    } catch (cause) { setError(describeError(cause)) }
+    finally { setBrowserBusy(false) }
+  }
+
   async function remove(account: DiscoveryAccountSummary) {
     const confirmed = await confirmDialog({ title: t('accountRemoveConfirm', { name: account.name }), message: t('accountRemoveHint'), confirmLabel: t('accountRemove'), danger: true })
     if (!confirmed) return
@@ -156,8 +180,11 @@ export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onR
       <div className="dd-account-modal">
         <div className="dd-account-intro-row">
           <p className="dd-account-intro">{t(auth.required ? 'accountHintRequired' : 'accountHint')}</p>
-          {auth.loginUrl && <button type="button" className="dd-account-login" onClick={() => void window.desktopApi.app.openUrl(auth.loginUrl!)}><IconExternalLink size={14} />{t('accountLogin')}</button>}
+          {canBrowserLogin
+            ? <button type="button" className="dd-account-login" data-account-login="browser" title={t('accountBrowserLoginHint')} disabled={browserBusy} onClick={() => void browserLogin()}><IconWorld size={14} />{browserBusy ? t('accountBrowserLoginWaiting') : t('accountBrowserLogin')}</button>
+            : auth.loginUrl && <button type="button" className="dd-account-login" onClick={() => void window.desktopApi.app.openUrl(auth.loginUrl!)}><IconExternalLink size={14} />{t('accountLogin')}</button>}
         </div>
+        {canBrowserLogin && <p className="dd-meta dd-account-browser-hint">{t('accountBrowserLoginHint')}</p>}
         {accounts.length > 0 && <div className="dd-account-section-head"><strong>{t('accountSavedCount', { count: accounts.length })}</strong></div>}
         <div className="dd-account-list">
           {accounts.map(account => {

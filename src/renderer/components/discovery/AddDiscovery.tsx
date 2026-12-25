@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { IconBrandAppstore, IconCheck, IconChevronRight, IconLink, IconPlus, IconSearch } from '@tabler/icons-react'
-import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryItem, DiscoveryMutate, DiscoveryQuery, DiscoveryQueryFn, DiscoveryState } from '../../../shared/discovery'
+import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryItem, DiscoveryLoginInput, DiscoveryMutate, DiscoveryQuery, DiscoveryQueryFn, DiscoveryState } from '../../../shared/discovery'
 import { matchLink } from '../../../shared/discovery-engine'
 import { discoveryBrowserT as browserT, discoveryLabel } from '../../messages/discoveryBrowser'
 import { discoveryDetailT as t } from '../../messages/discoveryDetail'
@@ -17,12 +17,13 @@ interface AddProps {
   state: DiscoveryState; query: DiscoveryQueryFn; mutate: DiscoveryMutate; sourceId?: string
   accountState: DiscoveryAccountState
   saveAccount: (input: DiscoveryAccountInput) => Promise<unknown>
+  loginAccount: (input: DiscoveryLoginInput) => Promise<DiscoveryAccountState | null>
   removeAccount: (id: string) => Promise<unknown>
   selectAccount: (channel: string, id: string | null) => Promise<unknown>
   onClose: () => void; onOpen: (item: DiscoveryItem) => void; onApple: () => void
 }
 
-export function AddDiscovery({ state, query, mutate, sourceId, accountState, saveAccount, removeAccount, selectAccount, onClose, onOpen, onApple }: AddProps) {
+export function AddDiscovery({ state, query, mutate, sourceId, accountState, saveAccount, loginAccount, removeAccount, selectAccount, onClose, onOpen, onApple }: AddProps) {
   useLocale()
   const [search, setSearch] = useState(false)
   const [input, setInput] = useState('')
@@ -96,7 +97,7 @@ export function AddDiscovery({ state, query, mutate, sourceId, accountState, sav
         <span className="dd-meta">{browserT('accountConfigHint')}</span>
       </div>
       <AccountControl key={accountRule.id} rule={accountRule} accounts={accountRuleAccounts} activeId={accountRuleActive}
-        onSelect={selectAccount} onSave={saveAccount} onRemove={removeAccount} />
+        onSelect={selectAccount} onSave={saveAccount} onLogin={loginAccount} onRemove={removeAccount} />
     </section>}
     {!search && !value && <div className="dd-formats">
       <div className="dd-meta">{t(enabled.length ? 'formats' : 'noSites')}</div>

@@ -26,6 +26,7 @@ const catalog = {
   openApi: ["OpenAPI 文档", "OpenAPI document"],
   invalidSender: ["来源无效", "Invalid request source"],
   discoveryAllow: ["允许访问这个站点？", "Allow access to this site?"],
+  discoveryLoginTitle: ["登录账号", "Sign in"],
   discoveryOnce: ["本次使用期间允许", "Allow for this session"],
   discoveryDeny: ["取消", "Cancel"],
   localUser: ["本机用户", "Local user"],
