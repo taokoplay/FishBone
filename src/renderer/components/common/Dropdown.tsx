@@ -1,5 +1,7 @@
 import { taskT } from '../../messages/tasks'
 import { Fragment, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode, type MutableRefObject } from 'react'
+import { IconCheck } from '@tabler/icons-react'
+import './dropdown.css'
 import { Popover } from './Popover'
 import { useArmedAction } from './useArmedAction'
 
@@ -29,6 +31,8 @@ export interface DropdownItem {
   disabled?: boolean
   /** 已选中（多选菜单高亮当前勾选项） */
   checked?: boolean
+  /** 在行尾显示勾选位；配合 checked 使用，未选中时也占位以保持对齐 */
+  checkRight?: boolean
   onSelect(): void
 }
 
@@ -143,6 +147,7 @@ export function Dropdown({
                     <span className="dropdown-item-label">{armed ? item.confirmLabel : item.label}</span>
                   ) : (armed ? item.confirmLabel : item.label)}
                   {item.count !== undefined && <span className="dropdown-item-count">{item.count}</span>}
+                  {item.checkRight && <span className="dropdown-item-check" data-checked={item.checked ? 'true' : undefined} aria-hidden={!item.checked}>{item.checked && <IconCheck size={14} />}</span>}
                 </button>
                 {item.note && <div className="menu-note">{item.note}</div>}
               </Fragment>

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { IconAdjustmentsHorizontal, IconCheck, IconChevronDown, IconLayoutGrid, IconLayoutList, IconPlus } from '@tabler/icons-react'
+import { IconAdjustmentsHorizontal, IconChevronDown, IconLayoutGrid, IconLayoutList, IconPlus } from '@tabler/icons-react'
 import type { DiscoveryPage, DiscoveryPageTool, DiscoveryRule } from '../../../shared/discovery'
 import { discoveryBrowserT as t, discoveryLabel } from '../../messages/discoveryBrowser'
 import { Dropdown } from '../common/Dropdown'
@@ -64,8 +64,7 @@ interface ChoiceProps {
 function ChoiceMenu({ items, value, onChange, categories }: ChoiceProps & { categories?: boolean }) {
   const label = items.find(item => item.value === value)?.label || t(categories ? 'categories' : 'charts')
   return <Dropdown width={210} maxHeight={320} items={items.map(item => ({
-    key: item.value, label: item.label, checked: item.value === value, title: item.label,
-    icon: <IconCheck size={14} style={{ visibility: item.value === value ? 'visible' : 'hidden' }} />,
+    key: item.value, label: item.label, checked: item.value === value, checkRight: true, title: item.label,
     onSelect: () => onChange(item.value),
   }))} trigger={<button type="button" title={label} className="db-btn source-choice-menu">
     {categories && <IconLayoutGrid size={14} />}<span className="db-clip">{label}</span><IconChevronDown size={14} />

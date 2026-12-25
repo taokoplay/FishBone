@@ -56,7 +56,7 @@ function timeLabel(value?: string, clock = false) {
 }
 
 function option(key: string, label: string, checked: boolean, onSelect: () => void): DropdownItem {
-  return { key, label, title: label, checked, onSelect, icon: <IconCheck size={15} style={{ visibility: checked ? 'visible' : 'hidden' }} /> }
+  return { key, label, title: label, checked, checkRight: true, onSelect }
 }
 
 function SourceTag({ item, name, icon }: { item: DiscoveryItem; name: string; icon?: string }) {

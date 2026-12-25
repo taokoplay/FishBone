@@ -1,0 +1,12 @@
+/* Shared Dropdown right-side checked slot (kept separate from the global sheet). */
+.dropdown-item-check {
+  flex: none;
+  margin-inline-start: auto;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+}
+.dropdown-item-count + .dropdown-item-check { margin-inline-start: 2px; }

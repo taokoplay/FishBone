@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { IconCheck, IconChevronDown, IconExternalLink, IconLock, IconPencil, IconPlus, IconTrash, IconUser, IconWorld } from '@tabler/icons-react'
+import { IconChevronDown, IconExternalLink, IconLock, IconPencil, IconPlus, IconTrash, IconUser, IconWorld } from '@tabler/icons-react'
 import type { DiscoveryAccountInput, DiscoveryAccountState, DiscoveryAccountSummary, DiscoveryLoginInput, DiscoveryRule } from '../../../shared/discovery'
 import { discoveryBrowserT as t } from '../../messages/discoveryBrowser'
 import { useLocale } from '../../use-locale'
@@ -124,9 +124,8 @@ export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onL
     <IconUser size={14} /><span className="db-clip">{triggerText}</span><IconChevronDown size={14} />
   </button>
   const items: DropdownItem[] = modules.map((module, i) => ({
-    key: module.key, label: module.label, checked: module.active,
+    key: module.key, label: module.label, checked: module.active, checkRight: true,
     sectionLabel: i === 0 ? t('accountModules') : undefined,
-    icon: module.active ? <IconCheck size={14} /> : undefined,
     onSelect: module.onSelect,
   }))
   const form = editing && <form className="dd-account-form" onSubmit={submit}>
