@@ -91,6 +91,40 @@ test('media cache: auto-download, local range serving, restart and validation', 
   } finally { cleanup() }
 })
 
+test('media cache: reports byte progress while downloading', async () => {
+  const { db, root, cleanup } = freshDb()
+  try {
+    const third = Math.ceil(IMAGE.length / 3)
+    const chunks = [IMAGE.subarray(0, third), IMAGE.subarray(third, third * 2), IMAGE.subarray(third * 2)]
+    const fetchImpl = async () => {
+      const body = new ReadableStream({
+        async start(controller) {
+          for (let index = 0; index < chunks.length; index++) {
+            if (index) await new Promise(resolve => setTimeout(resolve, 110))
+            controller.enqueue(new Uint8Array(chunks[index]))
+          }
+          controller.close()
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(IMAGE.length) } })
+    }
+    const cache = new DiscoveryMediaCache(root, db.discovery, fetchImpl)
+    const events = []
+    const result = await cache.cache({ uid: 'red:note:progress-1', title: 'Progress', media: [{ slot: 'image-0', kind: 'image', url: IMAGE_URL }] }, update => events.push(update))
+    assert.equal(result.failed.length, 0)
+    assert.ok(events.length >= 2, 'emits progress events')
+    assert.equal(events[0].totalFiles, 1)
+    assert.equal(events[0].percent, 0)
+    assert.ok(events.some(event => event.percent > 0 && event.percent < 100), 'emits an intermediate byte percentage')
+    assert.ok(events.some(event => event.receivedBytes > 0 && event.receivedBytes < IMAGE.length), 'emits partial byte counts')
+    assert.equal(events.at(-1).percent, 100)
+    assert.equal(events.at(-1).completedFiles, 1)
+    assert.equal(events.at(-1).receivedBytes, IMAGE.length)
+    assert.equal(events.at(-1).totalBytes, IMAGE.length)
+    for (let index = 1; index < events.length; index++) assert.ok(events[index].percent >= events[index - 1].percent, 'progress never goes backwards')
+  } finally { cleanup() }
+})
+
 test('discovery service: durable article snapshots beat expiry and refresh with force', async () => {
   const { db, root, cleanup } = freshDb()
   const service = { current: null }

@@ -29,6 +29,16 @@ export interface DiscoveryCacheMediaResult {
   failed: string[]
 }
 
+/** Main-process progress while a cache request is running. Percent is 100 only after every slot finishes. */
+export interface DiscoveryCacheProgress {
+  uid: string
+  totalFiles: number
+  completedFiles: number
+  receivedBytes: number
+  totalBytes: number | null
+  percent: number
+}
+
 /** Persisted under db_discovery(section = 'media'). Paths stay relative to the cache root. */
 export interface DiscoveryMediaCacheSlot {
   kind: 'image' | 'video'

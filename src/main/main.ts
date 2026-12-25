@@ -574,7 +574,12 @@ function registerIpc(): void {
     return downloadDiscoveryMedia(input, BrowserWindow.fromWebContents(event.sender) ?? mainWindow)
   })
   ipcMain.handle('discovery:media-cache-lookup', (event, input) => { authorizeDiscovery(event); return discoveryMedia.lookup(input) })
-  ipcMain.handle('discovery:cache-media', (event, input) => { authorizeDiscovery(event); return discoveryMedia.cache(input) })
+  ipcMain.handle('discovery:cache-media', (event, input) => {
+    authorizeDiscovery(event)
+    return discoveryMedia.cache(input, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send('discovery:cache-progress', progress)
+    })
+  })
   ipcMain.handle('discovery:open-media-cache', async (event, uid?: string) => {
     authorizeDiscovery(event)
     const folder = discoveryMedia.folderPath(uid)

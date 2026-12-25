@@ -191,6 +191,11 @@ const api: DesktopApi = {
     lookupMediaCache: input => ipcRenderer.invoke('discovery:media-cache-lookup', input),
     cacheMedia: input => ipcRenderer.invoke('discovery:cache-media', input),
     openMediaCache: uid => ipcRenderer.invoke('discovery:open-media-cache', uid),
+    onCacheProgress: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, progress: Parameters<typeof callback>[0]) => callback(progress)
+      ipcRenderer.on('discovery:cache-progress', listener)
+      return () => { ipcRenderer.removeListener('discovery:cache-progress', listener) }
+    },
     removeAccount: id => ipcRenderer.invoke('discovery:remove-account', id),
     selectAccount: (channel, id) => ipcRenderer.invoke('discovery:select-account', channel, id),
     onChanged: callback => {

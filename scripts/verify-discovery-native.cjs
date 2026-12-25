@@ -170,14 +170,31 @@ app.whenReady().then(async () => {
     done({ cancel: true })
   })
 })
+// Cache downloads run through the main-process fetch stub. Stream them slowly so the renderer's byte progress is observable.
+function mediaFetchResponse(buffer, type, slow) {
+  const headers = { 'content-type': type, 'content-length': String(buffer.length) }
+  if (!slow) return new Response(buffer, { status: 200, headers })
+  const chunkSize = Math.max(1, Math.ceil(buffer.length / 12))
+  const body = new ReadableStream({
+    async start(controller) {
+      for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+        await wait(80)
+        controller.enqueue(new Uint8Array(buffer.subarray(offset, offset + chunkSize)))
+      }
+      controller.close()
+    },
+  })
+  return new Response(body, { status: 200, headers })
+}
 const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {
   const url = String(input)
   if (/^https?:\/\/[^/]*xhscdn\.com\//i.test(url)) {
     xhsMediaFetches.push(url)
-    if (url.includes('video')) return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')), { status: 200, headers: { 'content-type': 'video/mp4' } }))
+    const slow = !!(init && init.headers)
+    if (url.includes('video')) return Promise.resolve(mediaFetchResponse(fs.readFileSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')), 'video/mp4', slow))
     const file = url.includes('avatar') ? 'xhs-avatar.png' : url.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
-    return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', file)), { status: 200, headers: { 'content-type': 'image/png' } }))
+    return Promise.resolve(mediaFetchResponse(fs.readFileSync(path.join(__dirname, 'fixtures', file)), 'image/png', slow))
   }
   return originalFetch(input, init)
 }
@@ -875,19 +892,27 @@ async function until(label, read, ms = 20000) {
   await click('.db-xhs-card .db-open')
   await until('xhs image detail', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   await until('xhs article images', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.complete && img.naturalWidth>0) })()'), 15000)
-  await until('xhs image cache complete', () => ui('document.querySelector(".dd-drawer .dd-cache-line")?.dataset.cacheState === "cached"'), 20000)
-  await until('xhs cached images use local protocol', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.src.startsWith("fishbone-media://discovery-media/") && img.complete && img.naturalWidth>0) })()'), 15000)
-  assert.equal(openDialogResult, null, 'auto-cache does not open a folder picker')
-  assert.deepEqual(cachedMediaFiles().filter(f => f.name.startsWith('image-')).map(f => f.size).sort((a, b) => a - b), [fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-2.png')).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-1.png')).size].sort((a, b) => a - b), 'opening detail auto-caches both images with original bytes')
-  await until('previous toast cleared before cached shot', () => ui('!document.querySelector(".toast-item")'), 6000)
-  await shot('08b0-discovery-xhs-media-cached')
+  await until('xhs image cache ready', () => ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const btn=document.querySelector(".dd-drawer .dd-cache-button"); return bar?.dataset.cacheState === "ready" && btn?.innerText.trim() === "立即缓存" && btn.disabled === false })()'), 15000)
+  assert.equal(cachedMediaFiles().length, 0, 'opening the detail alone does not download media')
+  assert.equal(openDialogResult, null, 'the cache control does not open a folder picker')
+  assert.equal(await ui('!!document.querySelector(".dd-article-download-all, .dd-image-download, .dd-article-extra .dd-article-download")'), false, 'manual download controls are replaced by the cache action')
+  assert.ok(await ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const stats=document.querySelector(".dd-drawer .dd-stats"); return !!bar && !!stats && !!(stats.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING) && !document.querySelector(".dd-article-media .dd-cache-bar") })()'), 'cache button sits at the bottom of the detail body')
+  assert.ok(await ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar").getBoundingClientRect(); const foot=document.querySelector(".dd-drawer .dd-foot").getBoundingClientRect(); return bar.top >= 0 && bar.bottom <= foot.top + 1 && bar.bottom - bar.top > 20 })()'), 'bottom cache control is visible above the drawer footer instead of being clipped')
+  await until('previous toast cleared before cache-ready shot', () => ui('!document.querySelector(".toast-item")'), 6000)
+  await shot('08b-discovery-xhs-detail')
+  await click('.dd-cache-button')
+  await until('xhs image cache progress shown', () => ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const progress=bar?.querySelector(".dd-cache-progress"); const value=Number(progress?.getAttribute("aria-valuenow")); return bar?.dataset.cacheState === "caching" && !!progress && value > 0 && value < 100 })()'), 10000)
+  assert.ok(await ui('document.querySelector(".dd-drawer .dd-cache-button")?.innerText.includes("缓存中") && document.querySelector(".dd-drawer .dd-cache-button").disabled === true'), 'the cache button shows progress and is disabled while caching')
+  await shot('08b0-discovery-xhs-caching')
+  await until('xhs image cache complete', () => ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const btn=document.querySelector(".dd-drawer .dd-cache-button"); const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return bar?.dataset.cacheState === "cached" && btn?.innerText.trim() === "已缓存" && btn.disabled === true && imgs.length===2 && imgs.every(img=>img.src.startsWith("fishbone-media://discovery-media/") && img.complete && img.naturalWidth>0) })()'), 20000)
+  assert.deepEqual(cachedMediaFiles().filter(f => f.name.startsWith('image-')).map(f => f.size).sort((a, b) => a - b), [fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-2.png')).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-1.png')).size].sort((a, b) => a - b), 'clicking cache stores both images with original bytes')
+  await shot('08b0a-discovery-xhs-media-cached')
   assert.deepEqual(await ui('[...document.querySelectorAll(".dd-drawer .dd-tabs button")].map(n=>n.innerText.trim())'), ['内容', '评论', '作者'], 'XHS detail exposes article, comments and author blocks')
   assert.match(await text('.dd-topics'), /#设计/)
   assert.match(await text('.dd-stats'), /1\.2万/)
   assert.match(await text('.dd-article-meta'), /2026-01-01 00:00/)
   assert.match(await text('.dd-article-meta'), /上海/)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-feed-token') && r.body.includes('67fca12045')), 'feed detail request carries note token and id')
-  await shot('08b-discovery-xhs-detail')
   // Image click reuses the shared project MediaLightbox and portals it to the document body.
   await click('.dd-image-open')
   await until('xhs shared lightbox', () => ui('(() => { const box = document.querySelector("body > .ins-lightbox"); const img = box?.querySelector("img"); return !!img && img.complete && img.naturalWidth > 0 })()'), 15000)
@@ -901,16 +926,7 @@ async function until(label, read, ms = 20000) {
   await until('xhs shared lightbox reopened', () => ui('!!document.querySelector("body > .ins-lightbox img")'), 15000)
   await click('.ins-lightbox')
   await until('xhs lightbox clicked closed', () => ui('!document.querySelector(".ins-lightbox") && !!document.querySelector(".dd-drawer")'), 15000)
-  const downloadDir = path.join(tmp, 'xhs-downloads')
-  fs.mkdirSync(downloadDir, { recursive: true })
-  openDialogResult = { canceled: false, filePaths: [downloadDir] }
-  await click('.dd-article-download-all')
-  await until('xhs image downloads', () => fs.readdirSync(downloadDir).filter(name => name.endsWith('.png')).length === 2, 20000)
-  const imageSizes = fs.readdirSync(downloadDir).filter(name => name.endsWith('.png')).map(name => fs.statSync(path.join(downloadDir, name)).size).sort((a, b) => a - b)
-  assert.deepEqual(imageSizes, [fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-2.png')).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-cover-1.png')).size].sort((a, b) => a - b), 'download all saves both article images with fixture bytes')
-  await until('xhs download result', () => ui('!!document.querySelector(".dd-download-result") && document.querySelector(".dd-download-result").innerText.includes("已下载")'), 10000)
-  await shot('08b2-discovery-xhs-download')
-  openDialogResult = null
+  assert.equal(await ui('!!document.querySelector(".dd-article-download-all, .dd-image-download, .dd-article-extra .dd-article-download")'), false, 'the detail exposes no manual download button after caching')
   // Outside-click close: clicks inside the drawer and on its resize grip keep it open; clicking the page closes it.
   for (const selector of ['.dd-hero h2', '.task-drawer-grip', '.dd-article-text']) {
     await ui('document.querySelector(' + JSON.stringify(selector) + ').dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 }))')
@@ -924,11 +940,10 @@ async function until(label, read, ms = 20000) {
   const xhsImageUid = 'red:note:67fca12045'
   const feedBeforeReopen = xhsRequests.filter(r => r.url.endsWith('/api/sns/web/v1/feed')).length
   await click('.db-xhs-card .db-open')
-  await until('xhs cached detail reopened', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 10000)
+  await until('xhs cached detail reopened with cached state', () => ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const btn=document.querySelector(".dd-drawer .dd-cache-button"); return document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文") && bar?.dataset.cacheState === "cached" && btn?.innerText.trim() === "已缓存" && btn.disabled === true })()'), 10000)
   await until('xhs cached images reopened locally', () => ui('(() => { const imgs=[...document.querySelectorAll(".dd-image-tile img")]; return imgs.length===2 && imgs.every(img=>img.src.startsWith("fishbone-media://discovery-media/") && img.complete && img.naturalWidth>0) })()'), 15000)
   assert.equal(xhsRequests.filter(r => r.url.endsWith('/api/sns/web/v1/feed')).length, feedBeforeReopen, 'reopening a cached detail does not refetch the feed API')
   assert.match(await text('.dd-query'), /缓存/, 'reopened detail reports its cached state')
-  await until('download toast cleared before cached shot', () => ui('!document.querySelector(".toast-item")'), 6000)
   await shot('08b2b-discovery-xhs-cached-detail')
   // Saving pins the cache; removing the favorite drops the files and cached result together.
   await click('.dd-foot .btn-primary')
@@ -950,10 +965,16 @@ async function until(label, read, ms = 20000) {
   await click('.db-xhs-card .db-open')
   await until('xhs video detail', () => ui('!!document.querySelector(".dd-drawer video.dd-video") && document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   await until('xhs video metadata', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return !!v && v.readyState >= 1 && v.duration > 1 })()'), 20000)
-  await until('xhs video cache complete', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); const line=document.querySelector(".dd-drawer .dd-cache-line"); return !!v && line?.dataset.cacheState === "cached" && v.src.startsWith("fishbone-media://discovery-media/") && v.readyState >= 1 && v.duration > 1 })()'), 30000)
+  await until('xhs video cache ready', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const btn=document.querySelector(".dd-drawer .dd-cache-button"); return !!v && v.readyState >= 1 && v.duration > 1 && bar?.dataset.cacheState === "ready" && btn?.innerText.trim() === "立即缓存" && btn.disabled === false })()'), 15000)
+  assert.equal(cachedMediaFiles().length, 0, 'opening the video detail does not auto-cache')
+  assert.equal(xhsMediaFetches.some(url => new URL(url).pathname.endsWith('/stream/xhs-video.mp4')), false, 'video is not downloaded before clicking cache')
+  await click('.dd-cache-button')
+  await until('xhs video cache progress shown', () => ui('(() => { const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const progress=bar?.querySelector(".dd-cache-progress"); const value=Number(progress?.getAttribute("aria-valuenow")); return bar?.dataset.cacheState === "caching" && !!progress && value > 0 && value < 100 })()'), 10000)
+  await shot('08b3a-discovery-xhs-video-caching')
+  await until('xhs video cache complete', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); const bar=document.querySelector(".dd-drawer .dd-cache-bar"); const btn=document.querySelector(".dd-drawer .dd-cache-button"); return !!v && bar?.dataset.cacheState === "cached" && btn?.innerText.trim() === "已缓存" && btn.disabled === true && v.src.startsWith("fishbone-media://discovery-media/") && v.readyState >= 1 && v.duration > 1 })()'), 30000)
   assert.ok(xhsMediaFetches.some(url => new URL(url).pathname.endsWith('/stream/xhs-video.mp4')), 'video selector picks the progressive EF4 mp4 for caching, not the fmp4 segment')
   assert.ok(xhsMediaFetches.every(url => !url.includes('.m4s')), 'fmp4 segments are never fetched')
-  assert.equal(cachedMediaFiles().filter(file => file.name === 'video-0.mp4').length, 1, 'opening the video detail auto-caches the mp4')
+  assert.equal(cachedMediaFiles().filter(file => file.name === 'video-0.mp4').length, 1, 'clicking cache stores the video mp4')
   assert.equal(cachedMediaFiles().find(file => file.name === 'video-0.mp4').size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')).size, 'cached video matches fixture bytes')
   await ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); v.muted = true; v.currentTime = 0.8 })()')
   await until('xhs cached video seek', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return v.currentTime >= 0.79 && !v.error })()'), 10000)
@@ -967,14 +988,6 @@ async function until(label, read, ms = 20000) {
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the search note token and id')
   await until('favorite toast cleared before video shot', () => ui('!document.querySelector(".toast-item")'), 6000)
   await shot('08b3-discovery-xhs-video-detail')
-  const videoDir = path.join(tmp, 'xhs-video-download')
-  fs.mkdirSync(videoDir, { recursive: true })
-  openDialogResult = { canceled: false, filePaths: [videoDir] }
-  await click('.dd-article-download-all')
-  await until('xhs video download', () => fs.readdirSync(videoDir).some(name => name.endsWith('.mp4')), 20000)
-  const videoFile = path.join(videoDir, fs.readdirSync(videoDir).find(name => name.endsWith('.mp4')))
-  assert.equal(fs.statSync(videoFile).size, fs.statSync(path.join(__dirname, 'fixtures', 'xhs-video.mp4')).size, 'downloaded video matches fixture bytes')
-  openDialogResult = null
   await clickText('.dd-drawer .dd-tabs button', '评论')
   await until('xhs comments', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("这套分类方法很实用")'), 15000)
   await shot('08c-discovery-xhs-comments')

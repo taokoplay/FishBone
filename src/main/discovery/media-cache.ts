@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 import type { DiscoveryRepository } from './repository'
 import { secureDiscoveryMediaUrl } from '../../shared/discovery-media'
 import type {
-  DiscoveryCacheMediaInput, DiscoveryCacheMediaResult, DiscoveryCachedMediaFile,
+  DiscoveryCacheMediaInput, DiscoveryCacheMediaResult, DiscoveryCacheProgress, DiscoveryCachedMediaFile,
   DiscoveryMediaCacheRecord, DiscoveryMediaCacheSlot, DiscoveryMediaDescriptor,
 } from '../../shared/discovery-cache'
 
@@ -28,6 +28,9 @@ const EXT_MIME: Record<string, string> = {
 const MEDIA_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'mp4', 'mov', 'webm'] as const
 
 interface CleanInput { uid: string; title: string; media: DiscoveryMediaDescriptor[] }
+type CacheProgressListener = (progress: DiscoveryCacheProgress) => void
+interface PendingCache { key: string; promise: Promise<DiscoveryCacheMediaResult>; listeners: Set<CacheProgressListener>; last?: DiscoveryCacheProgress }
+interface DownloadProgress { length(bytes: number): void; chunk(bytes: number): void; done(): void }
 
 function cleanUid(value: unknown): string {
   if (typeof value !== 'string') throw new Error('缓存标识无效')
@@ -92,7 +95,7 @@ function parseRange(header: string | null, size: number): { start: number; end: 
 }
 
 export class DiscoveryMediaCache {
-  private readonly pending = new Map<string, { key: string; promise: Promise<DiscoveryCacheMediaResult> }>()
+  private readonly pending = new Map<string, PendingCache>()
   private readonly maxTotalBytes: number
   private readonly fetchImpl: typeof fetch
 
@@ -162,24 +165,33 @@ export class DiscoveryMediaCache {
   }
 
   /** Cache misses are downloaded in the main process; the renderer keeps remote URLs until this resolves. */
-  async cache(input: DiscoveryCacheMediaInput): Promise<DiscoveryCacheMediaResult> {
+  async cache(input: DiscoveryCacheMediaInput, onProgress?: CacheProgressListener): Promise<DiscoveryCacheMediaResult> {
     const clean = cleanInput(input)
     if (!clean.media.length) return { files: [], failed: [] }
     const key = JSON.stringify(clean.media)
-    const running = this.pending.get(clean.uid)
-    if (running) {
-      if (running.key === key) return running.promise
+    let running = this.pending.get(clean.uid)
+    if (running && running.key !== key) {
       await running.promise.catch(() => undefined)
-      return this.cache(clean)
+      running = undefined
     }
-    const promise = this.runCache(clean).finally(() => {
-      if (this.pending.get(clean.uid)?.promise === promise) this.pending.delete(clean.uid)
+    if (running) {
+      if (onProgress) {
+        running.listeners.add(onProgress)
+        if (running.last) { try { onProgress(running.last) } catch { /* subscriber error */ } }
+      }
+      return running.promise
+    }
+    const listeners = new Set<CacheProgressListener>()
+    if (onProgress) listeners.add(onProgress)
+    const entry: PendingCache = { key, listeners, promise: Promise.resolve({ files: [], failed: [] }) }
+    entry.promise = this.runCache(clean, entry).finally(() => {
+      if (this.pending.get(clean.uid) === entry) this.pending.delete(clean.uid)
     })
-    this.pending.set(clean.uid, { key, promise })
-    return promise
+    this.pending.set(clean.uid, entry)
+    return entry.promise
   }
 
-  private async runCache(clean: CleanInput): Promise<DiscoveryCacheMediaResult> {
+  private async runCache(clean: CleanInput, task: PendingCache): Promise<DiscoveryCacheMediaResult> {
     const uid = clean.uid
     const previous = this.repo.getMedia(uid)
     const folder = previous?.dir ?? `${clean.title || 'discovery'}-${createHash('sha256').update(uid).digest('hex').slice(0, 8)}`
@@ -190,28 +202,65 @@ export class DiscoveryMediaCache {
     const slots: Record<string, DiscoveryMediaCacheSlot> = {}
     const pending: DiscoveryMediaDescriptor[] = []
     const failed: string[] = []
+    const parts = new Map<string, { received: number; total: number | null; done: boolean }>()
+    let lastReported = 0
+
+    const report = (force = false) => {
+      const entries = clean.media.map(item => parts.get(item.slot)!)
+      let completedFiles = 0, receivedBytes = 0, totalBytes = 0, allKnown = true, fraction = 0
+      for (const part of entries) {
+        receivedBytes += part.received
+        if (part.total == null) allKnown = false
+        else totalBytes += part.total
+        if (part.done) { completedFiles += 1; fraction += 1 }
+        else if (part.total && part.total > 0) fraction += Math.min(1, part.received / part.total)
+      }
+      const percent = completedFiles === entries.length ? 100 : Math.min(99, Math.floor((fraction / entries.length) * 100))
+      const nowMs = Date.now()
+      if (!force && nowMs - lastReported < 80) return
+      lastReported = nowMs
+      const update: DiscoveryCacheProgress = {
+        uid, totalFiles: entries.length, completedFiles, receivedBytes,
+        totalBytes: allKnown ? totalBytes : null, percent,
+      }
+      task.last = update
+      for (const listener of task.listeners) {
+        try { listener(update) } catch { /* a renderer subscriber must never interrupt a cache write */ }
+      }
+    }
 
     for (const item of clean.media) {
       const old = previous?.slots[item.slot]
       if (old && old.kind === item.kind && old.urlKey === urlKey(item.url)) {
         if (await this.exists(folder, old.file)) {
           slots[item.slot] = { ...old, url: item.url }
+          parts.set(item.slot, { received: old.bytes, total: old.bytes, done: true })
           continue
         }
       }
+      parts.set(item.slot, { received: 0, total: null, done: false })
       pending.push(item)
     }
+    report(true)
 
     const worker = async () => {
       while (pending.length) {
         const item = pending.shift()!
         try {
-          const saved = await this.downloadSlot(item, uid, folder)
+          const saved = await this.downloadSlot(item, uid, folder, {
+            length: bytes => { const part = parts.get(item.slot)!; part.total = bytes; report() },
+            chunk: bytes => { const part = parts.get(item.slot)!; part.received += bytes; report() },
+            done: () => { const part = parts.get(item.slot)!; part.done = true; report(true) },
+          })
           slots[item.slot] = saved
-        } catch { failed.push(item.slot) }
+        } catch {
+          failed.push(item.slot)
+          report(true)
+        }
       }
     }
     await Promise.all(Array.from({ length: Math.min(3, pending.length) }, () => worker()))
+    report(true)
 
     const ordered = Object.fromEntries(clean.media.filter(item => slots[item.slot]).map(item => [item.slot, slots[item.slot]!]))
     const record: DiscoveryMediaCacheRecord = { uid, title: clean.title || previous?.title || 'discovery', dir: folder, updatedAt: now, slots: ordered }
@@ -230,10 +279,12 @@ export class DiscoveryMediaCache {
     return { files: Object.entries(ordered).map(([slot, entry]) => this.publicFile(uid, slot, entry)), failed }
   }
 
-  private async downloadSlot(item: DiscoveryMediaDescriptor, uid: string, folder: string): Promise<DiscoveryMediaCacheSlot> {
+  private async downloadSlot(item: DiscoveryMediaDescriptor, uid: string, folder: string, progress?: DownloadProgress): Promise<DiscoveryMediaCacheSlot> {
     const url = new URL(item.url)
     const limit = item.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
     const response = await this.openRemote(url, item.kind, limit)
+    const declared = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > 0) progress?.length(declared)
     const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     const ext = MIME_EXT[type] || urlExtension(item.url) || (item.kind === 'video' ? 'mp4' : 'webp')
     const file = `${item.slot}.${ext}`
@@ -248,6 +299,7 @@ export class DiscoveryMediaCache {
         bytes += chunk.byteLength
         if (bytes > limit) throw new Error('媒体文件过大')
         await handle.write(chunk)
+        progress?.chunk(chunk.byteLength)
       }
     } catch (error) {
       await handle.close().catch(() => undefined)
@@ -257,6 +309,7 @@ export class DiscoveryMediaCache {
     await handle.close()
     if (!bytes) { await fs.unlink(temp).catch(() => undefined); throw new Error('媒体文件为空') }
     await fs.rename(temp, target)
+    progress?.done()
     return {
       kind: item.kind, url: item.url, urlKey: urlKey(item.url), file, bytes,
       mime: type.startsWith('image/') || type.startsWith('video/') ? type : (EXT_MIME[ext] ?? (item.kind === 'video' ? 'video/mp4' : 'image/webp')),

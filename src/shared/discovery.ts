@@ -1,6 +1,6 @@
 /** Discovery stores declarative rules, never executable source or credential values. */
 import type {
-  DiscoveryCacheMediaInput, DiscoveryCacheMediaResult, DiscoveryCachedMediaFile,
+  DiscoveryCacheMediaInput, DiscoveryCacheMediaResult, DiscoveryCacheProgress, DiscoveryCachedMediaFile,
 } from './discovery-cache'
 
 export type DiscoveryType = 'app' | 'repo' | 'note' | 'post' | 'article'
@@ -106,6 +106,8 @@ export interface DiscoveryApi {
   cacheMedia(input:DiscoveryCacheMediaInput):Promise<DiscoveryCacheMediaResult>
   /** Open the app-managed discovery media cache folder (or one cached item). */
   openMediaCache(uid?:string):Promise<void>
+  /** Subscribe to main-process byte progress for an in-flight cache request. */
+  onCacheProgress(listener:(progress:DiscoveryCacheProgress)=>void):()=>void
   removeAccount(id:string):Promise<DiscoveryAccountState>
   selectAccount(channel:string,id:string|null):Promise<DiscoveryAccountState>
 }
