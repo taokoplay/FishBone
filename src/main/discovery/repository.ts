@@ -90,6 +90,11 @@ class DiscoveryRows {
     if (this.db) this.db.prepare('DELETE FROM db_discovery WHERE section = ? AND id = ?').run(section, id)
     else this.memory.get(section)?.delete(id)
   }
+
+  clear(section: Section): void {
+    if (this.db) this.db.prepare('DELETE FROM db_discovery WHERE section = ?').run(section)
+    else this.memory.get(section)?.clear()
+  }
 }
 
 function categoryMigration(rule: DiscoveryRule): DiscoveryRule {
@@ -249,6 +254,9 @@ export class DiscoveryRepository {
   putCached(key: string, result: DiscoveryResult): void {
     this.rows.write(() => this.rows.set('cache', key, result))
   }
+
+  /** Manual account-module refresh starts a new paging chain and drops old cursor-page results. */
+  clearCache(): void { this.rows.clear('cache') }
 
   /** Tab snapshots are kept separately from the 15-minute query cache so saved details survive offline. */
   getDetail(uid: string): DiscoverySavedDetail | null {

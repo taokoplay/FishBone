@@ -205,3 +205,56 @@ test('service: requiresAccount chart is blocked without login and uses the activ
     assert.ok(saved.items.some(item => item.uid === result.items[0].uid), 'a private account module item can be saved')
   } finally { service.close(); db.close?.() }
 })
+
+test('service: XHS account module pages stay cached past TTL until manual refresh', async () => {
+  const ctx = fixture()
+  const db = new ProjectDatabase(':memory:')
+  const accounts = ctx.newStore()
+  let clock = 1700000000000
+  let version = 'v1'
+  const calls = []
+  const fetchImpl = async (input) => {
+    const url = new URL(String(input)); calls.push(url.pathname)
+    if (url.pathname === '/api/sns/web/v2/user/me') return jsonResponse({ code: 0, success: true, data: { guest: false, user_id: 'u-cache' } })
+    if (url.pathname === '/api/sns/web/v2/note/collect/page') {
+      const cursor = url.searchParams.get('cursor') || ''
+      const id = cursor === 'next' ? 'saved-2' : 'saved-1'
+      return jsonResponse({ code: 0, success: true, data: { notes: [{ note_id: id, display_title: version + ' ' + id, type: 'normal', xsec_token: 't-' + id, user: { user_id: 'u', nickname: '作者' }, interact_info: { liked_count: '1' }, cover: { url: 'https://sns-webpic-qc.xhscdn.com/a.png', width: 1, height: 1 } }], cursor: cursor === 'next' ? '' : 'next', has_more: cursor !== 'next' } })
+    }
+    throw new Error('unexpected request ' + url.pathname)
+  }
+  let service = new DiscoveryService(db, { list: () => [] }, { accounts, fetchImpl, confirmHost: async () => true, now: () => clock })
+  try {
+    await service.saveAccount({ channel: 'red', name: '小红书账号', kind: 'cookie', value: 'a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; web_session=cache-session' })
+    const q = { source: 'red', kind: 'list', chart: '我的收藏' }
+    const first = await service.query(q)
+    assert.equal(first.items[0].title, 'v1 saved-1')
+    assert.equal(first.next, 'next')
+    assert.equal(calls.length, 2, 'first page calls /user/me once and the collect page once')
+    clock += 16 * 60_000
+    const cached = await service.query(q)
+    assert.equal(cached.cached, true)
+    assert.equal(cached.items[0].title, 'v1 saved-1')
+    assert.equal(calls.length, 2, 'XHS account module page survives the 15-minute TTL without network')
+    const page2 = await service.query({ ...q, cursor: first.next, page: 2 })
+    assert.equal(page2.items[0].title, 'v1 saved-2')
+    assert.equal(calls.length, 3)
+    clock += 16 * 60_000
+    const page2Cached = await service.query({ ...q, cursor: first.next, page: 2 })
+    assert.equal(page2Cached.cached, true)
+    assert.equal(calls.length, 3, 'manual next-page result is cached too')
+    version = 'v2'
+    const refreshed = await service.query({ ...q, force: true })
+    assert.equal(refreshed.items[0].title, 'v2 saved-1')
+    assert.equal(calls.length, 4, 'manual refresh fetches page one again')
+    const page2Fresh = await service.query({ ...q, cursor: first.next, page: 2 })
+    assert.equal(page2Fresh.items[0].title, 'v2 saved-2')
+    assert.equal(calls.length, 5, 'manual refresh invalidates older cursor pages instead of reusing them')
+    service.close()
+    service = new DiscoveryService(db, { list: () => [] }, { accounts, fetchImpl, confirmHost: async () => true, now: () => clock })
+    const afterRestart = await service.query(q)
+    assert.equal(afterRestart.cached, true)
+    assert.equal(afterRestart.items[0].title, 'v2 saved-1')
+    assert.equal(calls.length, 5, 'account module cache persists across service restart without network')
+  } finally { service.close(); db.close?.() }
+})

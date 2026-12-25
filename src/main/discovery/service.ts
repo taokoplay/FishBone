@@ -264,6 +264,9 @@ export class DiscoveryService {
       if(!q.force&&tab?.kind==='article'&&snapshot?.result.rows?.length)return this.remember({...snapshot.result,cached:true})
       const native = nativeOperation(rule, q)
       const operation = !native && q.kind === 'list' ? ruleOperation({ ...q, rule }, q.kind) : undefined
+      // XHS account modules (saved / liked / albums) are manually paged and should not refetch on re-entry.
+      // Keep their page results cached until the user explicitly refreshes (force), then invalidate old pages.
+      const accountModule = rule.id === 'red' && q.kind === 'list' && operation?.chart?.requiresAccount === true
       // Credentials belong only to account-scoped requests. Public charts, search and public details stay anonymous.
       const accountScoped = !native && (
         !!rule.auth?.required || operation?.chart?.requiresAccount === true
@@ -278,7 +281,7 @@ export class DiscoveryService {
       const accountKey = account ? [account.id, account.updatedAt] : null
       const hash=createHash('sha256').update(JSON.stringify([dataRule,q.kind,q.chart,q.category,q.keyword,q.url,q.country,q.params,q.item?.uid,q.tab,q.page,q.cursor,q.limit,q.capability,accountKey])).digest('hex')
       const cached = cacheable ? repo.getCached(hash) : null
-      if(!q.force&&cached?.fetchedAt&&this.now()-Date.parse(cached.fetchedAt)<cacheDuration)return this.remember({...cached,cached:true})
+      if(!q.force&&cached?.fetchedAt&&(accountModule||this.now()-Date.parse(cached.fetchedAt)<cacheDuration))return this.remember({...cached,cached:true})
       if(domain&&rule.id!=='github'&&rule.id!=='red'&&!this.permissions.has(domain)){
         if(!await this.options.confirmHost?.(domain))throw Error('未允许访问此站点')
         signal.throwIfAborted();this.permissions.add(domain)
@@ -287,7 +290,11 @@ export class DiscoveryService {
         const result = native ? await this.appleQuery(q, rule, signal) : await queryDiscovery(rule, q, signal, this.options.fetchImpl, account)
         signal.throwIfAborted()
         result.fetchedAt ??= new Date(this.now()).toISOString()
-        if (cacheable && Buffer.byteLength(JSON.stringify(result)) <= 2 * 1024 * 1024) repo.putCached(hash, result)
+        if (cacheable && Buffer.byteLength(JSON.stringify(result)) <= 2 * 1024 * 1024) {
+          // A manual refresh starts a fresh paging chain; drop old cursor-page rows after the first page succeeds.
+          if (accountModule && q.force) repo.clearCache()
+          repo.putCached(hash, result)
+        }
         if (q.kind === 'tab' && q.item && q.tab && !q.cursor && Buffer.byteLength(JSON.stringify(result)) <= 2 * 1024 * 1024) {
           if (!snapshot?.result.rows?.length || result.rows?.length) repo.putDetailTab(q.item.uid, q.tab, result)
         }
