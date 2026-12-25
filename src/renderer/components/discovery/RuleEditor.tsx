@@ -163,7 +163,7 @@ function RowSettings({ row, fields, onChange }: { row: Row; fields: string[]; on
         <label>{t('mode')}<Select aria-label={t('mode')} value={row.mode}
           options={modes.map(m => ({ value: m, label: t(m === 'name' ? 'nameSort' : m) }))}
           onChange={value => onChange({ ...row, mode: value as DiscoveryMode })} menuWidth={160} align="left" menuClassName="project-modal-menu" /></label>
-        <label>{t('limit')}<input type="number" min={1} max={200} value={row.limit || ''}
+        <label>{t('limit')}<input type="number" min={1} max={1000} value={row.limit || ''}
           onChange={e => onChange({ ...row, limit: Number(e.target.value) })} /></label>
       </div>
       <label className="dr-check dr-chart-account">

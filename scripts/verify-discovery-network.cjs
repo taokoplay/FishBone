@@ -331,7 +331,7 @@ test('Xiaohongshu account modules read saved notes, likes and albums with the si
   assert.ok(calls[0].init.headers['x-s'])
   const collectCall = calls.find(call => call.url.pathname === '/api/sns/web/v2/note/collect/page')
   assert.equal(collectCall.url.searchParams.get('user_id'), 'u-1')
-  assert.equal(collectCall.url.searchParams.get('num'), '20')
+  assert.equal(collectCall.url.searchParams.get('num'), '10')
   assert.equal(collectCall.url.searchParams.get('cursor'), '')
   assert.equal(collectCall.init.method, 'GET')
   assert.ok(collectCall.init.headers['x-s'])
@@ -364,6 +364,23 @@ test('Xiaohongshu account modules read saved notes, likes and albums with the si
   assert.equal(calls.filter(call => call.url.pathname === '/api/sns/web/v1/board/user').at(-1).url.searchParams.get('page'), '2')
   assert.equal(albumsPage2.next, undefined)
   assert.equal(calls.filter(call => call.url.pathname === '/api/sns/web/v2/user/me').length, 1, 'self user id is resolved once per credential')
+})
+
+test('Xiaohongshu autoLoadAll account charts continue past chart.limit by cursor', async () => {
+  const account = { ...xhsAccount, id: 'xhs-autoload', credential: 'a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; web_session=autoload-session; webBuild=6.57.6' }
+  const capped = { ...red, charts: red.charts.map(chart => chart.label === '我的收藏' ? { ...chart, limit: 10, autoLoadAll: true } : chart) }
+  const calls = []
+  const fetchImpl = async (input) => {
+    const url = new URL(input); calls.push(url)
+    if (url.pathname === '/api/sns/web/v2/user/me') return Response.json({ code: 0, success: true, data: { guest: false, user_id: 'u-9' } })
+    if (url.pathname === '/api/sns/web/v2/note/collect/page') return Response.json({ code: 0, success: true, data: { notes: [{ note_id: 'autoload-1', display_title: '自动加载下一页', type: 'normal', xsec_token: 'autoload-token', user: { user_id: 'u', nickname: '作者' }, interact_info: { liked_count: '1' }, cover: { url: 'https://sns-webpic-qc.xhscdn.com/a.png', width: 1, height: 1 } }], cursor: 'next', has_more: true } })
+    throw new Error('unexpected request ' + url.pathname)
+  }
+  const result = await queryDiscovery(capped, { source: 'red', kind: 'list', chart: '我的收藏', cursor: 'prev', page: 2 }, new AbortController().signal, fetchImpl, account)
+  assert.equal(result.items[0].title, '自动加载下一页')
+  assert.equal(result.next, 'next')
+  assert.equal(calls.filter(url => url.pathname === '/api/sns/web/v2/note/collect/page').length, 1)
+  assert.equal(calls.at(-1).searchParams.get('cursor'), 'prev')
 })
 
 test('Xiaohongshu login verification requires a non-guest session and returns the nickname', async () => {

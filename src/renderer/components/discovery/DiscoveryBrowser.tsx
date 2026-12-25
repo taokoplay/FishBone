@@ -436,6 +436,13 @@ function BrowserPage({ state, view, source, page, onView, onRefresh, onRule, onA
   const watching = view.kind === 'watching'
   const charts = source && page?.toolbar.includes('charts') ? source.charts.filter(c => c.enabled && discoveryPageRequest(source, c.request) && (!c.requiresAccount || accountActive)) : []
   const tabCharts = charts.filter(c => !c.requiresAccount)
+  const autoLoadChart = !!request && charts.some(c => c.label === request.chart && c.autoLoadAll)
+  // Account modules (e.g. XHS saved/liked/albums) page by opaque cursor; keep fetching until the server says there is no next page.
+  useEffect(() => {
+    if (!autoLoadChart || !result?.next || loading || error) return
+    const timer = window.setTimeout(() => { more() }, 30)
+    return () => window.clearTimeout(timer)
+  }, [autoLoadChart, result?.next, loading, error, request?.chart, request?.cursor])
   const canSearch = !!source && !!page?.toolbar.includes('search') && discoveryPageRequest(source, source.searchRequest)
   const linkOnly = !!source && !discoveryPageRequest(source, source.request) && charts.length === 0 && !canSearch
   const activeChart = request?.chart || chartChoice || charts[0]?.label || ''
@@ -588,7 +595,7 @@ function BrowserPage({ state, view, source, page, onView, onRefresh, onRule, onA
     {result && <span>{t('fetched', { count: result.items.length })}</span>}
     {result?.cached && <span>{t(result.status === 'stale' ? 'stale' : 'cached')}</span>}
     {!!result?.filtered && <span>{t('filtered', { count: result.filtered })}</span>}
-    {loading && <><span>{t('loading')}</span><button type="button" onClick={() => reset()}>{t('cancel')}</button></>}
+    {loading && <><span>{t(autoLoadChart ? 'loadingAll' : 'loading')}</span><button type="button" onClick={() => reset()}>{t('cancel')}</button></>}
   </div>
   const filtered = !!(needle || filter || kind !== 'all' || request)
   const noItems = !loading && !error && !(updates ? events.length : items.length)
@@ -647,7 +654,7 @@ function BrowserPage({ state, view, source, page, onView, onRefresh, onRule, onA
             : updates || watching || group ? <button type="button" className="db-btn" onClick={() => onView({ kind: 'library' })}>{t('browse')}</button>
             : (!page || page.actions.includes('add')) && <button type="button" className="db-btn" onClick={onAdd}><IconPlus size={15} />{addLabel}</button>}
         </div>}
-        {result?.next && !error && <button type="button" className="db-btn db-more" disabled={loading} onClick={more}>{loading ? t('loading') : t('next')}</button>}
+        {result?.next && !error && !autoLoadChart && <button type="button" className="db-btn db-more" disabled={loading} onClick={more}>{loading ? t('loading') : t('next')}</button>}
       </div>
       <footer className="db-footer">
         <span className="db-clip">{linkOnly ? t('fromLinks') : last ? t('lastFetch', { time: timeLabel(last) }) : t('local')}</span>

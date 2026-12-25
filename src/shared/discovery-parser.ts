@@ -47,7 +47,7 @@ export function sensitive(key: string): boolean {
 
 export function checkText(value: string): void {
   const s = decode(value)
-  if (/(?:^|[^\w])(?:gh[pousr]_|github_pat_|glpat-|sk[-_](?:proj-)?|xox[baprs]-|AKIA|AIza|eyJ[\w-]+\.)[\w-]+|-----BEGIN [^\n]*PRIVATE KEY|:\/\/[^/?#\s]*@|(?:Bearer|Basic|Token)\s+[^\s{]/i.test(s)
+  if (/(?:^|[^\w])(?:gh[pousr]_|github_pat_|glpat-|sk[-_](?:proj-)?|xox[baprs]-|AKIA|AIza|eyJ[\w-]+\.)[\w-]+|-----BEGIN [^\n]*PRIVATE KEY|:\/\/[^/?#\s]*@|(?:Bearer|Basic|Token)\s+(?=[A-Za-z0-9._~+/=-]*[0-9])[A-Za-z0-9._~+/=-]{12,}/i.test(s)
     || /(?:^|[^a-z0-9])(?:cookie|(?:api[_-]?)?key|password|secret|(?:access[_-]?)?token|authorization|signature)["']?\s*[:=]\s*["']?[^\s{"']/i.test(s)) {
     throw Error('请移除明文凭据并改用凭证别名')
   }

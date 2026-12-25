@@ -67,7 +67,7 @@ function seed(db) {
   mutate({ type: 'save', item: { ...refresh, version: '1.1' } })
   mutate({ type: 'save', item: { ...refresh, version: '1.1' } })
   const result = { items: [item], fetchedAt: '2026-03-01', next: 'page2' }
-  for (let i = 0; i < 104; i++) {
+  for (let i = 0; i < 304; i++) {
     repo.putCached(String(i), result)
     repo.log({ source: preset.id, at: '2026-03-01', ok: true, status: String(i) })
   }
@@ -111,8 +111,8 @@ function verify(db) {
     ...item, version: '1.1', updatedAt: '2026-03-02', groupIds: [group.id], subscribed: true, note: 'mine', tags: ['v1'],
   })
   assert.equal(result.logs.length, 100)
-  assert.equal(result.logs[0].status, '103')
-  assert.equal(result.logs.at(-1).status, '4')
+  assert.equal(result.logs[0].status, '303')
+  assert.equal(result.logs.at(-1).status, '204')
   assert.deepEqual(repo.getCached('query'), { items: [item], fetchedAt: '2026-03-01', next: 'page2' })
   assert.equal(repo.getCached('missing'), null)
   assert.deepEqual(repo.getDetail(item.uid).tabs['内容'].result.rows, [{ title: 'cached article' }], 'tab snapshots survive restart')
@@ -188,6 +188,23 @@ function verify(db) {
   assert.equal(migratedRed.auth.required, true)
   assert.equal(migratedRed.charts[0].label, '推荐')
   assert.ok(migratedRed.page.toolbar.includes('charts'))
+  repo.mutate({ type: 'removeRule', id: 'red' }, builtins)
+  const oldV3Red = structuredClone(builtins.find(rule => rule.id === 'red'))
+  oldV3Red.recipeVersion = 3
+  for (const chart of oldV3Red.charts) {
+    if (!chart.requiresAccount) continue
+    delete chart.autoLoadAll
+    chart.limit = 100
+    if (chart.label !== '我的专辑' && chart.request?.pagination) chart.request.pagination.size = 20
+  }
+  repo.mutate({ type: 'saveRule', rule: oldV3Red }, builtins)
+  const upgradedV3Red = repo.rules(builtins).find(rule => rule.id === 'red')
+  assert.equal(upgradedV3Red.recipeVersion, 3, 'stored Xiaohongshu rule keeps recipe version for page-cache continuity')
+  for (const chart of upgradedV3Red.charts.filter(chart => chart.requiresAccount)) {
+    assert.equal(chart.autoLoadAll, true, chart.label + ' auto-loads all pages')
+    assert.equal(chart.limit, 1000, chart.label + ' raises limit for all pages')
+  }
+  assert.equal(upgradedV3Red.charts.find(chart => chart.label === '我的收藏').request.pagination.size, 10)
   repo.mutate({ type: 'removeRule', id: 'red' }, builtins)
   mutate({ type: 'read', uid: item.uid })
   assert.deepEqual(state().events.map(e => e.read), [false, true])

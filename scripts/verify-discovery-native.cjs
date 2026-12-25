@@ -85,7 +85,12 @@ https.get = function (input, options, callback) {
     xhsRequests.push({ url: url.href, method: 'GET', headers: options && typeof options === 'object' ? (options.headers || {}) : {}, body: '' })
     if (url.pathname === '/api/sns/web/v2/comment/page') { sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } }); return ev }
     if (url.pathname === '/api/sns/web/v2/user/me') { sendFake(cb, 200, { code: 0, success: true, data: { guest: false, user_id: 'me-uid', nickname: '小红书账号' } }); return ev }
-    if (url.pathname === '/api/sns/web/v2/note/collect/page') { sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsSavedNote], cursor: '', has_more: false } }); return ev }
+    if (url.pathname === '/api/sns/web/v2/note/collect/page') {
+      const cursor = url.searchParams.get('cursor') || ''
+      if (cursor === 'saved-next') sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsSavedNote2], cursor: '', has_more: false } })
+      else sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsSavedNote], cursor: 'saved-next', has_more: true } })
+      return ev
+    }
     if (url.pathname === '/api/sns/web/v1/note/like/page') { sendFake(cb, 200, { code: 0, success: true, data: { notes: [xhsLikedNote], cursor: '', has_more: false } }); return ev }
     if (url.pathname === '/api/sns/web/v1/board/user') { sendFake(cb, 200, { code: 0, success: true, data: { board_count: xhsBoards.length, boards: xhsBoards } }); return ev }
     sendFake(cb, 404, { code: 404, success: false }); return ev
@@ -109,6 +114,7 @@ const cachedMediaFiles = () => fs.existsSync(mediaCacheRoot)
 const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
 const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, type: 'video', title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
 const xhsSavedNote = { note_id: '67fca12047', display_title: '我的收藏笔记', type: 'normal', xsec_token: 'saved-token', user: { user_id: 'author-2', nickname: '收藏作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '42', collected_count: '3', comment_count: '1' }, cover: { url: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png', width: 360, height: 480 } }
+const xhsSavedNote2 = { ...xhsSavedNote, note_id: '67fca12049', display_title: '我的收藏笔记二', xsec_token: 'saved-token-2', cover: { ...xhsSavedNote.cover, url: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } }
 const xhsLikedNote = { note_id: '67fca12048', display_title: '我的点赞笔记', type: 'video', xsec_token: 'liked-token', user: { user_id: 'author-3', nickname: '点赞作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '99' }, cover: { url: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 } }
 const xhsBoards = [{ id: 'board-1', name: '我的专辑一', desc: '示例专辑', total: 12, images: ['http://sns-webpic-qc.xhscdn.com/2026/cover-1.png'], user: { userid: 'me-uid', nickname: '小红书账号', images: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' } }, { id: 'board-2', name: '我的专辑二', desc: '示例专辑', total: 3, images: ['http://sns-webpic-qc.xhscdn.com/2026/cover-2.png'], user: { userid: 'me-uid', nickname: '小红书账号', images: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' } }]
 https.request = function (input, options, callback) {
@@ -910,10 +916,14 @@ async function until(label, read, ms = 20000) {
   assert.match(await text('.dropdown-menu'), /账号模块[\s\S]*我的收藏[\s\S]*我的点赞[\s\S]*我的专辑/)
   assert.equal(await ui('document.querySelectorAll(".dropdown-menu .menu-item .dropdown-item-check").length'), 3, 'account module rows reserve a right-side check slot')
   await clickText('.dropdown-menu .menu-item', '我的收藏')
-  await until('xhs saved chart', () => ui('document.querySelector(".db-xhs-card .db-xhs-title")?.innerText.includes("我的收藏笔记")'), 15000)
+  await until('xhs saved chart auto-loads all pages', () => ui('document.querySelectorAll(".db-xhs-card").length === 2 && [...document.querySelectorAll(".db-xhs-card .db-xhs-title")].some(n => n.innerText.includes("我的收藏笔记二"))'), 15000)
   assert.equal(await ui('[...document.querySelectorAll(".sa-chart-tab")].some(n => n.innerText.includes("我的收藏"))'), false, 'account modules stay out of top-level chart tabs')
   assert.equal(await ui('document.querySelector(".db-xhs-card .db-xhs-likes")?.innerText.includes("42")'), true, 'saved note card shows its like count')
-  assert.ok(xhsRequests.some(r => r.url.includes('/api/sns/web/v2/note/collect/page') && r.url.includes('user_id=me-uid') && r.headers['x-s']?.startsWith('XYS_')), 'saved notes request is signed and user-scoped')
+  const savedCalls = xhsRequests.filter(r => r.url.includes('/api/sns/web/v2/note/collect/page'))
+  assert.equal(savedCalls.length, 2, 'saved module auto-loads the next cursor page')
+  assert.ok(savedCalls.every(r => r.url.includes('user_id=me-uid') && r.headers['x-s']?.startsWith('XYS_')), 'saved notes requests are signed and user-scoped')
+  assert.ok(savedCalls[1].url.includes('cursor=saved-next'), 'auto-load uses the cursor returned by the first page')
+  assert.equal(await ui('!!document.querySelector(".db-more")'), false, 'auto-loaded account module hides the manual next button')
   await shot('08a-discovery-xhs-account-saved')
   await click('.source-account-btn')
   await until('xhs likes module', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的点赞"))'))

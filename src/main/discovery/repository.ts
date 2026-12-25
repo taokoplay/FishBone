@@ -36,7 +36,8 @@ interface Records {
   detail: DiscoverySavedDetail
 }
 type Section = keyof Records
-const limits: Partial<Record<Section, number>> = { event: 500, log: 100, cache: 100 }
+// Account modules auto-load every cursor page (XHS saved can span 100+ pages), so keep enough rows for a full pass.
+const limits: Partial<Record<Section, number>> = { event: 500, log: 100, cache: 300 }
 const applePrefix = discoveryUid('apple', 'app', '')
 
 // Keep the same JSON boundary, update order and eviction policy in memory and on disk.
@@ -107,10 +108,25 @@ function upgradeGithubRule(rule: DiscoveryRule, preset: DiscoveryRule): Discover
 // The old Xiaohongshu rule was a link-only placeholder backed by a fictional brand endpoint.
 // Replace only an untouched placeholder; an edited rule is left alone for the user to review.
 function upgradeRedRule(rule: DiscoveryRule, preset: DiscoveryRule): DiscoveryRule {
-  if ((rule.recipeVersion ?? 0) >= 3) return rule
-  const placeholder = rule.apiDomain === 'adapi.xiaohongshu.com' || rule.request?.path === '/api/open/pgy/note/post/data'
-  if (!placeholder) return rule
-  return { ...preset, enabled: rule.enabled, ...(rule.icon ? { icon: rule.icon } : {}) }
+  if ((rule.recipeVersion ?? 0) < 3) {
+    const placeholder = rule.apiDomain === 'adapi.xiaohongshu.com' || rule.request?.path === '/api/open/pgy/note/post/data'
+    if (!placeholder) return rule
+    return { ...preset, enabled: rule.enabled, ...(rule.icon ? { icon: rule.icon } : {}) }
+  }
+  // Older saved Xiaohongshu rules predate full-paging account modules. Fill the new
+  // defaults without bumping recipeVersion so existing page caches stay valid.
+  const charts = rule.charts.map(chart => {
+    if (!chart.requiresAccount || chart.autoLoadAll === false) return chart
+    const complete = chart.autoLoadAll === true && chart.limit >= 1000
+      && (chart.label === '我的专辑' || chart.request?.pagination?.size === 10)
+    if (complete) return chart
+    const upgraded = { ...chart, autoLoadAll: true, limit: Math.max(chart.limit ?? 0, 1000) }
+    if (chart.label !== '我的专辑' && chart.request?.pagination?.kind === 'cursor') {
+      upgraded.request = { ...chart.request, pagination: { ...chart.request.pagination, size: 10 } }
+    }
+    return upgraded
+  })
+  return charts.every((chart, index) => chart === rule.charts[index]) ? rule : { ...rule, charts }
 }
 
 // V2 stored descriptive Apple examples that were never used online. Upgrade known defaults only.

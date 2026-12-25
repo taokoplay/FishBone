@@ -53,7 +53,8 @@ const xhsSearchRequest = (): DiscoveryRequest => ({
 const xhsCommentRequest = (): DiscoveryRequest => ({ method: 'GET', path: '/api/sns/web/v2/comment/page', query: { note_id: '{id}', cursor: '', top_comment_id: '', xsec_token: '{detail.xsec_token}' } })
 const xhsOwnNotesRequest = (path: string): DiscoveryRequest => ({
   method: 'GET', path, query: { cursor: '{cursor}', num: '{limit}' },
-  pagination: { kind: 'cursor', pageKey: 'cursor', sizeKey: 'num', size: 20, nextPath: 'data.cursor' },
+  // XHS ignores num as a strict page size (observed 10 items/page); use 10 so the item cap matches real paging.
+  pagination: { kind: 'cursor', pageKey: 'cursor', sizeKey: 'num', size: 10, nextPath: 'data.cursor' },
 })
 const xhsBoardsRequest = (): DiscoveryRequest => ({
   method: 'GET', path: '/api/sns/web/v1/board/user',
@@ -189,9 +190,9 @@ export function discoveryPresets(): DiscoveryRule[] {
     auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed','saved','liked','albums'], required:true },
     charts:[
       chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser()),
-      { ...chart('我的收藏','source',xhsOwnNotesRequest('/api/sns/web/v2/note/collect/page'),xhsAccountNoteParser()), requiresAccount:true },
-      { ...chart('我的点赞','source',xhsOwnNotesRequest('/api/sns/web/v1/note/like/page'),xhsAccountNoteParser()), requiresAccount:true },
-      { ...chart('我的专辑','source',xhsBoardsRequest(),xhsBoardParser()), requiresAccount:true },
+      { ...chart('我的收藏','source',xhsOwnNotesRequest('/api/sns/web/v2/note/collect/page'),xhsAccountNoteParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
+      { ...chart('我的点赞','source',xhsOwnNotesRequest('/api/sns/web/v1/note/like/page'),xhsAccountNoteParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
+      { ...chart('我的专辑','source',xhsBoardsRequest(),xhsBoardParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
     ], categories:[],
     tabs:[tab('内容','article',xhsFeedRequest(),xhsArticleParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
   }

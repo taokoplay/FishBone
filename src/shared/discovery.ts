@@ -21,7 +21,7 @@ export interface DiscoveryRequest {
   pagination?: {kind: 'none' | 'page' | 'offset' | 'cursor' | 'link'; pageKey?: string; sizeKey?: string; size?: number; nextPath?: string}
 }
 export interface DiscoveryBlock { label: string; enabled: boolean; parser?: DiscoveryParser; apiDomain?: string; request?: DiscoveryRequest }
-export interface DiscoveryChart extends DiscoveryBlock { mode: DiscoveryMode; limit: number; path: string; requiresAccount?: boolean }
+export interface DiscoveryChart extends DiscoveryBlock { mode: DiscoveryMode; limit: number; path: string; requiresAccount?: boolean; autoLoadAll?: boolean }
 export interface DiscoveryCategory extends DiscoveryBlock { field: string; value: string; param: string; chart?: string; kind?: 'filter' | 'list'; limit?: number }
 export interface DiscoveryTab extends DiscoveryBlock { kind: DiscoveryTabKind; path: string; field: string; when?: string }
 export interface DiscoveryParamOption { value: string; label?: string; labelEn?: string; pinned?: boolean }

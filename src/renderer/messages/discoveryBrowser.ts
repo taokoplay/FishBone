@@ -99,6 +99,7 @@ export const discoveryBrowserT = messages({
   stale: ['联网失败，显示上次获取的结果', 'Offline. Showing previous results.'],
   filtered: ['已过滤 {count} 条', '{count} filtered out'],
   loading: ['正在获取…', 'Loading…'],
+  loadingAll: ['正在加载全部…', 'Loading all…'],
   failed: ['未能加载内容', 'Could not load content'],
   retry: ['重试', 'Retry'],
   next: ['加载下一页', 'Load more'],
