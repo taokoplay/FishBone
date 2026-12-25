@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconChevronRight, IconFileImport, IconPlus } from '@tabler/icons-react'
+import { IconChevronRight, IconFileImport, IconHistory, IconPlus } from '@tabler/icons-react'
 import type { DiscoveryRule, DiscoveryRuleFocus } from '../../../shared/discovery'
 import { newDiscoveryRule } from '../../../shared/discovery-presets'
 import { discoveryT as t } from '../../messages/discovery'
@@ -10,7 +10,7 @@ import { toast } from '../common/Toast'
 import { Modal } from '../Modal'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import { RuleEditor } from './RuleEditor'
-import { RuleManager } from './RuleManager'
+import { RuleLogsDrawer, RuleManager } from './RuleManager'
 import { useDiscovery } from './state'
 import './rules-settings.css'
 
@@ -22,6 +22,7 @@ export function DiscoveryRulesSettings() {
   const { state, error, mutate, reload } = useDiscovery(true)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [newOpen, setNewOpen] = useState(false)
+  const [logsOpen, setLogsOpen] = useState(false)
   const importTimer = useRef(0)
   useEffect(() => () => window.clearTimeout(importTimer.current), [])
 
@@ -53,6 +54,7 @@ export function DiscoveryRulesSettings() {
     <div className="settings-rules-head">
       <h4>{shellT('discoveryRules')}</h4>
       <div className="settings-rules-actions">
+        <button type="button" className="dr-btn" onClick={() => setLogsOpen(true)}><IconHistory size={16} />{rt('logs')}</button>
         <button type="button" className="dr-btn" onClick={startImport}><IconFileImport size={16} />{rt('import')}</button>
         <button type="button" className="dr-btn primary" onClick={() => setNewOpen(true)}><IconPlus size={16} />{rt('addRule')}</button>
       </div>
@@ -84,5 +86,6 @@ export function DiscoveryRulesSettings() {
       </div>
     </Modal>}
     {editing && <RuleEditor {...editing} items={state.items.filter(item => item.src === editing.rule.id)} onClose={() => setEditing(null)} onSave={save} />}
+    <RuleLogsDrawer state={state} open={logsOpen} onClose={() => setLogsOpen(false)} />
   </>
 }

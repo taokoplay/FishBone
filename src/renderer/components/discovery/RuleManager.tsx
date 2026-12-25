@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { IconArrowBackUp, IconCheck, IconDownload, IconFileImport, IconHistory, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
 import type { DiscoveryAction, DiscoveryMutate, DiscoveryRule, DiscoveryRuleFocus, DiscoveryState } from '../../../shared/discovery'
 import { normalizeRule } from '../../../shared/discovery-engine'
 import { getLocale } from '../../i18n'
 import { intervalKey, ruleT as t } from '../../messages/discoveryRules'
-import { Modal } from '../Modal'
 import { RowMenu } from '../common/RowMenu'
 import { confirmDialog } from '../common/confirm'
 import { DiscoveryIcon } from './DiscoveryIcon'
@@ -24,6 +24,41 @@ function download(rule: DiscoveryRule) {
   link.download = `${rule.id}.json`
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+
+export function RuleLogsDrawer({ state, open, onClose }: { state: DiscoveryState; open: boolean; onClose: () => void }) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+  return createPortal(
+    <div className="dr-logs-overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+      <aside className="dr-logs-drawer" role="dialog" aria-modal="true" aria-label={t('logs')}>
+        <header className="dr-logs-head">
+          <h2><IconHistory size={18} />{t('logs')}<span className="dr-count">{state.logs.length}</span></h2>
+          <button type="button" className="dr-icon" title={t('close')} aria-label={t('close')} onClick={onClose}><IconX size={16} /></button>
+        </header>
+        <div className="dr-logs-body">
+          {!state.logs.length && <div className="dr-empty">{t('noLogs')}</div>}
+          {state.logs.map((log, i) => <div key={i} className="dr-log">
+            {log.ok ? <IconCheck className="dr-success" size={16} /> : <IconX className="dr-error" size={16} />}
+            <b>{state.rules.find(r => r.id === log.source)?.name ?? log.source}</b>
+            <span>{log.status}</span><time>{new Date(log.at).toLocaleString(getLocale())}</time>
+          </div>)}
+        </div>
+      </aside>
+    </div>,
+    document.body,
+  )
 }
 
 export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) {
@@ -68,6 +103,7 @@ export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) 
         event.target.value = ''
         if (file) void importFile(file)
       }} />
+      <button className="dr-btn" onClick={() => setLogsOpen(true)}><IconHistory size={16} />{t('logs')}</button>
       <button className="dr-btn" onClick={() => input.current?.click()}><IconFileImport size={16} />{t('import')}</button>
       <button className="dr-btn primary" onClick={onNew}><IconPlus size={16} />{t('addRule')}</button>
     </header>
@@ -112,18 +148,7 @@ export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) 
       {!visible.length && <div className="dr-empty">{t('noMatches')}
         {(query || filter !== 'all') && <button className="dr-btn" onClick={() => { setFilter('all'); setQuery('') }}>{t('clear')}</button>}
       </div>}
-      <div className="dr-bar dr-summary">
-        {t('activeCount', { count: state.rules.filter(r => r.enabled).length })}
-        <button className="dr-bar" onClick={() => setLogsOpen(true)}><IconHistory size={16} />{t('logs')}</button>
-      </div>
     </div>
-    {logsOpen && <Modal open title={t('logs')} onClose={() => setLogsOpen(false)} width={580} className="dr-logs">
-      {!state.logs.length && <div className="dr-empty">{t('noLogs')}</div>}
-      {state.logs.map((log, i) => <div key={i} className="dr-log">
-        {log.ok ? <IconCheck className="dr-success" size={16} /> : <IconX className="dr-error" size={16} />}
-        <b>{state.rules.find(r => r.id === log.source)?.name ?? log.source}</b>
-        <span>{log.status}</span><time>{new Date(log.at).toLocaleString(getLocale())}</time>
-      </div>)}
-    </Modal>}
+    <RuleLogsDrawer state={state} open={logsOpen} onClose={() => setLogsOpen(false)} />
   </main>
 }
