@@ -83,6 +83,7 @@ export const shellT = messages({
   projectCategories: ["项目分类", "Project categories"],
   integrations: ["集成", "Integrations"],
   mcpSkills: ["MCP 与技能", "MCP & skills"],
+  aiChannels: ["模型渠道", "Model channels"],
   permissions: ["知识库权限", "Vault permissions"],
   other: ["其他", "Other"],
   updates: ["更新", "Updates"],

@@ -1017,10 +1017,17 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
 .set-select:active { border-color: var(--line); outline: none; }
 .set-select:disabled { color: var(--muted); cursor: default; background: var(--surface); }
 .set-select-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.set-select-label-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-select-label-icon,
+.set-select-option-icon { display: inline-flex; align-items: center; flex: none; }
 
 /* 未选中时占位文案统一灰色 */
 .set-select.is-empty .set-select-label {
@@ -1040,14 +1047,23 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   padding: 4px;
 }
 
-.set-select-option { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-select-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.set-select-option-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-select-popover .menu-item.selected { color: var(--ink); font-weight: 600; }
 .set-select-popover .menu-item > svg { color: var(--accent, #2f6feb); }
 
 /* 版本筛选下拉：单元格加高，长标题更好扫读 */
 .ver-filter-menu .menu-item { height: 38px; }
-/* 搜索框与选项之间留出更明显的间距（sticky 会抵消负的上边距） */
-.ver-filter-menu .set-select-search { margin-top: 0; margin-bottom: 8px; }
+.ver-filter-menu .set-select-search { margin-bottom: 8px; }
 
 /* 选中后常显 ×：替换右侧箭头，点击清空 */
 .set-select.clear-always .set-select-clear { display: block; }
@@ -6344,16 +6360,24 @@ font-size: 11px;
   .task-drawer { animation: none; }
 }
 
-/* 下拉弹层：顶部搜索框 */
+/* 搜索栏不参与滚动，选项只在分隔线下方显示。 */
+.popover-layer.set-select-searchable {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.set-select-searchable > .set-select-options {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 0 6px 6px;
+}
 .set-select-search {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  /* 铺满弹层宽度：搜索框底部分割线要贴到左右边缘 */
-  width: calc(100% + 12px);
-  display: block;
-  box-sizing: border-box;
-  margin: -6px -6px 4px;
+  flex: none;
+  width: 100%;
+  margin: 0 0 4px;
   padding: 8px 12px;
   border: 0;
   border-bottom: 1px solid var(--line);

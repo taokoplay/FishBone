@@ -1,5 +1,5 @@
 import { nativeT } from './native-messages'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, screen, shell } from 'electron'
 import { currentLocale, registerLanguage } from './language'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
@@ -39,6 +39,8 @@ import { VaultPermissionService } from './vault/vault-permissions'
 import { getKnowledgeSearch } from './search/knowledge-search'
 import { ensureDirectoryAccess, forgetDirectoryBookmark, rememberDirectoryBookmark, restoreDirectoryBookmarks } from './sandbox-bookmarks'
 import { AppSettings } from './app-settings'
+import { AiConfigStore } from './ai-config-store'
+import { queryAiChannelUsage } from './ai-usage'
 import { ensureProjectFolder, moveProjectFolder, projectManifestContents } from './project-folder'
 import { expandMaterialImportPaths, isMaterialFileInRoot, migrateMaterialsToGlobal, materialLibraryRoot, materialLibraryDestination, materialAbsPath, materialMediaUrl } from './materials'
 import { MaterialTree, sinceDiskWrite } from './material-tree'
@@ -149,6 +151,8 @@ else if (!isMcpHttpMode) app.on('second-instance', openMainWindow)
 
 const database = new ProjectDatabase(databasePath)
 const appSettings = new AppSettings(userDataDir)
+/** 设置 → 模型渠道：模型与媒体服务配置；凭据仅以密文写入本机。 */
+const aiConfig = new AiConfigStore({ dir: userDataDir, safeStorage })
 const savedAppImages = new SavedAppImages(database, () => appSettings.projectCollectionPath())
 /** 项目收藏：App Store 排行 / 多国商店信息；抓取与收藏变化后通知主窗口刷新。 */
 const savedApps = new SavedAppsService(database, {
@@ -1291,6 +1295,32 @@ function registerIpc(): void {
     nativeTheme.themeSource = mode
     applyWindowChrome()
     return nativeTheme.shouldUseDarkColors
+  })
+
+  /* 设置 → 模型渠道：只接受主窗口主 frame；响应只有公开快照，不含凭据。 */
+  function authorizeAiConfig(event: Electron.IpcMainInvokeEvent): void {
+    if (event.sender !== mainWindow?.webContents || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || !trustedActivityPage(event.senderFrame.url)) {
+      throw new Error(nativeT('invalidSender'))
+    }
+  }
+  ipcMain.handle('ai:get', (event) => { authorizeAiConfig(event); return aiConfig.snapshot() })
+  ipcMain.handle('ai:save-model-channel', (event, input: unknown) => { authorizeAiConfig(event); return aiConfig.upsertModelChannel(input) })
+  ipcMain.handle('ai:delete-model-channel', (event, input: unknown) => { authorizeAiConfig(event); return aiConfig.deleteModelChannel(input) })
+  ipcMain.handle('ai:save-media-profile', (event, input: unknown) => { authorizeAiConfig(event); return aiConfig.upsertMediaProfile(input) })
+  ipcMain.handle('ai:delete-media-profile', (event, input: unknown) => { authorizeAiConfig(event); return aiConfig.deleteMediaProfile(input) })
+  ipcMain.handle('ai:set-media-defaults', (event, input: unknown) => { authorizeAiConfig(event); return aiConfig.setMediaDefaults(input) })
+  ipcMain.handle('ai:query-model-usage', async (event, channelId: unknown) => {
+    authorizeAiConfig(event)
+    if (typeof channelId !== 'string' || !channelId) return { ok: false, code: 'not-found' }
+    const current = aiConfig.snapshot()
+    if (!current.ok) return { ok: false, code: 'unavailable' }
+    const channel = current.snapshot.modelChannels.find((item) => item.id === channelId)
+    if (!channel) return { ok: false, code: 'not-found' }
+    try {
+      return await queryAiChannelUsage({ baseUrl: channel.baseUrl }, aiConfig.readModelChannelCredential(channel.id))
+    } catch {
+      return { ok: false, code: 'unavailable' }
+    }
   })
 }
 

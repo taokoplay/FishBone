@@ -32,6 +32,14 @@ import type { ActivitySnapshot, CallRecord, CallRecordQuery,
   CallStats,
   CallStatsQuery } from './activity'
 import type { CaptureAutoConfirm } from './capture'
+import type {
+  AiConfigResult,
+  AiUsageResult,
+  DeleteAiEntryInput,
+  SaveMediaProfileInput,
+  SaveModelChannelInput,
+  SetMediaDefaultsInput,
+} from './ai-config'
 import type { VersionFilterOptions, VersionPageQuery, VersionPageResult } from './version-page'
 import type { TaskFilterOptions, TaskKind, TaskPageQuery, TaskPageResult } from './task-page'
 import type { SaveVersionAppStoreCopyInput, VersionAppStoreCopyView } from './appstore-copy'
@@ -621,6 +629,16 @@ export interface DesktopApi {
   capture: {
     getSettings(): Promise<CaptureAutoConfirm>
     setSettings(patch: Partial<CaptureAutoConfirm>): Promise<CaptureAutoConfirm>
+  }
+  /** 设置 → 模型渠道：AI 模型渠道与媒体服务配置。凭据只写不读，快照仅含是否已设置。 */
+  ai: {
+    get(): Promise<AiConfigResult>
+    saveModelChannel(input: SaveModelChannelInput): Promise<AiConfigResult>
+    deleteModelChannel(input: DeleteAiEntryInput): Promise<AiConfigResult>
+    saveMediaProfile(input: SaveMediaProfileInput): Promise<AiConfigResult>
+    deleteMediaProfile(input: DeleteAiEntryInput): Promise<AiConfigResult>
+    setMediaDefaults(input: SetMediaDefaultsInput): Promise<AiConfigResult>
+    queryModelUsage(channelId: string): Promise<AiUsageResult>
   }
   app: {
     /** 切换 Windows 11 窗口材质（mica / acrylic / none），返回实际生效值 */

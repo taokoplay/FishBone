@@ -1,14 +1,17 @@
 import { taskT } from '../../messages/tasks'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Popover } from './Popover'
 
 export interface SelectOption {
   value: string
   label: string
+  /** 可选前置图标；选中值与下拉选项行都会显示。 */
+  icon?: ReactNode
 }
 
 interface Props {
   id?: string
+  'aria-label'?: string
   value: string
   options: SelectOption[]
   onChange?: (value: string) => void
@@ -34,7 +37,7 @@ interface Props {
 
 /** 统一的下拉组件：自绘按钮 + 自定义弹层，不使用系统 select */
 export function Select({
-  id, value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false, searchable = false,
+  id, 'aria-label': ariaLabel, value, options, onChange, disabled, title, menuWidth = 140, menuMaxWidth, align = 'right', clearable = false, searchable = false,
   menuClassName, placeholder, showClearAlways = false,
 }: Props) {
   const [open, setOpen] = useState(false)
@@ -44,6 +47,8 @@ export function Select({
   const label = current?.label ?? placeholder ?? options[0]?.label ?? ''
   const showClear = clearable && !disabled && value !== ''
   const clearAlways = showClearAlways && showClear
+  const keyword = query.trim().toLowerCase()
+  const matches = keyword ? options.filter(option => option.label.toLowerCase().includes(keyword)) : options
 
   /* 关闭时重置搜索词 */
   useEffect(() => { if (!open) setQuery('') }, [open])
@@ -70,13 +75,17 @@ export function Select({
       <button
         type="button"
         id={id}
+        aria-label={ariaLabel}
         aria-expanded={open}
         className={`set-select${open ? ' open' : ''}${showClear ? ' clearable' : ''}${clearAlways ? ' clear-always' : ''}${current ? '' : ' is-empty'}`}
         disabled={disabled}
         title={title ?? label}
         onClick={() => { if (!disabled) setOpen((v) => !v) }}
       >
-        <span className="set-select-label">{label}</span>
+        <span className="set-select-label">
+          {current?.icon ? <span className="set-select-label-icon">{current.icon}</span> : null}
+          <span className="set-select-label-text">{label}</span>
+        </span>
         {showClear && (
           <svg
             className="set-select-clear"
@@ -92,19 +101,21 @@ export function Select({
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
+      {open && (
       <Popover
-        open={open}
+        open
         anchor={wrapRef.current}
         width={menuMaxWidth}
         minWidth={menuWidth}
         align={align}
         estimatedHeight={Math.min(340, 40 + options.length * 30 + (searchable ? 44 : 0))}
         maxHeight={searchable ? 340 : 300}
-        className={`set-select-popover${menuClassName ? ` ${menuClassName}` : ''}`}
+        className={`set-select-popover${searchable ? ' set-select-searchable' : ''}${menuClassName ? ` ${menuClassName}` : ''}`}
       >
         {searchable && (
           <input
             className="set-select-search"
+            aria-label={taskT('search')}
             autoFocus
             value={query}
             placeholder={taskT('search')}
@@ -115,32 +126,33 @@ export function Select({
             }}
           />
         )}
-        {(query
-          ? options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()))
-          : options
-        ).map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            className={`menu-item${option.value === value ? ' selected' : ''}`}
-            onClick={() => {
-              // 单选：选中后立即关闭菜单
-              setOpen(false)
-              onChange?.(option.value)
-            }}
-          >
-            <span className="set-select-option">{option.label}</span>
-            {option.value === value && (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m5 12.5 4.5 4.5L19 7" />
-              </svg>
-            )}
-          </button>
-        ))}
-        {searchable && query.trim() && options.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase())).length === 0 && (
-          <div className="set-select-empty">{taskT('noMatches')}</div>
-        )}
+        <div className="set-select-options" key={query}>
+          {matches.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={`menu-item${option.value === value ? ' selected' : ''}`}
+              onClick={() => {
+                // 单选：选中后立即关闭菜单
+                setOpen(false)
+                onChange?.(option.value)
+              }}
+            >
+              <span className="set-select-option">
+                {option.icon ? <span className="set-select-option-icon">{option.icon}</span> : null}
+                <span className="set-select-option-text">{option.label}</span>
+              </span>
+              {option.value === value && (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m5 12.5 4.5 4.5L19 7" />
+                </svg>
+              )}
+            </button>
+          ))}
+          {searchable && keyword && !matches.length && <div className="set-select-empty">{taskT('noMatches')}</div>}
+        </div>
       </Popover>
+      )}
     </div>
   )
 }

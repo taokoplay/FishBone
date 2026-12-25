@@ -5,6 +5,8 @@ export interface DrawerTabInfo {
   label: string
   /** 类型 chip（可选：需求 / BUG / 版本） */
   kind?: string
+  /** 打开时挤压设置页内容（设置 → 模型渠道抽屉用；其他抽屉保持现有覆盖行为） */
+  pushContent?: boolean
   /** 关闭抽屉 */
   close: () => void
 }
@@ -36,6 +38,7 @@ export function useDrawerTabReporter(tab: DrawerTabInfo | null, width: number): 
   closeRef.current = tab?.close
   const label = tab?.label
   const kind = tab?.kind
+  const pushContent = tab?.pushContent === true
 
   /* 宽度同步（拖拽/初始化） */
   useEffect(() => {
@@ -46,7 +49,7 @@ export function useDrawerTabReporter(tab: DrawerTabInfo | null, width: number): 
   useEffect(() => {
     if (!setTab) return
     if (label === undefined) { setTab(null); return }
-    setTab({ label, kind, close: () => closeRef.current?.() })
+    setTab({ label, kind, close: () => closeRef.current?.(), ...(pushContent ? { pushContent: true } : {}) })
     return () => setTab(null)
-  }, [setTab, label, kind])
+  }, [setTab, label, kind, pushContent])
 }

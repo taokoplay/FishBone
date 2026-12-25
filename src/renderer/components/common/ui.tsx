@@ -70,6 +70,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
     case 'sliders': return <svg {...common}><path d="M4 7.5h16"/><circle cx="9" cy="7.5" r="2.1"/><path d="M4 16.5h16"/><circle cx="15" cy="16.5" r="2.1"/></svg>
     case 'database': return <svg {...common}><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6"/><path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6"/></svg>
     case 'api': return <svg {...common}><path d="M8 4c-2 0-2 2-2 3s0 3-2 4c2 1 2 3 2 4s0 3 2 4"/><path d="M16 4c2 0 2 2 2 3s0 3 2 4c-2 1-2 3-2 4s0 3-2 4"/><path d="M13 5l-2 14"/></svg>
+    case 'channels': return <svg {...common}><rect x="8.5" y="3" width="7" height="5" rx="1.5"/><rect x="2.5" y="16" width="7" height="5" rx="1.5"/><rect x="14.5" y="16" width="7" height="5" rx="1.5"/><path d="M12 8v4.5M6 16v-3.5h12V16"/></svg>
     case 'info': return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.8v.01"/></svg>
     case 'sun': return <svg {...common}><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>
     case 'search': return <svg {...common}><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
@@ -451,12 +452,13 @@ export function WorkList({
 /* ── 两步确认的删除按钮（状态隔离在组件内，避免整页重渲染） ── */
 /** 通用开关：受控组件，禁用态不可点 */
 export function Switch({
-  checked, onChange, disabled, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy,
-}: { checked: boolean; onChange: (next: boolean) => void; disabled?: boolean; 'aria-labelledby'?: string; 'aria-describedby'?: string }) {
+  checked, onChange, disabled, 'aria-label': ariaLabel, 'aria-labelledby': labelledBy, 'aria-describedby': describedBy,
+}: { checked: boolean; onChange: (next: boolean) => void; disabled?: boolean; 'aria-label'?: string; 'aria-labelledby'?: string; 'aria-describedby'?: string }) {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={ariaLabel}
       aria-checked={checked}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
@@ -487,4 +489,3 @@ export function ConfirmDeleteButton({ resetKey, onConfirm }: { resetKey: string;
     >{arming ? taskT('confirmDelete') : taskT('deleteProject')}</button>
   )
 }
-

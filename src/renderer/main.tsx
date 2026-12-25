@@ -101,6 +101,7 @@ import { Splitter } from './components/Splitter'
 import { OfficialWebsite, TaokoPlaySettings } from './components/TaokoPlaySettings'
 import { ObsidianStatusRow } from './components/ObsidianStatusRow'
 import { UpdateSettings } from './components/UpdateSettings'
+import { AiChannelsSettings } from './components/ai/AiChannelsSettings'
 import { UpdateToast } from './components/UpdateToast'
 import { MetaGroupsEditor, ProjectMetaCard, metaToGroups, groupsToMeta, validateMetaGroups, type MetaGroup, type MetaFocus } from './components/ProjectMetaCard'
 import { ProjectMemoryCard } from './components/ProjectMemoryCard'
@@ -196,7 +197,7 @@ type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>
 const settingsNavigation = () => [
   { label: shellT('personal'), items: [['general', shellT('general'), 'sliders'], ['appearance', shellT('appearance'), 'sun'], ['storage', shellT('storage'), 'database']] },
   { label: shellT('projects'), items: [['categories', shellT('projectCategories'), 'folder']] },
-  { label: shellT('integrations'), items: [['mcp', shellT('mcpSkills'), 'mcp'], ['vault-permissions', shellT('permissions'), 'lock']] },
+  { label: shellT('integrations'), items: [['mcp', shellT('mcpSkills'), 'mcp'], ['ai-channels', shellT('aiChannels'), 'channels'], ['vault-permissions', shellT('permissions'), 'lock']] },
   { label: shellT('other'), items: [['update', shellT('updates'), 'refresh'], ['about', shellT('about'), 'info']] },
 ] as const
 
@@ -1821,7 +1822,6 @@ function App(): React.JSX.Element {
         >
           <CollectionsGlyph size={18} active={module === 'collections'} />
         </button>
-
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label={shellT('settings')} aria-current={module === 'settings' ? 'page' : undefined} title={shellT(mcpSettings.notice ? 'skillAttention' : 'settings')} onClick={() => setModule('settings')}>
         <span className="fn-settings-icon" aria-hidden="true" />
@@ -2081,7 +2081,7 @@ function App(): React.JSX.Element {
     {/* ── 模块内容 ── */}
     <main className="content-area">
       <div
-        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || insDrawerActive ? ' body-pushed' : ''}`}
+        className={`module-body${(taskEditor && module === 'tasks') || (module === 'versions' && selectedVersionId) || insDrawerActive || (module === 'settings' && drawerTab?.pushContent === true) ? ' body-pushed' : ''}`}
         style={
           taskEditor && module === 'tasks'
             ? { paddingRight: drawerTabWidth + 30 }
@@ -2092,6 +2092,9 @@ function App(): React.JSX.Element {
               /* 抽屉宽度 + 抽屉左间隙 5 + 内容区右内边距 30：抽屉拖宽/收窄时列表同步重排。
                  抽屉挂载首帧上报宽度前用默认 480 兜底，避免先闪一帧 35px（全局灵感池 / 项目概况灵感共用） */
               ? { paddingRight: (drawerTabWidth || 480) + 35 }
+              : module === 'settings' && drawerTab?.pushContent
+                /* 模型渠道编辑抽屉：列表同步收窄；首帧宽度未知时用抽屉默认 680 兜底 */
+                ? { paddingRight: (drawerTabWidth || 680) + 35 }
               : undefined
         }
         onClick={(event) => {
@@ -2592,6 +2595,8 @@ function App(): React.JSX.Element {
               {setSection === 'vault-permissions' && (
                 <VaultPermissionSettings projects={projects} />
               )}
+
+              {setSection === 'ai-channels' && <AiChannelsSettings />}
 
               {setSection === 'update' && !hideUpdateModule && <UpdateSettings />}
               {setSection === 'about' && (

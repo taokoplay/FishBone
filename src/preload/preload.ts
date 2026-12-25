@@ -299,6 +299,15 @@ const api: DesktopApi = {
     getSettings: () => ipcRenderer.invoke('capture:settings:get'),
     setSettings: (patch) => ipcRenderer.invoke('capture:settings:set', patch),
   },
+  ai: {
+    get: () => ipcRenderer.invoke('ai:get'),
+    saveModelChannel: (input) => ipcRenderer.invoke('ai:save-model-channel', input),
+    deleteModelChannel: (input) => ipcRenderer.invoke('ai:delete-model-channel', input),
+    saveMediaProfile: (input) => ipcRenderer.invoke('ai:save-media-profile', input),
+    deleteMediaProfile: (input) => ipcRenderer.invoke('ai:delete-media-profile', input),
+    setMediaDefaults: (input) => ipcRenderer.invoke('ai:set-media-defaults', input),
+    queryModelUsage: (channelId) => ipcRenderer.invoke('ai:query-model-usage', channelId),
+  },
   app: {
     setWindowMaterial: (value) => ipcRenderer.invoke('app:set-window-material', value),
     info: () => ipcRenderer.invoke('app:info'),

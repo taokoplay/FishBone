@@ -54,6 +54,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@opencode-ai/models':
+        specifier: 0.0.175
+        version: 0.0.175
       '@types/better-sqlite3':
         specifier: ^9.6.0
         version: 9.6.0
@@ -471,6 +474,15 @@ packages:
   '@noble/hashes@1.8.0':
     resolution: {integrity: sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==}
     engines: {node: ^14.21.3 || >=16}
+
+  '@opencode-ai/models@0.0.175':
+    resolution: {integrity: sha512-4KX/YOt2PP+X64GufQztpIQO94drjqLIcgTYogdhyYtRcnK6Xz307NgFquaAgJ//2YpmqzDLjsTbcBvEmHc1xQ==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      effect: 4.0.0-beta.83
+    peerDependenciesMeta:
+      effect:
+        optional: true
 
   '@peculiar/asn1-schema@2.11.1':
     resolution: {integrity: sha512-jaU9OaCcbZUdyXx9hMETZB9xoNmxTGjOGFqd3cOwKFkpKnyKd9WxF3uqj4PvX4cyOMP9bSdHg5YyML2qtx/d/g==}
@@ -2974,6 +2986,8 @@ snapshots:
       - supports-color
 
   '@noble/hashes@1.8.0': {}
+
+  '@opencode-ai/models@0.0.175': {}
 
   '@peculiar/asn1-schema@2.11.1':
     dependencies:
