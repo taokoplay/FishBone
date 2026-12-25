@@ -6,7 +6,7 @@ import { discoveryParamDefaults, paramVariables, resolveDiscoveryParams } from '
 export { discoveryParamDefaults } from './discovery-params'
 
 type Scope = 'base' | 'charts' | 'categories' | 'tabs'
-const field = (key: string, path = key, required = false, type: DiscoveryField['type'] = 'string', fallback = ''): DiscoveryField => ({ key, path, required, type, fallback })
+const field = (key: string, path = key, required = false, type: DiscoveryField['type'] = 'string', fallback = '', extra: Partial<DiscoveryField> = {}): DiscoveryField => ({ key, path, required, type, fallback, ...extra })
 const parser = (root: string, ...fields: DiscoveryField[]): DiscoveryParser => ({ root, fields })
 const get = (path: string, query: Record<string, unknown> = {}): DiscoveryRequest => ({ method: 'GET', path, query })
 const repoPage = (path: string, query: Record<string, string> = {}): DiscoveryRequest => ({
@@ -23,7 +23,40 @@ const category = (label: string, value = label, key = 'category', param = value)
 const chartCategories = (charts: DiscoveryChart[], categories: DiscoveryCategory[]): DiscoveryCategory[] =>
   charts.flatMap(chart => categories.map(row => ({ ...row, chart: chart.label })))
 const repositoryFields = () => [field('id', 'id', true), field('title', 'full_name', true), field('author', 'owner.login', true), field('metric', 'stargazers_count', true, 'number'), field('lang', 'language'), field('description'), field('url', 'html_url'), field('forks', 'forks_count', false, 'number')]
-const notesFields = () => [field('id', 'note_id', true), field('title', 'note_title', true, 'string', '未命名笔记'), field('author', 'author_name'), field('metric', 'like_num', false, 'number'), field('url', 'note_link'), field('category', 'note_type')]
+const xhsNoteParser = (): DiscoveryParser => ({
+  root: 'data.items', dedupeKey: 'id', filter: { path: 'model_type', op: 'equals', value: 'note' },
+  fields: [
+    field('id', 'id', true, 'string', '', { fallbackPaths: ['note_card.note_id', 'note_card.noteId'] }),
+    field('title', 'note_card.title', true, 'string', '未命名笔记', { fallbackPaths: ['note_card.display_title'] }),
+    field('author', 'note_card.user.nickname', false, 'string', '', { fallbackPaths: ['note_card.user.nick_name', 'note_card.user.nickName'] }),
+    field('metric', 'note_card.interact_info.liked_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.likedCount'] }),
+    field('category', 'note_card.type', false, 'string', '', { transform: 'enum', argument: 'normal=图文,video=视频' }),
+    field('description', 'note_card.desc'),
+    field('collected', 'note_card.interact_info.collected_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.collectedCount'], label: '收藏' }),
+    field('comments', 'note_card.interact_info.comment_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.commentCount'], label: '评论' }),
+  ],
+  sample: { data: { items: [{ id: '67fca12045', model_type: 'note', xsec_source: 'pc_search', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。', user: { nickname: '示例作者' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12' } } }] } },
+})
+const xhsFeedRequest = (): DiscoveryRequest => ({ method: 'POST', path: '/api/sns/web/v1/feed', body: { source_note_id: '{id}', image_formats: ['jpg', 'webp', 'avif'], extra: { need_body_topic: 1 }, xsec_source: '{detail.xsec_source}', xsec_token: '{detail.xsec_token}' } })
+const xhsHomefeedRequest = (): DiscoveryRequest => ({
+  method: 'POST', path: '/api/sns/web/v1/homefeed',
+  body: { cursor_score: '{cursor}', num: '{limit}', refresh_type: '{refreshType}', note_index: 0, unread_begin_note_id: '', unread_end_note_id: '', unread_note_count: 0, category: 'homefeed_recommend', search_key: '', need_num: '{limit}', image_formats: ['jpg', 'webp', 'avif'], need_filter_image: false },
+  pagination: { kind: 'cursor', pageKey: 'cursor_score', sizeKey: 'num', size: 20, nextPath: 'data.cursor_score' },
+})
+const xhsSearchRequest = (): DiscoveryRequest => ({
+  method: 'POST', path: '/api/sns/web/v1/search/notes',
+  body: { keyword: '{keyword}', page: '{page}', page_size: '{limit}', search_id: '{searchId}', sort: '{sort}', note_type: 0, ext_flags: [], geo: '', image_formats: ['jpg', 'webp', 'avif'] },
+  pagination: { kind: 'page', pageKey: 'page', sizeKey: 'page_size', size: 20, nextPath: 'data.has_more' },
+})
+const xhsCommentRequest = (): DiscoveryRequest => ({ method: 'GET', path: '/api/sns/web/v2/comment/page', query: { note_id: '{id}', cursor: '', top_comment_id: '', xsec_token: '{detail.xsec_token}' } })
+const xhsBodyParser = (): DiscoveryParser => ({ ...parser('data.items[0].note_card', field('content', 'desc'), field('title', 'title'), field('author', 'user.nickname')), sample: { data: { items: [{ note_card: { title: '示例标题', desc: '示例正文', user: { nickname: '示例作者' } } }] } } })
+const xhsGalleryParser = (): DiscoveryParser => ({ ...parser('data.items[0].note_card.image_list', field('image', 'url_default', true, 'string', '', { fallbackPaths: ['url', 'url_pre', 'urlPre', 'urlDefault'] })), sample: { data: { items: [{ note_card: { image_list: [{ url_default: 'https://example.org/cover.jpg' }] } }] } } })
+const xhsCommentsParser = (): DiscoveryParser => ({
+  root: 'data.comments',
+  fields: [field('content', 'content', true), field('author', 'user_info.nickname', false, 'string', '', { fallbackPaths: ['user.nickname', 'user_info.nick_name'] }), field('stars', 'like_count', false, 'string', '', { fallbackPaths: ['likeCount'] }), field('date', 'create_time', false, 'string', '', { transform: 'date' })],
+  sample: { data: { comments: [{ id: 'c1', content: '示例评论', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } },
+})
+const xhsAuthorParser = (): DiscoveryParser => ({ ...parser('note_card.user', field('author', 'nickname', true), field('description', 'desc'), field('id', 'user_id', false, 'string', '', { fallbackPaths: ['userId'] })), sample: { note_card: { user: { nickname: '示例作者', desc: '设计博主', user_id: 'u1' } } } })
 const repoSample = { id: 1296269, name: 'Hello-World', full_name: 'octocat/Hello-World', owner: { login: 'octocat' }, stargazers_count: 4093, forks_count: 8141, description: 'My first repository on GitHub!', language: null, html_url: 'https://github.com/octocat/Hello-World' }
 const ghBase = '/repos/{owner}/{repo}'
 const ghSearch = '/search/repositories'
@@ -33,8 +66,6 @@ const issueParser: DiscoveryParser = {
 }
 const releaseParser = parser('$', field('version', 'tag_name', true), field('date', 'published_at'), field('notes', 'body'))
 const readmeParser = parser('$', { ...field('description', 'content', true), transform: 'base64' })
-const noteRequest: DiscoveryRequest = { method: 'POST', path: '/api/open/pgy/note/post/data', auth: 'apiKey', credential: 'xhs-brand', headers: { 'Access-Token': '{credential}', 'Content-Type': 'application/json' }, body: { user_id: '{account}', page_num: '{page}', page_size: '{limit}' }, pagination: { kind: 'page', pageKey: 'page_num', sizeKey: 'page_size', size: 20, nextPath: 'data.total_page' } }
-
 /** Fixtures are strictly for the rule editor. The discovery library is populated by saved objects only. */
 export function discoveryPresets(): DiscoveryRule[] {
   const base = { version: '1.0.0', enabled: true, interval: 'manual', recipeVersion: 2 }
@@ -84,10 +115,17 @@ export function discoveryPresets(): DiscoveryRule[] {
     charts:[],categories:[],tabs:[tab('概览','overview'),tab('评价','reviews'),tab('版本','versions')],
   }
   const red: DiscoveryRule = {
-    ...base,id:'red',name:'小红书',type:'note',domain:'www.xiaohongshu.com',apiDomain:'adapi.xiaohongshu.com',path:'/explore/{id}',linkPatterns:['/explore/{id}','/discovery/item/{id}'],
-    request:noteRequest,map:{title:'note_title',author:'author_name',metric:'like_num'},parser:parser('data.datas[0]',...notesFields()),
-    sample:{success:true,data:{page_num:1,total_page:1,datas:[{note_id:'67fca12045',note_title:'如何搭建自己的设计素材库',author_name:'示例作者',note_type:1,like_num:0,note_link:'https://www.xiaohongshu.com/explore/67fca12045'}]}},
-    charts:[chart('授权笔记','source',noteRequest,{...parser('data.datas',...notesFields()),dedupeKey:'note_id'})],categories:[],tabs:[tab('正文','body'),tab('图片','gallery'),tab('评论','comments'),tab('作者','author')],
+    ...base, recipeVersion:3, id:'red', name:'小红书', type:'note', domain:'www.xiaohongshu.com', apiDomain:'edith.xiaohongshu.com', path:'/explore/{id}', linkPatterns:['/explore/{id}','/discovery/item/{id}'],
+    request:xhsFeedRequest(), searchRequest:xhsSearchRequest(),
+    map:{title:'note_card.title',author:'note_card.user.nickname',metric:'note_card.interact_info.liked_count'},
+    sample:xhsNoteParser().sample, parser:xhsNoteParser(),
+    params:[{ name:'sort', label:'排序', labelEn:'Sort', type:'select', default:'general', options:[
+      { value:'general', label:'综合', labelEn:'General' }, { value:'time_descending', label:'最新', labelEn:'Latest' },
+      { value:'popularity_descending', label:'最多点赞', labelEn:'Most liked' }, { value:'comment_descending', label:'最多评论', labelEn:'Most commented' }, { value:'collect_descending', label:'最多收藏', labelEn:'Most saved' },
+    ] }],
+    auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed'], required:true },
+    charts:[chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser())], categories:[],
+    tabs:[tab('正文','body',xhsFeedRequest(),xhsBodyParser()), tab('图片','gallery',xhsFeedRequest(),xhsGalleryParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
   }
   return structuredClone([apple, github, play, red].map(withPage))
 }
@@ -133,7 +171,7 @@ export function defaultDiscoveryParser(section: Scope, rule: DiscoveryRule, inde
 }
 
 function sampleKey(rule:DiscoveryRule):string {
-  const paths = rule.id==='github'?['full_name']:rule.id==='apple'?['results[0].trackId']:rule.id==='red'?['data.datas[0].note_id']:['data.id','id','item.id']
+  const paths = rule.id==='github'?['full_name']:rule.id==='apple'?['results[0].trackId']:rule.id==='red'?['data.items[0].id']:['data.id','id','item.id']
   for(const path of paths){const id=readMapped(rule.sample,path);if(typeof id==='string'||typeof id==='number')return String(id)}
   return ''
 }
@@ -142,7 +180,9 @@ export function discoveryTestVars(rule:DiscoveryRule,item?:DiscoveryItem):Record
   const name=String(item?.raw?.full_name||id)
   const [owner,repo]=name.split('/')
   const defaults=paramVariables(discoveryParamDefaults(rule))
-  return {id,owner,repo:repo||'demo',country:'us',category:'',keyword:'design',sort:'recent',limit:12,page:1,offset:0,cursor:'',account:'demo-brand',detail:item?.raw||rule.sample,slug:'app',...defaults,...(item?.country?{country:item.country}:{})}
+  const sampleRecord=rule.id==='red'?readMapped(rule.sample,'data.items[0]'):rule.sample
+  const detail=item?.raw||(rule.id==='red'&&sampleRecord&&typeof sampleRecord==='object'?{...(sampleRecord as Record<string,unknown>),xsec_token:'sample-token',xsec_source:'pc_search'}:sampleRecord)
+  return {id,owner,repo:repo||'demo',country:'us',category:'',keyword:'design',sort:'recent',limit:12,page:1,offset:0,cursor:'',account:'demo-brand',detail,slug:'app',...defaults,...(item?.country?{country:item.country}:{})}
 }
 export function exampleDiscoveryUrl(rule:DiscoveryRule):string {
   const vars=discoveryTestVars(rule)

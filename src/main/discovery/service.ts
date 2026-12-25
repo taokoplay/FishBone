@@ -261,7 +261,7 @@ export class DiscoveryService {
       const hash=createHash('sha256').update(JSON.stringify([dataRule,q.kind,q.chart,q.category,q.keyword,q.url,q.country,q.params,q.item?.uid,q.tab,q.page,q.cursor,q.limit,q.capability,accountKey])).digest('hex')
       const cached = cacheable ? repo.getCached(hash) : null
       if(!q.force&&cached?.fetchedAt&&this.now()-Date.parse(cached.fetchedAt)<cacheDuration)return this.remember({...cached,cached:true})
-      if(domain&&rule.id!=='github'&&!this.permissions.has(domain)){
+      if(domain&&rule.id!=='github'&&rule.id!=='red'&&!this.permissions.has(domain)){
         if(!await this.options.confirmHost?.(domain))throw Error('未允许访问此站点')
         signal.throwIfAborted();this.permissions.add(domain)
       }

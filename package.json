@@ -72,6 +72,7 @@
   },
   "dependencies": {
     "@dbml/parse": "^13.1.0",
+    "@ikenxuan/xhshow-ts": "1.2.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@tabler/icons": "3.53.0",
     "@tabler/icons-react": "3.53.0",

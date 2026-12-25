@@ -1,5 +1,5 @@
 import { lookup } from 'node:dns'
-import { get } from 'node:https'
+import { get as httpsGet, request as httpsRequest } from 'node:https'
 import { BlockList, isIPv4, type LookupFunction } from 'node:net'
 import { Readable } from 'node:stream'
 
@@ -41,25 +41,33 @@ export function publicTarget(input: string, domain: string): URL {
   return url
 }
 
-function pinnedGet(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+function responseHeadersFromNode(res: import('node:http').IncomingMessage): Headers {
+  const headers = new Headers()
+  for (const key of ['content-type', 'content-length', 'link', 'x-ratelimit-remaining']) {
+    const value = res.headers[key]
+    if (typeof value === 'string') headers.set(key, value)
+  }
+  return headers
+}
+
+function pinnedRequest(url: URL, headers: Record<string, string>, signal: AbortSignal, method: 'GET' | 'POST' = 'GET', body?: string): Promise<Response> {
   return new Promise((resolve, reject) => {
-    get(url, {
-      headers, signal, agent: false, family: 4, lookup: publicLookup, rejectUnauthorized: true,
-    }, res => {
+    const callback = (res: import('node:http').IncomingMessage) => {
       if (res.statusCode !== 200) {
         res.destroy()
         const status = res.statusCode || 500
         resolve(new Response(null, { status: status >= 200 && status <= 599 ? status : 500 }))
         return
       }
-      const responseHeaders = new Headers()
-      for (const key of ['content-type', 'content-length', 'link', 'x-ratelimit-remaining']) {
-        const value = res.headers[key]
-        if (typeof value === 'string') responseHeaders.set(key, value)
-      }
       const body = Readable.toWeb(res, { strategy: { highWaterMark: 1 } }) as ReadableStream<Uint8Array>
-      resolve(new Response(body, { headers: responseHeaders }))
-    }).once('error', reject)
+      resolve(new Response(body, { headers: responseHeadersFromNode(res) }))
+    }
+    const options = {
+      method, headers, signal, agent: false, family: 4, lookup: publicLookup, rejectUnauthorized: true,
+    }
+    const req = method === 'GET' ? httpsGet(url, options, callback) : httpsRequest(url, options, callback)
+    req.once('error', reject)
+    if (method === 'POST') req.end(body ?? '')
   })
 }
 
@@ -68,6 +76,7 @@ async function readJson(response: Response, site: string, authenticated = false)
   if (response.redirected || (status >= 300 && status < 400)) throw new Error('不允许站点请求重定向')
   if (status === 401 || status === 403) throw new Error(authenticated ? `${site} 账号凭据无效或已过期` : `${site} 匿名访问受限，请稍后再试`)
   if (status === 429) throw new Error(`${site} 请求受限，请稍后再试`)
+  if (status === 461 || status === 471) throw new Error(`${site} 触发了安全验证，请先在浏览器打开小红书完成验证后再试`)
   if (status === 404) throw new Error('找不到公开的对象或对应内容')
   if (status === 422) throw new Error('请检查搜索条件或页码')
   if (status !== 200) throw new Error(`${site} 请求失败（HTTP ${status}）`)
@@ -93,13 +102,24 @@ async function readJson(response: Response, site: string, authenticated = false)
   } finally { reader.releaseLock() }
 }
 
-export async function publicJson(url: URL, signal: AbortSignal, fetchImpl?: typeof fetch, extraHeaders: Record<string, string> = {}) {
+export interface PublicJsonOptions {
+  method?: 'GET' | 'POST'
+  body?: string
+  /** Human-readable site name used in error messages. */
+  site?: string
+}
+
+export async function publicJson(url: URL, signal: AbortSignal, fetchImpl?: typeof fetch, extraHeaders: Record<string, string> = {}, options: PublicJsonOptions = {}) {
+  const method = options.method ?? 'GET'
   const github = url.hostname === 'api.github.com'
-  const site = github ? 'GitHub' : '站点'
-  const headers = {
+  const site = options.site ?? (github ? 'GitHub' : '站点')
+  const headers: Record<string, string> = {
     'User-Agent': 'FishBone-Discovery', 'Accept-Encoding': 'identity',
     Accept: github ? 'application/vnd.github+json' : 'application/json',
     ...extraHeaders,
+  }
+  if (options.body !== undefined && !Object.keys(headers).some(key => key.toLowerCase() === 'content-length')) {
+    headers['Content-Length'] = String(Buffer.byteLength(options.body, 'utf8'))
   }
   const cancelled = new DOMException('请求已取消', 'AbortError')
   if (signal.aborted) throw cancelled
@@ -115,9 +135,10 @@ export async function publicJson(url: URL, signal: AbortSignal, fetchImpl?: type
     try {
       // Only main-process tests inject fetch. Production never delegates DNS to an unpinned fetch.
       response = await (fetchImpl ? fetchImpl(url.href, {
-        method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+        method, ...(options.body !== undefined ? { body: options.body } : {}),
+        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         cache: 'no-store', headers, signal: controller.signal,
-      }) : pinnedGet(url, headers, controller.signal))
+      }) : pinnedRequest(url, headers, controller.signal, method, options.body))
     } catch { throw new Error(`无法连接${site}，请检查网络与公网 IPv4 地址`) }
     const data = await readJson(response, site, Boolean(extraHeaders.Authorization || extraHeaders.Cookie))
     return { data, headers: response.headers }

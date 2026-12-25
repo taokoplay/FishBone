@@ -1,7 +1,7 @@
 'use strict'
 
 /** Discovery end-to-end probe: real Electron IPC, React and SQLite; fake GitHub/custom HTTPS only. */
-const { app, BrowserWindow, session, dialog } = require('electron')
+const { app, BrowserWindow, session, dialog, safeStorage } = require('electron')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -11,6 +11,7 @@ const { EventEmitter } = require('node:events')
 const { Readable } = require('node:stream')
 const { setTimeout: wait } = require('node:timers/promises')
 const { normalizeRule } = require('../dist/shared/discovery-engine.js')
+process.on('unhandledRejection', (error) => { console.error('UNHANDLED', error?.stack || error); app.exit(1) })
 
 const OUT = process.env.FISHBONE_DISCOVERY_SCREENSHOTS || ''
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-discovery-native-'))
@@ -27,6 +28,9 @@ delete process.env.VITE_DEV_SERVER_URL
 fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ language: 'zh-CN', defaultProjectDir: projects }))
 fs.writeFileSync(path.join(profile, 'mcp.json'), JSON.stringify({ enabled: false, http: { enabled: false } }))
 if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+// Headless native probes use the per-profile 0600 fallback cipher; interactive builds keep safeStorage.
+// This avoids a macOS keychain prompt blocking the automated test before any UI work can happen.
+try { Object.defineProperty(safeStorage, 'isEncryptionAvailable', { configurable: true, value: () => false }) } catch { /* fall through to the real keychain if the method cannot be overridden */ }
 
 const requests = []
 const requestHeaders = []
@@ -76,6 +80,10 @@ https.get = function (input, options, callback) {
     if (p === '/repos/octocat/Hello-World/issues') { sendFake(cb, 200, issues); return ev }
     sendFake(cb, 404, { message: 'Not Found' }); return ev
   }
+  if (url.hostname === 'edith.xiaohongshu.com') {
+    if (url.pathname === '/api/sns/web/v2/comment/page') { sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } }); return ev }
+    sendFake(cb, 404, { code: 404, success: false }); return ev
+  }
   if (url.hostname === 'example.org') {
     if (!consent) { sendFake(cb, 403, { error: 'consent required' }); return ev }
     if (url.pathname === '/items') { sendFake(cb, 200, { items: [{ id: 'demo-1', title: '示例条目', author: '测试作者', metric: '7' }] }); return ev }
@@ -83,6 +91,29 @@ https.get = function (input, options, callback) {
     sendFake(cb, 404, {}); return ev
   }
   sendFake(cb, 404, {}); return ev
+}
+const xhsRequests = []
+const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' } } }
+const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果' } }
+https.request = function (input, options, callback) {
+  const url = new URL(String(input)); const cb = typeof options === 'function' ? options : callback; const opts = options && typeof options === 'object' ? options : {}
+  const ev = new EventEmitter(); let body = ''; let ended = false
+  ev.write = (chunk) => { body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk); return true }
+  ev.end = (chunk) => {
+    if (chunk) body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
+    if (ended) return ev; ended = true
+    requests.push(url.href); xhsRequests.push({ url: url.href, method: opts.method || 'GET', headers: opts.headers || {}, body })
+    const payload = body ? JSON.parse(body) : {}
+    if (url.pathname === '/api/sns/web/v1/homefeed') sendFake(cb, 200, { code: 0, success: true, data: { items: [xhsFeed], cursor_score: 'cursor-2' } })
+    else if (url.pathname === '/api/sns/web/v1/search/notes') sendFake(cb, 200, { code: 0, success: true, data: { items: [xhsSearch], has_more: false } })
+    else if (url.pathname === '/api/sns/web/v1/feed') {
+      const found = payload.source_note_id === xhsSearch.id ? xhsSearch : xhsFeed
+      sendFake(cb, 200, { code: 0, success: true, data: { items: [{ id: found.id, model_type: 'note', note_card: { ...found.note_card, title: found.note_card.title, desc: '详情正文：从素材收集到分类的完整流程。', image_list: [{ url_default: 'https://example.org/xhs-cover.jpg' }] } }] } })
+    } else if (url.pathname === '/api/sns/web/v2/comment/page') sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
+    else sendFake(cb, 404, { code: 404, success: false })
+    return ev
+  }
+  return ev
 }
 Object.defineProperty(dialog, 'showMessageBox', { configurable: true, value: async (...args) => { dialogCalls.push(args); return { response: consent ? 1 : 0 } } })
 Object.defineProperty(dialog, 'showOpenDialog', { configurable: true, value: async () => openDialogResult ?? { canceled: true, filePaths: [] } })
@@ -743,19 +774,43 @@ async function until(label, read, ms = 20000) {
   assert.deepEqual(await sourcePage(), originalDemo)
   console.log('PASS 自定义页面布局：旧视图清理 / 网络卡片字段与顺序 / 隐藏参数 / 列表回退')
 
-  // Xiaohongshu without authorization is a link-only item; never fabricate or query note data.
-  const xhs = await query({ source: 'red', kind: 'lookup', url: 'https://www.xiaohongshu.com/explore/67fca12045' })
-  assert.equal(xhs.items.length, 1)
-  assert.equal(xhs.items[0].linkOnly, true)
-  assert.equal(xhs.items[0].title, '67fca12045')
+  // Xiaohongshu is a signed online source: missing login fails before network, then a cookie account enables browse/search/detail.
+  const xhsMissing = await ui("window.desktopApi.discovery.query({source:'red',kind:'list',chart:'推荐'}).then(() => '', (error) => error.message)")
+  assert.match(xhsMissing, /需要登录账号/)
   assert.equal(requests.some((u) => u.includes('xiaohongshu')), false)
-  await mutate({ type: 'save', item: xhs.items[0] })
+  const xhsSaved = await ui("window.desktopApi.discovery.saveAccount({channel:'red',name:'小红书测试账号',kind:'cookie',value:'a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; web_session=session-1; webBuild=6.57.6'})")
+  assert.equal(xhsSaved.active.red != null, true)
   await click('.db-nav[title="小红书"]')
-  await until('red saved link', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("67fca12045")'))
-  assert.equal(requests.some((u) => u.includes('xiaohongshu')), false)
-  await shot('08-discovery-red-link')
-  assert.deepEqual([...new Set(requests.map((u) => new URL(u).hostname))].sort(), ['api.github.com', 'example.org'])
-  console.log('PASS 规则：三模块 / 对象不匹配拦截 / 保存回退 / 自定义域名拒绝与允许 / 小红书仅链接');
+  await until('xhs feed cards', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("如何搭建自己的设计素材库")'), 15000)
+  await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书测试账号")'), 15000)
+  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=/.test(r.headers.Cookie)), 'XHS feed is signed and uses the account cookie')
+  await shot('08-discovery-xhs-feed')
+  assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
+  await setInput('.db-search input', '设计')
+  await click('.db-search button[type=submit]')
+  await until('xhs search result', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("设计素材库：搜索结果")'), 15000)
+  const searchCall = xhsRequests.find(r => r.url.endsWith('/api/sns/web/v1/search/notes'))
+  assert.ok(searchCall && JSON.parse(searchCall.body).keyword === '设计', 'search request carries keyword')
+  await shot('08a-discovery-xhs-search')
+  await click('.db-card .db-open')
+  await until('xhs detail body', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
+  assert.match(await text('.dd-drawer .dd-head'), /小红书/)
+  assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the note token and id')
+  await shot('08b-discovery-xhs-detail')
+  await clickText('.dd-drawer .dd-tabs button', '图片')
+  await until('xhs gallery', () => ui('!!document.querySelector(".dd-drawer .dd-record .dd-link")'), 15000)
+  assert.match(await ui('document.querySelector(".dd-drawer .dd-record .dd-link")?.title || ""'), /xhs-cover\.jpg/)
+  await clickText('.dd-drawer .dd-tabs button', '评论')
+  await until('xhs comments', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("这套分类方法很实用")'), 15000)
+  await shot('08c-discovery-xhs-comments')
+  await clickText('.dd-drawer .dd-tabs button', '作者')
+  await until('xhs author tab', () => ui('[...document.querySelectorAll(".dd-drawer .dd-record")].some(n => n.innerText.includes("示例作者"))'), 15000)
+  assert.ok(requestHeaders.some(entry => entry.url.includes('/api/sns/web/v2/comment/page') && entry.headers['x-s'] && !entry.headers['x-rap-param']), 'comment GET is signed')
+  assert.ok(xhsRequests.every(r => !r.url.includes('api/open/pgy')), 'old placeholder endpoint is never called')
+  await click('.dd-head button[aria-label="关闭详情"]')
+  await until('xhs drawer closed', () => ui('!document.querySelector(".dd-drawer")'), 15000)
+  assert.deepEqual([...new Set(requests.map((u) => new URL(u).hostname))].sort(), ['api.github.com', 'edith.xiaohongshu.com', 'example.org'])
+  console.log('PASS 规则：三模块 / 对象不匹配拦截 / 保存回退 / 自定义域名拒绝与允许 / 小红书签名在线浏览');
 
   // Settings → Integrations → Discovery rules reuses the complete rule manager and editor.
   await click('.fn-settings')

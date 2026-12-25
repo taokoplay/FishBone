@@ -159,6 +159,20 @@ function verify(db) {
   repo.mutate({ type: 'rollbackRule', id: 'apple' }, builtins)
   assert.deepEqual(repo.rules(builtins).find(rule => rule.id === 'apple').page, updated.page)
   repo.mutate({ type: 'removeRule', id: 'apple' }, builtins)
+  const oldRed = structuredClone(builtins.find(rule => rule.id === 'red'))
+  oldRed.recipeVersion = 2
+  oldRed.apiDomain = 'adapi.xiaohongshu.com'
+  oldRed.request = { method: 'POST', path: '/api/open/pgy/note/post/data', auth: 'apiKey', credential: 'xhs-brand', headers: { 'Content-Type': 'application/json' }, body: { user_id: '{account}', page_num: '{page}', page_size: '{limit}' }, pagination: { kind: 'page', pageKey: 'page_num', sizeKey: 'page_size', size: 20, nextPath: 'data.total_page' } }
+  oldRed.charts = [{ label: '授权笔记', mode: 'source', enabled: true, limit: 100, path: oldRed.request.path, request: oldRed.request, parser: oldRed.parser }]
+  delete oldRed.auth
+  repo.mutate({ type: 'saveRule', rule: oldRed }, builtins)
+  const migratedRed = repo.rules(builtins).find(rule => rule.id === 'red')
+  assert.equal(migratedRed.recipeVersion, 3, 'old placeholder Xiaohongshu rule upgrades')
+  assert.equal(migratedRed.apiDomain, 'edith.xiaohongshu.com')
+  assert.equal(migratedRed.auth.required, true)
+  assert.equal(migratedRed.charts[0].label, '推荐')
+  assert.ok(migratedRed.page.toolbar.includes('charts'))
+  repo.mutate({ type: 'removeRule', id: 'red' }, builtins)
   mutate({ type: 'read', uid: item.uid })
   assert.deepEqual(state().events.map(e => e.read), [false, true])
   mutate({ type: 'read' })

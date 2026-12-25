@@ -99,6 +99,15 @@ function upgradeGithubRule(rule: DiscoveryRule, preset: DiscoveryRule): Discover
   return { ...rule, recipeVersion: 3, charts: [...rule.charts, ...additions] }
 }
 
+// The old Xiaohongshu rule was a link-only placeholder backed by a fictional brand endpoint.
+// Replace only an untouched placeholder; an edited rule is left alone for the user to review.
+function upgradeRedRule(rule: DiscoveryRule, preset: DiscoveryRule): DiscoveryRule {
+  if ((rule.recipeVersion ?? 0) >= 3) return rule
+  const placeholder = rule.apiDomain === 'adapi.xiaohongshu.com' || rule.request?.path === '/api/open/pgy/note/post/data'
+  if (!placeholder) return rule
+  return { ...preset, enabled: rule.enabled, ...(rule.icon ? { icon: rule.icon } : {}) }
+}
+
 // V2 stored descriptive Apple examples that were never used online. Upgrade known defaults only.
 function upgradeAppleRule(rule: DiscoveryRule, preset: DiscoveryRule): DiscoveryRule {
   if ((rule.recipeVersion ?? 0) >= 3) return rule
@@ -134,6 +143,7 @@ function effectiveRule(stored: StoredRule | null, preset?: DiscoveryRule): Disco
   let rule = stored?.rule ?? preset
   if (stored?.rule && preset?.id === 'apple') rule = upgradeAppleRule(stored.rule, preset)
   else if (stored?.rule && preset?.id === 'github') rule = upgradeGithubRule(stored.rule, preset)
+  else if (stored?.rule && preset?.id === 'red') rule = upgradeRedRule(stored.rule, preset)
   if (!rule) return undefined
   // Older overrides predate params. An explicit [] is a deliberate removal.
   const params = rule.params ?? preset?.params

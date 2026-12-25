@@ -11,6 +11,9 @@ importers:
       '@dbml/parse':
         specifier: ^13.1.0
         version: 13.1.0
+      '@ikenxuan/xhshow-ts':
+        specifier: 1.2.0
+        version: 1.2.0
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.32.2(supports-color@8.1.1)(zod@4.6.7)
@@ -428,6 +431,9 @@ packages:
 
   '@iconify/utils@3.1.8':
     resolution: {integrity: sha512-+O6OVI44LJv3GEgH9SLfRiT0lII6WQtIaoUDj3/likUG8+Dc9DR6Q9UXs3d63wi7bYi+ogAlqZ/L2EhDeebHTA==}
+
+  '@ikenxuan/xhshow-ts@1.2.0':
+    resolution: {integrity: sha512-N5HbrMSxQprtLG/iKSD3TR/0GEBXgQvfSdkF5m6y6L6uo/7NlXkPuIdHfB4ICKoqusNxB5e+fu/h0Qo06QBPmw==}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -2922,6 +2928,10 @@ snapshots:
       '@antfu/install-pkg': 2.1.0
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
+
+  '@ikenxuan/xhshow-ts@1.2.0':
+    dependencies:
+      zod: 4.6.7
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:

@@ -37,6 +37,8 @@ export function decode(text: string): string {
 export const credentialRef = /^(?:(?:Bearer|Basic|Token) +)?\{(?:credential|token|api[_-]?key|access[_-]?token)\}$/i
 export function sensitive(key: string): boolean {
   const k = decode(key).toLowerCase().replace(/[^a-z0-9]/g, '')
+  // XHS per-note navigation tokens are part of a public note link, not account credentials.
+  if (k === 'xsectoken' || k === 'xsecsource') return false
   if (k.includes('cookie')) throw Error('禁止使用 Cookie')
   if (['pagetoken', 'nextpagetoken', 'continuationtoken'].includes(k)) return false
   return /(?:authorization|auth|authkey|apikey|accesskey(?:id)?|secret(?:key)?|token|password|passwd|signature|credential|session(?:id)?|privatekey|clientkey)$/.test(k)

@@ -31,7 +31,7 @@ export function AddDiscovery({ state, query, mutate, sourceId, accountState, sav
   const [saving, setSaving] = useState('')
   const enabled = state.rules.filter(rule => rule.enabled)
   const iconOf = (src: string) => state.rules.find(rule => rule.id === src)?.icon
-  const searchable = enabled.filter(rule => rule.searchRequest?.path && rule.id !== 'red' && rule.id !== 'play')
+  const searchable = enabled.filter(rule => rule.searchRequest?.path && rule.id !== 'play')
   const value = input.trim()
   const url = value.includes('://') ? value : `https://${value}`
   const legacy = !search && /^\d{5,20}$/.test(value)

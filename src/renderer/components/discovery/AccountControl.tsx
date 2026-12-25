@@ -155,7 +155,7 @@ export function AccountControl({ rule, accounts, activeId, onSelect, onSave, onR
     <Modal open={open} title={t('accounts')} width={580} onClose={close} className="dd-account-dialog">
       <div className="dd-account-modal">
         <div className="dd-account-intro-row">
-          <p className="dd-account-intro">{t('accountHint')}</p>
+          <p className="dd-account-intro">{t(auth.required ? 'accountHintRequired' : 'accountHint')}</p>
           {auth.loginUrl && <button type="button" className="dd-account-login" onClick={() => void window.desktopApi.app.openUrl(auth.loginUrl!)}><IconExternalLink size={14} />{t('accountLogin')}</button>}
         </div>
         {accounts.length > 0 && <div className="dd-account-section-head"><strong>{t('accountSavedCount', { count: accounts.length })}</strong></div>}

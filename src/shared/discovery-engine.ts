@@ -184,7 +184,7 @@ function endpoints(raw: Dict, id: string, domain: string) {
   })
   if (new Set(linkPatterns).size !== linkPatterns.length) throw Error('链接格式重复')
   const path = legacyPath || linkPatterns[0]
-  const apiDefault: Record<string, string> = { github: 'api.github.com', apple: 'itunes.apple.com', red: 'adapi.xiaohongshu.com' }
+  const apiDefault: Record<string, string> = { github: 'api.github.com', apple: 'itunes.apple.com', red: 'edith.xiaohongshu.com' }
   const apiDomain = host(raw.apiDomain ?? apiDefault[id] ?? domain)
   const legacyRequest = id === 'github' ? { path: '/repos/{owner}/{repo}' } : id === 'apple'
     ? { path: '/lookup', query: { id: '{id}', country: '{country}' } }
@@ -277,7 +277,7 @@ function cleanAuth(raw: unknown, domain: string, apiDomain: string): DiscoveryRu
   if (market && (market.type !== 'select' || market.options?.some(o => storefrontOf(o.value)?.code !== o.value))) {
     throw Error('App Store 的 country 参数须为单选，选项值须为有效的小写地区代码')
   }
-  const rule: DiscoveryRule = { id, name, ...(icon ? { icon } : {}), type, domain, version, interval, enabled: enabled(r.enabled), recipeVersion: (id === 'apple' || id === 'github') && r.recipeVersion === 3 ? 3 : 2,
+  const rule: DiscoveryRule = { id, name, ...(icon ? { icon } : {}), type, domain, version, interval, enabled: enabled(r.enabled), recipeVersion: (id === 'apple' || id === 'github' || id === 'red') && r.recipeVersion === 3 ? 3 : 2,
     ...endpoints(r, id, domain), ...layout(r), ...(params && { params }), map, sample: structuredClone(sample), ...(parser && { parser }) }
   rule.page = cleanDiscoveryPage(r.page, rule)
   const endpointsHosts = { domain: rule.domain, apiDomain: rule.apiDomain }

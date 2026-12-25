@@ -98,6 +98,25 @@ assert.equal(e.parseResponse(apple.tabs[3].parser, apple.tabs[3].parser.sample).
 assert.equal(e.parseResponse(apple.tabs[4].parser, apple.tabs[4].parser.sample).output[0].version, '1.0')
 const red = presets.find(r => r.id === 'red')
 assert.equal(e.matchLink(red, 'https://www.xiaohongshu.com/discovery/item/67fca12045').id, '67fca12045')
+assert.equal(red.recipeVersion, 3)
+assert.equal(red.apiDomain, 'edith.xiaohongshu.com')
+assert.equal(red.auth.type, 'cookie')
+assert.equal(red.auth.required, true)
+assert.deepEqual(red.auth.cookieNames, ['a1', 'web_session'])
+assert.equal(red.searchRequest.method, 'POST')
+assert.equal(red.searchRequest.path, '/api/sns/web/v1/search/notes')
+assert.equal(red.request.path, '/api/sns/web/v1/feed')
+assert.equal(red.charts[0].label, '推荐')
+assert.equal(red.charts[0].request.path, '/api/sns/web/v1/homefeed')
+assert.equal(red.parser.root, 'data.items')
+assert.deepEqual(red.tabs.map(tab => tab.label), ['正文', '图片', '评论', '作者'])
+const redParserOut = e.parseResponse(red.parser, red.parser.sample).output
+assert.equal(redParserOut.length, 1)
+assert.equal(redParserOut[0].category, '图文')
+assert.equal(redParserOut[0].author, '示例作者')
+assert.equal(redParserOut[0].collected, '348')
+assert.equal(e.normalizeRule(JSON.stringify(red)).recipeVersion, 3)
+assert.equal(e.matchLink(red, 'https://www.xiaohongshu.com/explore/67fca12045?xsec_token=abc&xsec_source=pc_search').id, '67fca12045')
 
 const columnKeys = rule => discoveryPage(rule).columns.map(column => column.field)
 for (const rule of presets) assert.equal('views' in rule.page, false, 'page model no longer hardcodes online/saved views')
@@ -116,11 +135,21 @@ assert.ok(!discoveryPage(github).toolbar.includes('params'))
 assert.ok(discoveryPage(parameterRule).toolbar.includes('params'))
 assert.ok(discoveryPage(parameterRule).toolbar.includes('search'))
 assert.equal(discoveryPage(red).layout, 'grid')
+assert.deepEqual(columnKeys(red), ['title', 'author', 'metric', 'category', 'actions'])
+for (const tool of ['params', 'charts', 'search', 'status', 'refresh', 'filter', 'layout']) assert.ok(discoveryPage(red).toolbar.includes(tool), 'red toolbar includes ' + tool)
+assert.ok(discoveryPage(red).toolbar.includes('charts'), 'signed Xiaohongshu charts are eligible online')
+assert.ok(discoveryPage(red).toolbar.includes('search'), 'signed Xiaohongshu search is eligible online')
+assert.equal(discoveryPage({ ...red, enabled: false }).toolbar.some(tool => ['charts', 'search', 'status', 'refresh'].includes(tool)), false)
 
-// Layout is declarative. No page can turn a link-only, disabled or authenticated source into an online source.
-for (const rule of [red, presets.find(row => row.id === 'play')]) {
-  const forced = { ...rule, page: apple.page, charts: github.charts, searchRequest: github.searchRequest }
+// Layout is declarative. A link-only source stays offline; replacing a Xiaohongshu request with a non-XHS endpoint is not online.
+{
+  const forced = { ...presets.find(row => row.id === 'play'), page: apple.page, charts: github.charts, searchRequest: github.searchRequest }
   assert.ok(!discoveryPage(forced).toolbar.some(tool => ['charts', 'categories', 'refresh', 'status', 'bulk'].includes(tool)))
+  assert.equal('views' in discoveryPage(forced), false)
+}
+{
+  const forced = { ...red, page: apple.page, charts: github.charts, searchRequest: github.searchRequest }
+  assert.ok(!discoveryPage(forced).toolbar.some(tool => ['charts', 'categories', 'status', 'bulk'].includes(tool)))
   assert.equal('views' in discoveryPage(forced), false)
 }
 {

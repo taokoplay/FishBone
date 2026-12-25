@@ -4,7 +4,11 @@ import { checkData, choice, object, reserved, text, type Dict } from './discover
 const actionKinds = ['configure', 'add'] as const
 const tools = ['params', 'charts', 'categories', 'search', 'status', 'refresh', 'bulk', 'filter', 'sort', 'layout'] as const
 const commonFields = ['title', 'category', 'metric', 'rating', 'rank', 'price', 'tags', 'updatedAt', 'actions']
-const linkOnly = (rule: DiscoveryRule) => rule.id === 'play' || rule.id === 'red'
+const linkOnly = (rule: DiscoveryRule) => rule.id === 'play'
+const xhsMethods: Record<string, string> = {
+  '/api/sns/web/v1/search/notes': 'POST', '/api/sns/web/v2/search/notes': 'POST',
+  '/api/sns/web/v1/feed': 'POST', '/api/sns/web/v1/homefeed': 'POST', '/api/sns/web/v2/comment/page': 'GET',
+}
 
 // Keep the declaration independent of current requests: adding a chart to an old rule
 // should not require another trip through the page editor.
@@ -12,13 +16,20 @@ export function defaultDiscoveryPage(rule: DiscoveryRule): DiscoveryPage {
   const apple = rule.id === 'apple'
   const fields = apple
     ? ['rank', 'title', 'category', 'rating', 'price', 'actions']
-    : ['title', 'category', 'metric', 'tags', 'updatedAt', 'actions']
+    : rule.id === 'red' ? ['title', 'author', 'metric', 'category', 'actions']
+      : ['title', 'category', 'metric', 'tags', 'updatedAt', 'actions']
   return {
     actions: [...actionKinds],
     toolbar: linkOnly(rule) ? ['search', 'sort', 'layout'] : tools.filter(tool => tool !== (apple ? 'layout' : 'bulk')),
     categories: apple ? 'tabs' : 'menu',
     layout: rule.id === 'red' ? 'grid' : 'list',
-    columns: fields.map(field => rule.id === 'github' && field === 'metric' ? { field, label: 'Star', labelEn: 'Stars' } : { field }),
+    columns: fields.map(field => {
+      if (rule.id === 'github' && field === 'metric') return { field, label: 'Star', labelEn: 'Stars' }
+      if (rule.id === 'red' && field === 'author') return { field, label: '作者', labelEn: 'Author' }
+      if (rule.id === 'red' && field === 'metric') return { field, label: '赞', labelEn: 'Likes' }
+      if (rule.id === 'red' && field === 'category') return { field, label: '类型', labelEn: 'Type' }
+      return { field }
+    }),
   }
 }
 
@@ -85,6 +96,10 @@ export function discoveryPageFields(rule: DiscoveryRule): string[] {
 
 /** UI eligibility only. The main process still validates the resolved host, path and permissions. */
 export function discoveryPageRequest(rule: DiscoveryRule, request?: DiscoveryRequest): boolean {
+  if (rule.id === 'red') {
+    return rule.enabled && !!request?.path && xhsMethods[request.path] === request.method
+      && (!request.auth || request.auth === 'none') && !request.credential
+  }
   return rule.enabled && !linkOnly(rule) && !!request?.path && request.method === 'GET'
     && (!request.auth || request.auth === 'none') && !request.credential
     && !Object.keys(request.headers ?? {}).length && !Object.keys(request.body ?? {}).length

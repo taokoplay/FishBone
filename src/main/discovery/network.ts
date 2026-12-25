@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { discoveryUid, type DiscoveryCategory, type DiscoveryItem, type DiscoveryParser,
   type DiscoveryQuery, type DiscoveryRequest, type DiscoveryResult, type DiscoveryRule, type DiscoveryTab } from '../../shared/discovery'
 import { matchLink, parseResponse, readMapped } from '../../shared/discovery-engine'
@@ -6,13 +7,17 @@ import { planRuleRequest, ruleOperation } from '../../shared/discovery-runtime'
 import { paramVariables, resolveDiscoveryParams } from '../../shared/discovery-params'
 import { checkGithubRequest, githubDetail, githubItem, githubPayload } from './github'
 import { publicJson, publicTarget } from './public-http'
+import { assertXhsPayload, checkXhsRequest, signXhsRequest, xhsLinkToken, xhsRequestId, xhsSearchId, xhsSearchSource, xhsShareUrl } from './xiaohongshu'
 import type { ResolvedDiscoveryAccount } from './accounts'
 
 type Row = Record<string, unknown>
+// Keep one search_id across the pages of the same keyword/sort selection, like the web client.
+const xhsSearchSessions = new Map<string, string>()
 interface Online {
   target: URL; request: DiscoveryRequest; parser: DiscoveryParser; page: number; size: number; remaining: number
   tab?: DiscoveryTab; category?: DiscoveryCategory; repo?: string; repoId?: string; lookupId?: string
   linkVars: Record<string, string>; authenticated: boolean
+  kind: DiscoveryQuery['kind']; xhs?: boolean; body?: Row | null
 }
 
 function lookupVars(rule: DiscoveryRule, input: string) {
@@ -23,6 +28,11 @@ function lookupVars(rule: DiscoveryRule, input: string) {
     const path = link.pathname.replace(/\/$/, '').replace(/\.git$/i, '')
     if (!['github.com', 'www.github.com'].includes(link.hostname) || path !== `/${vars.owner}/${vars.repo}` ||
         vars.id !== `${vars.owner}/${vars.repo}`) throw new Error('请使用 GitHub 公开仓库链接')
+  }
+  if (rule.id === 'red') {
+    const link = new URL(input.includes('://') ? input : `https://${input}`)
+    const token = xhsLinkToken(link)
+    if (token) return { ...vars, ...token }
   }
   return vars
 }
@@ -56,24 +66,26 @@ function publicDetail(item: DiscoveryItem) {
 function plan(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): Online | DiscoveryItem {
   if (!rule.enabled || q.source !== rule.id) throw new Error('发现来源不可用')
   const github = rule.id === 'github'
+  const xhs = rule.id === 'red'
   const lookup = q.kind === 'lookup' ? lookupVars(rule, q.url?.trim() || '') : undefined
   const params = resolveDiscoveryParams(rule, q.params, q.country, lookup)
   const linkVars = { ...lookup, ...paramVariables(params) }
   const ctx = { ...q, rule, params }
   const { tab, request, chart, independent, filter: category, limit: limitCap } = ruleOperation(ctx, q.kind)
-  if (rule.id === 'red' || rule.id === 'play' || !request?.path || request.method !== 'GET' ||
-      (request.auth && request.auth !== 'none') || request.credential) {
+  if (rule.id === 'play' || !request?.path || (!xhs && (request.method !== 'GET' ||
+      (request.auth && request.auth !== 'none') || request.credential))) {
     if (!lookup || github) throw new Error('仅支持已配置的匿名 GET 请求，此来源暂不可在线查询')
     const { id } = lookup
     return { uid: discoveryUid(rule.id, rule.type, id), id, src: rule.id, type: rule.type, title: id,
       author: '', url: itemUrl(rule, id, linkVars), linkOnly: true }
   }
-  if (Object.keys(request.headers ?? {}).length || Object.keys(request.body ?? {}).length) {
+  if (!xhs && (Object.keys(request.headers ?? {}).length || Object.keys(request.body ?? {}).length)) {
     throw new Error('公开 GET 不允许自定义请求头或请求体')
   }
   const keyword = q.kind === 'search' ? q.keyword?.trim() : ''
   if (q.kind === 'search' && !keyword) throw new Error('请输入搜索关键词')
   if (github && !['link', 'none'].includes(request.pagination?.kind ?? 'none')) throw new Error('GitHub 仅支持 Link 分页')
+  if (xhs && lookup && !lookup.xsec_token) throw new Error('小红书链接缺少 xsec_token，请从网页搜索结果中复制完整笔记链接')
   const opaque = request.pagination?.kind === 'cursor'
   const cursor = q.cursor ?? ''
   if (typeof cursor !== 'string' || (cursor && !(opaque ? safeToken(cursor) : /^(?:[1-9]\d{0,2}|1000)$/.test(cursor)))) {
@@ -89,14 +101,43 @@ function plan(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): On
   if (remaining <= 0) throw new Error('已超出榜单数量限制')
   const vars: Row = { ...lookup, keyword, page, limit: size, offset: (page - 1) * size, cursor }
   if (q.country && !lookup?.country) vars.country = q.country
+  if (xhs) {
+    // Values used only by the built-in Xiaohongshu requests; never persisted into the rule.
+    const searchKey = q.kind === 'search' ? `${keyword}\u0001${JSON.stringify(q.params ?? {})}` : ''
+    let searchId = searchKey ? xhsSearchSessions.get(searchKey) : undefined
+    if (searchKey && !searchId) {
+      searchId = xhsSearchId()
+      if (xhsSearchSessions.size >= 100) xhsSearchSessions.delete(xhsSearchSessions.keys().next().value!)
+      xhsSearchSessions.set(searchKey, searchId)
+    }
+    vars.searchId = searchId ?? xhsSearchId()
+    vars.requestId = xhsRequestId()
+    vars.sessionId = randomUUID()
+    vars.refreshType = q.cursor ? 3 : 1
+    if (lookup) vars.detail = { xsec_token: lookup.xsec_token, xsec_source: lookup.xsec_source || xhsSearchSource('lookup') }
+  }
   if (tab) {
     const item = q.item
     if (!item || item.linkOnly || item.src !== rule.id || item.type !== rule.type || !item.id ||
         item.uid !== discoveryUid(rule.id, rule.type, item.id)) throw new Error('详情对象与来源不匹配')
+    if (xhs && (typeof item.raw?.xsec_token !== 'string' || !item.raw.xsec_token)) {
+      throw new Error('该笔记缺少 xsec_token，请在搜索结果中重新打开它')
+    }
     Object.assign(vars, github ? githubDetail(item) : publicDetail(item))
   }
   const built = planRuleRequest(ctx, q.kind, vars)
   const { host, parser } = built
+  if (xhs) {
+    const target = publicTarget(built.url, host)
+    checkXhsRequest(rule.id, request, target, built.method, q.kind, tab?.kind)
+    for (const [key, value] of target.searchParams) {
+      if (sensitive(key) || /\{(?:credential|token|api[_-]?key|access[_-]?token)\}/i.test(decode(value))) {
+        throw new Error('请求不允许使用凭据')
+      }
+    }
+    return { target, request, parser, page, size, remaining, tab, category, lookupId: lookup?.id, linkVars,
+      authenticated: Boolean(authenticated), kind: q.kind, xhs: true, body: (built.body as Row | null | undefined) ?? null }
+  }
   if (built.method !== 'GET' || built.body || Object.keys(built.headers).length) throw new Error('仅允许匿名 GET 请求')
   const target = publicTarget(built.url, host)
   for (const [key, value] of target.searchParams) {
@@ -114,7 +155,7 @@ function plan(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): On
   } else if (target.hostname === 'api.github.com') throw new Error('请使用内置 GitHub 来源')
   const searchChart = github && !repo && !independent && !chart?.requiresAccount
   return { target, request, parser: searchChart ? { ...parser, root: 'items' } : parser, page, size,
-    remaining, tab, category, repo, repoId: tab && github ? q.item?.id : undefined, lookupId: lookup?.id, linkVars, authenticated }
+    remaining, tab, category, repo, repoId: tab && github ? q.item?.id : undefined, lookupId: lookup?.id, linkVars, authenticated, kind: q.kind }
 }
 
 /** Preflight only: use exactly the same block, variables and target as the subsequent query. */
@@ -176,9 +217,15 @@ function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): D
     if ((typeof id !== 'string' && !Number.isSafeInteger(id)) || !String(id).trim() || String(id).length > 512 ||
         typeof row.title !== 'string' || !row.title.trim()) throw new Error('站点结果缺少有效的 ID 或标题')
     if (plan.lookupId && plan.lookupId !== String(id)) throw new Error('返回的对象与输入链接不一致')
+    if (rule.id === 'red') {
+      const linkSource = plan.kind === 'lookup' && typeof plan.linkVars.xsec_source === 'string' ? plan.linkVars.xsec_source : ''
+      if (typeof raw.xsec_source !== 'string' || !raw.xsec_source) raw.xsec_source = linkSource || (plan.kind === 'list' ? 'pc_feed' : 'pc_search')
+      if ((typeof raw.xsec_token !== 'string' || !raw.xsec_token) && typeof plan.linkVars.xsec_token === 'string') raw.xsec_token = plan.linkVars.xsec_token
+    }
     checkData(raw, 'sample')
     item = { uid: discoveryUid(rule.id, rule.type, String(id)), id: String(id), src: rule.id, type: rule.type,
       title: display(row.title), author: display(row.author), url: itemUrl(rule, String(id), { ...row, ...plan.linkVars }), raw }
+    if (rule.id === 'red') item.url = xhsShareUrl(item.url, raw)
   }
   for (const key of ['metric', 'description', 'lang', 'category', 'version'] as const) {
     if (row[key] != null) item[key] = display(row[key], key === 'description' && rule.id !== 'github' ? 8192 : 512)
@@ -202,8 +249,25 @@ export async function queryDiscovery(rule: DiscoveryRule, q: DiscoveryQuery, sig
   if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
   const request = plan(rule, q, Boolean(account))
   if (!('target' in request)) return { items: [request] }
-  const accountHeaders = accountRequestHeaders(rule, request.target, account)
-  const { data, headers } = await publicJson(request.target, signal, fetchImpl, accountHeaders)
+  let data: unknown, headers: Headers
+  if (request.xhs) {
+    if (!account) throw new Error('该来源需要登录账号，请先在来源页添加账号')
+    const signed = signXhsRequest(request.target, request.request.method, request.body, account.credential)
+    const result = await publicJson(request.target, signal, fetchImpl, signed.headers, { method: signed.method, body: signed.body, site: '小红书' })
+    data = result.data; headers = result.headers
+    assertXhsPayload(data)
+    const envelope = data as Row
+    const inner = envelope.data
+    if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+      const body = inner as Row
+      if ((q.kind === 'list' || q.kind === 'search') && !Array.isArray(body.items)) body.items = []
+      if (q.kind === 'tab' && request.tab?.kind === 'comments' && !Array.isArray(body.comments)) body.comments = []
+    }
+  } else {
+    const accountHeaders = accountRequestHeaders(rule, request.target, account)
+    const result = await publicJson(request.target, signal, fetchImpl, accountHeaders)
+    data = result.data; headers = result.headers
+  }
   const payload = rule.id === 'github' ? githubPayload(data, request.repo, request.tab, request.authenticated) : { data, filtered: 0 }
   const parsed = parseResponse(request.parser, payload.data)
   const next = nextPage(request, data, headers, parsed.total + payload.filtered)

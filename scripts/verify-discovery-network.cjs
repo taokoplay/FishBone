@@ -165,8 +165,7 @@ const article = { kind: 'lookup', url: 'https://example.org/item/alpha?tracking=
 test('link-only sites do not need consent or network, and never substitute sample responses', async () => {
   let calls = 0
   const disabled = { ...custom, request: { method: 'POST', path: '/posts', auth: 'bearer', credential: 'test' } }
-  for (const [rule, url, id] of [[disabled, article.url, 'alpha'], [play, 'https://play.google.com/store/apps/details?id=org.sample.app&hl=en', 'org.sample.app'],
-    [red, 'https://www.xiaohongshu.com/discovery/item/ab01234?xsec_token=drop', 'ab01234']]) {
+  for (const [rule, url, id] of [[disabled, article.url, 'alpha'], [play, 'https://play.google.com/store/apps/details?id=org.sample.app&hl=en', 'org.sample.app']]) {
     const q = { kind: 'lookup', url, source: rule.id }
     assert.equal(discoveryRequestHost(rule, q), null)
     const { items: [item] } = await request(rule, q, async () => { calls++ })
@@ -176,8 +175,131 @@ test('link-only sites do not need consent or network, and never substitute sampl
     assert.equal(item.raw, undefined)
     assert.doesNotMatch(item.url, /tracking|xsec_token|hl=/)
   }
-  await assert.rejects(request(red, search, async () => { calls++ }))
   assert.equal(calls, 0)
+})
+
+const xhsAccount = { id: 'xhs-1', channel: 'red', name: '小红书账号', kind: 'cookie', status: 'active', capabilities: ['search', 'feed'],
+  createdAt: '', updatedAt: '', credential: 'a1=abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqr; web_session=session-1; webBuild=6.57.6' }
+function xhsNote() {
+  return { id: '67fca12045', model_type: 'note', xsec_token: 'tok123==', xsec_source: 'pc_search', note_card: {
+    type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。',
+    user: { nickname: '示例作者' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' },
+  } }
+}
+const xhsQuery = (q, fetchImpl, account = xhsAccount) => queryDiscovery(red, { source: 'red', ...q }, new AbortController().signal, fetchImpl, account)
+
+test('Xiaohongshu search signs the POST request, filters non-note cards and carries xsec tokens', async () => {
+  const calls = []
+  const fetchImpl = async (input, init) => {
+    const url = new URL(input); const body = JSON.parse(init.body); calls.push({ url, init, body })
+    return Response.json({ code: 0, success: true, data: { items: [xhsNote(), { id: 'hot-1', model_type: 'hot_query' }], has_more: true } })
+  }
+  const result = await xhsQuery({ kind: 'search', keyword: '设计', params: { sort: 'popularity_descending' } }, fetchImpl)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url.href, 'https://edith.xiaohongshu.com/api/sns/web/v1/search/notes')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].body.keyword, '设计')
+  assert.equal(calls[0].body.page, 1)
+  assert.equal(calls[0].body.page_size, 20)
+  assert.equal(calls[0].body.sort, 'popularity_descending')
+  assert.match(calls[0].body.search_id, /^[a-z0-9]{21}$/)
+  assert.deepEqual(calls[0].body.image_formats, ['jpg', 'webp', 'avif'])
+  assert.equal(calls[0].init.headers['x-s'].startsWith('XYS_'), true)
+  assert.equal(calls[0].init.headers['x-rap-param'].startsWith('ByQ'), true)
+  for (const name of ['x-s-common', 'x-t', 'x-b3-traceid', 'x-xray-traceid']) assert.ok(calls[0].init.headers[name], name + ' header is present')
+  assert.match(calls[0].init.headers.Cookie, /a1=abcdefghijklmnopqrstuvwxyz/)
+  assert.match(calls[0].init.headers.Cookie, /web_session=session-1/)
+  assert.equal(calls[0].init.headers['Content-Type'], 'application/json;charset=UTF-8')
+  assert.equal(Number(calls[0].init.headers['Content-Length']), Buffer.byteLength(calls[0].init.body))
+  assert.equal(result.items.length, 1)
+  assert.equal(result.filtered, 1)
+  assert.equal(result.items[0].title, '如何搭建自己的设计素材库')
+  assert.equal(result.items[0].author, '示例作者')
+  assert.equal(result.items[0].metric, '1.2万')
+  assert.equal(result.items[0].category, '图文')
+  assert.equal(result.items[0].extra.find(x => x.key === 'collected').value, '348')
+  assert.match(result.items[0].url, /\/explore\/67fca12045\?xsec_token=tok123%3D%3D&xsec_source=pc_search$/)
+  assert.equal(result.next, '2')
+  const page2 = await xhsQuery({ kind: 'search', keyword: '设计', params: { sort: 'popularity_descending' }, cursor: result.next }, async (input, init) => {
+    calls.push({ url: new URL(input), init, body: JSON.parse(init.body) })
+    return Response.json({ code: 0, success: true, data: { items: [], has_more: false } })
+  })
+  assert.equal(calls[1].body.page, 2)
+  assert.equal(calls[1].body.keyword, '设计')
+  assert.equal(calls[1].body.search_id, calls[0].body.search_id, 'search_id is reused across pagination')
+  assert.equal(page2.next, undefined)
+})
+
+test('Xiaohongshu homefeed paginates by cursor and switches refresh_type', async () => {
+  const calls = []
+  const fake = async (input, init) => {
+    const body = JSON.parse(init.body); calls.push({ url: new URL(input), body })
+    return Response.json({ code: 0, success: true, data: { items: [xhsNote()], cursor_score: 'next-cursor' } })
+  }
+  const first = await xhsQuery({ kind: 'list', chart: '推荐' }, fake)
+  assert.equal(calls[0].url.pathname, '/api/sns/web/v1/homefeed')
+  assert.equal(calls[0].body.cursor_score, '')
+  assert.equal(calls[0].body.refresh_type, 1)
+  assert.equal(calls[0].body.num, 20)
+  assert.equal(calls[0].body.category, 'homefeed_recommend')
+  assert.equal(first.items[0].id, '67fca12045')
+  assert.equal(first.next, 'next-cursor')
+  await xhsQuery({ kind: 'list', chart: '推荐', cursor: first.next, page: 2 }, fake)
+  assert.equal(calls[1].body.cursor_score, 'next-cursor')
+  assert.equal(calls[1].body.refresh_type, 3)
+})
+
+test('Xiaohongshu lookup, body, gallery and comments use signed per-note requests', async () => {
+  const searchCall = await xhsQuery({ kind: 'search', keyword: '设计' }, async () => Response.json({ code: 0, success: true, data: { items: [xhsNote()], has_more: false } }))
+  const item = searchCall.items[0]
+  const calls = []
+  const fake = async (input, init) => {
+    const url = new URL(input); const body = init.body ? JSON.parse(init.body) : undefined; calls.push({ url, init, body })
+    if (url.pathname === '/api/sns/web/v1/feed') return Response.json({ code: 0, success: true, data: { items: [{ id: '67fca12045', model_type: 'note', note_card: {
+      ...xhsNote().note_card, title: '详情标题', desc: '详情正文', image_list: [{ url_default: 'https://example.org/cover.jpg' }],
+    } }] } })
+    if (url.pathname === '/api/sns/web/v2/comment/page') return Response.json({ code: 0, success: true, data: { comments: [{ id: 'c1', content: '好看', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
+    throw new Error('unexpected request ' + url.pathname)
+  }
+  const lookup = await xhsQuery({ kind: 'lookup', url: item.url }, fake)
+  assert.equal(lookup.items.length, 1)
+  assert.equal(lookup.items[0].title, '详情标题')
+  assert.equal(lookup.items[0].description, '详情正文')
+  assert.equal(calls[0].body.source_note_id, '67fca12045')
+  assert.equal(calls[0].body.xsec_token, 'tok123==')
+  assert.equal(calls[0].body.xsec_source, 'pc_search')
+  assert.ok(calls[0].init.headers['x-rap-param'])
+  const body = await xhsQuery({ kind: 'tab', item: lookup.items[0], tab: '正文' }, fake)
+  assert.deepEqual(body.rows, [{ content: '详情正文', title: '详情标题', author: '示例作者' }])
+  const gallery = await xhsQuery({ kind: 'tab', item, tab: '图片' }, fake)
+  assert.deepEqual(gallery.rows, [{ image: 'https://example.org/cover.jpg' }])
+  const comments = await xhsQuery({ kind: 'tab', item, tab: '评论' }, fake)
+  assert.equal(comments.rows.length, 1)
+  assert.equal(comments.rows[0].content, '好看')
+  assert.equal(comments.rows[0].author, '评论者')
+  const commentCall = calls.at(-1)
+  assert.equal(commentCall.init.method, 'GET')
+  assert.equal(commentCall.url.searchParams.get('xsec_token'), 'tok123==')
+  assert.equal(commentCall.init.headers['x-rap-param'], undefined)
+  assert.ok(commentCall.init.headers['x-s'])
+})
+
+test('Xiaohongshu enforces account cookies, read-only endpoints and friendly API errors', async () => {
+  let calls = 0
+  const fetchImpl = async () => { calls++; return Response.json({ code: 0, success: true, data: { items: [] } }) }
+  await assert.rejects(xhsQuery({ kind: 'search', keyword: '设计' }, fetchImpl, null), /登录账号/)
+  await assert.rejects(xhsQuery({ kind: 'search', keyword: '设计' }, fetchImpl, { ...xhsAccount, credential: 'web_session=session-1' }), /账号凭据无效或已过期/)
+  await assert.rejects(xhsQuery({ kind: 'search', keyword: '设计' }, async () => { calls++; return Response.json({ code: -101, success: false, msg: '无登录信息' }) }), /账号凭据无效或已过期/)
+  await assert.rejects(xhsQuery({ kind: 'search', keyword: '设计' }, async () => { calls++; return Response.json({ code: -1, success: false }) }), /请求校验失败/)
+  assert.equal(calls, 2, 'cookie validation happens before any network request; API failures are not retried here')
+  const badPath = { ...red, searchRequest: { ...red.searchRequest, path: '/api/sns/web/v1/note/like' } }
+  const badHost = { ...red, apiDomain: 'evil.example.org' }
+  const badHeaders = { ...red, searchRequest: { ...red.searchRequest, headers: { 'X-Test': '1' } } }
+  for (const rule of [badPath, badHost, badHeaders]) {
+    await assert.rejects(queryDiscovery(rule, { source: 'red', kind: 'search', keyword: '设计' }, new AbortController().signal, fetchImpl, xhsAccount), /小红书|只读接口|请求头/)
+  }
+  assert.throws(() => discoveryRequestHost(red, { source: 'red', kind: 'lookup', url: 'https://www.xiaohongshu.com/explore/67fca12045' }), /xsec_token/)
+  assert.equal(calls, 2)
 })
 
 test('custom rules honor the approved host, field mapping and page boundaries', async () => {

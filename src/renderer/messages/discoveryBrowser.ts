@@ -107,6 +107,7 @@ export const discoveryBrowserT = messages({
   account: ['账号', 'Account'],
   accounts: ['账号管理', 'Accounts'],
   accountHint: ['当前账号只用于需要登录的模块；公开榜单、搜索和其它请求保持匿名。凭据仅保存在本机加密存储中。', 'The current account is only used for modules that require sign-in; public charts, search and other requests stay anonymous. Credentials remain encrypted locally.'],
+  accountHintRequired: ['该来源的查询需要登录账号；凭据仅保存在本机加密存储中。', 'Queries for this source require signing in; credentials remain encrypted locally.'],
   accountSavedCount: ['已保存 {count} 个账号', '{count} saved accounts'],
   accountCurrentTag: ['当前账号', 'Current'],
   accountEmpty: ['还没有保存的账号', 'No saved accounts yet'],
