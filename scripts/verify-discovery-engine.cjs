@@ -115,6 +115,7 @@ assert.equal(redParserOut.length, 1)
 assert.equal(redParserOut[0].category, '图文')
 assert.equal(redParserOut[0].author, '示例作者')
 assert.equal(redParserOut[0].collected, '348')
+assert.equal(redParserOut[0].iconUrl, 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp')
 assert.equal(e.normalizeRule(JSON.stringify(red)).recipeVersion, 3)
 assert.equal(e.matchLink(red, 'https://www.xiaohongshu.com/explore/67fca12045?xsec_token=abc&xsec_source=pc_search').id, '67fca12045')
 

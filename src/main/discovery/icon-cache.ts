@@ -16,8 +16,9 @@ const MIME: Record<Extension, string> = {
 export function isRemoteDiscoveryIcon(url: string): boolean {
   try {
     const parsed = new URL(url)
+    const xhsCdn = parsed.hostname === 'xhscdn.com' || parsed.hostname.endsWith('.xhscdn.com')
     return parsed.protocol === 'https:' && !parsed.port && !parsed.username && !parsed.password &&
-      (parsed.hostname === 'avatars.githubusercontent.com' || parsed.hostname.endsWith('.mzstatic.com'))
+      (parsed.hostname === 'avatars.githubusercontent.com' || parsed.hostname.endsWith('.mzstatic.com') || xhsCdn)
   } catch { return false }
 }
 

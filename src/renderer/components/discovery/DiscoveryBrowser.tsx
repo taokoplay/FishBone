@@ -186,7 +186,7 @@ function Items({ items, byUid, enabled, source, page, ranked, nameOf, iconOf, la
         function cell(field: string) {
           switch (field) {
             case 'title': return <div className="db-identity">
-              <span className="db-avatar"><DiscoveryIcon source={item.src} item={item} icon={iconOf(item.src)} size={40} />
+              <span className={`db-avatar${item.src === 'red' && item.iconUrl ? ' db-avatar-cover' : ''}`}><DiscoveryIcon source={item.src} item={item} icon={iconOf(item.src)} size={item.src === 'red' && item.iconUrl ? (grid ? 64 : 52) : 40} />
                 <span className="db-corner"><DiscoveryIcon source={item.src} icon={iconOf(item.src)} size={14} /></span>
               </span>
               <div className="db-text">

@@ -32,6 +32,12 @@ test('icon cache: downloads once, persists locally, validates URL and bytes', as
   assert.equal(calls, 1, 'concurrent icon requests share one download')
   assert.ok(fs.readdirSync(root).some(name => name.endsWith('.png')), 'icon written to disk')
 
+  const xhsIcon = 'https://sns-webpic-qc.xhscdn.com/2026/cover.webp'
+  const xhsLocal = cache.localUrl(xhsIcon)
+  assert.match(xhsLocal, /^fishbone-media:\/\/discovery-icon\//, 'official Xiaohongshu CDN cover is allowed')
+  assert.equal((await cache.response(new URL(xhsLocal))).status, 200, 'cached Xiaohongshu cover can be served')
+  assert.equal(cache.localUrl('http://sns-webpic-qc.xhscdn.com/2026/cover.webp'), 'http://sns-webpic-qc.xhscdn.com/2026/cover.webp', 'plain HTTP covers are not trusted directly')
+
   const restarted = new DiscoveryIconCache(root, async () => { throw new Error('must not fetch cached icon again') })
   const afterRestart = await restarted.response(new URL(local))
   assert.equal(afterRestart.status, 200)

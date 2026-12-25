@@ -7,7 +7,7 @@ import { planRuleRequest, ruleOperation } from '../../shared/discovery-runtime'
 import { paramVariables, resolveDiscoveryParams } from '../../shared/discovery-params'
 import { checkGithubRequest, githubDetail, githubItem, githubPayload } from './github'
 import { publicJson, publicTarget } from './public-http'
-import { assertXhsPayload, checkXhsRequest, signXhsRequest, xhsLinkToken, xhsRequestId, xhsSearchId, xhsSearchSource, xhsShareUrl } from './xiaohongshu'
+import { assertXhsPayload, checkXhsRequest, signXhsRequest, xhsImageUrl, xhsLinkToken, xhsRequestId, xhsSearchId, xhsSearchSource, xhsShareUrl } from './xiaohongshu'
 import type { ResolvedDiscoveryAccount } from './accounts'
 
 type Row = Record<string, unknown>
@@ -207,7 +207,7 @@ function display(value: unknown, max = 512) {
   return (typeof value === 'object' ? JSON.stringify(value) : String(value)).trim().slice(0, max)
 }
 
-const itemKeys = new Set(['id', 'title', 'author', 'url', 'description', 'metric', 'lang', 'category', 'version'])
+const itemKeys = new Set(['id', 'title', 'author', 'url', 'description', 'metric', 'lang', 'category', 'version', 'iconUrl'])
 function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): DiscoveryItem {
   let item: DiscoveryItem
   if (rule.id === 'github') {
@@ -225,7 +225,11 @@ function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): D
     checkData(raw, 'sample')
     item = { uid: discoveryUid(rule.id, rule.type, String(id)), id: String(id), src: rule.id, type: rule.type,
       title: display(row.title), author: display(row.author), url: itemUrl(rule, String(id), { ...row, ...plan.linkVars }), raw }
-    if (rule.id === 'red') item.url = xhsShareUrl(item.url, raw)
+    if (rule.id === 'red') {
+      item.url = xhsShareUrl(item.url, raw)
+      const cover = xhsImageUrl(row.iconUrl)
+      if (cover) item.iconUrl = cover
+    }
   }
   for (const key of ['metric', 'description', 'lang', 'category', 'version'] as const) {
     if (row[key] != null) item[key] = display(row[key], key === 'description' && rule.id !== 'github' ? 8192 : 512)

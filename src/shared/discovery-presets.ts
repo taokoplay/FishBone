@@ -32,10 +32,11 @@ const xhsNoteParser = (): DiscoveryParser => ({
     field('metric', 'note_card.interact_info.liked_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.likedCount'] }),
     field('category', 'note_card.type', false, 'string', '', { transform: 'enum', argument: 'normal=图文,video=视频' }),
     field('description', 'note_card.desc'),
+    field('iconUrl', 'note_card.cover.url_default', false, 'string', '', { fallbackPaths: ['note_card.cover.url_pre', 'note_card.cover.url', 'note_card.cover.info_list[1].url', 'note_card.cover.info_list[0].url', 'note_card.image_list[0].url_default'] }),
     field('collected', 'note_card.interact_info.collected_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.collectedCount'], label: '收藏' }),
     field('comments', 'note_card.interact_info.comment_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.commentCount'], label: '评论' }),
   ],
-  sample: { data: { items: [{ id: '67fca12045', model_type: 'note', xsec_source: 'pc_search', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。', user: { nickname: '示例作者' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12' } } }] } },
+  sample: { data: { items: [{ id: '67fca12045', model_type: 'note', xsec_source: 'pc_search', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。', user: { nickname: '示例作者' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12' }, cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp' } } }] } },
 })
 const xhsFeedRequest = (): DiscoveryRequest => ({ method: 'POST', path: '/api/sns/web/v1/feed', body: { source_note_id: '{id}', image_formats: ['jpg', 'webp', 'avif'], extra: { need_body_topic: 1 }, xsec_source: '{detail.xsec_source}', xsec_token: '{detail.xsec_token}' } })
 const xhsHomefeedRequest = (): DiscoveryRequest => ({

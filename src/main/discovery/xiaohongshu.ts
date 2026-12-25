@@ -167,6 +167,22 @@ export async function verifyXhsLogin(cookie: string, fetchImpl?: typeof fetch): 
   return name ? { username: String(name).trim().slice(0, 80) } : {}
 }
 
+/** Covers are returned as http CDN URLs; only the HTTPS xhscdn origin is trusted for display/cache. */
+export function xhsImageUrl(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  let raw = value.trim()
+  if (!raw) return ''
+  if (raw.startsWith('//')) raw = 'https:' + raw
+  try {
+    const url = new URL(raw)
+    if (url.protocol === 'http:') url.protocol = 'https:'
+    if (url.protocol !== 'https:' || url.port || url.username || url.password) return ''
+    const host = url.hostname.toLowerCase()
+    if (host !== 'xhscdn.com' && !host.endsWith('.xhscdn.com')) return ''
+    return url.href
+  } catch { return '' }
+}
+
 /** Append the per-note security token to the public link so reopening and refresh keep working. */
 export function xhsShareUrl(base: string, raw: Row): string {
   const token = typeof raw.xsec_token === 'string' ? raw.xsec_token : ''

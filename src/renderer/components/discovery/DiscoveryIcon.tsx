@@ -17,6 +17,7 @@ function trustedImage(url: string) {
     }
     return protocol === 'https:' && !port && !username && !password && (
       hostname === 'avatars.githubusercontent.com' || hostname.endsWith('.mzstatic.com')
+      || hostname === 'xhscdn.com' || hostname.endsWith('.xhscdn.com')
     )
   } catch { return false }
 }
