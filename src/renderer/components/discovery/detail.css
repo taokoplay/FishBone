@@ -141,22 +141,15 @@
 .dd-stat { display: inline-flex; align-items: center; gap: 5px; }
 .dd-stat strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .dd-stat small { font-size: 11px; color: var(--muted); }
-.dd-cache-bar { position: sticky; bottom: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 0 -20px -28px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 12px; }
-.dd-cache-info { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 180px; }
-.dd-cache-message-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.dd-cache-message { overflow-wrap: anywhere; line-height: 1.5; }
-.dd-cache-bar[data-cache-state='cached'] .dd-cache-message { color: var(--ink-2); }
-.dd-cache-bar[data-cache-state='failed'] .dd-cache-message { color: var(--danger); }
-.dd-cache-percent { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; font-weight: 600; }
-.dd-cache-progress { height: 5px; overflow: hidden; border-radius: 99px; background: var(--fill); }
-.dd-cache-progress > i { display: block; height: 100%; border-radius: inherit; background: var(--ink); transition: width .18s linear; }
-.dd-cache-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.dd-cache-open { display: inline-flex; align-items: center; gap: 4px; color: var(--syntax-key); font-size: 12px; padding: 4px 0; text-decoration: underline; text-underline-offset: 2px; }
-.dd-cache-open:hover { color: var(--ink); }
-.dd-cache-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 88px; height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; }
-.dd-cache-button:hover:not(:disabled) { background: var(--fill); }
-.dd-cache-button[data-cache-state='ready'], .dd-cache-button[data-cache-state='failed'] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
-.dd-cache-button[data-cache-state='ready']:hover:not(:disabled), .dd-cache-button[data-cache-state='failed']:hover:not(:disabled) { background: var(--ink); opacity: .88; }
-.dd-cache-button:disabled { cursor: default; opacity: 1; color: var(--ink-2); }
-.dd-cache-button[data-cache-state='caching']:disabled { opacity: .8; }
-.dd-cache-button[data-cache-state='cached'] { background: var(--fill); color: var(--ink-2); border-color: transparent; }
+.dd-foot-cache-button { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 92px; height: 34px; padding: 0 14px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; }
+.dd-foot-cache-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dd-foot-cache-button:hover:not(:disabled) { background: var(--fill); }
+.dd-foot-cache-button[data-cache-state='ready'], .dd-foot-cache-button[data-cache-state='failed'] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.dd-foot-cache-button[data-cache-state='ready']:hover:not(:disabled), .dd-foot-cache-button[data-cache-state='failed']:hover:not(:disabled) { background: var(--ink); opacity: .88; }
+.dd-foot-cache-button[data-cache-state='checking'] { opacity: .55; cursor: default; }
+.dd-foot-cache-button[data-cache-state='caching'], .dd-foot-cache-button[data-cache-state='cached'] { background: var(--fill); border-color: transparent; color: var(--ink-2); }
+.dd-foot-cache-button[data-cache-state='caching'] { color: var(--ink); cursor: default; min-width: 108px; }
+.dd-foot-cache-button[data-cache-state='cached']:hover { box-shadow: inset 0 0 0 1px var(--line); }
+.dd-foot-cache-button:disabled { cursor: default; }
+.dd-foot-cache-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; overflow: hidden; background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.dd-foot-cache-progress > i { display: block; height: 100%; background: var(--ink); transition: width .18s linear; }

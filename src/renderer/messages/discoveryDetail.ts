@@ -97,6 +97,7 @@ export const discoveryDetailT = messages({
   cacheReadyHint: ['缓存到本机后，下次可离线打开', 'Cache locally to open this next time, even offline'],
   cacheNow: ['立即缓存', 'Cache now'],
   cacheRunning: ['缓存中…', 'Caching…'],
+  cacheRunningPercent: ['缓存中 {percent}%', 'Caching {percent}%'],
   cacheDone: ['已缓存', 'Cached'],
   cacheChecking: ['正在检查本地缓存…', 'Checking local cache…'],
   cacheCaching: ['正在缓存到本机…', 'Saving to local cache…'],

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   IconAdjustmentsHorizontal, IconBell, IconBellFilled, IconBookmark, IconBookmarkFilled, IconCheck,
-  IconChevronDown, IconCircleDot, IconExternalLink, IconGitBranch, IconLink, IconPhoto, IconRefresh,
+  IconChevronDown, IconCircleDot, IconDownload, IconExternalLink, IconGitBranch, IconLink, IconPhoto, IconRefresh,
   IconStar, IconTag, IconTrash, IconVideo, IconX,
 } from '@tabler/icons-react'
 import type {
@@ -22,6 +22,7 @@ import { useDrawerOutsideClose } from '../common/useDrawerOutsideClose'
 import { toast } from '../common/Toast'
 import { DiscoveryIcon } from './DiscoveryIcon'
 import { DiscoveryArticle } from './DiscoveryArticle'
+import { DiscoveryCacheContext, type DiscoveryCacheActions, type DiscoveryCacheView } from './discovery-cache-host'
 import './detail.css'
 
 type Row = Record<string, unknown>
@@ -266,6 +267,31 @@ export function DiscoveryTabContent({ item, tab, query }: TabProps) {
   </div>
 }
 
+function CacheFooterButton({ view, actions }: { view: DiscoveryCacheView; actions: { current: DiscoveryCacheActions | null } }) {
+  const state = view.state
+  const percent = Math.max(0, Math.min(100, view.percent))
+  const disabled = state === 'checking' || state === 'caching'
+  const label = state === 'cached' ? t('cacheDone')
+    : state === 'caching' ? t('cacheRunningPercent', { percent }) : t('cacheNow')
+  function click() {
+    const target = actions.current
+    if (!target || target.key !== view.key) return
+    if (state === 'cached') target.open()
+    else if (state === 'ready' || state === 'failed') target.start()
+  }
+  return <button type="button" className="dd-foot-cache-button" data-cache-state={state} disabled={disabled}
+    aria-busy={state === 'caching'} title={state === 'cached' ? t('openCacheFolder') : state === 'failed' ? t('cacheFailed') : undefined}
+    onClick={click}>
+    {state === 'caching' && <span className="dd-foot-cache-progress" role="progressbar" aria-label={t('cacheProgressLabel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <i style={{ width: `${percent}%` }} />
+    </span>}
+    <span className="dd-foot-cache-label">
+      {state === 'cached' ? <IconCheck size={15} /> : state === 'caching' ? null : <IconDownload size={15} />}
+      {label}
+    </span>
+  </button>
+}
+
 interface DrawerProps {
   item: DiscoveryItem; rule: DiscoveryRule; state: DiscoveryState; mutate: DiscoveryMutate; query: DiscoveryQueryFn
   onClose: () => void; onRule: (rule: DiscoveryRule, focus?: DiscoveryRuleFocus) => void
@@ -295,6 +321,16 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
   const href = webLink(item.url)
   const groupIds = item.groupIds ?? []
   const scroll = useRef<HTMLDivElement>(null)
+  const [cacheView, setCacheView] = useState<DiscoveryCacheView | null>(null)
+  const cacheActions = useRef<DiscoveryCacheActions | null>(null)
+  const reportCache = useCallback((key: string, view: DiscoveryCacheView | null) => {
+    setCacheView(prev => {
+      if (!view) return prev?.key === key ? null : prev
+      if (prev && prev.key === view.key && prev.state === view.state && prev.percent === view.percent) return prev
+      return view
+    })
+  }, [])
+  const cacheHost = useMemo(() => ({ view: cacheView, report: reportCache, actions: cacheActions }), [cacheView, reportCache])
 
   async function close() {
     if (dirty && !await confirmDialog({ title: t('discard'), confirmLabel: t('discardChanges'), danger: true })) return
@@ -344,7 +380,8 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
     catch { toast(t('copyFailed')) }
   }
 
-  return <DrawerShell width={width} resizing={resizing} onResizeStart={startResize} className="dd-drawer">
+  return <DiscoveryCacheContext.Provider value={cacheHost}>
+    <DrawerShell width={width} resizing={resizing} onResizeStart={startResize} className="dd-drawer">
     <div className="dd-line dd-head">
       <DiscoveryIcon source={item.src} icon={rule.icon} /><strong className="dd-grow">{sourceName} · {t('details')}</strong>
       {saved && <span className="dd-meta"><IconBookmarkFilled size={14} />{t('saved')}</span>}
@@ -399,6 +436,7 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
       {rule.enabled && !item.linkOnly && <button className="dd-tool" title={t('refresh')} aria-label={t('refresh')} disabled={busy}
         onClick={() => void run(() => onRefresh(item))}><IconRefresh size={17} /></button>}
       <span className="dd-grow" />
+      {cacheView && <CacheFooterButton view={cacheView} actions={cacheActions} />}
       {saved ? <>
         <button className="dd-tool dd-remove" title={t('remove')} aria-label={t('remove')} disabled={busy} onClick={remove}><IconTrash size={17} /></button>
         {!item.linkOnly && (rule.enabled || item.subscribed) && <button className="dd-tool" disabled={busy} aria-pressed={!!item.subscribed}
@@ -412,5 +450,6 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
         toast(t('savedItem', { title: item.title }))
       })}><IconBookmark size={16} />{t('save')}</button>}
     </footer>
-  </DrawerShell>
+    </DrawerShell>
+  </DiscoveryCacheContext.Provider>
 }

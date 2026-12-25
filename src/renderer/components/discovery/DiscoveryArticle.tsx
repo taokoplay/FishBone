@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { IconBookmark, IconCheck, IconDownload, IconFolder, IconHeart, IconMessageCircle, IconShare } from '@tabler/icons-react'
+import { IconBookmark, IconHeart, IconMessageCircle, IconShare } from '@tabler/icons-react'
 import type { DiscoveryItem } from '../../../shared/discovery'
 import type { DiscoveryCacheProgress, DiscoveryCachedMediaFile, DiscoveryMediaDescriptor } from '../../../shared/discovery-cache'
 import { secureDiscoveryMediaUrl } from '../../../shared/discovery-media'
 import { discoveryDetailT as t } from '../../messages/discoveryDetail'
 import { toast } from '../common/Toast'
 import { MediaLightbox } from '../inspirations/pendingMedia'
+import { useDiscoveryCacheHost, type DiscoveryCacheState } from './discovery-cache-host'
 
 type Row = Record<string, unknown>
 type ImageMedia = { url: string; ratio: string | number }
@@ -96,20 +97,19 @@ function mediaBySlot(files: DiscoveryCachedMediaFile[]): Record<string, string> 
   return Object.fromEntries(files.map(file => [file.slot, file.localUrl]))
 }
 
-
-type CacheState = 'checking' | 'ready' | 'caching' | 'cached' | 'failed'
-
 export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row }) {
+  const cacheHost = useDiscoveryCacheHost()
   const [preview, setPreview] = useState('')
   const [videoIndex, setVideoIndex] = useState(0)
   const [localMedia, setLocalMedia] = useState<Record<string, string>>({})
   const [cacheReady, setCacheReady] = useState(false)
-  const [cacheState, setCacheState] = useState<CacheState>('checking')
+  const [cacheState, setCacheState] = useState<DiscoveryCacheState>('checking')
   const [progress, setProgress] = useState<DiscoveryCacheProgress | null>(null)
   const [useLocalVideo, setUseLocalVideo] = useState(false)
   const videoEngaged = useRef(false)
   const cacheRequest = useRef(0)
   const mounted = useRef(true)
+  const cacheViewRef = useRef<{ key: string; state: DiscoveryCacheState; percent: number } | null>(null)
   const content = text(row.content)
   const date = text(row.date)
   const location = text(row.location)
@@ -134,20 +134,16 @@ export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row 
     ...(showImages ? images.map((image, index) => ({ slot: `image-${index}`, kind: 'image' as const, url: image.url })) : []),
   ]
   const mediaKey = JSON.stringify(descriptors)
+  const cacheKey = `${item.uid}|${mediaKey}`
+  const hasMedia = hasVideo || images.length > 0
   const localVideo = localMedia['video-0'] ?? ''
   const useLocal = useLocalVideo && videoIndex === 0 && !!localVideo
   const video = useLocal ? localVideo : (videoCandidates[videoIndex] ?? '')
   const videoFailed = hasVideo && !video
   const imageSrc = (index: number) => localMedia[`image-${index}`] ?? images[index]?.url ?? ''
   const percent = cacheState === 'cached' ? 100 : Math.max(0, Math.min(100, progress?.percent ?? 0))
-  const cacheHint = cacheState === 'checking' ? t('cacheChecking')
-    : cacheState === 'caching' ? t('cacheCaching')
-    : cacheState === 'cached' ? t('cacheCached')
-    : cacheState === 'failed' ? t('cacheFailed') : t('cacheReadyHint')
-  const cacheButton = cacheState === 'cached' ? t('cacheDone')
-    : cacheState === 'caching' ? t('cacheRunning') : t('cacheNow')
   const cacheDisabled = cacheState === 'checking' || cacheState === 'caching' || cacheState === 'cached'
-  const hasMedia = hasVideo || images.length > 0
+  cacheViewRef.current = hasMedia ? { key: cacheKey, state: cacheState, percent } : null
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { setVideoIndex(0) }, [row])
@@ -182,6 +178,26 @@ export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row 
     if (update.uid === item.uid) setProgress(update)
   }), [item.uid])
 
+  const reportCache = cacheHost?.report
+  useEffect(() => {
+    if (!reportCache) return
+    if (!cacheViewRef.current) { reportCache(cacheKey, null); return }
+    reportCache(cacheKey, cacheViewRef.current)
+    return () => reportCache(cacheKey, null)
+  }, [reportCache, cacheKey, hasMedia])
+
+  useEffect(() => {
+    if (!reportCache || !hasMedia) return
+    reportCache(cacheKey, { key: cacheKey, state: cacheState, percent })
+  }, [reportCache, cacheKey, hasMedia, cacheState, percent])
+
+  const actionHost = cacheHost?.actions
+  useEffect(() => {
+    if (!actionHost) return
+    actionHost.current = { key: cacheKey, start: () => { void startCache() }, open: () => { void openCacheFolder() } }
+    return () => { if (actionHost.current?.key === cacheKey) actionHost.current = null }
+  })
+
   useEffect(() => {
     if (!preview) return
     const escape = (event: KeyboardEvent) => {
@@ -208,9 +224,11 @@ export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row 
       const next = mediaBySlot(result.files)
       if (Object.keys(next).length) setLocalMedia(next)
       if (next['video-0'] && !videoEngaged.current) setUseLocalVideo(true)
-      setCacheState(result.failed.length || result.files.length !== descriptors.length ? 'failed' : 'cached')
+      const failed = result.failed.length > 0 || result.files.length !== descriptors.length
+      setCacheState(failed ? 'failed' : 'cached')
+      if (failed) toast(t('cacheFailed'))
     } catch {
-      if (mounted.current && cacheRequest.current === token) setCacheState('failed')
+      if (mounted.current && cacheRequest.current === token) { setCacheState('failed'); toast(t('cacheFailed')) }
     }
   }
 
@@ -253,24 +271,6 @@ export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row 
     </div>}
     {stats.length > 0 && <div className="dd-stats">
       {stats.map(stat => <span className="dd-stat" key={stat.key} title={stat.label}>{stat.icon}<strong>{stat.value}</strong><small>{stat.label}</small></span>)}
-    </div>}
-    {hasMedia && <div className="dd-cache-bar" data-cache-state={cacheState}>
-      <div className="dd-cache-info">
-        <div className="dd-cache-message-row">
-          <span className="dd-cache-message" role="status">{cacheHint}</span>
-          {cacheState === 'caching' && <span className="dd-cache-percent">{percent}%</span>}
-        </div>
-        {cacheState === 'caching' && <div className="dd-cache-progress" role="progressbar" aria-label={t('cacheProgressLabel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <i style={{ width: `${percent}%` }} />
-        </div>}
-      </div>
-      <div className="dd-cache-actions">
-        {cacheState === 'cached' && <button type="button" className="dd-cache-open" onClick={() => void openCacheFolder()}><IconFolder size={14} />{t('openCacheFolder')}</button>}
-        <button type="button" className="dd-cache-button" data-cache-state={cacheState} aria-busy={cacheState === 'caching'} disabled={cacheDisabled} onClick={() => void startCache()}>
-          {cacheState === 'cached' ? <IconCheck size={15} /> : cacheState === 'ready' || cacheState === 'failed' ? <IconDownload size={15} /> : null}
-          {cacheButton}
-        </button>
-      </div>
     </div>}
     {!hasMedia && !content && topics.length === 0 && <p className="dd-meta">{t('articleEmpty')}</p>}
     <MediaLightbox media={preview ? { src: preview, kind: 'image', name: item.title } : null} onClose={() => setPreview('')} stopPropagation />
