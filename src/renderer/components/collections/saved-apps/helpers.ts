@@ -2,6 +2,7 @@ import { getLocale } from '../../../i18n'
 import { toast } from '../../common/Toast'
 import { savedAppsMessages as t } from '../../../messages/savedApps'
 import { storefrontName } from '../../../../shared/appstore-storefronts'
+import type { DiscoveryParam, DiscoveryParamOption } from '../../../../shared/discovery'
 import {
   SAVED_APP_CHART_LABELS,
   savedAppGenreLabel,
@@ -17,9 +18,24 @@ export function uiLocale(): 'en-US' | 'zh-CN' {
   return getLocale() === 'en' ? 'en-US' : 'zh-CN'
 }
 
-/** 国家 / 地区名：storefrontName 的 en 文案里残留 HTML 实体（Côte d&#39;Ivoire），展示前解码。 */
-export function countryName(code: string): string {
-  return storefrontName(code, uiLocale()).replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+export function countryParamLabel(param?: DiscoveryParam): string | undefined {
+  return getLocale() === 'en' ? param?.labelEn || param?.label : param?.label
+}
+
+/** 规则里的自定义地区名也用于按钮、提示和详情；历史地区仍可按原名展示。 */
+export function countryName(code: string, options?: DiscoveryParamOption[]): string {
+  const option = options?.find(item => item.value === code)
+  const label = option ? (getLocale() === 'en' && option.labelEn) || option.label || option.value : storefrontName(code, uiLocale())
+  return label.replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+}
+
+/** 快捷选项只取规则范围内的置顶和指定项，两组内部都按规则顺序。 */
+export function countryChips(options: DiscoveryParamOption[], extra: string[]): string[] {
+  const included = new Set(extra)
+  return [
+    ...options.filter(option => option.pinned),
+    ...options.filter(option => !option.pinned && included.has(option.value)),
+  ].map(option => option.value)
 }
 
 export function countryFlag(code: string): string {
@@ -64,15 +80,15 @@ export function sourceTypeLabel(type: SavedAppSource['type']): string {
 }
 
 /** 完整来源文案：榜单 → 「美国 · 免费榜 #4」；链接 / 搜索 → 「链接导入 · 美国」。 */
-export function sourceLabel(source: SavedAppSource | null | undefined, fallbackCountry?: string): string {
+export function sourceLabel(source: SavedAppSource | null | undefined, fallbackCountry?: string, options?: DiscoveryParamOption[]): string {
   if (!source) return t('sourceNotRecorded')
   if (source.type === 'chart') {
-    const country = source.country ? countryName(source.country) : countryName(fallbackCountry ?? '')
+    const country = countryName(source.country || fallbackCountry || '', options)
     const chart = source.chart ? chartLabel(source.chart) : '—'
     const rank = source.rank != null ? source.rank : '—'
     return t('sourceChartFmt', { country, chart, rank })
   }
-  const country = countryName(source.country || fallbackCountry || 'us')
+  const country = countryName(source.country || fallbackCountry || 'us', options)
   return source.type === 'link' ? t('sourceLinkFmt', { country }) : t('sourceSearchFmt', { country })
 }
 

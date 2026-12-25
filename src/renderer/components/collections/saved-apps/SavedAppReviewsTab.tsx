@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale } from '../../../use-locale'
 import { savedAppsMessages as t } from '../../../messages/savedApps'
+import type { DiscoveryParamValues } from '../../../../shared/discovery'
 import {
   SAVED_APP_REVIEW_SORTS, SAVED_APP_REVIEW_SORT_LABELS,
   type SavedAppReview, type SavedAppReviewSort, type SavedAppStorefrontSnapshot,
@@ -15,9 +16,12 @@ import {
 const LONG_REVIEW = 160
 
 /** 详情抽屉 → 评价 tab：按国家 / 排序分页读取 Apple 公开评价（每页 20 条）。 */
-export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, onTranslatingChange }: {
+export function SavedAppReviewsTab({ appleId, country, tab, params, countryLabel = countryName(country), snapshot, translateOn, onTranslatingChange }: {
   appleId: string
   country: string
+  tab?: string
+  params?: DiscoveryParamValues
+  countryLabel?: string
   snapshot: SavedAppStorefrontSnapshot | null
   /** 翻译开关由抽屉底部栏控制；翻译中状态上报给底部按钮。 */
   translateOn?: boolean
@@ -54,7 +58,7 @@ export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, on
     setError(null)
     setLoadingMore(false)
     try {
-      const result = await api.reviews(appleId, country, { sort, offset: 0, force })
+      const result = await api.reviews(appleId, country, { sort, offset: 0, force, tab, params })
       if (seq !== seqRef.current) return
       setReviews(result.reviews)
       setStale(Boolean(result.stale))
@@ -66,7 +70,7 @@ export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, on
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }
-  }, [appleId, country, sort])
+  }, [appleId, country, sort, tab, params])
 
   useEffect(() => {
     setReviews([])
@@ -84,7 +88,7 @@ export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, on
     setLoadingMore(true)
     setError(null)
     try {
-      const result = await api.reviews(appleId, country, { sort, offset: nextOffset })
+      const result = await api.reviews(appleId, country, { sort, offset: nextOffset, tab, params })
       if (seq !== seqRef.current) return
       if (result.stale) setStale(true)
       setReviews((prev) => {
@@ -126,7 +130,7 @@ export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, on
               <span className="sa-reviews-count">{t('ratingsCount', { count: formatCount(ratingCount) })}</span>
             </div>
           )}
-          <div className="sa-reviews-sub">{t('reviewsFromCountry', { country: countryName(country) })}</div>
+          <div className="sa-reviews-sub">{t('reviewsFromCountry', { country: countryLabel })}</div>
         </div>
         <div className="sa-reviews-actions">
           <button type="button" className="sa-icon-btn" title={t('reviewsRefresh')} aria-label={t('reviewsRefresh')} disabled={loading} onClick={() => void loadFirst(true)}>
@@ -188,7 +192,7 @@ export function SavedAppReviewsTab({ appleId, country, snapshot, translateOn, on
               <button type="button" className="sa-linklike" onClick={() => void (nextOffset != null ? loadMore() : loadFirst(false))}>{t('retry')}</button>
             </div>
           )}
-          <div className="sa-reviews-list" role="list" aria-label={t('reviewsListLabel', { country: countryName(country) })}>
+          <div className="sa-reviews-list" role="list" aria-label={t('reviewsListLabel', { country: countryLabel })}>
             {reviews.map((review) => {
               const open = expanded.has(review.id)
               const titleTr = translateOn && review.title ? pickTranslated(reviewTr.map, review.title, true) : review.title

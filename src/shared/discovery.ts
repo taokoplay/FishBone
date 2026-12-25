@@ -1,0 +1,101 @@
+/** Discovery stores declarative rules, never executable source or credential values. */
+export type DiscoveryType = 'app' | 'repo' | 'note' | 'post' | 'article'
+export type DiscoveryTabKind = 'overview' | 'compare' | 'ranking' | 'reviews' | 'versions' | 'revenue' | 'readme' | 'release' | 'issues' | 'body' | 'comments' | 'author' | 'gallery' | 'video' | 'trend' | 'text' | 'fields' | 'json'
+export type DiscoveryMode = 'source' | 'free' | 'paid' | 'rating' | 'count' | 'metric' | 'recent' | 'name'
+export type DiscoveryValueType = 'string' | 'number' | 'boolean' | 'list' | 'json'
+export interface DiscoveryField {
+  key: string; label?: string; path: string; type: DiscoveryValueType; required: boolean; fallback: string
+  fallbackPaths?: string[]; transform?: 'none' | 'base64' | 'date' | 'compact' | 'enum' | 'join' | 'template'; argument?: string
+}
+export interface DiscoveryParser {
+  root: string; fields: DiscoveryField[]; sample?: unknown; dedupeKey?: string
+  filter?: { path: string; op: 'missing' | 'exists' | 'equals' | 'notEquals'; value?: string }
+}
+export interface DiscoveryRequest {
+  method: 'GET' | 'POST'; path: string; headers?: Record<string,string>; query?: Record<string,unknown>; body?: Record<string,unknown>
+  auth?: 'none' | 'apiKey' | 'bearer' | 'oauth2'; credential?: string; dependsOn?: string
+  pagination?: {kind: 'none' | 'page' | 'offset' | 'cursor' | 'link'; pageKey?: string; sizeKey?: string; size?: number; nextPath?: string}
+}
+export interface DiscoveryBlock { label: string; enabled: boolean; parser?: DiscoveryParser; apiDomain?: string; request?: DiscoveryRequest }
+export interface DiscoveryChart extends DiscoveryBlock { mode: DiscoveryMode; limit: number; path: string; requiresAccount?: boolean }
+export interface DiscoveryCategory extends DiscoveryBlock { field: string; value: string; param: string; chart?: string; kind?: 'filter' | 'list'; limit?: number }
+export interface DiscoveryTab extends DiscoveryBlock { kind: DiscoveryTabKind; path: string; field: string; when?: string }
+export interface DiscoveryParamOption { value: string; label?: string; labelEn?: string; pinned?: boolean }
+export type DiscoveryParamValues = Record<string, string | string[]>
+export interface DiscoveryParam {
+  name: string; label: string; labelEn?: string; type: 'select' | 'multi-select' | 'text' | 'number'
+  default?: string | string[]; options?: DiscoveryParamOption[]; persist?: boolean
+}
+export type DiscoveryPageAction = 'configure' | 'add'
+export type DiscoveryPageTool = 'params' | 'charts' | 'categories' | 'search' | 'status' | 'refresh' | 'bulk' | 'filter' | 'sort' | 'layout'
+export interface DiscoveryPageColumn { field: string; label?: string; labelEn?: string }
+export interface DiscoveryPage {
+  actions: DiscoveryPageAction[]
+  toolbar: DiscoveryPageTool[]
+  categories: 'tabs' | 'menu'
+  layout: 'list' | 'grid'
+  columns: DiscoveryPageColumn[]
+}
+export type DiscoveryAccountKind = 'cookie' | 'token'
+export type DiscoveryAccountStatus = 'active' | 'expired' | 'needs-login' | 'disabled'
+export interface DiscoveryRuleAuth {
+  type: DiscoveryAccountKind; label?: string; labelEn?: string; loginUrl?: string
+  cookieDomains?: string[]; cookieNames?: string[]; capabilities?: string[]; required?: boolean
+}
+export interface DiscoveryAccountSummary {
+  id: string; channel: string; name: string; username?: string; kind: DiscoveryAccountKind
+  status: DiscoveryAccountStatus; capabilities: string[]; createdAt: string; updatedAt: string
+  lastUsedAt?: string; lastError?: string
+}
+export interface DiscoveryAccountInput {
+  id?: string; channel: string; name: string; username?: string; kind: DiscoveryAccountKind
+  capabilities?: string[]; value?: string
+}
+export interface DiscoveryAccountState { accounts: DiscoveryAccountSummary[]; active: Record<string, string | null> }
+export interface DiscoveryRule {
+  id: string; name: string; icon?: string; type: DiscoveryType; version: string; enabled: boolean; interval: string; recipeVersion?: number
+  domain: string; apiDomain: string; linkPatterns: string[]; path: string; request: DiscoveryRequest; searchRequest?: DiscoveryRequest
+  map: Record<string,string>; sample: unknown; parser?: DiscoveryParser; params?: DiscoveryParam[]; charts: DiscoveryChart[]; categories: DiscoveryCategory[]; tabs: DiscoveryTab[]
+  page?: DiscoveryPage; auth?: DiscoveryRuleAuth
+}
+export interface DiscoveryItem {
+  uid: string; id: string; src: string; type: DiscoveryType; title: string; author: string; url: string
+  description?: string; metric?: string; lang?: string; version?: string; category?: string; iconUrl?: string; linkOnly?: boolean
+  addedAt?: string; updatedAt?: string; appleSavedId?: string; country?: string; raw?: Record<string,unknown>
+  extra?: Array<{key:string; label:string; value:string}>; note?: string; tags?: string[]; subscribed?: boolean; groupIds?: string[]
+}
+export const discoveryUid = (src:string,type:DiscoveryType,id:string): string => `${src}:${type}:${encodeURIComponent(id)}`
+export interface DiscoveryGroup {id:string; name:string; color:string}
+export interface DiscoveryEvent {id:string; uid:string; title:string; detail:string; at:string; read:boolean}
+export interface DiscoveryLog {source:string; at:string; status:string; ok:boolean}
+export interface DiscoveryState {rules:DiscoveryRule[]; items:DiscoveryItem[]; groups:DiscoveryGroup[]; events:DiscoveryEvent[]; logs:DiscoveryLog[]; rollbackIds:string[]}
+export type DiscoveryAction =
+  | {type:'saveRule'; rule:DiscoveryRule} | {type:'toggleRule'; id:string; enabled:boolean} | {type:'rollbackRule' | 'removeRule'; id:string}
+  | {type:'save'; item:DiscoveryItem} | {type:'remove'; uid:string}
+  | {type:'edit'; uid:string; patch:Pick<DiscoveryItem,'note'|'tags'|'groupIds'|'subscribed'>}
+  | {type:'saveGroup'; group:DiscoveryGroup} | {type:'removeGroup'; id:string} | {type:'read'; uid?:string}
+export interface DiscoveryQuery {
+  source:string; kind:'list'|'search'|'lookup'|'tab'; chart?:string; category?:string; keyword?:string; url?:string; item?:DiscoveryItem; tab?:string
+  country?:string; page?:number; cursor?:string; limit?:number; force?:boolean; requestId?:string; params?:DiscoveryParamValues; accountId?:string; capability?:string
+}
+export interface DiscoveryResult {items:DiscoveryItem[]; rows?:Record<string,unknown>[]; next?:string; status?:string; cached?:boolean; fetchedAt?:string; filtered?:number}
+export interface DiscoveryApi {
+  state():Promise<DiscoveryState>
+  mutate(command:DiscoveryAction):Promise<DiscoveryState>
+  query(query:DiscoveryQuery):Promise<DiscoveryResult>
+  cancel(requestId:string):Promise<void>
+  onChanged(listener:()=>void):()=>void
+  accounts():Promise<DiscoveryAccountState>
+  saveAccount(input:DiscoveryAccountInput):Promise<DiscoveryAccountState>
+  removeAccount(id:string):Promise<DiscoveryAccountState>
+  selectAccount(channel:string,id:string|null):Promise<DiscoveryAccountState>
+}
+export type DiscoveryView = { kind:'library'|'updates'|'watching'|'source'|'group'|'rules'; id?:string }
+export type DiscoveryMutate = (command:DiscoveryAction)=>Promise<void>
+export type DiscoveryQueryFn = (query:DiscoveryQuery)=>Promise<DiscoveryResult>
+export interface DiscoveryRuleFocus {section?:'base'|'list'|'charts'|'categories'|'tabs'; index?:number}
+export interface DiscoveryBrowserProps {
+  paramValues?: DiscoveryParamValues
+  state:DiscoveryState; view:DiscoveryView; onView:(view:DiscoveryView)=>void; mutate:DiscoveryMutate; query:DiscoveryQueryFn
+  onOpen:(item:DiscoveryItem)=>void; onAdd:()=>void; onRule:(rule:DiscoveryRule,focus?:DiscoveryRuleFocus)=>void; onRefresh:(item?:DiscoveryItem)=>Promise<void>
+}

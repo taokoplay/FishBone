@@ -1,0 +1,924 @@
+'use strict'
+
+/** Discovery end-to-end probe: real Electron IPC, React and SQLite; fake GitHub/custom HTTPS only. */
+const { app, BrowserWindow, session, dialog } = require('electron')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const https = require('node:https')
+const { EventEmitter } = require('node:events')
+const { Readable } = require('node:stream')
+const { setTimeout: wait } = require('node:timers/promises')
+const { normalizeRule } = require('../dist/shared/discovery-engine.js')
+
+const OUT = process.env.FISHBONE_DISCOVERY_SCREENSHOTS || ''
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-discovery-native-'))
+const profile = path.join(tmp, 'profile')
+const projects = path.join(tmp, 'projects')
+fs.mkdirSync(profile); fs.mkdirSync(projects)
+const ruleIconPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const ruleIconPath = path.join(tmp, 'rule-icon.png')
+fs.writeFileSync(ruleIconPath, Buffer.from(ruleIconPng, 'base64'))
+let openDialogResult = null
+app.setPath('userData', profile)
+Object.assign(process.env, { HOME: profile, USERPROFILE: profile, FISHBONE_USER_DATA: profile, FISHBONE_ALLOW_MULTI: '1', FISHBONE_TELEMETRY: 'off' })
+delete process.env.VITE_DEV_SERVER_URL
+fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ language: 'zh-CN', defaultProjectDir: projects }))
+fs.writeFileSync(path.join(profile, 'mcp.json'), JSON.stringify({ enabled: false, http: { enabled: false } }))
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited')
+
+const requests = []
+const requestHeaders = []
+let consent = false
+const dialogCalls = []
+const github = {
+  hello: { id: 1296269, name: 'Hello-World', full_name: 'octocat/Hello-World', owner: { login: 'octocat' }, stargazers_count: 4093, forks_count: 8141, language: null, description: 'My first repository on GitHub!', html_url: 'https://github.com/octocat/Hello-World', updated_at: '2026-12-21T12:00:00Z', default_branch: 'master' },
+  cli: { id: 212613049, name: 'cli', full_name: 'cli/cli', owner: { login: 'cli' }, stargazers_count: 47679, forks_count: 9537, language: 'Go', description: 'GitHub CLI', html_url: 'https://github.com/cli/cli', updated_at: '2026-12-20T12:00:00Z', default_branch: 'trunk' },
+  react: { id: 10270250, name: 'react', full_name: 'facebook/react', owner: { login: 'facebook' }, stargazers_count: 241000, forks_count: 49800, language: 'JavaScript', description: 'The library for web and native user interfaces.', html_url: 'https://github.com/facebook/react', updated_at: '2026-12-19T12:00:00Z', default_branch: 'main' },
+}
+const readmeText = ['# Hello World', '', 'This README belongs only to octocat/Hello-World.', '', '- **Safe link**: [GitHub](https://github.com/octocat/Hello-World)', '', '<p><strong>HTML content</strong> · <a href="https://github.com/octocat/Hello-World">repository</a></p>', '', '```ts', 'const answer = 42', '```'].join('\n')
+const releases = [
+  { tag_name: 'v1.0.0', published_at: '2025-01-02T00:00:00Z', body: 'First release' },
+  { tag_name: 'v1.0.1', published_at: '2025-02-03T00:00:00Z', body: 'Second release' },
+]
+const issues = [
+  { number: 101, title: 'Fix docs', created_at: '2025-01-02T00:00:00Z', comments: 3, labels: [{ name: 'bug' }] },
+  { number: 102, title: 'Add example', created_at: '2025-01-03T00:00:00Z', comments: 1, labels: [{ name: 'docs' }] },
+  { number: 103, title: 'Improve setup', created_at: '2025-01-04T00:00:00Z', comments: 0, labels: [{ name: 'enhancement' }] },
+  { number: 104, title: 'PR should not show', created_at: '2025-01-05T00:00:00Z', comments: 0, labels: [], pull_request: {} },
+  { number: 105, title: 'PR hidden too', created_at: '2025-01-06T00:00:00Z', comments: 0, labels: [], pull_request: {} },
+]
+function sendFake(cb, status, payload, extra = {}) {
+  const res = Readable.from([Buffer.from(JSON.stringify(payload ?? {}))])
+  res.statusCode = status; res.headers = { 'content-type': 'application/json', ...extra }
+  process.nextTick(() => cb(res))
+}
+const originalGet = https.get
+https.get = function (input, options, callback) {
+  const url = new URL(String(input)); requests.push(url.href)
+  requestHeaders.push({ url: url.href, headers: options && typeof options === 'object' ? (options.headers || {}) : {} })
+  const cb = typeof options === 'function' ? options : callback
+  const ev = new EventEmitter()
+  if (url.hostname === 'api.github.com') {
+    const p = url.pathname
+    if (p === '/search/repositories') {
+      const q = url.searchParams.get('q') || ''; const page = url.searchParams.get('page') || '1'
+      if (q.includes('Hello-World')) { sendFake(cb, 200, { items: [github.hello] }); return ev }
+      if (page === '1') { const next = new URL(url.href); next.searchParams.set('page', '2'); sendFake(cb, 200, { items: [github.hello, github.cli] }, { link: '<' + next.href + '>; rel="next"' }); return ev }
+      sendFake(cb, 200, { items: [github.react] }); return ev
+    }
+    if (p === '/user/starred') { sendFake(cb, 200, [github.hello]); return ev }
+    if (p === '/user/repos') { sendFake(cb, 200, [github.cli, github.react]); return ev }
+    if (p === '/repos/octocat/Hello-World') { sendFake(cb, 200, github.hello); return ev }
+    if (p === '/repos/octocat/Hello-World/readme') { sendFake(cb, 200, { encoding: 'base64', content: Buffer.from(readmeText).toString('base64') }); return ev }
+    if (p === '/repos/octocat/Hello-World/releases') { sendFake(cb, 200, releases); return ev }
+    if (p === '/repos/octocat/Hello-World/issues') { sendFake(cb, 200, issues); return ev }
+    sendFake(cb, 404, { message: 'Not Found' }); return ev
+  }
+  if (url.hostname === 'example.org') {
+    if (!consent) { sendFake(cb, 403, { error: 'consent required' }); return ev }
+    if (url.pathname === '/items') { sendFake(cb, 200, { items: [{ id: 'demo-1', title: '示例条目', author: '测试作者', metric: '7' }] }); return ev }
+    if (url.pathname === '/items/demo-1') { sendFake(cb, 200, { data: { id: 'demo-1', title: '示例条目', author: '测试作者', metric: '7' } }); return ev }
+    sendFake(cb, 404, {}); return ev
+  }
+  sendFake(cb, 404, {}); return ev
+}
+Object.defineProperty(dialog, 'showMessageBox', { configurable: true, value: async (...args) => { dialogCalls.push(args); return { response: consent ? 1 : 0 } } })
+Object.defineProperty(dialog, 'showOpenDialog', { configurable: true, value: async () => openDialogResult ?? { canceled: true, filePaths: [] } })
+
+app.whenReady().then(() => {
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (_details, done) => done({ cancel: true }))
+})
+require('../dist/main/main.js')
+
+async function until(label, read, ms = 20000) {
+  const deadline = Date.now() + ms; let lastError = null
+  while (Date.now() < deadline) { try { const value = await read(); if (value) return value } catch (error) { lastError = error }; await wait(60) }
+  throw new Error('TIMEOUT ' + label + (lastError ? ' :: ' + lastError.message : ''))
+}
+;(async () => {
+  await app.whenReady()
+  const main = await until('main window', () => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL().endsWith('/index.html') && !win.webContents.isLoading()))
+  const ui = async (script) => { try { return await main.webContents.executeJavaScript(script) } catch (error) { console.error('UI SCRIPT FAILED:', script); throw error } }
+  const shot = async (name) => { if (!OUT) return; fs.mkdirSync(OUT, { recursive: true }); await wait(360); fs.writeFileSync(path.join(OUT, name + '.png'), (await main.webContents.capturePage()).toPNG()) }
+  const click = async (selector) => { await until('clickable ' + selector, () => ui('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); return !!el && !el.disabled })()')); await ui('document.querySelector(' + JSON.stringify(selector) + ').click()') }
+  const clickText = async (selector, text) => { const ok = await ui('(() => { const nodes = [...document.querySelectorAll(' + JSON.stringify(selector) + ')]; const node = nodes.find((n) => (n.innerText || "").includes(' + JSON.stringify(text) + ')); if (!node || node.disabled) return false; node.click(); return true })()'); assert.ok(ok, 'clickText not found: ' + selector + ' :: ' + text) }
+  const setInput = async (selector, value) => { const ok = await ui('(() => { const el = document.querySelector(' + JSON.stringify(selector) + '); if (!el) return false; const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ' + JSON.stringify(value) + '); el.dispatchEvent(new Event("input", { bubbles: true })); return true })()'); assert.ok(ok, 'setInput missing: ' + selector) }
+  const text = async (selector) => (await ui('document.querySelector(' + JSON.stringify(selector) + ')?.innerText || ""')).trim()
+  const state = () => ui('window.desktopApi.discovery.state()')
+  const query = (q) => ui('window.desktopApi.discovery.query(' + JSON.stringify(q) + ')')
+  const mutate = (a) => ui('window.desktopApi.discovery.mutate(' + JSON.stringify(a) + ')')
+  const sourcePage = () => ui(`(() => {
+    const keys = (selector, key) => [...document.querySelectorAll(selector)].map(node => node.dataset[key])
+    const firstItem = document.querySelector('.db-row:not(.db-row-head), .db-card')
+    return {
+      actions: keys('.source-page-head [data-page-action]', 'pageAction'),
+      tools: keys('.source-tools [data-page-tool]', 'pageTool'),
+      columns: keys('.db-row-head [data-page-column]', 'pageColumn'),
+      cells: Array.from(firstItem?.querySelectorAll('[data-page-column]') ?? [], node => node.dataset.pageColumn),
+    }
+  })()`)
+  const reopenSource = async title => {
+    await click('.db-nav[title="全部收藏"]')
+    await until('source unmounted', () => ui('!document.querySelector(".source-page-head")'))
+    await click(`.db-nav[title="${title}"]`)
+  }
+  const openPageEditor = async () => {
+    await click('.source-page-head [data-page-action=configure]')
+    await click('.dr-workbench-side [data-kind=page] .dr-pick')
+    await until('layout editor', () => ui('!!document.querySelector(".dr-page-pane [data-column=title] input[name=label]")'))
+  }
+  const checkSearchScroll = async () => {
+    await until('searchable options', () => ui('!!document.querySelector(".set-select-searchable .set-select-options")'))
+    const stable = await ui(`(async () => {
+      const popup = document.querySelector('.set-select-searchable')
+      const input = popup.querySelector('.set-select-search')
+      const list = popup.querySelector('.set-select-options')
+      const top = input.getBoundingClientRect().top
+      for (const offset of [143, list.scrollHeight, 120]) {
+        list.scrollTop = offset
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        const search = input.getBoundingClientRect()
+        const frame = popup.getBoundingClientRect()
+        if (!list.scrollTop || popup.scrollTop || Math.abs(search.top - top) > 1 || search.top - frame.top > 1) return false
+        if (list.getBoundingClientRect().top < search.bottom || getComputedStyle(list).overflowY !== 'auto') return false
+        if (document.elementFromPoint(frame.left + frame.width / 2, frame.top + 3) !== input) return false
+      }
+      return true
+    })()`)
+    assert.ok(stable, 'scrolling the options must never reveal a row above the search input')
+  }
+
+  await until('discovery nav', () => ui('!!document.querySelector(".fn-discovery")'))
+  await shot('00-discovery-tab-unselected')
+  await click('.fn-discovery')
+  await until('discovery sidebar', () => ui('!!document.querySelector(".db-sidebar")'))
+  let st = await state()
+  assert.deepEqual(st.rules.map(r => r.id), ['apple', 'github', 'play', 'red'])
+  const appleCountry = st.rules.find(r => r.id === 'apple').params?.find(p => p.name === 'country')
+  assert.equal(appleCountry?.label, '国家/地区')
+  assert.equal(appleCountry?.default, 'us')
+  assert.equal(appleCountry?.options?.length, 175)
+  assert.equal(appleCountry?.options?.filter(o => o.pinned).length, 6)
+  assert.equal(appleCountry?.persist, true)
+  assert.equal(st.items.length, 0)
+  assert.equal(requests.length, 0, 'opening discovery must not trigger network')
+  await shot('01-discovery-home')
+
+  await click('.db-new-source')
+  await until('new source dialog', () => ui('!!document.querySelector(".discovery-templates")'))
+  const sourceIcons = await ui('JSON.stringify([...document.querySelectorAll(".discovery-templates .db-icon")].map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)] }))')
+  assert.deepEqual(JSON.parse(sourceIcons), [[18, 18], [18, 18], [18, 18], [18, 18]])
+  await shot('01a-discovery-new-source')
+  await click('.modal-close')
+  await until('new source dialog closed', () => ui('!document.querySelector(".discovery-templates")'))
+
+  await click('.db-nav[title="GitHub"]')
+  await until('github page 1 rows', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 2'), 15000)
+  assert.ok(requests[0].includes('/search/repositories?q=stars%3A%3E10000'))
+  assert.match(await text('.db-title'), /GitHub/)
+  assert.match(await text('.db-row:not(.db-row-head)'), /octocat\/Hello-World/)
+  await click('.db-more')
+  await until('github page 2 rows', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 3'), 15000)
+  assert.ok(requests.some((u) => u.includes('page=2')), 'second page requested via safe page cursor')
+  await shot('02-discovery-github-list')
+  await setInput('.db-search input', 'Hello-World')
+  await click('.db-search button[type="submit"]')
+  await until('github search one', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 1 && document.querySelector(".db-open")?.innerText.includes("octocat/Hello-World")'), 15000)
+  assert.ok(requests.some((u) => u.includes('q=Hello-World')))
+  await click('.db-row:not(.db-row-head) .db-actions button[aria-label="加入收藏"]')
+  await until('github saved', async () => (await state()).items.some((x) => x.uid === 'github:repo:1296269'))
+  await click('.db-open')
+  await until('github drawer', () => ui('document.querySelector(".dd-drawer h2")?.innerText === "octocat/Hello-World"'))
+  await until('overview values visible', () => ui('(() => { const d=[...document.querySelectorAll(".dd-fields dd")].find(n => n.innerText === "1296269"); if (!d) return false; const r=d.getBoundingClientRect(); return r.width>0 && r.right <= innerWidth && r.left >= 0 })()'))
+  await shot('03-discovery-github-detail')
+  await clickText('.dd-tabs button', 'README')
+  await until('readme rendered', () => ui('!!document.querySelector(".dd-readme")'))
+  assert.match(await text('.dd-readme'), /Hello World/)
+  assert.ok(await ui('document.querySelectorAll(".dd-readme h1").length === 1'))
+  assert.ok(await ui('document.querySelectorAll(".dd-readme .dd-md-list li").length === 1'))
+  assert.ok(await ui('document.querySelectorAll(".dd-readme .dd-md-link").length >= 2'))
+  assert.ok(await ui('document.querySelectorAll(".dd-readme .dd-md-pre").length === 1'))
+  assert.equal(await ui('document.querySelector(".dd-readme").innerText.includes("<p>")'), false)
+  assert.equal(await ui('document.querySelector(".dd-readme").innerText.includes("<a href")'), false)
+  assert.doesNotMatch(await text('.dd-readme'), /supabase/)
+  await shot('04-discovery-github-readme')
+  await clickText('.dd-tabs button', 'Issues')
+  await until('issues rows', () => ui('document.querySelectorAll(".dd-record").length === 3'), 15000)
+  assert.match(await text('.dd-drawer'), /Fix docs/)
+  assert.doesNotMatch(await text('.dd-drawer'), /PR should not show/)
+  await clickText('.dd-tabs button', '版本发布')
+  await until('releases rows', () => ui('document.querySelectorAll(".dd-record").length === 2'), 15000)
+  assert.match(await text('.dd-drawer'), /v1\.0\.0/)
+  await clickText('.dd-tabs button', '概览')
+  await until('saved section', () => ui('!!document.querySelector(".dd-saved textarea")'))
+  await setInput('.dd-saved textarea', '来自原生验证的备注')
+  await setInput('.dd-saved input.dd-input', '开源,工具')
+  await clickText('.dd-foot button', '保存修改')
+  await until('note persisted', async () => (await state()).items.find((x) => x.uid === 'github:repo:1296269')?.note === '来自原生验证的备注')
+  await click('.dd-head button[aria-label="关闭详情"]')
+  await until('drawer closed', () => ui('!document.querySelector(".dd-drawer")'))
+
+  // Create a group and verify its persisted assignment through the drawer.
+  await click('.db-sidebar h3 .db-icon-btn[aria-label="新建分组"]')
+  await until('group editor', () => ui('!!document.querySelector(".db-group-editor input")'))
+  await setInput('.db-group-editor input', '竞品观察')
+  await click('.db-group-editor button[type="submit"]')
+  await until('group saved', async () => (await state()).groups.some((g) => g.name === '竞品观察'))
+  const grp = (await state()).groups.find((g) => g.name === '竞品观察')
+  await mutate({ type: 'edit', uid: 'github:repo:1296269', patch: { groupIds: [grp.id], subscribed: true, tags: ['开源', '工具'] } })
+  await click('.db-nav[title="全部收藏"]')
+  await until('library shows repo', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 1 && document.querySelector(".db-open")?.innerText.includes("octocat/Hello-World")'))
+  await shot('05-discovery-library')
+
+  main.reload()
+  await until('reloaded discovery nav', () => ui('!!document.querySelector(".fn-discovery")'), 20000)
+  await click('.fn-discovery')
+  await until('library after reload', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 1 && document.querySelector(".db-open")?.innerText.includes("octocat/Hello-World")'), 15000)
+  st = await state()
+  assert.equal(st.items[0].note, '来自原生验证的备注')
+  assert.ok(st.items[0].groupIds.includes(grp.id) && st.items[0].subscribed === true)
+  assert.ok(st.events.length >= 0)
+  console.log('PASS 发现浏览：GitHub 在线列表 / Link 分页 / 搜索 / 收藏 / 详情 / 规则数据 / 备注 / 分组 / 重载持久化')
+
+  // Account config lives in the add-link dialog; account modules live in the account menu.
+  await click('.db-nav[title="GitHub"]')
+  await until('public github charts before login', () => ui('[...document.querySelectorAll(".sa-chart-tab")].some(n => n.innerText.includes("热门仓库"))'))
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false, 'the redundant online-browse view tab is removed')
+  assert.match(await text('.source-account-btn'), /添加账号/, 'rules with account auth show the add-account entry before login')
+  await until('github rows before login', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length >= 1'), 15000)
+  await click('.source-page-head [data-page-action=add]')
+  await until('add dialog account config', () => ui('!!document.querySelector(".dd-add .dd-add-account-config")'))
+  assert.match(await text('.dd-add-account-config'), /账号配置/)
+  await shot('04aa-discovery-github-add-account-config')
+  await click('.dd-add-account-config .source-account-btn')
+  await until('account modal from add dialog', () => ui('!!document.querySelector(".dd-account-modal")'))
+  assert.match(await text('.dd-account-intro'), /当前账号只用于需要登录的模块/, 'account hint describes the generic account scope')
+  assert.doesNotMatch(await text('.dd-account-intro'), /我的 Star|我的项目/, 'account hint is not GitHub-specific')
+  await setInput('.dd-account-form [data-account-field=name]', '测试账号 A')
+  await setInput('.dd-account-form [data-account-field=credential]', 'native-token-A')
+  await click('.dd-account-form button[type=submit]')
+  await until('account A in add dialog', () => ui('document.querySelector(".dd-add-account-config .source-account-btn")?.innerText.includes("测试账号 A")'))
+  await ui('document.querySelector(".modal:not(.dd-add) .modal-close")?.click()')
+  await until('account modal closed after save', () => ui('!document.querySelector(".dd-account-modal")'))
+  await click('.dd-add .modal-close')
+  await until('add dialog closed after account config', () => ui('!document.querySelector(".dd-add")'))
+  await until('account A active in header after config', () => ui('document.querySelector(".source-account-btn")?.innerText.includes("测试账号 A")'))
+  await until('github rows with account A', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length >= 1'), 15000)
+  assert.equal(requestHeaders.filter(entry => entry.headers.Authorization).length, 0, 'adding an account does not attach credentials to public requests')
+  assert.ok(!requestHeaders.some(entry => entry.headers.Authorization === 'Bearer native-token-B'))
+  assert.equal(await ui('[...document.querySelectorAll(".sa-chart-tab")].some(n => /我的 Star|我的项目/.test(n.innerText))'), false, 'account modules are not top-level chart tabs')
+  await click('.source-account-btn')
+  await until('account dropdown with modules', () => ui('!!document.querySelector(".dropdown-menu") && [...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的 Star"))'))
+  assert.match(await text('.dropdown-menu'), /账号模块[\s\S]*我的 Star[\s\S]*我的项目/)
+  assert.doesNotMatch(await text('.dropdown-menu'), /公开浏览|不使用账号/, 'no public browsing option in the account menu')
+  assert.doesNotMatch(await text('.dropdown-menu'), /管理账号/, 'manage accounts entry is removed from the account menu')
+  await shot('04c-discovery-github-account-menu')
+  await clickText('.dropdown-menu .menu-item', '我的 Star')
+  await until('my starred repositories', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 1 && document.querySelector(".db-row .db-open")?.innerText.includes("octocat/Hello-World")'), 15000)
+  assert.ok(requestHeaders.some(entry => entry.url.includes('/user/starred') && entry.headers.Authorization === 'Bearer native-token-A'), 'my stars request uses active account token')
+  await click('.source-account-btn')
+  await until('account dropdown for own repos', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some(n => n.innerText.includes("我的项目"))'))
+  await clickText('.dropdown-menu .menu-item', '我的项目')
+  await until('my own repositories', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 2'), 15000)
+  assert.ok(requestHeaders.some(entry => entry.url.includes('/user/repos') && entry.headers.Authorization === 'Bearer native-token-A'), 'my projects request uses active account token')
+  await click('.source-account-add')
+  await until('account modal reopened', () => ui('!!document.querySelector(".dd-account-modal")'))
+  await shot('04a-discovery-github-account-modal')
+  await until('new account form', () => ui('!!document.querySelector(".dd-account-form [data-account-field=name]")'))
+  await setInput('.dd-account-form [data-account-field=name]', '测试账号 B')
+  await setInput('.dd-account-form [data-account-field=credential]', 'native-token-B')
+  await click('.dd-account-form button[type=submit]')
+  await until('two accounts stored', () => ui('document.querySelectorAll(".dd-account-row").length === 2'))
+  const switchStart = requestHeaders.length
+  await clickText('.dd-account-pick', '测试账号 B')
+  await until('account modal closed after switch', () => ui('!document.querySelector(".dd-account-modal")'))
+  await until('account B active', () => ui('document.querySelector(".source-account-btn")?.innerText.includes("测试账号 B")'))
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false, 'single-view source has no view tab strip')
+  await until('account B request sent', () => requestHeaders.slice(switchStart).some(entry => entry.headers.Authorization === 'Bearer native-token-B'), 15000)
+  await until('github rows with account B', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length >= 1'), 15000)
+  assert.ok(requestHeaders.slice(switchStart).some(entry => entry.headers.Authorization === 'Bearer native-token-B'), 'switching accounts changes the request credential')
+  assert.ok(!requestHeaders.slice(switchStart).some(entry => entry.headers.Authorization === 'Bearer native-token-A'))
+  assert.ok(!requestHeaders.some(entry => entry.headers.Authorization && !entry.url.includes('/user/')), 'public requests remain anonymous after login')
+  await until('both account chips visible', () => ui('[...document.querySelectorAll(".source-account-chip")].filter(n => /测试账号 [AB]/.test(n.innerText)).length === 2'))
+  assert.ok(await ui('(() => { const a=document.querySelector(".source-account-slot"); const add=document.querySelector(".source-page-head [data-page-action=add]"); return !!a && !!add && !!(a.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING) })()'), 'account list sits at the top-right before the add action')
+  await shot('04b-discovery-github-account-list')
+  const chipSwitch = requestHeaders.length
+  await clickText('.source-account-chip', '测试账号 A')
+  await until('account chip switches active account', () => ui('document.querySelector(".source-account-btn")?.innerText.includes("测试账号 A")'))
+  await until('chip switch request sent', () => requestHeaders.slice(chipSwitch).some(entry => entry.url.includes('/user/repos') && entry.headers.Authorization === 'Bearer native-token-A'), 15000)
+  await click('.source-account-add')
+  await until('account modal for removal', () => ui('!!document.querySelector(".dd-account-modal")'))
+  await click('.dd-account-row:nth-child(2) button[aria-label="移除账号"]')
+  await until('remove account confirm', () => ui('!!document.querySelector(".btn-danger")'))
+  await click('.btn-danger')
+  await until('account A active after removing B', () => ui('document.querySelector(".source-account-btn")?.innerText.includes("测试账号 A")'))
+  await until('one account row after removing B', () => ui('document.querySelectorAll(".dd-account-row").length === 1'))
+  await click('.dd-account-row button[aria-label="移除账号"]')
+  await until('remove last account confirm', () => ui('!!document.querySelector(".btn-danger")'))
+  await click('.btn-danger')
+  await until('no account rows after last removal', () => ui('document.querySelectorAll(".dd-account-row").length === 0'))
+  await click('.modal .modal-close')
+  await until('account modal closed after last removal', () => ui('!document.querySelector(".dd-account-modal")'))
+  await until('add account button restored after logout', () => ui('document.querySelector(".source-account-btn")?.innerText.includes("添加账号")'))
+  await until('public chart restored after logout', () => ui('[...document.querySelectorAll(".sa-chart-tab")].some(n => n.innerText.includes("热门仓库")) && !document.querySelector(".dropdown-menu")'), 15000)
+  const accountsAfter = await ui('window.desktopApi.discovery.accounts()')
+  assert.equal(accountsAfter.accounts.length, 0)
+  assert.equal(accountsAfter.active.github, null)
+  console.log('PASS 多账号：添加弹窗账号配置 / 下拉账号与账号模块 / 切换凭据 / 移除与回退')
+
+
+  await click('.db-nav-foot button')
+  await until('rules manager', () => ui('!!document.querySelector(".dr-manager")'))
+  await clickText('.dr-source', 'GitHub')
+  await until('rule editor', () => ui('!!document.querySelector(".dr-editor")'))
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-nav").length'), 0, 'top navigation row should be removed')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-nav .task-tabs").length'), 0, 'top-level tab strip should be removed')
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-workbench-side .dr-side-group")?.getAttribute("data-group")'), 'base', 'base info should be the first sidebar group')
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-workbench-side .dr-option.selected[data-kind=base] .dr-pick")?.innerText.trim()'), '基础信息')
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-editor .dr-workbench-side .dr-side-head strong")].map(n => n.innerText.replace(/[0-9\\s]+/g, ""))'), ['基础', '列表规则', '发现规则', '详情规则'])
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side .dr-side-add").length'), 2, 'chart and tab add buttons should use the compact plus style')
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-workbench-side .dr-side-add")].map(n => n.getAttribute("aria-label"))'), ['新增发现项', '新增页签'])
+  const addStyle = JSON.parse(await ui('(() => { const n=document.querySelector(".dr-workbench-side .dr-side-add"); const c=getComputedStyle(n); const r=n.getBoundingClientRect(); return JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height), radius: c.borderRadius, bg: c.backgroundColor, text: n.innerText.trim(), plus: !!n.querySelector("svg") }) })()'))
+  assert.ok(addStyle.w === 26 && addStyle.h === 26 && addStyle.radius === '8px' && addStyle.text === '' && addStyle.plus, 'sidebar add buttons should be icon-only 26px rounded plus buttons')
+  assert.notEqual(addStyle.bg, 'rgba(0, 0, 0, 0)', 'sidebar add buttons should have a light gray background')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench")).gridTemplateColumns.split(" ")[0]'), '220px', 'sidebar column should be narrower')
+  assert.ok(await ui('document.querySelector(".dr-editor .dr-workbench-side").getBoundingClientRect().width <= 205'), 'sidebar card should be narrower')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side")).paddingLeft'), '10px', 'sidebar should have tighter horizontal padding')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side")).marginLeft'), '12px', 'sidebar should have tighter left spacing')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side")).marginRight'), '8px', 'sidebar should have tighter right spacing')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side .dr-option .dr-pick")).fontSize'), '13px')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side .dr-side-head strong")).fontWeight'), '400')
+  if ((await ui('document.documentElement.dataset.theme || "light"')) !== 'dark') assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side")).backgroundColor'), 'rgb(253, 253, 253)', 'light sidebar background should match the sampled #fdfdfd')
+  assert.ok(await ui('(() => { const c=getComputedStyle(document.querySelector(".dr-editor .dr-workbench-side")); return parseFloat(c.marginLeft) > 0 && parseFloat(c.marginBottom) > 0 && parseFloat(c.borderRadius) >= 10 })()'), 'sidebar should be an inset rounded card away from left and bottom edges')
+  assert.ok(await ui('document.querySelectorAll(".dr-editor .dr-base-pane .form-row .field").length >= 4'), 'base info should use the add-project form-row/field layout')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-base-pane .field input")).borderRadius'), '8px')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-editor .dr-base-pane .field input")).padding'), '8px 12px')
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-workbench-side [data-group=base] .dr-option")].map(n => n.getAttribute("data-kind"))'), ['base', 'json'], 'JSON should sit directly below base info in the sidebar')
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side .dr-switch").length'), 0, 'sidebar should not have enable switches')
+  assert.equal(await ui('!!document.querySelector(".dr-workbench-topline")'), false, 'base info should not show the rule tabs topline')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-btn.test").length'), 0, 'run test button should only appear in rule info')
+  await click('.dr-workbench-side [data-chart="我的 Star"] .dr-pick')
+  await until('account chart settings', () => ui('!!document.querySelector(".dr-editor .dr-chart-account input[data-chart-requires-account]")'))
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-chart-account input").checked'), true, '我的 Star requires account')
+  assert.match(await text('.dr-editor .dr-chart-account'), /需要登录账号/)
+  await click('.dr-workbench-side [data-kind=base] .dr-pick')
+  await until('back to base after account chart check', () => ui('!!document.querySelector(".dr-editor .dr-base-pane")'))
+  await ui('document.querySelector(".dr-workbench-side [data-kind=json] .dr-pick")?.click()')
+  await until('json editor opened', () => ui('!!document.querySelector(".dr-editor .dr-json-editor .dr-json-input")'))
+  assert.ok(await ui('!!document.querySelector(".dr-workbench-side [data-kind=json].selected")'), 'JSON sidebar item should be active while editing JSON')
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-json-editor .dr-json-highlight .dr-jk-key") && !!document.querySelector(".dr-editor .dr-json-editor .dr-jk-string")'), 'JSON editor should provide syntax highlighting')
+  assert.ok(await ui('document.querySelectorAll(".dr-editor .dr-json-gutter > div").length > 10'), 'JSON editor should show line numbers')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-json-body .dr-split")'), false, 'JSON mode should not render the old object-validation split')
+  assert.ok(await ui('![...document.querySelectorAll(".dr-editor button")].some(n => (n.innerText || "").includes("放弃 JSON 修改"))'), 'JSON discard button should be removed')
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-json-body .dr-base-head strong")?.innerText.trim()'), 'JSON', 'JSON module should have a heading')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-json-body .dr-base-head p").length'), 0, 'JSON heading should have no subtitle')
+  const jsonAlign = JSON.parse(await ui('(() => { const e=document.querySelector(".dr-json-editor").getBoundingClientRect(); const s=document.querySelector(".dr-workbench-side").getBoundingClientRect(); const h=document.querySelector(".dr-json-body .dr-base-head").getBoundingClientRect(); return JSON.stringify({ headerTopDiff: Math.round(Math.abs(h.top-s.top)), editorTopGap: Math.round(e.top-h.top), bottomDiff: Math.round(Math.abs(e.bottom-s.bottom)), h: Math.round(e.height) }) })()'))
+  assert.ok(jsonAlign.headerTopDiff <= 1, 'JSON heading should align with the sidebar top')
+  assert.ok(jsonAlign.editorTopGap > 20, 'JSON editor should sit below its heading')
+  assert.ok(jsonAlign.bottomDiff <= 1, 'JSON editor frame should align bottom with sidebar')
+  assert.ok(jsonAlign.h > 350, 'JSON editor should fill the remaining height')
+  await shot('55-discovery-json-sidebar-open')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('json menu switch to request', () => ui('!document.querySelector(".dr-editor .dr-json-editor") && !!document.querySelector(".dr-editor .dr-requests")'))
+  await clickText('.dr-workbench-side [data-kind="base"] .dr-pick', '基础信息')
+  await until('base form after json menu switch', () => ui('!!document.querySelector(".dr-editor .dr-base-pane")'))
+  await ui('document.querySelector(".dr-workbench-side [data-kind=json] .dr-pick")?.click()')
+  await until('json editor reopened', () => ui('!!document.querySelector(".dr-editor .dr-json-editor .dr-json-input")'))
+  const jsonBeforeInvalid = await ui('document.querySelector(".dr-editor .dr-json-input").value')
+  await setInput('.dr-editor .dr-json-input', '{')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await wait(150)
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-json-input") && !!document.querySelector(".dr-editor [role=status].dr-error")'), 'invalid JSON should keep JSON mode and show an error')
+  await setInput('.dr-editor .dr-json-input', jsonBeforeInvalid)
+  await clickText('.dr-workbench-side [data-kind="base"] .dr-pick', '基础信息')
+  await until('base form after invalid json', () => ui('!!document.querySelector(".dr-editor .dr-base-pane")'))
+  await ui('document.querySelector(".dr-workbench-side [data-kind=json] .dr-pick")?.click()')
+  await until('json editor opened again', () => ui('!!document.querySelector(".dr-editor .dr-json-editor .dr-json-input")'))
+  await ui('document.querySelector(".dr-workbench-side [data-kind=json] .dr-pick")?.click()')
+  await until('json editor closed', () => ui('!document.querySelector(".dr-editor .dr-json-editor")'))
+  await until('base form after json', () => ui('!!document.querySelector(".dr-editor .dr-base-pane")'))
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-base-head strong")?.innerText.trim()'), '基础信息', 'base heading should be 基础信息')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-base-head p").length'), 0, 'base info subtitle should be removed')
+  await shot('06-discovery-rule-editor')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor select").length'), 0, 'rule editor must use the shared Select for all dropdowns')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-base-pane .set-select").length'), 0, 'base type and interval should not use Select dropdowns')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-base-pane .dr-base-tabs").length'), 2, 'base type and interval should use tab groups')
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-editor .dr-base-pane .dr-base-tabs")[0].querySelectorAll("button")].map(n => n.innerText.trim())'), ['应用', '仓库', '笔记', '帖子', '文章'])
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-editor .dr-base-pane .dr-base-tabs")[1].querySelectorAll("button")].map(n => n.innerText.trim())'), ['手动', '每小时', '每天', '每周'])
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-base-pane .dr-base-tabs button.active").length'), 2, 'one active tab in each group')
+  await clickText('.dr-editor .dr-base-pane .dr-base-tabs button', '仓库')
+  await until('base type tab selected', () => ui('document.querySelector(".dr-editor .dr-base-pane .dr-base-tabs button.active")?.innerText.trim() === "仓库"'))
+  assert.ok(await ui('!!document.querySelector(".dr-editor .icon-drop")'), 'base tab should include the source icon uploader')
+  openDialogResult = { canceled: false, filePaths: [ruleIconPath] }
+  await click('.dr-editor .icon-drop')
+  await until('source icon picked', () => ui('!!document.querySelector(".dr-editor .icon-drop img")'))
+  assert.match(await ui('document.querySelector(".dr-editor .icon-drop img")?.getAttribute("src") || ""'), /^data:image\/png;base64,/)
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-title .db-icon img")'), 'title icon should use the uploaded source icon')
+  openDialogResult = null
+  await click('.dr-editor .icon-drop-hint .btn-soft')
+  await until('source icon removed', () => ui('!document.querySelector(".dr-editor .icon-drop img")'))
+  await ui('(() => { const bytes=Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="), c => c.charCodeAt(0)); const file=new File([bytes], "rule-icon.png", { type: "image/png" }); const dt=new DataTransfer(); dt.items.add(file); const el=document.querySelector(".dr-editor .icon-drop"); el.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt })); el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt })); })()')
+  await until('source icon dropped', () => ui('!!document.querySelector(".dr-editor .icon-drop img")'))
+  assert.match(await ui('document.querySelector(".dr-editor .icon-drop img")?.getAttribute("src") || ""'), /^data:image\/png;base64,/)
+  await shot('30-discovery-source-icon-upload')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-requests")'), false, 'base tab should only contain source basics')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-inline-field-parser")'), false, 'field parser should live under list rules')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('rule config workbench', () => ui('!!document.querySelector(".dr-editor .dr-workbench") && !!document.querySelector(".dr-workbench-tabs")'))
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-workbench-tabs .task-tabs button")].map(n => n.innerText.trim())'), ['规则信息', '对象验证', '测试结果'])
+  assert.ok(await ui('!!document.querySelector(".dr-workbench-topline .dr-top-test")'), 'run test button should sit in the top-right topline on rule info')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .modal-actions .dr-btn.test").length'), 0, 'run test button should not remain in the footer')
+  const workTabs = await ui('(() => { const w=document.querySelector(".dr-workbench-tabs"); const b=w.querySelector(".task-tabs button"); const p=document.querySelector(".dr-workbench-pane"); return {border:getComputedStyle(w).borderBottomWidth, h:b.getBoundingClientRect().height, f:parseFloat(getComputedStyle(b).fontSize), pt:parseFloat(getComputedStyle(p).paddingTop)} })()')
+  assert.equal(workTabs.border, '0px', 'rule info tabs should not have a bottom divider')
+  assert.ok(workTabs.h <= 26 && workTabs.f <= 12, 'rule info tabs should stay compact')
+  assert.ok(workTabs.pt >= 26, 'rule info tabs should leave more space above the content')
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side .dr-side-group").length'), 4)
+  assert.ok(await ui('!!document.querySelector(".dr-workbench .dr-requests") && !!document.querySelector(".dr-workbench .dr-inline-field-parser")'))
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side [data-kind=categories]").length'), 0, 'categories should not remain in the sidebar')
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side .dr-pick svg").length'), 0, 'sidebar menu items should not have leading icons')
+  const ghCategories = (await state()).rules.find(r => r.id === 'github').categories
+  assert.ok(ghCategories.length === 12 && ghCategories.every(c => c.chart), 'stored github categories should be owned by a chart')
+  assert.deepEqual([...new Set(ghCategories.map(c => c.chart))], ['热门仓库', '最近更新'])
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('back to list request info', () => ui('!!document.querySelector(".dr-workbench .dr-requests") && !!document.querySelector(".dr-workbench .dr-inline-field-parser")'))
+  await shot('33-discovery-rule-workbench')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-workbench-body")).overflowX'), 'hidden', 'workbench body must not drift horizontally')
+  await ui('(() => { const b=document.querySelector(".dr-workbench-body"); b.scrollTop = b.scrollHeight; b.dispatchEvent(new Event("scroll")); })()')
+  await until('workbench scrolled to bottom', () => ui('document.querySelector(".dr-workbench-body").scrollTop > 100'))
+  assert.equal(await ui('document.querySelector(".dr-workbench-body").scrollLeft'), 0, 'horizontal scroll must stay reset after scrolling down')
+  await ui('document.querySelector(".dr-workbench-body").scrollTop = 0')
+  const themeBefore = await ui('document.documentElement.dataset.theme || ""')
+  await ui('document.documentElement.dataset.theme = "dark"')
+  await wait(120)
+  const darkTabs = await ui('(() => { const bg=s => getComputedStyle(document.querySelector(s)).backgroundColor; return { modal: bg(".dr-editor.modal"), tabs: bg(".dr-workbench-tabs .task-tabs"), active: bg(".dr-workbench-tabs .task-tabs button.active") } })()')
+  assert.notEqual(darkTabs.tabs, darkTabs.modal, 'dark tab well must contrast with the modal surface')
+  assert.notEqual(darkTabs.active, darkTabs.tabs, 'dark active tab must contrast with the tab well')
+  await ui('document.documentElement.dataset.theme = ' + JSON.stringify(themeBefore))
+  await wait(80)
+  await clickText('.dr-workbench-side [data-group="charts"] [data-kind="chart"] .dr-pick', '热门仓库')
+  await until('chart info selected', () => ui('!!document.querySelector(".dr-workbench-side .dr-option.selected[data-kind=chart]") && !!document.querySelector(".dr-workbench-pane .dr-inline-field-parser")'))
+  assert.ok(await ui('!!document.querySelector(".dr-workbench .dse-request-inline .dse-target input")'), 'chart request config should be embedded inline')
+  assert.ok(await ui('!!document.querySelector(".dr-rule-split .dr-rule-rail .dr-rail-main.selected")'), 'chart entry should default to its main rule')
+  const railPlacement = JSON.parse(await ui('(() => { const c=document.querySelector(".dr-rule-content").getBoundingClientRect(); const r=document.querySelector(".dr-rule-rail").getBoundingClientRect(); const b=document.querySelector(".dr-workbench-body").getBoundingClientRect(); return JSON.stringify({ contentRight: Math.round(c.right), railLeft: Math.round(r.left), gap: Math.round(b.right - r.right) }) })()'))
+  assert.ok(railPlacement.railLeft >= railPlacement.contentRight, 'rule rail should sit to the right of the content')
+  assert.ok(railPlacement.gap >= 0 && railPlacement.gap <= 24, 'rule rail should sit at the far right edge of the workbench body')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-rule-rail")).borderRadius'), '14px', 'rule rail should be a rounded card')
+  assert.ok(await ui('parseFloat(getComputedStyle(document.querySelector(".dr-rule-rail")).marginLeft) > 0 && parseFloat(getComputedStyle(document.querySelector(".dr-rule-rail")).marginBottom) > 0'), 'rule rail should be inset from the left and bottom')
+  assert.equal(await ui('new Set([...document.querySelectorAll(".dr-rule-rail .dr-rule-rail-actions .dr-btn")].map(n => Math.round(n.getBoundingClientRect().top))).size'), 1, 'add filter and add list buttons should be in one row')
+  assert.equal(await ui('document.querySelector(".dr-rule-rail .dr-rail-main")?.innerText.trim()'), '热门仓库')
+  assert.equal(await ui('document.querySelectorAll(".dr-rule-rail .dr-rail-item").length'), 6, 'rule rail should list the chart categories on the left')
+  assert.deepEqual(await ui('[...document.querySelectorAll(".dr-rule-rail .dr-rail-name")].map(n => n.innerText.trim())'), ['TypeScript', 'JavaScript', 'Swift', 'Rust', 'Python', 'Go'])
+  assert.ok(await ui('[...document.querySelectorAll(".dr-rule-rail .dr-cat-kind")].every(n => n.innerText.trim() === "筛选")'), 'default categories should be marked as filters')
+  assert.equal(await ui('document.querySelectorAll(".dr-rule-rail .dr-switch").length'), 0, 'category rail should not have enable switches')
+  assert.equal(await ui('document.querySelectorAll(".dr-workbench-side .dr-switch").length'), 0, 'sidebar should not have enable switches')
+  assert.ok(await ui('[...document.querySelectorAll(".dr-rule-rail .dr-rail-item")].every(n => !n.classList.contains("disabled"))'), 'all added categories should be active')
+  await clickText('.dr-rule-rail .dr-rail-name', 'Swift')
+  await until('chart category settings', () => ui('document.querySelector(".dr-workbench-side .dr-option.selected[data-kind=chart]")?.getAttribute("data-chart") === "热门仓库" && document.querySelector(".dr-rail-item.selected .dr-rail-name")?.innerText.trim() === "Swift" && document.querySelector(".dr-workbench-pane > .dr-bar strong")?.innerText.includes("热门仓库")'))
+  assert.equal(await ui('document.querySelector(".dr-cat-kind-row .set-select-label")?.innerText.trim()'), '筛选条件（继承榜单）')
+  assert.ok(await ui('!!document.querySelector(".dr-workbench-pane .dr-inline-field-parser")'), 'chart category settings should keep the field parser')
+  await click('.dr-rule-rail .dr-rail-main')
+  await until('back to chart main rule', () => ui('!!document.querySelector(".dr-rule-rail .dr-rail-main.selected") && !document.querySelector(".dr-workbench-pane > .dr-bar strong")?.innerText.includes("筛选项设置")'))
+  await clickText('.dr-rule-rail .dr-btn', '新增独立列表')
+  await until('independent list settings', () => ui('document.querySelector(".dr-rail-item.selected .dr-rail-name")?.innerText.trim() === "新独立列表 1" && document.querySelector(".dr-cat-kind-row .set-select-label")?.innerText.trim() === "独立列表（自己的请求与解析）" && !!document.querySelector(".dr-workbench .dse-request-inline") && document.querySelector(".dr-workbench-pane > .dr-bar strong")?.innerText.includes("独立列表设置")'))
+  assert.equal(await ui('document.querySelector(".dse-request-inline .dse-target input")?.value'), '/search/repositories', 'new independent list should start from the chart request')
+  assert.ok(await ui('!!document.querySelector(".dr-workbench-pane .dr-inline-field-parser")'), 'independent list should expose its own field parser')
+  await click('.dr-rule-rail .dr-rail-main')
+  await until('new list shown in rule rail', () => ui('document.querySelectorAll(".dr-rule-rail .dr-rail-item").length === 7 && [...document.querySelectorAll(".dr-rule-rail .dr-cat-kind")].some(n => n.innerText.trim() === "独立列表") && !!document.querySelector(".dr-rule-rail .dr-rail-main.selected")'))
+  await clickText('.dr-rule-rail .dr-rail-name', '新独立列表 1')
+  await until('new independent list selected', () => ui('document.querySelector(".dr-cat-kind-row .set-select-label")?.innerText.trim() === "独立列表（自己的请求与解析）" && document.querySelector(".dr-rail-item.selected .dr-rail-name")?.innerText.trim() === "新独立列表 1"'))
+  await click('.dr-editor [data-action=remove-block]')
+  await until('new independent list removed', () => ui('!document.querySelector(".dr-workbench-pane > .dr-bar strong")?.innerText.includes("独立列表设置")'))
+  await click('.dr-rule-rail .dr-rail-main')
+  await until('back to chart main after list cleanup', () => ui('document.querySelectorAll(".dr-rule-rail .dr-rail-item").length === 6 && !!document.querySelector(".dr-rule-rail .dr-rail-main.selected")'))
+  await clickText('.dr-workbench-tabs .task-tabs button', '测试结果')
+  await until('chart preview result', () => ui('!!document.querySelector(".dr-workbench .dr-preview")'))
+  await clickText('.dr-workbench-tabs .task-tabs button', '规则信息')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('list rules tab', () => ui('!!document.querySelector(".dr-editor .dr-requests") && !!document.querySelector(".dr-editor .dr-inline-field-parser")'))
+  assert.ok(await ui('!!document.querySelector(".dr-workbench .dse-request-inline")'), 'base request info should be embedded in rule info')
+  assert.equal(await ui('!!document.querySelector(".dse-request-inline .dse-sample")'), false, 'duplicate trial variables and request preview should not be shown inline')
+  assert.ok(await ui('!!document.querySelector(".dse-request-inline .dse-request-inline-status")'), 'inline request editor should keep a validity status line')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-endpoint").length'), 0, 'request info must not open through a jump button')
+  assert.equal(await ui('document.querySelectorAll(".dse-request-inline select").length'), 0, 'inline request editor must use the shared Select')
+  assert.ok(await ui('document.querySelectorAll(".dse-request-inline .set-select").length >= 2'), 'request method and auth should use the shared Select')
+  assert.equal(await ui('document.querySelector(".dse-request-inline .dse-target input")?.value'), '/repos/{owner}/{repo}')
+  await shot('32-discovery-request-shared-select')
+  await setInput('.dse-request-inline .dse-target input', '/repos/{owner}/{repo}/contributors')
+  await wait(250)
+  await clickText('.dr-workbench-side [data-request="search"] .dr-pick', '搜索请求')
+  await until('search request inline editor', () => ui('!!document.querySelector(".dse-request-inline") && document.querySelector(".dr-workbench-side .dr-option.selected")?.innerText.includes("搜索请求")'))
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('request path applied inline', () => ui('document.querySelector(".dse-request-inline .dse-target input")?.value === "/repos/{owner}/{repo}/contributors"'))
+  await setInput('.dse-request-inline .dse-target input', '/repos/{owner}/{repo}')
+  await wait(250)
+  await clickText('.dr-workbench-tabs .task-tabs button', '对象验证')
+  await until('verify pane', () => ui('!!document.querySelector(".dr-verify-pane input")'))
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-top-test").length'), 0, 'run test button should be hidden outside rule info')
+  assert.ok(await ui('!document.querySelector(".dr-verify-pane.dr-well")'), 'verify pane should not use the well background class')
+  assert.equal(await ui('getComputedStyle(document.querySelector(".dr-verify-pane")).backgroundColor'), 'rgba(0, 0, 0, 0)', 'verify pane should have no background')
+  const verifyLayout = JSON.parse(await ui('(() => { const p=document.querySelector(".dr-verify-pane").getBoundingClientRect(); const ta=document.querySelector(".dr-verify-pane textarea").getBoundingClientRect(); const side=document.querySelector(".dr-workbench-side").getBoundingClientRect(); return JSON.stringify({ paneBottom: Math.round(p.bottom), sideBottom: Math.round(side.bottom), taBottom: Math.round(ta.bottom), taHeight: Math.round(ta.height) }) })()'))
+  assert.ok(Math.abs(verifyLayout.taBottom - verifyLayout.sideBottom) <= 1, 'sample response should align with the sidebar bottom')
+  assert.ok(verifyLayout.taHeight > 200, 'sample response should stretch to fill the remaining height')
+  await setInput('.dr-verify-pane input', 'https://github.com/cli/cli')
+  await clickText('.dr-workbench-tabs .task-tabs button', '规则信息')
+  await until('rule info before test', () => ui('!!document.querySelector(".dr-top-test") && !!document.querySelector(".dr-workbench .dr-inline-field-parser")'))
+  await click('.dr-editor .dr-btn.test')
+  await until('mismatch error', () => ui('!!document.querySelector(".dr-editor [role=status].dr-error")'))
+  assert.match(await text('.dr-editor [role=status].dr-error'), /不一致|不匹配/)
+  await clickText('.dr-workbench-tabs .task-tabs button', '对象验证')
+  await until('verify pane again', () => ui('!!document.querySelector(".dr-verify-pane input")'))
+  await setInput('.dr-verify-pane input', 'https://github.com/octocat/Hello-World')
+  await clickText('.dr-workbench-tabs .task-tabs button', '规则信息')
+  await until('rule info before retest', () => ui('!!document.querySelector(".dr-top-test") && !!document.querySelector(".dr-workbench .dr-inline-field-parser")'))
+  await click('.dr-editor .dr-btn.test')
+  await until('rule test pass', () => ui('!!document.querySelector(".dr-editor [role=status].dr-success")'))
+  assert.equal(await ui('document.querySelector(".dr-workbench-tabs .task-tabs button.active")?.innerText.trim()'), '测试结果')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-top-test").length'), 0, 'run test button should be hidden on test result tab')
+  await until('trial result tab', () => ui('!!document.querySelector(".dr-workbench .dr-trial")'))
+  await clickText('.dr-workbench-side [data-kind="tab"] .dr-pick', '概览')
+  await until('detail tab info', () => ui('!!document.querySelector(".dr-workbench-side .dr-option.selected[data-kind=tab]")'))
+  await clickText('.dr-workbench-tabs .task-tabs button', '测试结果')
+  await until('detail preview tabs', () => ui('document.querySelectorAll(".dr-preview .dr-chips button").length === 4'))
+  assert.ok(await ui('(() => { const kids=[...document.querySelector(".dr-workbench-pane").children]; return kids.findIndex(n=>n.classList.contains("dr-preview")) < kids.findIndex(n=>n.classList.contains("dr-trial")); })()'), 'detail preview should appear above the run result')
+  assert.equal(await ui('document.querySelector(".dr-preview .dr-chips button.selected")?.innerText.trim()'), '概览')
+  await clickText('.dr-preview .dr-chips button', '版本发布')
+  await until('preview tab switched', () => ui('document.querySelector(".dr-preview .dr-chips button.selected")?.innerText.trim() === "版本发布" && document.querySelector(".dr-preview")?.innerText.includes("v1.0")'))
+  assert.equal(await ui('document.querySelector(".dr-workbench-tabs .task-tabs button.active")?.innerText.trim()'), '测试结果')
+  await clickText('.dr-workbench-side [data-kind="base"] .dr-pick', '基础信息')
+  await ui('(() => { const label = [...document.querySelectorAll(".dr-editor .dr-base-pane .field > label")].find(l => l.innerText.trim() === "来源名称"); const el = label.parentElement.querySelector("input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "GitHub 开源"); el.dispatchEvent(new Event("input", { bubbles: true })); })()')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('rule info for retest', () => ui('!!document.querySelector(".dr-top-test") && !!document.querySelector(".dr-editor .dr-requests")'))
+  await click('.dr-editor .dr-btn.test')
+  await until('rule test pass 2', () => ui('!!document.querySelector(".dr-editor .dr-success")'))
+  await click('.dr-editor .dr-btn.primary')
+  await until('rule saved', async () => (await state()).rules.find((r) => r.id === 'github')?.name === 'GitHub 开源')
+  assert.match((await state()).rules.find((r) => r.id === 'github')?.icon || '', /^data:image\/png;base64,/)
+  await until('custom source icon in rule list', () => ui('!!document.querySelector(".dr-manager .dr-rule .dr-source .db-icon img")'))
+  assert.ok((await state()).rollbackIds.includes('github'))
+  await shot('07-discovery-rules')
+
+  // Start from the source, not the manager: exercise the editor, persisted rule and rendered layout together.
+  await click('.db-nav[title="GitHub 开源"]')
+  await until('GitHub network view after rule save', () => ui('document.querySelector(".db-title")?.innerText.includes("GitHub 开源") && !!document.querySelector(".db-row .db-open")'), 15000)
+  const githubDefault = await sourcePage()
+  assert.deepEqual(githubDefault.actions, ['configure', 'add'])
+  assert.ok(githubDefault.columns.includes('metric'))
+  const headerControls = await ui(`(() => {
+    const head = document.querySelector('.source-page-head')
+    const controls = head.querySelector('.source-page-controls')
+    const add = head.querySelector('[data-page-action=add]')
+    return {
+      status: !!controls?.querySelector('.db-status'),
+      refresh: !!controls?.querySelector('.db-icon-btn'),
+      inToolbar: !!document.querySelector('.source-tools .db-status, .source-tools [data-page-tool=status], .source-tools [data-page-tool=refresh]'),
+      beforeAdd: !!controls && !!add && !!(controls.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING),
+    }
+  })()`)
+  assert.deepEqual(headerControls, { status: true, refresh: true, inToolbar: false, beforeAdd: true },
+    '状态与刷新应在页头，并在添加按钮左侧')
+  await openPageEditor()
+  const columnLabel = '.dr-page-pane [data-column=title] input[name=label]'
+  const toolOrder = () => ui('[...document.querySelectorAll(".dr-page-pane [data-tool]:has(input:checked)")].map(n => n.dataset.tool)')
+  const defaultTools = await toolOrder()
+  const searchMoves = defaultTools.indexOf('search') - defaultTools.indexOf('charts')
+  assert.ok(defaultTools.includes('charts') && searchMoves > 0)
+  await click('.dr-page-pane [data-page-action=add] input[type=checkbox]')
+  await click('.dr-page-pane [data-tool=refresh] input[type=checkbox]')
+  for (let i = 0; i < searchMoves; i++) await click('.dr-page-pane [data-tool=search] [data-move=up]')
+  await click('.dr-page-pane [data-categories=tabs]')
+  await setInput('.dr-page-pane [data-column=title] input[name=label]', '开源项目')
+  await setInput('.dr-page-pane [data-column=metric] input[name=label]', '获得星标')
+  await click('.dr-page-pane [data-column=metric] [data-move=up]')
+  const editedTools = await toolOrder()
+  assert.ok(editedTools.includes('search') && editedTools.indexOf('search') < editedTools.indexOf('charts'))
+  assert.ok(!editedTools.includes('refresh'))
+  await shot('106-discovery-rule-page-editor')
+  await click('.dr-workbench-side [data-kind=json] .dr-pick')
+  await until('layout in JSON editor', () => ui('!!document.querySelector(".dr-json-input")'))
+  const pageDraft = await ui('JSON.parse(document.querySelector(".dr-json-input").value).page')
+  assert.equal('views' in pageDraft, false, 'page JSON no longer contains view tabs')
+  assert.equal(pageDraft.categories, 'tabs')
+  assert.deepEqual(pageDraft.toolbar, editedTools)
+  assert.deepEqual(pageDraft.actions, ['configure'])
+  await click('.dr-workbench-side [data-kind=page] .dr-pick')
+  await click('.dr-editor .dr-top-test')
+  await until('validate GitHub layout', () => ui('!!document.querySelector(".dr-editor [role=status].dr-success")'))
+  await click('.dr-editor .dr-btn.primary')
+  await until('close saved layout editor', () => ui('!document.querySelector(".dr-editor")'))
+  assert.deepEqual((await state()).rules.find(r => r.id === 'github').page, pageDraft)
+  await reopenSource('GitHub 开源')
+  await until('GitHub browse on reopen', () => ui('document.querySelectorAll(".db-row:not(.db-row-head)").length === 2 && !!document.querySelector(".source-category-row .apple-categories")'))
+  const githubPage = await sourcePage()
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false, 'a single network view hides the view switch')
+  assert.deepEqual(githubPage.actions, ['configure'])
+  assert.ok(githubPage.tools.includes('search') && githubPage.tools.indexOf('search') < githubPage.tools.indexOf('charts'))
+  assert.ok(!githubPage.tools.includes('refresh'))
+  assert.equal(await ui('!!document.querySelector(".source-page-controls .db-icon-btn")'), false, '关闭刷新工具后页头不应显示刷新')
+  assert.deepEqual(githubPage.columns.slice(0, 3), ['title', 'metric', 'category'])
+  assert.deepEqual(githubPage.cells, githubPage.columns)
+  assert.equal(await text('.db-row-head [data-page-column=title]'), '开源项目')
+  assert.equal(await text('.db-row-head [data-page-column=metric]'), '获得星标')
+  assert.equal(await text('.db-row .db-open'), 'octocat/Hello-World')
+  await shot('105-discovery-rule-page-github')
+  await openPageEditor()
+  assert.equal(await ui(`document.querySelector('${columnLabel}').value`), '开源项目')
+  await click('.dr-page-pane [data-action=reset-page]')
+  await until('restore page defaults in draft', async () => (await toolOrder()).includes('refresh'))
+  assert.deepEqual(await toolOrder(), defaultTools)
+  assert.notEqual(await ui(`document.querySelector('${columnLabel}').value`), '开源项目')
+  await clickText('.dr-editor .dr-btn', '取消')
+  await until('discard reset', () => ui('!document.querySelector(".dr-editor")'))
+  assert.deepEqual(await sourcePage(), githubPage, '取消布局重置不应修改已保存的页面')
+  await mutate({ type: 'rollbackRule', id: 'github' })
+  await until('restore GitHub add action', () => ui('!!document.querySelector(".source-page-head [data-page-action=add]")'))
+  await reopenSource('GitHub 开源')
+  await until('restore GitHub saved repository', () => ui('!!document.querySelector(".db-row .db-open")'))
+  assert.deepEqual(await sourcePage(), githubDefault)
+  console.log('PASS GitHub 页面布局：可视化修改 / JSON 联动 / 验证保存 / 重开加载 / 重置取消 / 回退')
+
+  // Custom source: refusal must not issue a request; approval allows one read and returns a real result.
+  const custom = normalizeRule({ id: 'demo', name: '示例站点', type: 'repo', version: '1.0.0', enabled: true, interval: 'manual', domain: 'example.org', apiDomain: 'example.org', path: '/items/{id}', linkPatterns: ['/items/{id}'], request: { method: 'GET', path: '/items/{id}' }, sample: { data: { id: 'demo-1', title: '示例条目', author: '测试作者', metric: '7' } }, map: { title: 'data.title', author: 'data.author', metric: 'data.metric' }, parser: { root: 'data', fields: [{ key: 'id', path: 'id', type: 'string', required: true, fallback: '' }, { key: 'title', path: 'title', type: 'string', required: true, fallback: '' }, { key: 'author', path: 'author', type: 'string', required: false, fallback: '' }, { key: 'metric', path: 'metric', type: 'string', required: false, fallback: '' }] }, charts: [{ label: '条目', enabled: true, mode: 'source', limit: 20, path: '/items', request: { method: 'GET', path: '/items' }, parser: { root: 'items', sample: { items: [{ id: 'demo-1', title: '示例条目', author: '测试作者', metric: '7' }] }, fields: [{ key: 'id', path: 'id', type: 'string', required: true, fallback: '' }, { key: 'title', path: 'title', type: 'string', required: true, fallback: '' }, { key: 'author', path: 'author', type: 'string', required: false, fallback: '' }, { key: 'metric', path: 'metric', type: 'string', required: false, fallback: '' }] } }], categories: [], tabs: [{ label: '概览', kind: 'overview', enabled: true, path: '', field: '' }] })
+  await mutate({ type: 'saveRule', rule: custom })
+  consent = false
+  let denied = ''
+  try { await query({ source: 'demo', kind: 'list', chart: '条目' }) } catch (error) { denied = String(error.message || error) }
+  assert.match(denied, /未允许|拒绝|Not allowed/i)
+  assert.equal(requests.some((u) => u.includes('example.org')), false, 'denied custom host must not receive a request')
+  assert.equal(dialogCalls.length, 1)
+  consent = true
+  const customResult = await query({ source: 'demo', kind: 'list', chart: '条目' })
+  assert.equal(customResult.items.length, 1)
+  assert.equal(customResult.items[0].uid, 'demo:repo:demo-1')
+  assert.equal(customResult.items[0].title, '示例条目')
+  assert.ok(requests.some((u) => u.startsWith('https://example.org/items')))
+  await mutate({ type: 'save', item: customResult.items[0] })
+  assert.ok((await state()).items.some((x) => x.uid === 'demo:repo:demo-1'))
+
+  // A custom source exercises all parameter types without any Apple-specific fields.
+  const parameterized = structuredClone(custom)
+  parameterized.params = [
+    { name: 'market', label: '市场', type: 'select', default: 'global', persist: true,
+      options: [{ value: 'global', label: '全球' }, { value: 'asia', label: '亚洲', pinned: true }] },
+    { name: 'topics', label: '主题', type: 'multi-select', default: ['design'], persist: true,
+      options: [{ value: 'design', label: '设计' }, { value: 'code', label: '开发' },
+        ...Array.from({ length: 24 }, (_, i) => ({ value: `topic${i}` }))] },
+    { name: 'edition', label: '版本', type: 'text', default: 'stable' },
+    { name: 'rating', label: '最低评分', type: 'number', default: '3.5' },
+  ]
+  parameterized.charts[0].request.query = { market: '{market}', topics: '{topics}', edition: '{edition}', rating: '{rating}' }
+  await mutate({ type: 'saveRule', rule: parameterized })
+  const openParams = async () => {
+    await click('.db-nav[title="示例站点"]')
+    await until('source query controls', () => ui('document.querySelectorAll(".db-param").length === 4'))
+  }
+  await openParams()
+  const market = '.db-param[data-param=market] .set-select'
+  const topics = '.db-param[data-param=topics] .set-select'
+  const enterParam = async (name, value) => {
+    const selector = `.db-param[data-param=${name}] input`
+    await setInput(selector, value)
+    // The test window is not foregrounded, so focus()/blur() do not dispatch focusout reliably.
+    const event = name === 'rating' ? 'new FocusEvent("focusout", { bubbles: true })' : 'new KeyboardEvent("keydown", { key: "Enter", bubbles: true })'
+    await ui(`document.querySelector('${selector}').dispatchEvent(${event})`)
+    assert.equal(await ui(`document.querySelector('${selector}').value`), value)
+  }
+  await click(market)
+  await until('pinned market first', () => ui('document.querySelector(".set-select-popover .menu-item")?.innerText.includes("亚洲")'))
+  await click('.set-select-popover .menu-item')
+  await click(topics)
+  await checkSearchScroll()
+  await setInput('.dr-param-multi-menu .set-select-search', '开发')
+  await click('.dr-param-multi-menu [data-value=code]')
+  await setInput('.dr-param-multi-menu .set-select-search', '')
+  await until('both topics checked', () => ui('document.querySelectorAll(".dr-param-multi-menu [aria-selected=true]").length === 2'))
+  await click(topics)
+  await enterParam('rating', '4.5')
+  await enterParam('edition', 'beta')
+  await until('custom source response', () => ui('!!document.querySelector(".db-status") && !!document.querySelector(".db-open")'))
+  assert.deepEqual(Object.fromEntries(new URL(requests.at(-1)).searchParams), { market: 'asia', topics: 'design,code', edition: 'beta', rating: '4.5' })
+  await shot('99-discovery-query-params')
+  await enterParam('edition', 'nightly')
+  await until('param switch refetch', () => new URL(requests.at(-1)).searchParams.get('edition') === 'nightly')
+  await click('.db-nav[title="GitHub 开源"]')
+  await until('leave parameterized source', () => ui('!document.querySelector(".db-param")'))
+  await openParams()
+  assert.match(await text(market), /亚洲/)
+  assert.match(await text(topics), /开发/)
+  assert.deepEqual(await ui('[...document.querySelectorAll(".db-param-input")].map(n => n.value)'), ['stable', '3.5'])
+  parameterized.params[0].options.pop()
+  parameterized.params[1].persist = false
+  await mutate({ type: 'saveRule', rule: parameterized })
+  await until('invalid and unremembered selections reset', async () => (await text(market)).includes('全球') && !(await text(topics)).includes('开发'))
+  console.log('PASS 自定义来源：单选置顶 / 多选 / 文本 / 数字 / 请求重查 / 偏好与失效回退')
+
+  // Legacy view declarations are discarded; layout still controls the network grid.
+  const originalDemo = await sourcePage()
+  const demoRequests = requests.length
+  const demoPage = {
+    views: [{ kind: 'saved', label: '旧收藏' }, { kind: 'browse', label: '资料卡片' }], initial: 'saved', actions: ['configure'],
+    toolbar: ['charts'], categories: 'menu', layout: 'grid',
+    columns: [{ field: 'title' }, { field: 'author', label: '创作者' }, { field: 'metric', label: '热度' }],
+  }
+  await mutate({ type: 'saveRule', rule: { ...parameterized, page: demoPage } })
+  const migratedPage = (await state()).rules.find((r) => r.id === 'demo')?.page
+  assert.equal('views' in migratedPage, false, 'saving discards legacy view declarations')
+  assert.equal('initial' in migratedPage, false)
+  await reopenSource('示例站点')
+  await until('custom grid on reopen', () => ui('document.querySelectorAll(".db-grid .db-card").length === 1'), 15000)
+  const cards = await sourcePage()
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false)
+  assert.deepEqual(cards.actions, ['configure'])
+  assert.deepEqual(cards.tools, ['charts'])
+  assert.deepEqual(cards.cells, ['title', 'author', 'metric'])
+  assert.equal(await text('.db-card .db-open'), '示例条目')
+  assert.match(await text('.db-card [data-page-column=author]'), /测试作者/)
+  assert.match(await text('.db-card [data-page-column=metric]'), /7/)
+  assert.ok(await ui('!document.querySelector(".db-params, .db-search, .db-card .db-actions")'))
+  assert.ok(requests.length >= demoRequests, 'network view may reuse a cached chart response')
+  await shot('107-discovery-rule-page-custom')
+  await mutate({ type: 'rollbackRule', id: 'demo' })
+  await until('restore custom source controls and list', () => ui('document.querySelectorAll(".db-param").length === 4 && !!document.querySelector(".db-row .db-open")'))
+  assert.deepEqual(await sourcePage(), originalDemo)
+  console.log('PASS 自定义页面布局：旧视图清理 / 网络卡片字段与顺序 / 隐藏参数 / 列表回退')
+
+  // Xiaohongshu without authorization is a link-only item; never fabricate or query note data.
+  const xhs = await query({ source: 'red', kind: 'lookup', url: 'https://www.xiaohongshu.com/explore/67fca12045' })
+  assert.equal(xhs.items.length, 1)
+  assert.equal(xhs.items[0].linkOnly, true)
+  assert.equal(xhs.items[0].title, '67fca12045')
+  assert.equal(requests.some((u) => u.includes('xiaohongshu')), false)
+  await mutate({ type: 'save', item: xhs.items[0] })
+  await click('.db-nav[title="小红书"]')
+  await until('red saved link', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("67fca12045")'))
+  assert.equal(requests.some((u) => u.includes('xiaohongshu')), false)
+  await shot('08-discovery-red-link')
+  assert.deepEqual([...new Set(requests.map((u) => new URL(u).hostname))].sort(), ['api.github.com', 'example.org'])
+  console.log('PASS 规则：三模块 / 对象不匹配拦截 / 保存回退 / 自定义域名拒绝与允许 / 小红书仅链接');
+
+  // Settings → Integrations → Discovery rules reuses the complete rule manager and editor.
+  await click('.fn-settings')
+  await until('settings rail', () => ui('!!document.querySelector(".settings-rail")'))
+  const settingsLabels = await ui('[...document.querySelectorAll(".settings-rail .rail-nav-item")].map(n => n.innerText.trim())')
+  assert.ok(settingsLabels.includes('发现规则'), 'settings integrations must expose discovery rules')
+  await clickText('.settings-rail .rail-nav-item', '发现规则')
+  await until('settings discovery rules', () => ui('!!document.querySelector(".settings-discovery-rules .dr-manager")'), 15000)
+  assert.equal((await text('.settings-content h4')).trim(), '发现规则')
+  assert.equal(await ui('document.querySelectorAll(".settings-rules-head .settings-rules-actions .dr-btn").length'), 2)
+  await shot('10-discovery-settings-rules')
+  assert.ok(await ui('(() => { const h = document.querySelector(".settings-rules-head h4").getBoundingClientRect(); const a = document.querySelector(".settings-rules-actions").getBoundingClientRect(); return a.left > h.right && Math.abs(a.top - h.top) < 20 })()'))
+  assert.equal(await ui('getComputedStyle(document.querySelector(".settings-discovery-rules .dr-manager > .dr-bar:first-child")).display'), 'none')
+  assert.ok(await ui('document.querySelectorAll(".settings-discovery-rules .dr-rule:not(.dr-head)").length >= 4'))
+  await clickText('.settings-discovery-rules .dr-source', 'GitHub 开源')
+  await until('settings rule editor', () => ui('!!document.querySelector(".dr-editor")'))
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-requests")'), false, 'base tab should only contain source basics')
+  await clickText('.dr-workbench-side [data-request="base"] .dr-pick', '基础请求')
+  await until('list rules field parser', () => ui('!!document.querySelector(".dr-editor .dr-requests") && !!document.querySelector(".dr-editor .dr-inline-field-parser")'))
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-inline-field-parser")'), 'field mapping must be inline in the rule editor')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-inline-field-head svg")'), false, 'field mapping heading should not have a leading icon')
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-inline-field-section .dr-request-hint")'), 'field mapping should include a short description under the heading')
+  assert.ok(await ui('(() => { const r=document.querySelector(".dr-editor .dse-request-inline").getBoundingClientRect(); const f=document.querySelector(".dr-editor .dr-inline-field-section").getBoundingClientRect(); return f.top - r.bottom >= 20 })()'), 'field mapping section should have more space above it')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-inline-field-parser .drf-preview")'), false, 'parsed result preview should be unified into the test result tab')
+  assert.ok(await ui('document.querySelector(".dr-editor .dr-inline-field-parser [data-mapping] .dse-names input").getBoundingClientRect().height <= 23'), 'field name and key inputs should stay compact')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser select, .dr-editor .dr-inline-field-parser input[type=checkbox]").length'), 0, 'field parser should not use native select or checkbox')
+  assert.ok(await ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser .dse-map .set-select").length > 0'), 'field types should use the shared Select')
+  assert.equal(await ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser .dse-map .switch").length'), 0, 'required flags should no longer use the old Switch')
+  assert.ok(await ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser .dse-required .set-select").length > 0'), 'required flags should use the same shared Select as type')
+  assert.equal(await ui('document.querySelector(".dr-editor .dr-inline-field-parser .dse-required .set-select-label")?.innerText.trim()'), '必填')
+  await ui('document.querySelector(".dr-editor .dr-inline-field-parser .dse-required .set-select")?.click()')
+  await until('required select menu', () => ui('!!document.querySelector(".set-select-popover .menu-item")'))
+  assert.deepEqual(await ui('[...document.querySelectorAll(".set-select-popover .menu-item")].map(n => n.innerText.trim())'), ['必填', '选填'])
+  await ui('document.querySelector(".dr-editor .dr-inline-field-parser .dse-required .set-select")?.click()')
+  await until('required select menu closed', () => ui('!document.querySelector(".set-select-popover")'))
+  await ui('document.querySelector(".dr-editor .dr-inline-field-section")?.scrollIntoView({ block: "start" })')
+  await shot('16-discovery-inline-field-parser-top')
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-fields")'), false, 'old field summary list should be replaced')
+  const fieldRowsBefore = await ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser [data-mapping]").length')
+  await clickText('.dr-editor .dr-inline-field-parser .dse-section .dr-btn', '新增字段')
+  await until('inline field added', () => ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser [data-mapping]").length === ' + (fieldRowsBefore + 1)))
+  assert.equal(await ui('!!document.querySelector(".dse-fields")'), false, 'adding a field must not open FieldEditor modal')
+  assert.equal(await ui('[...document.querySelectorAll(".dr-inline-field-parser [data-mapping]")].pop()?.querySelector(".dse-names input")?.value'), '新字段 1')
+  assert.ok(await ui('!!document.querySelector(".dr-inline-field-parser .drf-error")'), 'empty new path should show inline validation')
+  await shot('14-discovery-inline-add-field')
+  await ui('(() => { const rows=[...document.querySelectorAll(".dr-inline-field-parser [data-mapping]")]; const input=rows[rows.length-1].querySelector("[data-path]"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "owner.login"); input.dispatchEvent(new Event("input", { bubbles: true })); })()')
+  await until('inline field parsed', () => ui('!!document.querySelector(".dr-inline-field-parser .drf-status")'))
+  assert.match(await text('.dr-inline-field-parser .drf-status'), /解析/)
+  assert.equal(await ui('!!document.querySelector(".dr-inline-field-parser .drf-preview")'), false)
+  assert.equal(await ui('!!document.querySelector(".dse-fields")'), false)
+  await ui('(() => { const rows=[...document.querySelectorAll(".dr-inline-field-parser [data-mapping]")]; rows[rows.length-1].querySelector(".dr-icon.danger").click(); })()')
+  await until('inline field removed', () => ui('document.querySelectorAll(".dr-editor .dr-inline-field-parser [data-mapping]").length === ' + fieldRowsBefore))
+  await shot('15-discovery-inline-field-parser')
+  await clickText('.dr-workbench-side [data-group="charts"] [data-kind="chart"] .dr-pick', '热门仓库')
+  await until('settings chart selected', () => ui('!!document.querySelector(".dr-workbench-side .dr-option.selected[data-kind=chart]") && !!document.querySelector(".dr-editor .dr-inline-field-parser")'))
+  assert.ok(await ui('!!document.querySelector(".dr-editor .dr-inline-field-parser")'), 'discovery item should also embed field mapping')
+  await ui('document.querySelector(".dr-editor .dr-inline-field-section")?.scrollIntoView({ block: "start" })')
+  await shot('17-discovery-tab-inline-field-parser')
+  await shot('11-discovery-settings-rule-editor')
+  const chartRowsBefore = await ui('document.querySelectorAll(".dr-workbench-side [data-group=charts] [data-kind=chart]").length')
+  assert.ok(chartRowsBefore > 0, 'expected chart rows before deletion')
+  for (let i = 0; i < chartRowsBefore; i++) {
+    await ui('document.querySelector(".dr-workbench-pane [data-action=remove-block]")?.click()')
+    await wait(150)
+  }
+  await until('empty chart list', () => ui('!!document.querySelector(".dr-workbench-pane .dr-empty")'))
+  assert.equal(await ui('!!document.querySelector(".dr-editor .dr-inline-field-section")'), false, 'empty chart list must not render field parser')
+  assert.ok(await ui('!!document.querySelector(".dr-editor")'), 'rule editor should stay mounted with empty chart list')
+  await shot('26-discovery-empty-charts-no-crash')
+  await clickText('.dr-editor .dr-btn', '取消')
+  await until('settings editor closed', () => ui('!document.querySelector(".dr-editor")'))
+  await click('.settings-rules-head .settings-rules-actions .dr-btn.primary')
+  await until('settings new source', () => ui('!!document.querySelector(".discovery-templates")'))
+  assert.ok(await ui('[...document.querySelectorAll(".discovery-templates .db-icon")].every(el => { const r = el.getBoundingClientRect(); return Math.round(r.width) === 18 && Math.round(r.height) === 18 })'))
+  await shot('12-discovery-settings-new-source')
+  await click('.modal-close')
+  await until('settings new source closed', () => ui('!document.querySelector(".discovery-templates")'))
+  await clickText('.settings-discovery-rules .dr-source', 'App Store')
+  await click('.dr-workbench-side [data-kind=json] .dr-pick')
+  await until('long App Store JSON', () => ui('document.querySelectorAll(".dr-json-line").length > 700'))
+  const originalJson = await ui('document.querySelector(".dr-json-input").value')
+  // Ensure horizontal overflow even if the preset has no long lines. Leading spaces are valid JSON.
+  await setInput('.dr-json-input', ' '.repeat(320) + originalJson)
+  const scrollCheck = await ui(`(async () => {
+    const editor = document.querySelector('.dr-json-editor')
+    const input = editor.querySelector('textarea')
+    const gutter = editor.querySelector('.dr-json-gutter')
+    const highlight = editor.querySelector('.dr-json-highlight')
+    const line = highlight.children[631]
+    const number = gutter.children[631]
+    const height = parseFloat(getComputedStyle(input).lineHeight)
+    const pad = parseFloat(getComputedStyle(input).paddingTop)
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+    const samples = []
+    for (const offset of [0, 280, 631, 640, 700, 632, 610, 631]) {
+      editor.scrollTop = offset * height
+      await frame()
+      const expected = input.getBoundingClientRect().top + pad + 631 * height
+      samples.push(Math.max(Math.abs(number.getBoundingClientRect().top - expected), Math.abs(line.getBoundingClientRect().top - expected)))
+    }
+    const top = editor.scrollTop
+    const left = gutter.getBoundingClientRect().left
+    const start = line.getBoundingClientRect().left
+    editor.scrollLeft = 80
+    await frame()
+    const dx = editor.scrollLeft
+    const horizontalError = Math.max(Math.abs(gutter.getBoundingClientRect().left - left), Math.abs(line.getBoundingClientRect().left - start + dx))
+    editor.scrollLeft = 0
+    editor.scrollTop = editor.scrollHeight
+    await frame()
+    const endGap = editor.getBoundingClientRect().bottom - highlight.lastElementChild.getBoundingClientRect().bottom
+    editor.scrollTop = top
+    await frame()
+    return { top, height, dx, horizontalError, endGap, drift: Math.max(...samples), internal: [input, highlight, gutter].map(n => n.scrollTop) }
+  })()`)
+  assert.ok(scrollCheck.top > 600 * scrollCheck.height, 'editor must scroll the entire long document')
+  assert.ok(scrollCheck.drift < 1, 'line numbers, tokens and input must align during rapid scroll')
+  assert.deepEqual(scrollCheck.internal, [0, 0, 0], 'no independent scroll offsets')
+  assert.ok(scrollCheck.dx > 0 && scrollCheck.horizontalError < 1, 'horizontal scroll must keep the gutter fixed')
+  assert.ok(scrollCheck.endGap >= 0 && scrollCheck.endGap < 24, 'last row must be visible at the bottom')
+  const afterIndent = await ui(`(async () => {
+    const input = document.querySelector('.dr-json-input')
+    const start = input.value.split(String.fromCharCode(10)).slice(0, 631).join(String.fromCharCode(10)).length + 1
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(start, start)
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return [document.querySelector('.dr-json-editor').scrollTop, input.scrollTop, input.selectionStart - start]
+  })()`)
+  assert.deepEqual(afterIndent, [scrollCheck.top, 0, 2], 'indentation at line 632 must not jump or scroll the input')
+  await setInput('.dr-json-input', originalJson)
+  await shot('101-discovery-json-scroll')
+  await click('.dr-workbench-side [data-kind=base] .dr-pick')
+  console.log('PASS 长 JSON 单滚动区：', scrollCheck)
+  await click('.dr-param-card[data-param=country] .dr-param-toggle')
+  await until('editable storefront options', () => ui('document.querySelectorAll(".dr-param-option").length === 175'))
+  assert.equal(await ui('document.querySelectorAll(".dr-param-option input:checked").length'), 6)
+  await ui('document.querySelector(".dr-param-section").scrollIntoView({block:"center"})')
+  await shot('98-discovery-params-editor')
+  await click('.dr-param-default .set-select')
+  await checkSearchScroll()
+  await shot('102-discovery-select-scroll')
+  await setInput('.set-select-popover .set-select-search', '日本')
+  await until('filtered country after scrolling', () => ui('document.querySelectorAll(".set-select-options .menu-item").length === 1 && document.querySelector(".set-select-options").scrollTop === 0'))
+  await clickText('.set-select-popover .menu-item', '日本')
+  await click('.dr-workbench-side [data-request=base] .dr-pick')
+  await click('.dr-top-test')
+  await until('new default in trial', async () => (await text('.dr-trial .dr-plan')).includes('country=jp'))
+  await click('.dr-editor .modal-close')
+  await until('close preset editor', () => ui('!document.querySelector(".dr-editor")'))
+  await click('.settings-rules-head .settings-rules-actions .dr-btn.primary')
+  await click('.discovery-templates > button:first-child')
+  await click('.dr-param-head button')
+  await setInput('.dr-param-names input[name=name]', 'language')
+  await click('.dr-param-type .set-select')
+  await clickText('.set-select-popover .menu-item', '多选')
+  await click('.dr-param-options [data-action=add-option]')
+  await until('new param options', () => ui('document.querySelectorAll(".dr-param-option").length === 3'))
+  await click('.dr-param-card [data-action=remove-param]')
+  assert.ok(await ui('!document.querySelector(".dr-param-card") && !!document.querySelector(".dr-param-head button")'))
+  await click('.dr-editor .modal-close')
+  console.log('PASS 查询参数：空规则新增、类型切换、编辑选项、删除、地区默认值联动试算')
+  console.log('PASS 设置 → 集成 → 发现规则：入口、规则列表、三模块编辑与新增来源弹窗');
+  console.log('PASS discovery native: 列表、详情、规则、授权与持久化全部通过');
+  app.exit(0)
+})().catch((error) => { console.error('FAIL discovery native:', error && error.stack || error); app.exit(1) })

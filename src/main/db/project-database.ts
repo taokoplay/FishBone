@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
+import { DiscoveryRepository } from '../discovery/repository'
 import { projectIconUrl } from '../project-icon'
 import type { Locale } from '../../shared/i18n/locale'
 import { projectSampleCopy } from '../../shared/i18n/samples'
@@ -179,6 +180,7 @@ function categoryName(value: string, allowEmpty = false): string {
 }
 
 interface Storage {
+  readonly discovery: DiscoveryRepository
   listProjectCategories(): string[]
   insertCategory(name: string): void
   replaceCategory(oldName: string, newName: string): void
@@ -434,6 +436,8 @@ type SqliteModule = {
     }
   }
 }
+
+export type SqliteConnection = InstanceType<SqliteModule['default']>
 
 function loadSqlite(): SqliteModule['default'] | null {
   try {
@@ -709,7 +713,12 @@ const SCHEMA = `
 
 class SqliteStorage implements Storage {
   readonly kind = 'sqlite' as const
-  private readonly db: InstanceType<SqliteModule['default']>
+  private readonly db: SqliteConnection
+  private discoveryRepo?: DiscoveryRepository
+
+  get discovery(): DiscoveryRepository {
+    return this.discoveryRepo ??= new DiscoveryRepository(this.db)
+  }
 
   constructor(DatabaseCtor: SqliteModule['default'], databasePath: string) {
     this.db = new DatabaseCtor(databasePath)
@@ -2786,6 +2795,7 @@ function cloneSavedAppSnapshot(snapshot: SavedAppStorefrontSnapshot): SavedAppSt
 
 class MemoryStorage implements Storage {
   readonly kind = 'memory' as const
+  readonly discovery = new DiscoveryRepository()
   private readonly categories: string[] = []
   private readonly projects: Project[] = []
   private readonly vaultPermissions: VaultPermission[] = []
@@ -3974,6 +3984,7 @@ export class ProjectDatabase {
   }
 
   get kind(): 'sqlite' | 'memory' { return this.storage.kind }
+  get discovery(): DiscoveryRepository { return this.storage.discovery }
 
   listProjects(): Project[] { return this.storage.listProjects() }
   projectIconData(id: string): string | undefined { return this.storage.projectIconData(id) }

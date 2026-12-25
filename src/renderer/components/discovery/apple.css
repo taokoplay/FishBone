@@ -1,0 +1,47 @@
+.apple-workspace { display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; flex-direction:column; }
+.apple-workspace .collections.sa-root { flex:1; min-width:0; min-height:0; padding:0; }
+.apple-workspace .sa-scroll { padding:24px 28px 32px; }
+.apple-workspace .sa-page { max-width:none; margin:0; }
+.apple-workspace :is(.sa-list-summary, .sa-data-note, .sa-state-card p) { min-width:0; overflow-wrap:anywhere; }
+.apple-workspace .sa-selection-bar { max-width:100%; }
+.apple-workspace .sa-sel-hint { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.apple-workspace .sa-ranking-page[data-mode=search] .sa-rank-search-box input { box-shadow:0 0 0 1px var(--sa-blue) inset; }
+.apple-workspace .source-tools .sa-search-box { min-width:0; max-width:100%; flex:1; }
+.apple-workspace .sa-ctrl-country { max-width:100%; }
+.apple-workspace .sa-ctrl-country > span:nth-child(2) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.apple-workspace .sa-list-source { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.sa-results { display:grid; min-width:0; }
+.sa-results.sa-saved-list { margin-top:14px; }
+.sa-results[data-layout=list] { overflow-x:auto; column-gap:9px; scrollbar-width:thin; }
+.sa-results[data-layout=list] > :is(.sa-rank-head,.sa-saved-head,.sa-rank-row,.sa-saved-row) { grid-template-columns:subgrid; grid-column:1/-1; column-gap:inherit; margin:0; padding-inline:0; }
+.sa-results[data-layout=list] > * > :first-child { grid-column-start:2; }
+.sa-results .sa-saved-head { height:34px; background:var(--panel); }
+.sa-results :is(.sa-saved-head,.sa-rank-head) > span, .sa-result-cell { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sa-results [data-field=rank] { text-align:center; }
+.sa-results [data-field=actions] { text-align:end; }
+.sa-results .sa-skel { max-width:100%; }
+.sa-results .sa-rank-head { border-bottom:0; }
+.sa-results .sa-saved-row { padding-block:10px; }
+.sa-result-cell { font-size:12px; color:var(--ink-2); }
+.sa-result-cell[data-field=actions] { overflow:visible; }
+.sa-result-title { display:flex; align-items:center; gap:9px; min-width:0; }
+.sa-result-title :is(.sa-rank-name,.sa-saved-name) { letter-spacing:0; }
+.sa-saved-context { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:5px; white-space:normal; }
+.sa-saved-context .sa-saved-meta { display:flex; gap:6px; }
+
+.sa-results[data-layout=grid] { grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr)); gap:12px; border:0; border-radius:0; background:none; overflow:visible; }
+.sa-results[data-layout=grid] > :is(.sa-saved-row,.sa-rank-row) { position:relative; display:flex; flex-direction:column; align-items:stretch; gap:8px; min-width:0; padding:14px; background:var(--surface); border:1px solid var(--line); border-radius:8px; }
+.sa-results[data-layout=grid] > :is(.sa-saved-row,.sa-rank-row):hover { background:var(--sa-hover); }
+.sa-results[data-layout=grid] > .sa-rank-row.selected { border-color:var(--sa-blue); }
+.sa-results[data-layout=grid] .sa-result-cell { display:flex; align-items:center; gap:10px; text-align:start; }
+.sa-results[data-layout=grid] .sa-result-cell::before { content:attr(data-label); font-size:11px; color:var(--muted); min-width:0; max-width:40%; overflow:hidden; text-overflow:ellipsis; margin-inline-end:auto; }
+.sa-results[data-layout=grid] .sa-result-cell { overflow-wrap:anywhere; white-space:normal; }
+.sa-results[data-layout=grid] .sa-result-cell > span { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.sa-results[data-layout=grid] [data-field=title] { display:block; }
+.sa-results[data-layout=grid] [data-field=title]::before { display:none; }
+.sa-results[data-layout=grid] .sa-rank-row > :first-child { position:absolute; inset:14px auto auto 14px; }
+.sa-results[data-layout=grid] .sa-rank-row > :nth-child(2) { padding-inline-start:26px; }
+.sa-detail-tabs .sa-edit-tabs { margin-left:auto; flex:none; align-self:center; }
+@container discovery (max-width:720px) {
+  .apple-workspace .sa-scroll { padding:18px 16px; }
+}

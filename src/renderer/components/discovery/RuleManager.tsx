@@ -1,0 +1,129 @@
+import { useRef, useState } from 'react'
+import { IconArrowBackUp, IconCheck, IconDownload, IconFileImport, IconHistory, IconPlus, IconSearch, IconTrash, IconX } from '@tabler/icons-react'
+import type { DiscoveryAction, DiscoveryMutate, DiscoveryRule, DiscoveryRuleFocus, DiscoveryState } from '../../../shared/discovery'
+import { normalizeRule } from '../../../shared/discovery-engine'
+import { getLocale } from '../../i18n'
+import { intervalKey, ruleT as t } from '../../messages/discoveryRules'
+import { Modal } from '../Modal'
+import { RowMenu } from '../common/RowMenu'
+import { confirmDialog } from '../common/confirm'
+import { DiscoveryIcon } from './DiscoveryIcon'
+import './rules.css'
+
+interface RuleManagerProps {
+  state: DiscoveryState
+  mutate: DiscoveryMutate
+  onEdit: (rule: DiscoveryRule, focus?: DiscoveryRuleFocus) => void
+  onNew: () => void
+}
+
+function download(rule: DiscoveryRule) {
+  const blob = new Blob([JSON.stringify(rule, null, 2)], { type: 'application/json' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = `${rule.id}.json`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) {
+  const input = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all')
+  const [logsOpen, setLogsOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const visible = state.rules.filter(r =>
+    (filter === 'all' || r.enabled === (filter === 'on')) &&
+    `${r.name} ${r.domain} ${r.id} ${r.apiDomain}`.toLowerCase().includes(query.trim().toLowerCase()))
+
+  async function update(action: DiscoveryAction) {
+    setError('')
+    setBusy(true)
+    try { await mutate(action) }
+    catch (e) { setError(e instanceof Error ? e.message : t('failed')) }
+    finally { setBusy(false) }
+  }
+
+  async function importFile(file: File) {
+    setError('')
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error(t('tooLarge'))
+      const rule = normalizeRule(JSON.parse(await file.text()))
+      const existing = state.rules.find(r => r.id === rule.id)
+      if (existing && !await confirmDialog({
+        title: t('duplicate', { id: rule.id }), message: t('replace', { name: existing.name }), confirmLabel: t('review'),
+      })) return
+      onEdit(rule)
+    } catch (e) {
+      setError(e instanceof SyntaxError ? t('badJson') : e instanceof Error ? e.message : t('failed'))
+    }
+  }
+
+  return <main className="dr-manager">
+    <header className="dr-bar">
+      <h1>{t('manage')}<span className="dr-count">{state.rules.length}</span></h1>
+      <input type="file" ref={input} hidden accept=".json,application/json" onChange={event => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (file) void importFile(file)
+      }} />
+      <button className="dr-btn" onClick={() => input.current?.click()}><IconFileImport size={16} />{t('import')}</button>
+      <button className="dr-btn primary" onClick={onNew}><IconPlus size={16} />{t('addRule')}</button>
+    </header>
+    <div className="dr-bar dr-toolbar">
+      <div className="task-tabs">
+        {(['all', 'on', 'off'] as const).map(key => <button key={key} className={key === filter ? 'active' : ''}
+          aria-pressed={key === filter} onClick={() => setFilter(key)}>{t(key)}</button>)}
+      </div>
+      <label className="dr-search"><IconSearch size={16} />
+        <input type="search" aria-label={t('search')} placeholder={t('search')} value={query} onChange={e => setQuery(e.target.value)} />
+      </label>
+    </div>
+    {error && <div role="alert" className="dr-error">{error}</div>}
+    <div className="dr-scroll">
+      <div className="dr-rule dr-head">
+        <span>{t('sourceName')}</span><span>{t('enabled')}</span><span>{t('version')}</span><span>{t('interval')}</span><span>{t('actions')}</span>
+      </div>
+      {visible.map(rule => <div className="dr-rule" key={rule.id}>
+        <button className="dr-source" onClick={() => onEdit(rule)}>
+          <DiscoveryIcon source={rule.id} icon={rule.icon} size={30} />
+          <span><b>{rule.name}</b><small>{rule.domain}</small></span>
+        </button>
+        <div className="dr-bar dr-capacity">
+          {(['charts', 'tabs'] as const).map(section => <button className="dr-count" key={section} onClick={() => onEdit(rule, { section })}>
+            {t(section)} {rule[section].filter(item => item.enabled).length}
+          </button>)}
+        </div>
+        <code>{rule.version}</code><span>{t(intervalKey(rule.interval))}</span>
+        <div className="dr-bar dr-controls">
+          <button role="switch" className="dr-switch" aria-label={rule.name} title={t(rule.enabled ? 'disable' : 'enable', { name: rule.name })}
+            aria-checked={rule.enabled} disabled={busy} onClick={() => update({ type: 'toggleRule', id: rule.id, enabled: !rule.enabled })} />
+          <button className="dr-btn small" onClick={() => onEdit(rule)}>{t('edit')}</button>
+          <RowMenu title={t('actions')} items={[
+            { label: t('export'), icon: <IconDownload size={15} />, onSelect: () => download(rule) },
+            { label: t('rollback'), icon: <IconArrowBackUp size={15} />, confirmLabel: t('rollbackConfirm'),
+              disabled: busy || !state.rollbackIds.includes(rule.id), onSelect: () => update({ type: 'rollbackRule', id: rule.id }) },
+            { label: t('removeRule'), icon: <IconTrash size={15} />, confirmLabel: t('confirmRemove'), danger: true,
+              separatorBefore: true, disabled: busy, onSelect: () => update({ type: 'removeRule', id: rule.id }) },
+          ]} />
+        </div>
+      </div>)}
+      {!visible.length && <div className="dr-empty">{t('noMatches')}
+        {(query || filter !== 'all') && <button className="dr-btn" onClick={() => { setFilter('all'); setQuery('') }}>{t('clear')}</button>}
+      </div>}
+      <div className="dr-bar dr-summary">
+        {t('activeCount', { count: state.rules.filter(r => r.enabled).length })}
+        <button className="dr-bar" onClick={() => setLogsOpen(true)}><IconHistory size={16} />{t('logs')}</button>
+      </div>
+    </div>
+    {logsOpen && <Modal open title={t('logs')} onClose={() => setLogsOpen(false)} width={580} className="dr-logs">
+      {!state.logs.length && <div className="dr-empty">{t('noLogs')}</div>}
+      {state.logs.map((log, i) => <div key={i} className="dr-log">
+        {log.ok ? <IconCheck className="dr-success" size={16} /> : <IconX className="dr-error" size={16} />}
+        <b>{state.rules.find(r => r.id === log.source)?.name ?? log.source}</b>
+        <span>{log.status}</span><time>{new Date(log.at).toLocaleString(getLocale())}</time>
+      </div>)}
+    </Modal>}
+  </main>
+}

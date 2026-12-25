@@ -1,0 +1,405 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  IconAdjustmentsHorizontal, IconBell, IconBellFilled, IconBookmark, IconBookmarkFilled, IconCheck,
+  IconChevronDown, IconCircleDot, IconExternalLink, IconGitBranch, IconLink, IconPhoto, IconRefresh,
+  IconStar, IconTag, IconTrash, IconVideo, IconX,
+} from '@tabler/icons-react'
+import type {
+  DiscoveryItem, DiscoveryMutate, DiscoveryQuery, DiscoveryQueryFn, DiscoveryResult, DiscoveryRule,
+  DiscoveryRuleFocus, DiscoveryState, DiscoveryTab,
+} from '../../../shared/discovery'
+import { parseResponse, readMapped } from '../../../shared/discovery-engine'
+import { visibleDiscoveryTab } from '../../../shared/discovery-presets'
+import { MarkdownReadme } from './MarkdownReadme'
+import { discoveryLabel } from '../../messages/discoveryBrowser'
+import { discoveryDetailT as t, discoveryTabLabel } from '../../messages/discoveryDetail'
+import { useLocale } from '../../use-locale'
+import { DrawerShell } from '../common/DrawerShell'
+import { useDrawerResize } from '../common/useDrawerResize'
+import { useDrawerTabReporter } from '../common/DrawerTabContext'
+import { confirmDialog } from '../common/confirm'
+import { toast } from '../common/Toast'
+import { DiscoveryIcon } from './DiscoveryIcon'
+import './detail.css'
+
+type Row = Record<string, unknown>
+type TabProps = { item: DiscoveryItem; tab: DiscoveryTab; query: DiscoveryQueryFn }
+
+function itemFields(item: DiscoveryItem): Row {
+  const extra = Object.fromEntries((item.extra ?? []).map(({ key, value }) => [key, value]))
+  return { ...item.raw, ...item, ...extra }
+}
+
+function present(value: unknown) {
+  return value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0)
+}
+
+function text(value: unknown): string {
+  if (value == null) return ''
+  return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
+}
+
+function webLink(value: unknown): string {
+  if (typeof value !== 'string' || !/^https?:[/][/]/i.test(value)) return ''
+  try {
+    const url = new URL(value)
+    return url.username || url.password ? '' : url.href
+  } catch { return '' }
+}
+
+async function openLink(url: string) {
+  try {
+    const result = await window.desktopApi.app.openUrl(url)
+    if ('error' in result) toast(t('openFailed'))
+  } catch { toast(t('openFailed')) }
+}
+
+function Link({ url, children }: { url: string; children?: ReactNode }) {
+  const href = webLink(url)
+  if (!href) return <>{children ?? url}</>
+  return <button type="button" className="dd-link" title={href} onClick={() => void openLink(href)}>
+    {children ?? href}<IconExternalLink size={14} />
+  </button>
+}
+
+function cancelRequest(id: string | null) {
+  if (id) void window.desktopApi?.discovery?.cancel(id).catch(() => undefined)
+}
+
+// Mount once per submitted search or item/tab. Never replace good pages with an error or a late reply.
+export function DiscoveryPages({ request, query, children }: {
+  request: DiscoveryQuery; query: DiscoveryQueryFn; children: (result: DiscoveryResult) => ReactNode
+}) {
+  const pending = useRef<string | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<DiscoveryResult>()
+  const [page, setPage] = useState(0)
+  const [retryNext, setRetryNext] = useState(false)
+
+  async function load(more = false, force = false) {
+    if (pending.current) return
+    const requestId = crypto.randomUUID()
+    pending.current = requestId
+    setBusy(true)
+    setRetryNext(more)
+    setError('')
+    const nextPage = more ? page + 1 : 1
+    try {
+      const data = await query({ ...request, requestId, page: nextPage, cursor: more ? result?.next : undefined, force })
+      if (pending.current !== requestId) return
+      setPage(nextPage)
+      setResult(more && result ? {
+        ...data,
+        items: [...new Map([...result.items, ...data.items].map(item => [item.uid, item])).values()],
+        rows: [...(result.rows ?? []), ...(data.rows ?? [])],
+        filtered: (result.filtered ?? 0) + (data.filtered ?? 0),
+      } : data)
+    } catch (reason) {
+      if (pending.current === requestId) setError(reason instanceof Error ? reason.message : t('failed'))
+    } finally {
+      if (pending.current === requestId) { pending.current = null; setBusy(false) }
+    }
+  }
+
+  function cancel() {
+    cancelRequest(pending.current)
+    pending.current = null
+    setBusy(false)
+  }
+
+  useEffect(() => {
+    void load()
+    return () => { cancelRequest(pending.current); pending.current = null }
+  }, [])
+
+  const status = [
+    busy ? t('loading') : '', result?.cached ? t('cache') : '', result?.status === 'stale' ? t('stale') : result?.status,
+    result?.fetchedAt ? new Date(result.fetchedAt).toLocaleString() : '',
+    result?.filtered ? t('filtered', { count: result.filtered }) : '',
+  ].filter(Boolean).join(' · ')
+  return <div className="dd-pages">
+    <div className="dd-line dd-query">
+      <span className="dd-grow" role="status">{status}</span>
+      {busy ? <button className="dd-tool" onClick={cancel}><IconX size={14} />{t('cancel')}</button>
+        : <button className="dd-tool" onClick={() => void load(Boolean(error && retryNext), true)}>
+          <IconRefresh size={14} />{t(error ? 'retry' : result ? 'refresh' : 'load')}
+        </button>}
+    </div>
+    {error && <p className="dd-alert" role="alert">{error}{result && ` · ${t('stale')}`}</p>}
+    {result && children(result)}
+    {result?.next && !error && <button className="dd-tool dd-next" disabled={busy} onClick={() => void load(true)}>
+      {t('next')}<IconChevronDown size={14} />
+    </button>}
+  </div>
+}
+
+function Fields({ entries }: { entries: [string, unknown][] }) {
+  const values = entries.filter(([, value]) => present(value))
+  if (!values.length) return null
+  return <dl className="dd-fields">{values.map(([label, value], i) => (
+    <div key={i}><dt>{label}</dt><dd>{webLink(value) ? <Link url={text(value)} /> : text(value)}</dd></div>
+  ))}</dl>
+}
+
+function Overview({ item }: { item: DiscoveryItem }) {
+  const raw = item.raw ?? {}
+  const repo = item.type === 'repo'
+  return <>
+    {item.description && <p className="dd-prose">{item.description}</p>}
+    <h4 className="dd-heading">{t(repo ? 'repository' : 'details')}</h4>
+    <Fields entries={[
+      [t(repo ? 'repositoryId' : 'id'), item.id], [t('author'), item.author], [t('category'), item.category],
+      [t('language'), item.lang ?? raw.language], [t('version'), item.version],
+      ...(repo ? [
+        ['Stars', raw.stargazers_count ?? item.metric], ['Forks', raw.forks_count ?? raw.forks],
+        ['Issues', raw.open_issues_count], [t('branch'), raw.default_branch],
+        [t('license'), readMapped(raw, 'license.name')],
+      ] as [string, unknown][] : []),
+      [t('updated'), text(raw.updated_at ?? item.updatedAt).slice(0, 10)],
+    ]} />
+  </>
+}
+
+
+function RowContent({ item, tab, row, index }: { item: DiscoveryItem; tab: DiscoveryTab; row: Row; index: number }) {
+  const fields = (...used: string[]) => <Fields entries={Object.entries(row).filter(([key]) => !used.includes(key))
+    .map(([key, value]) => [tab.parser?.fields.find(field => field.key === key)?.label || key, value])} />
+  const url = webLink(row.url ?? row.html_url)
+  const date = text(row.date).slice(0, 10)
+  switch (tab.kind) {
+    case 'release': case 'versions': {
+      const version = text(row.version ?? row.tag_name)
+      const href = url || (item.src === 'github' && version ? `${item.url}/releases/tag/${encodeURIComponent(version)}` : '')
+      return <>
+        <div className="dd-line"><IconTag size={16} /><strong className="dd-grow"><Link url={href}>{version}</Link></strong><time>{date}</time></div>
+        <p className="dd-prose">{text(row.notes ?? row.body)}</p>
+        {fields('version', 'tag_name', 'date', 'notes', 'body', 'url', 'html_url')}
+      </>
+    }
+    case 'issues': {
+      const id = text(row.id ?? row.number)
+      const href = url || (item.src === 'github' && /^\d+$/.test(id) ? `${item.url}/issues/${id}` : '')
+      return <>
+        <div className="dd-line"><IconCircleDot size={16} /><strong className="dd-grow"><Link url={href}>{text(row.title)}</Link></strong>
+          {present(row.category) && <span className="dd-chip">{text(row.category)}</span>}
+        </div>
+        <div className="dd-meta">{[id && `#${id}`, date, present(row.count) && t('comments', { count: text(row.count) })].filter(Boolean).join(' · ')}</div>
+        {fields('id', 'number', 'title', 'category', 'date', 'count', 'url', 'html_url')}
+      </>
+    }
+    case 'gallery': case 'video': {
+      const video = tab.kind === 'video'
+      const media = webLink(row[video ? 'video' : 'image'] ?? row.src ?? row.url ?? row.value)
+      return <>
+        {media && <Link url={media}>{video ? <IconVideo size={16} /> : <IconPhoto size={16} />}
+          {text(row.title) || t(video ? 'video' : 'image', { number: index + 1 })}</Link>}
+        {fields(...(media ? ['image', 'video', 'src', 'url', 'title', 'value'] : []))}
+      </>
+    }
+    case 'comments': case 'reviews': case 'body': case 'author': case 'overview': case 'text': {
+      const title = text(row.title)
+      const content = text(row.content ?? row.description ?? row.body ?? row.value)
+      return <>
+        {title && <strong><Link url={url}>{title}</Link></strong>}
+        <div className="dd-meta">{[text(row.author), date, present(row.stars) && `★ ${text(row.stars)}`].filter(Boolean).join(' · ')}</div>
+        {content && <p className="dd-prose">{content}</p>}
+        {fields('title', 'description', 'content', 'body', 'value', 'author', 'date', 'stars', ...(title ? ['url', 'html_url'] : []))}
+      </>
+    }
+    default:
+      if (row.value && typeof row.value === 'object') return <><Fields entries={Object.entries(row.value)} />{fields('value')}</>
+      return fields()
+  }
+}
+
+function TabRows({ rows, tab, item }: Pick<TabProps, 'tab' | 'item'> & { rows: Row[] }) {
+  if (!rows.length) return <p className="dd-meta">{t('empty')}</p>
+  const first = rows[0]
+  if (tab.kind === 'readme') {
+    const content = text(first.description ?? first.value)
+    return content ? <MarkdownReadme content={content} /> : <p className="dd-meta">{t('empty')}</p>
+  }
+  if (tab.kind === 'json') {
+    const data = rows.length > 1 ? rows : Object.keys(first).length === 1 && 'value' in first ? first.value : first
+    return <pre className="dd-code">{JSON.stringify(data, null, 2)}</pre>
+  }
+  return <>{rows.map((row, index) => <article className="dd-record" key={index}>
+    <RowContent row={row} item={item} tab={tab} index={index} />
+  </article>)}</>
+}
+
+function localContent(item: DiscoveryItem, tab: DiscoveryTab) {
+  const data = itemFields(item)
+  try {
+    if (tab.parser) return <TabRows rows={parseResponse(tab.parser, data).output} item={item} tab={tab} />
+    if (tab.kind === 'overview' && !tab.field) return <Overview item={item} />
+    const defaults: Partial<Record<DiscoveryTab['kind'], unknown>> = {
+      json: item.raw ?? data, fields: item.raw ?? data, text: item.description,
+      author: item.author && { author: item.author }, body: item.description ?? data.body,
+      gallery: data.images ?? data.screens, video: data.video ?? data.videos,
+    }
+    const value = tab.field ? readMapped(data, tab.field) : defaults[tab.kind] ?? data[tab.kind]
+    if (!present(value)) return <p className="dd-meta">{tab.field ? t('notFound', { field: tab.field }) : t('empty')}</p>
+    if (tab.kind === 'json') return <pre className="dd-code">{JSON.stringify(value, null, 2)}</pre>
+    const rows = (Array.isArray(value) ? value : [value]).map(v => v && typeof v === 'object' ? v as Row : { value: v })
+    return <TabRows rows={rows} item={item} tab={tab} />
+  } catch (error) {
+    return <p className="dd-alert" role="alert">{error instanceof Error ? error.message : t('failed')}</p>
+  }
+}
+
+export function DiscoveryTabContent({ item, tab, query }: TabProps) {
+  useLocale()
+  if (!visibleDiscoveryTab(tab, item)) return null
+  const key = JSON.stringify([item.uid, item.country, tab.label, tab.kind, tab.path, tab.request, { ...tab.parser, sample: undefined }])
+  return <div className="dd-content">
+    {item.linkOnly ? <p className="dd-meta">{t('linkOnly')}</p>
+      : tab.path || tab.request?.path ? <DiscoveryPages key={key} query={query}
+          request={{ source: item.src, kind: 'tab', item, country: item.country, tab: tab.label }}>
+          {result => <TabRows item={item} tab={tab} rows={result.rows ?? []} />}
+        </DiscoveryPages>
+      : localContent(item, tab)}
+  </div>
+}
+
+interface DrawerProps {
+  item: DiscoveryItem; rule: DiscoveryRule; state: DiscoveryState; mutate: DiscoveryMutate; query: DiscoveryQueryFn
+  onClose: () => void; onRule: (rule: DiscoveryRule, focus?: DiscoveryRuleFocus) => void
+  onRefresh: (item: DiscoveryItem) => Promise<void>
+}
+
+export function DiscoveryDrawer(props: DrawerProps) {
+  return <ItemDrawer key={props.item.uid} {...props} />
+}
+
+function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule, onRefresh }: DrawerProps) {
+  useLocale()
+  const saved = state.items.find(entry => entry.uid === preview.uid)
+  const item = saved ?? preview
+  const { width, resizing, startResize } = useDrawerResize({ storageKey: 'fb.discoveryDrawerWidth', defaultWidth: 580 })
+  const sourceName = discoveryLabel(rule.id, rule.name)
+  const tabs = rule.tabs.filter(tab => visibleDiscoveryTab(tab, item))
+  if (!tabs.length) tabs.push({ kind: 'overview', label: t('overview'), path: '', field: '', enabled: true })
+  const [label, setLabel] = useState('')
+  const active = tabs.find(tab => tab.label === label) ?? tabs[0]
+  const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<{ note?: string; tags?: string }>({})
+  const tags = item.tags?.join(', ') ?? ''
+  const dirty = (draft.tags ?? tags) !== tags || (draft.note ?? item.note ?? '') !== (item.note ?? '')
+  const href = webLink(item.url)
+  const groupIds = item.groupIds ?? []
+  const scroll = useRef<HTMLDivElement>(null)
+
+  async function close() {
+    if (dirty && !await confirmDialog({ title: t('discard'), confirmLabel: t('discardChanges'), danger: true })) return
+    onClose()
+  }
+  useDrawerTabReporter({ label: item.title, kind: sourceName, close }, width)
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      if (!document.querySelector('.overlay, [data-popover]')) void close()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  })
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    try { await action() } catch { /* The mutation owner reports errors. Keep the draft for retry. */ }
+    finally { setBusy(false) }
+  }
+
+  function saveDraft() {
+    void run(async () => {
+      const patch = {
+        note: draft.note ?? item.note,
+        tags: [...new Set((draft.tags ?? tags).split(/[,\uFF0C]/).map(tag => tag.trim()).filter(Boolean))],
+      }
+      await mutate({ type: 'edit', uid: item.uid, patch })
+      setDraft({})
+      toast(t('changesSaved'))
+    })
+  }
+
+  async function remove() {
+    if (!await confirmDialog({ title: t('removeItem', { title: item.title }), message: t('removeHint'), confirmLabel: t('remove'), danger: true })) return
+    await run(async () => {
+      await mutate({ type: 'remove', uid: item.uid })
+      toast(t('removed'))
+      onClose()
+    })
+  }
+
+  async function copy() {
+    try { await window.desktopApi.copyText(item.url); toast(t('copied')) }
+    catch { toast(t('copyFailed')) }
+  }
+
+  return <DrawerShell width={width} resizing={resizing} onResizeStart={startResize} className="dd-drawer">
+    <div className="dd-line dd-head">
+      <DiscoveryIcon source={item.src} icon={rule.icon} /><strong className="dd-grow">{sourceName} · {t('details')}</strong>
+      {saved && <span className="dd-meta"><IconBookmarkFilled size={14} />{t('saved')}</span>}
+      <button className="dd-tool" title={t('configure')} aria-label={t('configure')}
+        onClick={() => onRule(rule, { section: 'tabs', index: Math.max(0, rule.tabs.indexOf(active)) })}><IconAdjustmentsHorizontal size={17} /></button>
+      <button className="dd-tool" aria-label={t('close')} title={t('close')} onClick={close}><IconX size={17} /></button>
+    </div>
+    <div className="dd-scroll" ref={scroll}>
+      <div className="dd-line dd-hero">
+        <DiscoveryIcon source={item.src} item={item} icon={rule.icon} size={56} />
+        <div className="dd-grow">
+          <h2>{item.title}</h2>
+          <div className="dd-meta">{[item.author, item.category].filter(Boolean).join(' · ')}</div>
+          <div className="dd-meta">
+            {item.lang && <><IconGitBranch size={13} />{item.lang}</>}
+            {present(item.metric) && <>{item.type === 'repo' && <IconStar size={13} />}{item.metric}</>}
+            {item.version}
+          </div>
+        </div>
+        {href && <button className="dd-tool" title={t('copy')} aria-label={t('copy')} onClick={copy}><IconLink size={18} /></button>}
+      </div>
+      {!!item.extra?.length && <Fields entries={item.extra.map(f => [f.label || f.key, f.value])} />}
+      <div className="dd-tabs">{tabs.map(tab => <button key={tab.label} aria-pressed={tab === active}
+        onClick={() => { setLabel(tab.label); scroll.current?.scrollTo({ top: 0 }) }}>{discoveryTabLabel(tab.label)}</button>)}</div>
+      {!rule.enabled && (active.path || active.request?.path) ? <p className="dd-meta">{t('paused')}</p>
+        : <DiscoveryTabContent item={item} tab={active} query={query} />}
+      {saved && active === tabs[0] && <section className="dd-saved">
+        <h4 className="dd-heading">{t('mySaved')}</h4>
+        {!!state.groups.length && <div className="dd-groups"><span>{t('groups')}</span>
+          {state.groups.map(group => {
+            const selected = groupIds.includes(group.id)
+            const next = selected ? groupIds.filter(id => id !== group.id) : [...groupIds, group.id]
+            return <button className="dd-tool" key={group.id} aria-pressed={selected} disabled={busy}
+              onClick={() => void run(() => mutate({ type: 'edit', uid: item.uid, patch: { groupIds: next } }))}>
+              <i style={{ backgroundColor: group.color }} />{group.name}{selected && <IconCheck size={13} />}
+            </button>
+          })}
+        </div>}
+        <label>{t('tags')}<input className="dd-input" placeholder={t('tagsHint')} value={draft.tags ?? tags} disabled={busy}
+          onChange={event => setDraft({ ...draft, tags: event.target.value })} /></label>
+        <label>{t('note')}<textarea className="dd-input" rows={3} placeholder={t('noteHint')} value={draft.note ?? item.note ?? ''} disabled={busy}
+          onChange={event => setDraft({ ...draft, note: event.target.value })} /></label>
+      </section>}
+    </div>
+    <footer className="dd-line dd-foot">
+      {href && <Link url={href}>{t('open')}</Link>}
+      {rule.enabled && !item.linkOnly && <button className="dd-tool" title={t('refresh')} aria-label={t('refresh')} disabled={busy}
+        onClick={() => void run(() => onRefresh(item))}><IconRefresh size={17} /></button>}
+      <span className="dd-grow" />
+      {saved ? <>
+        <button className="dd-tool dd-remove" title={t('remove')} aria-label={t('remove')} disabled={busy} onClick={remove}><IconTrash size={17} /></button>
+        {!item.linkOnly && (rule.enabled || item.subscribed) && <button className="dd-tool" disabled={busy} aria-pressed={!!item.subscribed}
+          title={t(item.subscribed ? 'unsubscribe' : 'subscribe')}
+          onClick={() => void run(() => mutate({ type: 'edit', uid: item.uid, patch: { subscribed: !item.subscribed } }))}>
+          {item.subscribed ? <IconBellFilled size={16} /> : <IconBell size={16} />}{t(item.subscribed ? 'subscribed' : 'subscribe')}
+        </button>}
+        {dirty && <button className="btn-primary" disabled={busy} onClick={saveDraft}>{t('saveChanges')}</button>}
+      </> : <button className="btn-primary" disabled={busy} onClick={() => void run(async () => {
+        await mutate({ type: 'save', item })
+        toast(t('savedItem', { title: item.title }))
+      })}><IconBookmark size={16} />{t('save')}</button>}
+    </footer>
+  </DrawerShell>
+}

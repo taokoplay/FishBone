@@ -118,6 +118,7 @@ export interface SavedAppDetail extends SavedAppSummary {
 
 /** 榜单条目（已用同国 lookup 补齐评分 / 分类 / 价格）。 */
 export interface SavedAppChartEntry {
+  mapped?: Record<string, unknown>
   appleId: string
   rank: number
   name: string
@@ -144,6 +145,7 @@ export interface SavedAppChartResult {
 
 /** 搜索 / 链接预览用的小卡片数据。 */
 export interface SavedAppSearchResult {
+  mapped?: Record<string, unknown>
   appleId: string
   name: string
   developer: string
@@ -193,6 +195,7 @@ export const SAVED_APP_REVIEW_SORT_LABELS: Record<SavedAppReviewSort, readonly [
 
 /** 一条 App Store 用户评价（来自网页端 catalog 代理，字段为 Apple 当前返回的子集）。 */
 export interface SavedAppReview {
+  mapped?: Record<string, unknown>
   id: string
   author: string
   rating: number
@@ -217,6 +220,7 @@ export interface SavedAppReviewsResult {
 
 /** 一条版本历史（来自 App Store 网页端 catalog 代理的 versionHistory）。 */
 export interface SavedAppVersionEntry {
+  mapped?: Record<string, unknown>
   version: string
   /** YYYY-MM-DD */
   releaseDate: string

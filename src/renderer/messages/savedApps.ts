@@ -12,6 +12,16 @@ const savedAppsCatalog = {
   tags: ['标签', 'Tags'],
   filterByTag: ['按标签 #{tag} 筛选', 'Filter by tag #{tag}'],
 
+  appleSource: ['App Store', 'App Store'],
+  appleRankings: ['排行榜', 'Rankings'],
+  editRule: ['编辑规则', 'Edit rule'],
+  editTabs: ['编辑详情标签页', 'Edit detail tabs'],
+  editCharts: ['编辑榜单', 'Edit charts'],
+  noCharts: ['没有已启用的榜单', 'No charts enabled'],
+  noDetailTabs: ['没有可显示的详情标签页', 'No detail tabs to display'],
+  allCategories: ['全部分类', 'All categories'],
+  noCategoryMatches: ['本榜没有符合分类的 App', 'No apps in this category on this chart'],
+
   // 排行榜
   rankingsTitle: ['各国排行榜', 'Country rankings'],
   rankingsLead: ['看不同国家 App Store 的免费、付费与畅销榜，把关注的 App 收进收藏。', 'Browse the free, paid, and top-grossing App Store charts by country and save the apps you want to follow.'],
@@ -27,6 +37,8 @@ const savedAppsCatalog = {
   chartTopGrossing: ['畅销榜', 'Top Grossing'],
   experiment: ['实验', 'Beta'],
   updatedAgo: ['更新于 {time} · 15 分钟缓存', 'Updated {time} · 15 min cache'],
+  resultsUpdated: ['更新于 {time}', 'Updated {time}'],
+  cachedResults: ['来自缓存', 'Cached'],
   refreshing: ['正在刷新…', 'Refreshing…'],
   refreshChart: ['刷新榜单', 'Refresh chart'],
   refreshChartDone: ['{country} · {chart} 已刷新', '{country} · {chart} refreshed'],
@@ -71,6 +83,13 @@ const savedAppsCatalog = {
   retry: ['重试', 'Retry'],
   chartEmpty: ['这个榜单暂时没有数据', 'No data in this chart yet'],
   chartEmptyHint: ['稍后刷新，或换一个国家 / 榜单看看。', 'Refresh later or try another country or chart.'],
+  storeSearchPlaceholder: ['搜索整个 App Store', 'Search the App Store'],
+  storeSearchLabel: ['在当前地区搜索整个 App Store', 'Search the entire App Store in this region'],
+  storeSearchResults: ['搜索「{term}」', 'Results for “{term}”'],
+  refreshSearch: ['刷新搜索结果', 'Refresh search results'],
+  searchNoResults: ['没有找到匹配的 App', 'No matching apps found'],
+  searchSource: ['{source} 搜索', '{source} search'],
+  resultsNote: ['数据来自 {source} · {country} · {label}', 'Data from {source} · {country} · {label}'],
   chartSearchPlaceholder: ['搜索本榜 App / 开发者', 'Search app or developer'],
   chartSearchLabel: ['搜索本榜 App、开发者或分类', 'Search this chart by app, developer, or category'],
   chartSearchClear: ['清除搜索', 'Clear search'],
@@ -162,6 +181,7 @@ const savedAppsCatalog = {
   // 导入 App
   importTitle: ['导入 App', 'Import app'],
   importLead: ['从 App Store 链接或搜索，把 App 收进项目收藏。', 'Add apps to your saved collection from App Store links or search.'],
+  importLinkLead: ['从 App Store 链接或 App ID 导入收藏。', 'Import apps from App Store links or app IDs.'],
   importTabLink: ['粘贴链接 / App ID', 'Paste link / App ID'],
   importTabSearch: ['搜索 App Store', 'Search App Store'],
   linkPlaceholder: ['每行一个 App Store 链接或 App ID，例如：\nhttps://apps.apple.com/us/app/chatgpt/id6448311069\nid373493387', 'One App Store link or App ID per line, for example:\nhttps://apps.apple.com/us/app/chatgpt/id6448311069\nid373493387'],
@@ -415,3 +435,8 @@ const savedAppsCatalog = {
 
 export type SavedAppsMessageKey = keyof typeof savedAppsCatalog
 export const savedAppsMessages = messages(savedAppsCatalog)
+
+/** Translate preset labels only; names chosen in the rule editor are user content. */
+export function savedAppRuleLabel(label: string, key: SavedAppsMessageKey): string {
+  return !label || label === savedAppsCatalog[key][0] ? savedAppsMessages(key) : label
+}

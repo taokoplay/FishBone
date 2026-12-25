@@ -4,12 +4,15 @@ import { savedAppsMessages as t } from '../../../messages/savedApps'
 import { Modal } from '../../Modal'
 import { toast } from '../../common/Toast'
 import { APP_STORE_PINNED_COUNTRIES } from '../../../../shared/appstore-storefronts'
+import type { DiscoveryParam, DiscoveryParamValues, DiscoveryQueryFn, DiscoveryRule } from '../../../../shared/discovery'
+import { appleChartRow } from '../../../../shared/discovery-apple'
 import type {
   SavedAppImportItem, SavedAppLinkPreview, SavedAppSearchResult, SavedAppSummary,
 } from '../../../../shared/saved-apps'
 import { AppIcon } from './AppIcon'
+import { CountryPicker } from './CountryPicker'
 import {
-  countryFlag, countryName, formatCount, formatRating, genreLabel, linkErrorText, priceLabel,
+  countryChips, countryFlag, countryName, countryParamLabel, formatCount, formatRating, genreLabel, linkErrorText, priceLabel,
   savedAppsError,
 } from './helpers'
 import { SaIcon, SaSpinner } from './icons'
@@ -25,45 +28,50 @@ const EXAMPLE_LINKS = [
 type ImportTab = 'link' | 'search'
 
 /** 导入 App：粘贴链接 / App ID（300ms 预览校验）或搜索 App Store（350ms 搜索）。 */
-export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onViewSaved }: {
+export function ImportAppModal({ defaultCountry, countryParam, rule, query, params, saved, onClose, onImported, onViewSaved }: {
   defaultCountry: string
+  countryParam?: DiscoveryParam
+  rule?: DiscoveryRule
+  query?: DiscoveryQueryFn
+  params?: DiscoveryParamValues
   saved: SavedAppSummary[]
   onClose: () => void
   onImported: () => Promise<void> | void
   onViewSaved: () => void
 }) {
   useLocale()
-  const [tab, setTab] = useState<ImportTab>('link')
+  const standalone = !rule && !query && !params
+  const canSearch = standalone || Boolean(rule?.enabled && rule.searchRequest?.path && query)
+  const [selectedTab, setTab] = useState<ImportTab>('link')
+  const tab = canSearch ? selectedTab : 'link'
   const [linkText, setLinkText] = useState('')
   const [previews, setPreviews] = useState<SavedAppLinkPreview[] | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
-  const [searchCountry, setSearchCountry] = useState(defaultCountry)
+  const countryOptions = countryParam?.options
+  const [countryAnchor, setCountryAnchor] = useState<HTMLElement | null>(null)
+  const [selection, setSearchCountry] = useState<string>()
+  const searchCountry = selection && (!countryOptions || countryOptions.some(option => option.value === selection))
+    ? selection : defaultCountry
   const [searchQuery, setSearchQuery] = useState('')
+  const [composing, setComposing] = useState(false)
   const [results, setResults] = useState<SavedAppSearchResult[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [addingId, setAddingId] = useState<string | null>(null)
 
   const linkSeqRef = useRef(0)
-  const searchSeqRef = useRef(0)
   const linkInputRef = useRef<HTMLTextAreaElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const savedAppleIds = useMemo(() => new Set(saved.map((app) => app.appleId)), [saved])
 
-  const focusTab = (next: ImportTab) => {
-    setTab(next)
-    window.setTimeout(() => {
-      if (next === 'link') linkInputRef.current?.focus()
-      else searchInputRef.current?.focus()
-    }, 30)
-  }
-
   useEffect(() => {
-    window.setTimeout(() => linkInputRef.current?.focus(), 30)
-  }, [])
+    const input = tab === 'link' ? linkInputRef : searchInputRef
+    const timer = window.setTimeout(() => input.current?.focus(), 30)
+    return () => window.clearTimeout(timer)
+  }, [tab])
 
   /* 链接 / App ID：输入停顿 300ms 后调 previewLinks 批量校验。 */
   useEffect(() => {
@@ -93,41 +101,55 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
           setPreviews(null)
         })
     }, 300)
-    return () => window.clearTimeout(timer)
+    return () => { linkSeqRef.current += 1; window.clearTimeout(timer) }
   }, [linkText, defaultCountry])
 
-  /* 搜索 App Store：350ms 防抖；国家切换时用新国家重搜。 */
+  // 收藏变更会重建规则对象和查询函数；仅实际规则、筛选值或搜索条件变化时重搜。
+  const searchScope = useMemo(() => JSON.stringify([rule, params]), [rule, params])
+  const searchTerm = searchQuery.trim()
   useEffect(() => {
-    const term = searchQuery.trim()
-    if (!term) {
-      searchSeqRef.current += 1
-      setResults(null)
+    setResults(null)
+    setSearchError(null)
+    if (tab !== 'search' || !searchTerm || composing) {
       setSearching(false)
-      setSearchError(null)
       return
     }
     setSearching(true)
-    setSearchError(null)
-    setResults(null)
-    const seq = ++searchSeqRef.current
-    const timer = window.setTimeout(() => {
-      const api = window.desktopApi?.savedApps
-      if (!api) { setSearchError(t('searchFailed')); setSearching(false); return }
-      api.search(term, searchCountry)
-        .then((list) => {
-          if (seq !== searchSeqRef.current) return
-          setResults(list)
-          setSearching(false)
-        })
-        .catch((error) => {
-          if (seq !== searchSeqRef.current) return
-          setSearchError(savedAppsError(error, t('searchFailed')))
-          setSearching(false)
-          setResults(null)
-        })
+    let cancelled = false
+    let requestId: string | undefined
+    const timer = window.setTimeout(async () => {
+      try {
+        let list: SavedAppSearchResult[]
+        if (standalone) {
+          const api = window.desktopApi?.savedApps
+          if (!api) throw new Error(t('searchFailed'))
+          list = await api.search(searchTerm, searchCountry)
+        } else {
+          if (!query || !rule?.searchRequest) return
+          const searchParams = { ...params }
+          if (rule.params?.some(param => param.name === 'country')) searchParams.country = searchCountry
+          else delete searchParams.country
+          requestId = crypto.randomUUID()
+          const { items } = await query({
+            source: rule.id, kind: 'search', country: searchCountry, keyword: searchTerm,
+            params: searchParams, requestId,
+          })
+          list = items.map(appleChartRow)
+        }
+        if (!cancelled) setResults(list)
+      } catch (error) {
+        if (!cancelled) setSearchError(savedAppsError(error, t('searchFailed')))
+      } finally {
+        requestId = undefined
+        if (!cancelled) setSearching(false)
+      }
     }, 350)
-    return () => window.clearTimeout(timer)
-  }, [searchQuery, searchCountry])
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      if (requestId) void window.desktopApi?.discovery?.cancel(requestId).catch(() => undefined)
+    }
+  }, [tab, searchTerm, searchCountry, searchScope, composing])
 
   const linkStats = useMemo(() => {
     const list = previews ?? []
@@ -194,12 +216,13 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
   }
 
   const searchCountries = useMemo(() => {
-    const codes = [defaultCountry, ...APP_STORE_PINNED_COUNTRIES]
-    return [...new Set(codes)]
-  }, [defaultCountry])
+    if (!countryOptions) return [...new Set([defaultCountry, ...APP_STORE_PINNED_COUNTRIES])]
+    const extra = countryOptions.length <= APP_STORE_PINNED_COUNTRIES.length
+      ? countryOptions.map(option => option.value) : [defaultCountry, searchCountry]
+    return countryChips(countryOptions, extra)
+  }, [countryOptions, defaultCountry, searchCountry])
 
   const suggestions = [t('suggestChatGPT'), t('suggestNotion'), t('suggestJianying'), t('suggestDuolingo'), t('suggestAnkiMobile')]
-  const searchTerm = searchQuery.trim()
 
   const footer = tab === 'link' ? (
     <div className="sa-import-foot">
@@ -237,18 +260,18 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
       title={(
         <div className="sa-modal-head">
           <h3>{t('importTitle')}</h3>
-          <p>{t('importLead')}</p>
+          <p>{canSearch ? t('importLead') : t('importLinkLead')}</p>
         </div>
       )}
       footer={footer}
     >
-      <div className="sa-import-tabs" role="tablist">
+      {canSearch && <div className="sa-import-tabs" role="tablist">
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'link'}
           className={`sa-import-tab${tab === 'link' ? ' active' : ''}`}
-          onClick={() => focusTab('link')}
+          onClick={() => setTab('link')}
         >
           {t('importTabLink')}
         </button>
@@ -257,11 +280,11 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
           role="tab"
           aria-selected={tab === 'search'}
           className={`sa-import-tab${tab === 'search' ? ' active' : ''}`}
-          onClick={() => focusTab('search')}
+          onClick={() => setTab('search')}
         >
           {t('importTabSearch')}
         </button>
-      </div>
+      </div>}
 
       {tab === 'link' ? (
         <div className="sa-import-pane">
@@ -319,7 +342,7 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
                     <div className="sa-pv-main">
                       <div className="sa-pv-name" title={preview.app.name}>{preview.app.name}</div>
                       <div className="sa-pv-sub">
-                        {preview.app.developer} · <span aria-hidden="true">{countryFlag(code)}</span> {countryName(code)}
+                        {preview.app.developer} · <span aria-hidden="true">{countryFlag(code)}</span> {countryName(code, countryOptions)}
                       </div>
                     </div>
                     {isSaved
@@ -334,7 +357,7 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
       ) : (
         <div className="sa-import-pane">
           <div className="sa-search-country-row" role="group" aria-label={t('importCountryChipsLabel')}>
-            <span className="sa-search-country-label">{t('searchCountryLabel')}</span>
+            <span className="sa-search-country-label">{countryParamLabel(countryParam) || t('searchCountryLabel')}</span>
             {searchCountries.map((code) => (
               <button
                 key={code}
@@ -343,9 +366,20 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
                 aria-pressed={searchCountry === code}
                 onClick={() => setSearchCountry(code)}
               >
-                <span aria-hidden="true">{countryFlag(code)}</span> {countryName(code)}
+                <span aria-hidden="true">{countryFlag(code)}</span> {countryName(code, countryOptions)}
               </button>
             ))}
+            {countryOptions && searchCountries.length < countryOptions.length && (
+              <>
+                <button type="button" className="sa-search-country-chip" aria-haspopup="listbox"
+                  aria-expanded={!!countryAnchor} aria-label={t('chooseCountry')} title={t('chooseCountry')}
+                  onClick={event => setCountryAnchor(countryAnchor ? null : event.currentTarget)}>
+                  <SaIcon name="chevron" size={12} />
+                </button>
+                <CountryPicker open={!!countryAnchor} anchor={countryAnchor} selected={searchCountry} options={countryOptions}
+                  inModal onSelect={setSearchCountry} onClose={() => setCountryAnchor(null)} />
+              </>
+            )}
           </div>
           <div className="sa-search-input-wrap">
             <SaIcon name="search" size={14} />
@@ -353,12 +387,21 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
               ref={searchInputRef}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={() => setComposing(false)}
+              onBlur={() => setComposing(false)}
               placeholder={t('searchPlaceholder')}
               aria-label={t('searchInputLabel')}
               autoComplete="off"
               spellCheck={false}
             />
             {searching && <SaSpinner size={13} />}
+            {searchQuery && (
+              <button type="button" className="sa-icon-btn" aria-label={t('clearSearch')} title={t('clearSearch')}
+                onClick={() => { setSearchQuery(''); searchInputRef.current?.focus() }}>
+                <SaIcon name="x" size={13} />
+              </button>
+            )}
           </div>
 
           {!searchTerm ? (
@@ -379,12 +422,12 @@ export function ImportAppModal({ defaultCountry, saved, onClose, onImported, onV
             <div className="sa-preview-status"><SaSpinner size={13} />{t('searching')}</div>
           ) : results && results.length === 0 ? (
             <div className="sa-search-empty">
-              {t('searchEmpty', { country: countryName(searchCountry), term: searchTerm })}
+              {t('searchEmpty', { country: countryName(searchCountry, countryOptions), term: searchTerm })}
             </div>
           ) : results && results.length > 0 ? (
             <>
               <div className="sa-search-meta">
-                {t('searchMeta', { country: countryName(searchCountry), count: results.length })}
+                {t('searchMeta', { country: countryName(searchCountry, countryOptions), count: results.length })}
               </div>
               <div className="sa-search-results" role="list" aria-label={t('searchResultList')}>
                 {results.map((result) => {

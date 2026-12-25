@@ -1,4 +1,5 @@
 import type { DetectedProjectFolder } from './project-detect'
+import type { DiscoveryApi, DiscoveryParamValues } from './discovery'
 import type { LanguagePreference, LanguageState } from './i18n/locale'
 import type { DataChangedEvent } from './data-change'
 import type {
@@ -360,6 +361,7 @@ export interface DesktopApi {
     /** 修改一个收藏目录；素材目录会由主进程迁移现有文件。 */
     setPath(kind: 'materials' | 'projects', directory: string): Promise<{ ok: true; paths: CollectionPathInfo } | { ok: false; error: string }>
   }
+  discovery: DiscoveryApi
   /** 项目收藏：App Store 排行、收藏与多国商店信息（全局收藏数据） */
   savedApps: {
     /** 收藏摘要列表（含已抓取国家、当前排名与抓取中状态） */
@@ -367,13 +369,13 @@ export interface DesktopApi {
     /** 单个 App 的完整快照（含未上架国家） */
     detail(id: string): Promise<SavedAppDetail | null>
     /** 未收藏 App 的临时预览：按 appleId + country 做一次 lookup，不写库；返回只有该国快照的 detail 形态 */
-    previewApp(appleId: string, country: string): Promise<SavedAppDetail | null>
+    previewApp(appleId: string, country: string, params?: DiscoveryParamValues): Promise<SavedAppDetail | null>
     /** 读取 / 抓取某国某榜（15 分钟缓存；force 强制刷新） */
     chart(country: string, chart: SavedAppChartType, options?: { force?: boolean }): Promise<SavedAppChartResult>
     /** 某国 App Store 用户评价（分页，每页 20 条；sort 默认 recent；force 跳过 30 分钟缓存） */
-    reviews(appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean }): Promise<SavedAppReviewsResult>
+    reviews(appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean; tab?: string; params?: DiscoveryParamValues }): Promise<SavedAppReviewsResult>
     /** 版本历史（通常最近 25 条左右；force 跳过 30 分钟缓存） */
-    versions(appleId: string, country: string, options?: { force?: boolean }): Promise<SavedAppVersionsResult>
+    versions(appleId: string, country: string, options?: { force?: boolean; tab?: string; params?: DiscoveryParamValues }): Promise<SavedAppVersionsResult>
     /** 批量翻译纯文本（简介 / 更新日志 / 评价）；目标语言 zh-CN 或 en；原文即目标语言的条目 skipped=true */
     translateTexts(texts: string[], target: 'zh-CN' | 'en'): Promise<Array<{ text: string; translated: string; skipped: boolean }>>
     /** 按名称 / 开发者 / App ID 搜索 App Store */

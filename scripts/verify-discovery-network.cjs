@@ -1,0 +1,442 @@
+'use strict'
+
+// Exercise the current TypeScript without compiling to dist or contacting any site.
+const assert = require('node:assert/strict')
+const dns = require('node:dns')
+const { EventEmitter } = require('node:events')
+const { readFileSync } = require('node:fs')
+const https = require('node:https')
+const { Readable } = require('node:stream')
+const test = require('node:test')
+const ts = require('typescript')
+const previous = require.extensions['.ts']
+require.extensions['.ts'] = (module, filename) => {
+  const compilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }
+  module._compile(ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions }).outputText, filename)
+}
+const { discoveryRequestHost, queryDiscovery } = require('../src/main/discovery/network.ts')
+const { discoveryPresets, newDiscoveryRule } = require('../src/shared/discovery-presets.ts')
+const { normalizeRule } = require('../src/shared/discovery-engine.ts')
+const { AppleStoreClient } = require('../src/main/appstore/apple-client.ts')
+if (previous) require.extensions['.ts'] = previous
+else delete require.extensions['.ts']
+
+const { apple, github, play, red } = Object.fromEntries(discoveryPresets().map(r => [r.id, normalizeRule(r)]))
+const sample = { id: 451, full_name: 'Octo/demo', owner: { login: 'Octo' }, language: 'Swift',
+  stargazers_count: 120, forks_count: 4, description: '中文', html_url: 'javascript:invalid', extra: true }
+const origin = 'https://api.github.com'
+const lookup = { kind: 'lookup', url: 'https://github.com/Octo/demo' }
+const list = { kind: 'list', chart: '热门仓库', category: 'Swift' }
+const search = { kind: 'search', keyword: 'deploy & test' }
+const request = (rule, q, fetchImpl, signal = new AbortController().signal) =>
+  queryDiscovery(rule, { source: rule.id, ...q }, signal, fetchImpl)
+const reply = (data, headers) => async () => Response.json(data, { headers })
+const gh = (q, data, headers) => request(github, q, reply(data, headers))
+const repo = async () => (await gh(lookup, sample)).items[0]
+
+test('anonymous GET, canonical repository identity, source fields and URL lookup', async () => {
+  assert.equal(discoveryRequestHost(github, { source: 'github', ...lookup }), 'api.github.com')
+  const result = await request(github, lookup, async (url, options) => {
+    assert.equal(url, origin + '/repos/Octo/demo')
+    assert.equal(options.method, 'GET')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    assert.deepEqual(Object.keys(options.headers).sort(), ['Accept', 'Accept-Encoding', 'User-Agent'])
+    return Response.json(sample)
+  })
+  const [item] = result.items
+  assert.equal(item.uid, 'github:repo:451')
+  assert.equal(item.url, lookup.url)
+  assert.equal(item.title, sample.full_name)
+  assert.equal(item.author, sample.owner.login)
+  assert.equal(item.metric, '120')
+  assert.equal(item.raw.id, sample.id)
+  assert.equal(item.raw.html_url, lookup.url)
+  assert.equal(item.raw.extra, undefined)
+  assert.equal(item.extra.find(x => x.key === 'forks').value, '4')
+  for (const patch of [{ id: 0 }, { private: true }, { visibility: 'internal' }, { owner: {} },
+    { full_name: 'Octo/other' }, { forks_count: -1 }]) await assert.rejects(gh(lookup, { ...sample, ...patch }))
+})
+
+test('chart, language and keyword are encoded; duplicates keep the source ID', async () => {
+  const result = await request(github, list, async input => {
+    const url = new URL(input)
+    assert.equal(url.origin + url.pathname, origin + '/search/repositories')
+    assert.deepEqual(Object.fromEntries(url.searchParams), { q: 'stars:>10000 language:Swift', sort: 'stars', order: 'desc', page: '1', per_page: '12' })
+    url.searchParams.set('page', '2')
+    return Response.json({ items: [sample, sample, { ...sample, id: 472, full_name: 'Octo/next' }] }, { headers: { link: `<${url}>; rel="next"` } })
+  })
+  assert.deepEqual(result.items.map(item => item.uid), ['github:repo:451', 'github:repo:472'])
+  assert.equal(result.filtered, 1)
+  assert.equal(result.next, '2')
+  await request(github, { ...search, cursor: result.next }, async input => {
+    assert.deepEqual(Object.fromEntries(new URL(input).searchParams), { q: search.keyword, page: '2', per_page: '12' })
+    return Response.json({ items: [] })
+  })
+  const base = origin + '/search/repositories?page='
+  for (const url of ['https://elsewhere.example/?page=2', base + '2&q=other', base + '3', base + '2&page=2', base + '2#fragment']) {
+    assert.equal((await gh(list, { items: [] }, { link: `<${url}>; rel=next` })).next, undefined)
+  }
+})
+
+test('detail tabs decode README, map releases, drop PRs and accept same-repo numeric links', async () => {
+  const item = await repo()
+  const tab = { kind: 'tab', item, tab: 'README' }
+  const content = '# 中文 README'
+  const docs = await gh(tab, { encoding: 'base64', content: Buffer.from(content).toString('base64') })
+  assert.deepEqual(docs.rows, [{ description: content }])
+  const releases = await gh({ ...tab, tab: '版本发布' }, [{ tag_name: 'v1', body: 'fix' }])
+  assert.deepEqual(releases.rows, [{ version: 'v1', notes: 'fix' }])
+  const issues = { ...tab, tab: 'Issues' }
+  const result = await gh(issues, [{ pull_request: {}, title: 'PR' }, { title: 'Fix', id: 67, number: 12, comments: 0 }],
+    { link: `<${origin}/repositories/451/issues?page=2>; rel=next` })
+  assert.deepEqual(result.rows, [{ title: 'Fix', id: '12', category: 'Issue', count: 0 }])
+  assert.equal(result.filtered, 1)
+  assert.equal(result.next, '2')
+  assert.equal((await gh(issues, [], { link: `<${origin}/repositories/452/issues?page=2>; rel=next` })).next, undefined)
+  await request(github, { ...issues, cursor: result.next }, async input => {
+    const url = new URL(input)
+    assert.equal(url.pathname, '/repos/Octo/demo/issues')
+    assert.equal(url.searchParams.get('state'), 'all')
+    assert.equal(url.searchParams.get('page'), '2')
+    return Response.json([])
+  })
+})
+
+test('GitHub account modules require login, allow own repositories and keep anonymous limits', async () => {
+  const account = { id: 'acc-1', channel: 'github', name: 'A', kind: 'token', status: 'active', capabilities: ['profile', 'saved', 'owned'], createdAt: '', updatedAt: '', credential: 'token-abc' }
+  const mods = github.charts.filter(c => c.requiresAccount).map(c => c.label)
+  assert.deepEqual(mods, ['我的 Star', '我的项目'])
+  assert.equal(github.charts.find(c => c.label === '我的 Star').requiresAccount, true)
+  const starQuery = { source: 'github', kind: 'list', chart: '我的 Star' }
+  await assert.rejects(queryDiscovery(github, starQuery, new AbortController().signal, async () => { throw new Error('must not fetch') }), /仅允许当前 GitHub 公开仓库或已登录账号/)
+  assert.throws(() => discoveryRequestHost(github, starQuery), /仅允许/)
+  assert.equal(discoveryRequestHost(github, starQuery, true), 'api.github.com')
+
+  const own = { ...sample, id: 452, full_name: 'Octo/private', private: true, visibility: 'private' }
+  const calls = []
+  const fetchOwn = async (url, init) => {
+    const target = new URL(url)
+    calls.push({ url: target, headers: init.headers })
+    return Response.json(target.pathname === '/user/repos' ? [own, sample] : [sample, own])
+  }
+  const stars = await queryDiscovery(github, starQuery, new AbortController().signal, fetchOwn, account)
+  assert.equal(calls.at(-1).url.pathname, '/user/starred')
+  assert.equal(calls.at(-1).headers.Authorization, 'Bearer token-abc')
+  assert.deepEqual(stars.items.map(i => i.title), ['Octo/demo', 'Octo/private'])
+  assert.deepEqual(stars.items.map(i => i.uid), ['github:repo:451', 'github:repo:452'])
+  assert.equal(stars.items[1].raw.private, true, 'authenticated starred list may include a private repository')
+
+  const repos = await queryDiscovery(github, { source: 'github', kind: 'list', chart: '我的项目' }, new AbortController().signal, fetchOwn, account)
+  assert.equal(calls.at(-1).url.pathname, '/user/repos')
+  assert.equal(calls.at(-1).headers.Authorization, 'Bearer token-abc')
+  assert.equal(calls.at(-1).url.searchParams.get('visibility'), 'all')
+  assert.equal(repos.items.length, 2)
+
+  const privateSearch = await queryDiscovery(github, { source: 'github', kind: 'search', keyword: 'demo' }, new AbortController().signal, async () => Response.json({ items: [own] }), account)
+  assert.equal(privateSearch.items.length, 1, 'authenticated search may include private repositories')
+  await assert.rejects(queryDiscovery(github, { source: 'github', kind: 'list', chart: '我的 Star' }, new AbortController().signal, async () => Response.json({ items: [sample] }), { ...account, credential: 'bad\nvalue' }), /凭据格式/)
+})
+
+test('input and edited rules cannot redirect calls, change repository or inject credentials', async () => {
+  let calls = 0
+  const denied = (q, rule = github) => assert.rejects(request(rule, q, async () => { calls++; return Response.json(sample) }))
+  for (const cursor of ['https://other.example', '2&secret=x', '-1', '1.5', '010', '1001']) await denied({ ...list, cursor })
+  for (const patch of [{ source: 'other' }, { url: 'https://github.com/a/b/issues' }, { url: 'https://github.com.example/a/b' }]) await denied({ ...lookup, ...patch })
+  for (const apiDomain of ['localhost', 'github.com', 'api.github.com.example', 'api.github.com:443', 'api.github.com@other.example']) await denied(lookup, { ...github, apiDomain })
+  for (const patch of [{ path: '/user' }, { path: '/repos/Octo/other' }, { query: { access_token: '{credential}' } },
+    { method: 'POST' }, { headers: { Authorization: 'Bearer {credential}' } }, { query: { page: 1 } }]) {
+    await denied(lookup, { ...github, request: { ...github.request, ...patch } })
+  }
+  const item = await repo()
+  const tab = { kind: 'tab', tab: 'Issues', item }
+  for (const patch of [{ id: '1' }, { title: 'Octo/other' }, { uid: 'github:repo:3' }, { url: 'https://github.com/Octo/other' },
+    { raw: { ...item.raw, full_name: 'Octo/other' } }, { raw: { ...item.raw, id: 72 } }]) await denied({ ...tab, item: { ...item, ...patch } })
+  const changed = structuredClone(github)
+  const issues = changed.tabs.find(t => t.kind === 'issues')
+  issues.path = issues.request.path = '/repos/Octo/other/issues'
+  await denied(tab, changed)
+  assert.equal(calls, 0)
+})
+
+const custom = normalizeRule({ ...newDiscoveryRule(), name: 'Articles', apiDomain: 'api.example.org' })
+const article = { kind: 'lookup', url: 'https://example.org/item/alpha?tracking=drop' }
+
+test('link-only sites do not need consent or network, and never substitute sample responses', async () => {
+  let calls = 0
+  const disabled = { ...custom, request: { method: 'POST', path: '/posts', auth: 'bearer', credential: 'test' } }
+  for (const [rule, url, id] of [[disabled, article.url, 'alpha'], [play, 'https://play.google.com/store/apps/details?id=org.sample.app&hl=en', 'org.sample.app'],
+    [red, 'https://www.xiaohongshu.com/discovery/item/ab01234?xsec_token=drop', 'ab01234']]) {
+    const q = { kind: 'lookup', url, source: rule.id }
+    assert.equal(discoveryRequestHost(rule, q), null)
+    const { items: [item] } = await request(rule, q, async () => { calls++ })
+    assert.equal(item.uid, `${rule.id}:${rule.type}:${id}`)
+    assert.equal(item.linkOnly, true)
+    assert.equal(item.title, id)
+    assert.equal(item.raw, undefined)
+    assert.doesNotMatch(item.url, /tracking|xsec_token|hl=/)
+  }
+  await assert.rejects(request(red, search, async () => { calls++ }))
+  assert.equal(calls, 0)
+})
+
+test('custom rules honor the approved host, field mapping and page boundaries', async () => {
+  const feed = normalizeRule({ ...custom, charts: [{ label: 'Feed', mode: 'source', enabled: true, limit: 3, apiDomain: 'feed.example.org',
+    path: '/feed', request: { method: 'GET', path: '/feed', pagination: { kind: 'page', size: 2, nextPath: 'pages' } },
+    parser: { root: 'rows', fields: [{ key: 'id', path: 'code', type: 'string' }, { key: 'title', path: 'name', type: 'string' }],
+      filter: { path: 'hidden', op: 'missing' } } }] })
+  const query = { source: custom.id, kind: 'list', chart: 'Feed' }
+  assert.equal(discoveryRequestHost(feed, query), 'feed.example.org')
+  const result = await request(feed, query, async input => {
+    assert.equal(input, 'https://feed.example.org/feed?page=1&limit=2')
+    return Response.json({ rows: [{ hidden: true }, { name: 'Second', code: '中+文' }], pages: 4 })
+  })
+  assert.equal(result.items[0].uid, 'custom:article:%E4%B8%AD%2B%E6%96%87')
+  assert.equal(result.items[0].raw.name, 'Second')
+  assert.equal(result.next, '2')
+  const next = await request(feed, { ...query, cursor: result.next }, reply({ rows: [{ code: 'x', name: 'Third' }, { code: 'y', name: 'Fourth' }], pages: 4 }))
+  assert.equal(next.next, undefined)
+  assert.equal(next.items.length, 1)
+  const result2 = await request(custom, article, reply({ data: { id: 'alpha', title: 'Title', author: { name: 'Name' } } }))
+  assert.equal(result2.items[0].title, 'Title')
+  assert.equal(result2.items[0].author, 'Name')
+  assert.equal(result2.items[0].url, 'https://example.org/item/alpha')
+  await assert.rejects(request(custom, article, reply({ data: { id: 'beta', title: 'Wrong' } })), /不一致/)
+  for (const apiDomain of ['localhost', 'test.local', '192.168.1.1', '127.0.0.1', 'api.github.com', '[::1]', 'api.example.org:8443']) {
+    assert.throws(() => discoveryRequestHost({ ...custom, apiDomain }, { ...article, source: custom.id }))
+  }
+})
+
+test('production HTTPS checks DNS on the connecting socket and fails closed for unsafe or mixed answers', async t => {
+  let addresses, resolution, lookups = 0
+  t.mock.method(dns, 'lookup', (host, options, done) => {
+    assert.equal(host, 'api.example.org.')
+    assert.deepEqual(options, { family: 4, all: true })
+    lookups++
+    done(null, addresses.map(address => ({ address, family: 4 })))
+  })
+  t.mock.method(https, 'get', (url, options, respond) => {
+    assert.equal(url.href, 'https://api.example.org/item/alpha')
+    assert.equal(options.agent, false)
+    assert.equal(options.family, 4)
+    assert.equal(options.rejectUnauthorized, true)
+    const req = new EventEmitter()
+    options.lookup(url.hostname, {}, (error, pin) => {
+      resolution = pin
+      if (error) return queueMicrotask(() => req.emit('error', error))
+      const content = Buffer.from(JSON.stringify({ data: { id: 'alpha', title: 'One' } }))
+      respond(Object.assign(Readable.from([content]), { statusCode: 200, headers: { 'content-type': 'application/json' } }))
+    })
+    return req
+  })
+  assert.equal(discoveryRequestHost(custom, { source: custom.id, ...article }), 'api.example.org')
+  assert.equal(lookups, 0)
+  addresses = ['8.8.8.8', '1.1.1.1']
+  assert.equal((await request(custom, article)).items[0].id, 'alpha')
+  assert.equal(lookups, 1)
+  assert.equal(resolution, addresses[0])
+  for (const address of ['127.0.0.1', '0.0.0.0', '10.0.0.1', '172.16.5.7', '192.168.0.2', '100.64.0.1', '169.254.169.254',
+    '168.63.129.16', '224.0.0.1', '198.18.0.1', '::1', '::ffff:127.0.0.1']) {
+    addresses = ['8.8.8.8', address]
+    await assert.rejects(request(custom, article), /公网 IPv4/)
+    assert.equal(resolution, '')
+  }
+})
+
+test('reject redirects, invalid data, oversized streams, HTTP errors, and abort a stalled fetch', async () => {
+  for (const [status, message] of [[302, /重定向/], [403, /受限/], [404, /找不到/], [429, /受限/], [422, /页码/], [503, /失败/]]) {
+    await assert.rejects(request(github, lookup, async () => new Response('untrusted', { status })), message)
+  }
+  await assert.rejects(request(github, lookup, async () => new Response('<html>')), /格式/)
+  await assert.rejects(gh(lookup, sample, { 'content-length': '2097153' }), /2 MiB/)
+  let cancelled = false
+  const stream = new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(1048576)) }, cancel() { cancelled = true } })
+  await assert.rejects(request(github, lookup, async () => new Response(stream, { headers: { 'content-type': 'application/json' } })), /2 MiB/)
+  assert.equal(cancelled, true)
+  let signal
+  const controller = new AbortController()
+  const pending = request(github, lookup, (_, options) => { signal = options.signal; return new Promise(() => {}) }, controller.signal)
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(signal.aborted, true)
+  await assert.rejects(request(github, lookup, reply(sample), controller.signal), { name: 'AbortError' })
+})
+
+test('category parser matches the mapped item, not a filtered array position', async () => {
+  const category = { label: 'Swift only', value: 'swift', parser: { root: 'items', fields: [{ key: 'match', path: 'lang', type: 'string' }] } }
+  const rule = normalizeRule({ ...github, categories: [category] })
+  const rows = [{ ...sample, id: 89, language: 'Go' }, sample]
+  const result = await request(rule, { ...list, category: category.label }, reply({ items: rows }))
+  assert.deepEqual(result.items.map(r => r.uid), ['github:repo:451'])
+  assert.equal(result.filtered, 1)
+})
+
+test('secondary categories belong to their chart only', async () => {
+  const category = { label: 'Recent only', value: 'swift', chart: '最近更新', parser: { root: 'items', fields: [{ key: 'match', path: 'lang', type: 'string' }] } }
+  const rule = normalizeRule({ ...github, categories: [category] })
+  assert.deepEqual(rule.categories.map(c => c.chart), ['最近更新'])
+  await assert.rejects(request(rule, { kind: 'list', chart: '热门仓库', category: 'Recent only' }, reply({ items: [sample] })), /站点未配置或已停用该栏目/)
+  const result = await request(rule, { kind: 'list', chart: '最近更新', category: 'Recent only' }, reply({ items: [sample] }))
+  assert.equal(result.items.length, 1)
+  assert.ok(github.categories.every(c => c.chart) && github.categories.length === 12, 'preset categories should be chart-scoped')
+})
+
+test('independent list categories use their own request, parser and limit', async () => {
+  const parser = { root: 'data.items', fields: [{ key: 'id', path: 'id', type: 'string', required: true }, { key: 'title', path: 'name', type: 'string', required: true }] }
+  const chart = { label: '全部', mode: 'source', limit: 10, path: '/list', request: { method: 'GET', path: '/list' }, parser }
+  const category = { label: '独立列表', chart: '全部', kind: 'list', limit: 2, request: { method: 'GET', path: '/category-list', query: { lang: 'swift' } }, parser }
+  const rule = normalizeRule({ ...custom, charts: [chart], categories: [category] })
+  assert.equal(rule.categories[0].kind, 'list')
+  let seen = ''
+  const result = await request(rule, { kind: 'list', chart: '全部', category: '独立列表' }, async url => {
+    seen = url
+    return Response.json({ data: { items: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] } })
+  })
+  assert.equal(new URL(seen).pathname, '/category-list')
+  assert.equal(new URL(seen).searchParams.get('lang'), 'swift')
+  assert.equal(result.items.length, 2)
+  assert.deepEqual(result.items.map(item => item.id), ['x', 'y'])
+})
+
+test('custom detail can use remote fields but cannot expand local metadata or credentials', async () => {
+  const { items: [item] } = await request(custom, article, reply({ data: { id: 'alpha', title: 'Visible' } }))
+  const local = { tags: ['tag'], note: 'private', groupIds: ['g'], subscribed: true, stats: { count: 1 } }
+  Object.assign(item, local)
+  Object.assign(item.raw, local)
+  const q = { kind: 'tab', item, tab: 'Text' }
+  const path = '/detail/{id}'
+  const config = variable => normalizeRule({ ...custom, tabs: [{ kind: 'text', field: 'body', label: 'Text', path,
+    request: { path, method: 'GET', query: { label: variable } } }] })
+  const result = await request(config('{detail.data.title}'), q, async input => {
+    assert.equal(input, 'https://api.example.org/detail/alpha?label=Visible')
+    return Response.json({ body: 'Body' })
+  })
+  assert.deepEqual(result.rows, [{ value: 'Body' }])
+  let calls = 0
+  for (const variable of ['{note}', '{detail.note}', '{detail.tags[0]}', '{detail.groupIds[0]}', '{detail.subscribed}',
+    '{detail.stats.count}', 'prefix-{credential}']) {
+    await assert.rejects(request(config(variable), q, async () => { calls++ }))
+  }
+  assert.equal(calls, 0)
+})
+
+test('timeout cancels an in-flight stream even when the endpoint stops sending bytes', async t => {
+  let expire, signal
+  const original = setTimeout
+  t.mock.method(global, 'setTimeout', (fn, delay, ...rest) => {
+    if (delay !== 12000) return original(fn, delay, ...rest)
+    expire = fn
+  })
+  const pending = request(github, lookup, async (_, options) => {
+    signal = options.signal
+    const stream = new ReadableStream({ start(c) { signal.addEventListener('abort', () => c.error(new Error('abort'))) } })
+    return new Response(stream, { headers: { 'content-type': 'application/json' } })
+  })
+  await Promise.resolve()
+  expire()
+  await assert.rejects(pending, /超时/)
+  assert.equal(signal.aborted, true)
+})
+
+test('generic params drive request templates and validate overrides', async () => {
+  const paramGithub = normalizeRule({
+    ...structuredClone(github),
+    params: [
+      { name: 'lang', label: '语言', type: 'select', default: 'TypeScript', options: [{ value: 'TypeScript', label: 'TS' }, { value: 'Rust', label: 'Rust' }] },
+      { name: 'minStars', label: '最少星标', type: 'number', default: '100' },
+    ],
+    searchRequest: { ...github.searchRequest, query: { ...github.searchRequest.query, q: '{keyword} language:{lang} stars:>={minStars}' } },
+  })
+  const seen = []
+  const fake = async input => { seen.push(new URL(input).searchParams.get('q')); return Response.json({ items: [] }) }
+  await request(paramGithub, { kind: 'search', keyword: 'deploy' }, fake)
+  await request(paramGithub, { kind: 'search', keyword: 'deploy', params: { lang: 'Rust', minStars: '50' } }, fake)
+  assert.deepEqual(seen, ['deploy language:TypeScript stars:>=100', 'deploy language:Rust stars:>=50'])
+  await assert.rejects(request(paramGithub, { kind: 'search', keyword: 'deploy', params: { lang: 'Go' } }, fake), /选项/)
+  await assert.rejects(request(paramGithub, { kind: 'search', keyword: 'deploy', params: { nope: 'x' } }, fake), /未知查询参数/)
+  await assert.rejects(request(paramGithub, { kind: 'search', keyword: 'deploy', params: { minStars: 'abc' } }, fake), /数字/)
+})
+
+test('custom sources carry params through links, pagination and details', async () => {
+  const feed = normalizeRule({ ...custom, linkPatterns: ['/{market}/item/{id}'],
+    params: [
+      { name: 'market', type: 'select', default: 'gb', options: [{ value: 'gb' }, { value: 'jp' }] },
+      { name: 'topics', type: 'multi-select', default: [], options: [{ value: 'UI' }, { value: 'C++' }] },
+      { name: 'edition', type: 'text', default: 'all' },
+    ],
+    request: { method: 'GET', path: '/{market}/item/{id}' },
+    charts: [{ label: 'Feed', mode: 'source', limit: 3, path: '/{market}/feed',
+      request: { method: 'GET', query: { topics: '{topics}', edition: '{edition}' }, pagination: { kind: 'page', size: 1 } },
+      parser: { root: 'rows', fields: [{ key: 'id', path: 'id', type: 'string' }, { key: 'title', path: 'title', type: 'string' }] } }],
+    tabs: [{ kind: 'text', field: 'body', label: 'Body', path: '/{market}/item/{id}/body', request: { method: 'GET' } }],
+  })
+  const params = { market: 'jp', topics: ['C++', 'UI'], edition: 'a & b' }
+  const hits = []
+  const fake = async input => { hits.push(new URL(input)); return Response.json({ rows: [{ id: 'a', title: 'A' }], body: 'B', data: { id: 'a', title: 'A' } }) }
+  const result = await request(feed, { kind: 'list', params }, fake)
+  assert.equal(result.items[0].url, 'https://example.org/jp/item/a')
+  assert.equal(hits[0].pathname, '/jp/feed')
+  assert.deepEqual(Object.fromEntries(hits[0].searchParams), { topics: 'C++,UI', edition: 'a & b', page: '1', limit: '1' })
+  await request(feed, { kind: 'list', params, cursor: result.next }, fake)
+  assert.equal(hits[1].searchParams.get('page'), '2')
+  await request(feed, { kind: 'tab', item: result.items[0], tab: 'Body', params }, fake)
+  assert.equal(hits[2].pathname, '/jp/item/a/body')
+  await request(feed, { kind: 'lookup', url: result.items[0].url }, fake)
+  assert.equal(hits[3].pathname, '/jp/item/a')
+  await assert.rejects(request(feed, { kind: 'lookup', url: 'https://example.org/xx/item/a' }, fake), /选项/)
+  for (const invalid of [{ topics: ['UI', 'UI'] }, { topics: 'UI' }, { topics: ['missing'] }, { edition: 'x'.repeat(129) }, []]) {
+    await assert.rejects(request(feed, { kind: 'list', params: invalid }, fake))
+  }
+  assert.equal(hits.length, 4)
+})
+
+test('Apple independent lists, lookup, reviews and version history execute stored requests and field mappings', async () => {
+  const calls = []
+  const client = new AppleStoreClient({ minIntervalMs: 0, retryDelaysMs: [], fetchImpl: async (input, options) => {
+    const url = new URL(input)
+    calls.push(url)
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.credentials, 'omit')
+    if (url.pathname.endsWith('/reviews')) return Response.json({ data: [{ id: 'r', attributes: { title: 'Review title', review: 'Original' } }] })
+    if (url.hostname === 'apps.apple.com') return Response.json({ data: [{ attributes: { platformAttributes: { ios: { versionHistory: [{ externalVersionId: 42, releaseNotes: 'new', other: 'Mapped notes' }] } } } }] })
+    return Response.json({ results: [{ trackId: 1234567, trackName: 'Name', artistName: 'Studio', sellerName: 'Mapped title' }] })
+  } })
+  const rule = normalizeRule(apple)
+  rule.params.push({ name: 'language', label: 'Language', type: 'text', default: 'en' })
+  rule.categories.push({ label: 'Other', enabled: true, kind: 'list', chart: '免费榜', limit: 1, apiDomain: 'itunes.apple.com',
+    request: { method: 'GET', path: '/search', query: { country: '{country}', lang: '{language}', term: 'writing' } }, parser: structuredClone(rule.parser) })
+  rule.categories.at(-1).parser.fields.find(f => f.key === 'title').path = 'artistName'
+  rule.request.query.lang = '{language}'
+  rule.parser.fields.find(f => f.key === 'title').path = 'sellerName'
+  const ctx = { rule, params: { country: 'jp', language: 'ja' } }
+  const chart = await client.chart('jp', 'top-free', { ...ctx, chart: '免费榜', category: 'Other' })
+  assert.equal(chart.entries[0].name, 'Studio')
+  assert.equal(calls[0].href, 'https://itunes.apple.com/search?country=jp&lang=ja&term=writing')
+  assert.equal((await client.lookup(['1234567'], 'jp', { context: ctx }))[0].name, 'Mapped title')
+  assert.equal(calls[1].searchParams.get('lang'), 'ja')
+  const reviews = rule.tabs.find(t => t.kind === 'reviews')
+  reviews.request.query.lang = '{language}'
+  reviews.parser.fields.find(f => f.key === 'content').path = 'attributes.title'
+  const reviewPage = await client.reviews('1234567', 'jp', { sort: 'helpful', offset: 20, context: { ...ctx, tab: reviews.label } })
+  assert.equal(reviewPage.reviews[0].content, 'Review title')
+  assert.equal(calls[2].searchParams.get('sort'), 'helpful')
+  assert.equal(calls[2].searchParams.get('offset'), '20')
+  assert.equal(calls[2].searchParams.get('lang'), 'ja')
+  const versions = rule.tabs.find(t => t.kind === 'versions')
+  versions.parser.fields.find(f => f.key === 'notes').path = 'other'
+  const history = await client.versions('1234567', 'jp', { ...ctx, tab: versions.label })
+  assert.equal(history.versions[0].version, '42')
+  assert.equal(history.versions[0].releaseNotes, 'Mapped notes')
+  assert.equal(calls.length, 4)
+})
+
+test('Apple rules cannot send credentials, POST or access a foreign host and do not fall back to the preset', async () => {
+  let calls = 0
+  const client = new AppleStoreClient({ retryDelaysMs: [], fetchImpl: async () => { calls++; return Response.json({ results: [] }) } })
+  for (const patch of [{ method: 'POST' }, { path: '/elsewhere' }, { auth: 'bearer', credential: 'demo' }, { headers: { 'X-Extra': '1' } }]) {
+    await assert.rejects(client.search('demo', 'us', { rule: { ...apple, searchRequest: { ...apple.searchRequest, ...patch } } }))
+  }
+  await assert.rejects(client.search('demo', 'us', { rule: { ...apple, searchRequest: undefined } }))
+  await assert.rejects(client.chart('us', 'top-free', { rule: { ...apple, charts: [{ ...apple.charts[0], apiDomain: 'other.example.org' }] } }))
+  assert.equal(calls, 0)
+})

@@ -1,0 +1,17 @@
+.module-body:has(> .discovery-root) { min-height:0; padding:0; overflow:hidden; }
+.module-body > .discovery-root { display:flex; flex:1; flex-direction:column; min-height:0; min-width:0; overflow:hidden; container:discovery / inline-size; }
+.discovery-loading { display:grid; place-content:center; flex:1; text-align:center; color:var(--muted); font-size:13px; gap:12px; }
+.discovery-templates { display:grid; gap:2px; min-width:0; }
+.discovery-templates > button {
+  min-width:0; min-height:40px; display:grid; grid-template-columns:18px minmax(0,1fr) 16px;
+  align-items:center; column-gap:12px; padding:9px 12px; color:var(--ink); font-size:13px; text-align:left; border-radius:7px;
+}
+.discovery-templates > button > svg,
+.discovery-templates > button > .db-icon { justify-self:center; }
+.discovery-templates > button > .discovery-template-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.discovery-templates > button:hover { background:var(--modal-well); }
+.discovery-templates small { margin-top:6px; border-top:1px solid var(--line); font-size:12px; color:var(--muted); padding:12px 12px 3px; }
+.discovery-templates button > svg:last-child { justify-self:end; color:var(--muted); }
+/* 未选中与其它功能栏图标一致：恒定灰 #808080，hover 只出底色，选中才走强调色 */
+.fn-btn.fn-discovery:not(.active) { color:#808080; }
+.fn-btn.fn-discovery.active { color:var(--rail-icon-active); }

@@ -28,10 +28,14 @@ import type {
 import { SAVED_APP_CHARTS, isSavedAppChartType, isSavedAppReviewSort, parseSavedAppInputLine } from '../../shared/saved-apps'
 import type { ProjectDatabase, SavedAppPatch, SavedAppSnapshotSummary } from '../db/project-database'
 import { AppleStoreClient, type AppleLookupApp } from './apple-client'
+import { appleContext, chartContext, nativeCacheScope, nativeTabContext } from './rule-context'
+import type { DiscoveryRule, DiscoveryParamValues } from '../../shared/discovery'
+import type { DiscoveryRuleContext } from '../../shared/discovery-runtime'
 import type { SavedAppImages } from './app-images'
 
 export interface SavedAppsServiceOptions {
   client?: AppleStoreClient
+  currentRule?: () => DiscoveryRule
   images?: SavedAppImages
   isOnline?: () => boolean
   onChanged?: () => void
@@ -186,6 +190,7 @@ type CatalogEntry<T> = { at: number; value: T } | { pending: Promise<T> }
 export class SavedAppsService {
   private readonly database: ProjectDatabase
   private readonly client: AppleStoreClient
+  private readonly currentRule?: () => DiscoveryRule
   private readonly images?: SavedAppImages
   private readonly isOnline: () => boolean
   private readonly onChanged: () => void
@@ -206,12 +211,17 @@ export class SavedAppsService {
   constructor(database: ProjectDatabase, options: SavedAppsServiceOptions = {}) {
     this.database = database
     this.client = options.client ?? new AppleStoreClient()
+    this.currentRule = options.currentRule
     this.images = options.images
     this.isOnline = options.isOnline ?? (() => true)
     this.onChanged = options.onChanged ?? (() => {})
     this.now = options.now ?? (() => Date.now())
     this.chartTtlMs = Math.max(0, options.chartTtlMs ?? DEFAULT_CHART_TTL_MS)
     this.reviewsTtlMs = Math.max(0, options.reviewsTtlMs ?? DEFAULT_REVIEWS_TTL_MS)
+  }
+
+  private context(country: string, params?: DiscoveryParamValues, tab?: string) {
+    return this.currentRule && appleContext(this.currentRule(), country, params, tab)
   }
 
   private emitChanged(): void {
@@ -298,11 +308,11 @@ export class SavedAppsService {
    * 未收藏 App 的临时预览（排行榜点「未收藏」看详情）：按 appleId + country 做一次 lookup，不写库。
    * 若榜单 / 预览刚 lookup 过同国结果，会命中 AppleStoreClient 的内存缓存，不再重复请求。
    */
-  async previewApp(appleId: string, country: string): Promise<SavedAppDetail | null> {
+  async previewApp(appleId: string, country: string, params?: DiscoveryParamValues, ctx?: DiscoveryRuleContext): Promise<SavedAppDetail | null> {
     const id = String(appleId ?? '').trim()
     const cc = normalizeCountry(country)
     if (!APPLE_ID_PATTERN.test(id) || !isStorefront(cc)) return null
-    const apps = await this.client.lookup([id], cc)
+    const apps = await this.client.lookup([id], cc, { context: ctx ?? this.context(cc, params) })
     const app = apps.find((item) => item.appleId === id)
     if (!app) return null
     const snapshot = snapshotFromLookup(app, cc, this.isoNow())
@@ -337,11 +347,13 @@ export class SavedAppsService {
     return { ...base, snapshots: [snapshot] }
   }
 
-  async chart(country: string, chart: SavedAppChartType, options?: { force?: boolean }): Promise<SavedAppChartResult> {
+  async chart(country: string, chart: SavedAppChartType, options?: { force?: boolean }, ctx?: DiscoveryRuleContext): Promise<SavedAppChartResult> {
     const cc = normalizeCountry(country)
     if (!isStorefront(cc)) throw new Error(`未知的 App Store 国家 / 地区：${String(country ?? '')}`)
     if (!isSavedAppChartType(chart)) throw new Error(`未知的榜单类型：${String(chart)}`)
-    const cached = this.database.getSavedAppChart(cc, chart)
+    const context = chartContext(ctx ?? this.context(cc), chart)
+    const scope = nativeCacheScope(context, chart)
+    const cached = !scope && this.database.getSavedAppChart(cc, chart)
     if (cached && !options?.force) {
       const fetchedMs = Date.parse(cached.fetchedAt)
       if (Number.isFinite(fetchedMs) && this.now() - fetchedMs < this.chartTtlMs) {
@@ -349,29 +361,32 @@ export class SavedAppsService {
       }
     }
     // 快速往返同一榜单时，连同落库、排名替换和通知一起复用。
+    if (scope || context?.signal) return this.fetchChart(cc, chart, context, !scope)
     const key = `${cc}:${chart}`
     const active = this.pendingCharts.get(key)
     if (active) return active
-    const pending = this.fetchChart(cc, chart).finally(() => this.pendingCharts.delete(key))
+    const pending = this.fetchChart(cc, chart, context, true).finally(() => this.pendingCharts.delete(key))
     this.pendingCharts.set(key, pending)
     return pending
   }
 
-  private async fetchChart(cc: string, chart: SavedAppChartType): Promise<SavedAppChartResult> {
-    const data = await this.client.chart(cc, chart)
+  private async fetchChart(cc: string, chart: SavedAppChartType, context: DiscoveryRuleContext | undefined, canonical: boolean): Promise<SavedAppChartResult> {
+    const data = await this.client.chart(cc, chart, context)
+    context?.signal?.throwIfAborted()
     const fetchedAt = this.isoNow()
+    if (!canonical) return { country: cc, chart, ...data, fetchedAt, fromCache: false }
     this.database.putSavedAppChart(cc, chart, data.entries, fetchedAt, data.source)
     this.database.replaceSavedAppRanks(cc, chart, data.entries.map((entry) => ({ appleId: entry.appleId, rank: entry.rank })), fetchedAt)
     this.emitChanged()
     return { country: cc, chart, entries: data.entries, fetchedAt, source: data.source, fromCache: false }
   }
 
-  async search(term: string, country: string): Promise<SavedAppSearchResult[]> {
+  async search(term: string, country: string, ctx?: DiscoveryRuleContext): Promise<SavedAppSearchResult[]> {
     const query = String(term ?? '').trim()
     if (!query) return []
     const cc = normalizeCountry(country)
     if (!isStorefront(cc)) throw new Error(`未知的 App Store 国家 / 地区：${String(country ?? '')}`)
-    return this.client.search(query, cc)
+    return this.client.search(query, cc, ctx ?? this.context(cc))
   }
 
   /** 同页并发只解析一次；TTL 从成功返回时算起，刷新失败保留原缓存。 */
@@ -414,31 +429,35 @@ export class SavedAppsService {
    * 评价按市场、排序和 offset 独立保存，保留下一页游标。
    * 该区无评价 / 未上架时返回空 reviews + nextOffset=null。
    */
-  async reviews(appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean }): Promise<SavedAppReviewsResult> {
+  async reviews(appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean; tab?: string; params?: DiscoveryParamValues }, ctx?: DiscoveryRuleContext): Promise<SavedAppReviewsResult> {
     const id = String(appleId ?? '').trim()
     if (!APPLE_ID_PATTERN.test(id)) throw new Error('无效的 App Store ID')
     const cc = normalizeCountry(country)
     if (!isStorefront(cc)) throw new Error(`未知的 App Store 国家 / 地区：${String(country ?? '')}`)
     const sort: SavedAppReviewSort = isSavedAppReviewSort(options?.sort) ? options!.sort! : 'recent'
     const offset = Math.max(0, Math.floor(Number(options?.offset) || 0))
-    const key = `${id}:${cc}:${sort}:${offset}`
+    const context = nativeTabContext(ctx ?? this.context(cc, options?.params, options?.tab), 'reviews')
+    const scope = nativeCacheScope(context, 'reviews')
+    const key = `${id}:${cc}:${sort}:${offset}${scope ? ':rule:' + scope : ''}`
     return this.catalogPage(this.reviewCache, key, options?.force,
-      () => this.database.getSavedAppReviews(id, cc, sort, offset),
-      (value, at) => this.database.putSavedAppReviews(value, at),
-      () => this.client.reviews(id, cc, { sort, offset }))
+      () => scope ? null : this.database.getSavedAppReviews(id, cc, sort, offset),
+      (value, at) => { if (!scope) this.database.putSavedAppReviews(value, at) },
+      () => this.client.reviews(id, cc, { sort, offset, context }))
   }
 
   /** 版本历史按 App 和市场保存。 */
-  async versions(appleId: string, country: string, options?: { force?: boolean }): Promise<SavedAppVersionsResult> {
+  async versions(appleId: string, country: string, options?: { force?: boolean; tab?: string; params?: DiscoveryParamValues }, ctx?: DiscoveryRuleContext): Promise<SavedAppVersionsResult> {
     const id = String(appleId ?? '').trim()
     if (!APPLE_ID_PATTERN.test(id)) throw new Error('无效的 App Store ID')
     const cc = normalizeCountry(country)
     if (!isStorefront(cc)) throw new Error(`未知的 App Store 国家 / 地区：${String(country ?? '')}`)
-    const key = `${id}:${cc}`
+    const context = nativeTabContext(ctx ?? this.context(cc, options?.params, options?.tab), 'versions')
+    const scope = nativeCacheScope(context, 'versions')
+    const key = `${id}:${cc}${scope ? ':rule:' + scope : ''}`
     return this.catalogPage(this.versionsCache, key, options?.force,
-      () => this.database.getSavedAppVersions(id, cc),
-      (value, at) => this.database.putSavedAppVersions(value, at),
-      () => this.client.versions(id, cc))
+      () => scope ? null : this.database.getSavedAppVersions(id, cc),
+      (value, at) => { if (!scope) this.database.putSavedAppVersions(value, at) },
+      () => this.client.versions(id, cc, context))
   }
 
   /** 解析并批量校验链接 / App ID（不写库）；最多处理 50 行。 */
@@ -483,7 +502,7 @@ export class SavedAppsService {
       byCountry.set(item.country, list)
     }
     for (const [cc, items] of byCountry) {
-      const apps = await this.client.lookup(items.map((item) => item.appleId), cc)
+      const apps = await this.client.lookup(items.map(item => item.appleId), cc, { context: this.context(cc) })
       const byId = new Map(apps.map((app) => [app.appleId, app]))
       for (const item of items) {
         const app = byId.get(item.appleId)
@@ -537,10 +556,12 @@ export class SavedAppsService {
     if (addedIds.length > 0) {
       // 预览时已看过的页直接入库，不必等用户再次打开。
       const added = new Set(addedIds.map(id => this.database.getSavedApp(id)?.appleId))
-      for (const page of this.reviewCache.values()) {
+      for (const [key, page] of this.reviewCache) {
+        if (key.includes(':rule:')) continue
         if ('value' in page && added.has(page.value.appleId)) this.database.putSavedAppReviews(page.value, page.at)
       }
-      for (const page of this.versionsCache.values()) {
+      for (const [key, page] of this.versionsCache) {
+        if (key.includes(':rule:')) continue
         if ('value' in page && added.has(page.value.appleId)) this.database.putSavedAppVersions(page.value, page.at)
       }
       const countries: string[] = []
@@ -550,7 +571,9 @@ export class SavedAppsService {
         seen.add(cc)
         countries.push(cc)
       }
-      for (const cc of APP_STORE_PINNED_COUNTRIES) {
+      const markets = this.currentRule?.().params?.find(p => p.name === 'country')?.options
+      const pinned = markets ? markets.filter(o => o.pinned).map(o => o.value) : APP_STORE_PINNED_COUNTRIES
+      for (const cc of pinned) {
         if (seen.has(cc)) continue
         seen.add(cc)
         countries.push(cc)
@@ -562,7 +585,7 @@ export class SavedAppsService {
 
   /** 列表新增时先用已有缓存（lookup 内存缓存 / 榜单缓存 / 旧快照）预填展示字段。 */
   private prefillFromCache(appleId: string, country: string): { name: string; developer: string; iconUrl: string } {
-    const peek = this.client.cachedLookup?.(appleId, country) ?? null
+    const peek = this.client.cachedLookup?.(appleId, country, this.context(country)) ?? null
     if (peek) return { name: peek.name, developer: peek.developer, iconUrl: peek.artworkUrl }
     const snapshot = this.database.listSavedAppSnapshots(appleId).find((item) => item.country === country && item.available)
     if (snapshot) return { name: snapshot.name, developer: snapshot.developer, iconUrl: snapshot.artworkUrl }
@@ -671,12 +694,14 @@ export class SavedAppsService {
     /** 本次任务里每个国家 lookup 到的完整结果（bundleId 不在快照表里，需要它来补） */
     const lookupsByCountry = new Map<string, Map<string, AppleLookupApp>>()
 
+    const markets = this.currentRule?.().params?.find(p => p.name === 'country')?.options
     for (const country of countries) {
+      if (markets && !markets.some(o => o.value === country)) continue
       const apps = ids.map((id) => this.database.getSavedApp(id)).filter((app): app is SavedApp => Boolean(app))
       if (apps.length === 0) break
       let results: AppleLookupApp[]
       try {
-        results = await this.client.lookup(apps.map((app) => app.appleId), country, { fresh: true })
+        results = await this.client.lookup(apps.map((app) => app.appleId), country, { fresh: true, context: this.context(country) })
       } catch (error) {
         lastError = `[${country}] ${error instanceof Error ? error.message : String(error)}`
         /* 失败：不覆盖旧快照；把错误先写到 app 上让 UI 立即看到，继续其它国家 */

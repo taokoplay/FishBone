@@ -23,6 +23,11 @@ import { openGitSnapshotStore, takeGitSnapshots, queryGitHistory, queryGitHeatma
 import { ProjectDatabase } from './db/project-database'
 import { listVersionAppStoreCopyViews, saveVersionAppStoreCopy } from './appstore-copy'
 import { SavedAppsService } from './appstore/saved-apps'
+import { DiscoveryService } from './discovery/service'
+import { DiscoveryAccountStore } from './discovery/accounts'
+import { createDiscoveryAccountCipher } from './discovery/account-cipher'
+import { DiscoveryIconCache } from './discovery/icon-cache'
+import type { DiscoveryAccountInput, DiscoveryAction, DiscoveryParamValues, DiscoveryQuery, DiscoveryRule } from '../shared/discovery'
 import { SavedAppImages } from './appstore/app-images'
 import { TranslateService } from './appstore/translate'
 import type { SavedAppChartType, SavedAppImportItem, SavedAppReviewSort } from '../shared/saved-apps'
@@ -156,11 +161,28 @@ const aiConfig = new AiConfigStore({ dir: userDataDir, safeStorage })
 const savedAppImages = new SavedAppImages(database, () => appSettings.projectCollectionPath())
 /** 项目收藏：App Store 排行 / 多国商店信息；抓取与收藏变化后通知主窗口刷新。 */
 const savedApps = new SavedAppsService(database, {
+  currentRule: (): DiscoveryRule => discovery.appleRule(),
   images: savedAppImages,
   isOnline: () => net.isOnline(),
   onChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('savedApps:changed') },
 })
 const savedAppsTranslator = new TranslateService({ database })
+const discoveryAccountCipher = createDiscoveryAccountCipher(userDataDir, safeStorage)
+const discoveryAccounts = new DiscoveryAccountStore({ dir: userDataDir, seal: discoveryAccountCipher.seal, unseal: discoveryAccountCipher.unseal })
+const discoveryIcons = new DiscoveryIconCache(path.join(userDataDir, 'discovery-icons'))
+const discovery = new DiscoveryService(database, savedApps, {
+  changed: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('discovery:changed') },
+  accounts: discoveryAccounts,
+  icons: discoveryIcons,
+  confirmHost: async domain => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'question', message: nativeT('discoveryAllow'), detail: `https://${domain}`,
+      buttons: [nativeT('discoveryDeny'), nativeT('discoveryOnce')], defaultId: 0, cancelId: 0,
+    })
+    return result.response === 1
+  },
+})
 const vault = new VaultService(database)
 const vaultPermissions = new VaultPermissionService(database)
 const knowledgeSearch = getKnowledgeSearch(database, vault, vaultPermissions, userDataDir)
@@ -507,13 +529,34 @@ function registerIpc(): void {
     } finally { resetWatch() }
   }))
 
+  function authorizeDiscovery(event: Electron.IpcMainInvokeEvent) {
+    if (event.sender !== mainWindow?.webContents || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || !trustedActivityPage(event.senderFrame.url)) throw new Error(nativeT('invalidSender'))
+  }
+  ipcMain.handle('discovery:state', event => { authorizeDiscovery(event); return discovery.state() })
+  ipcMain.handle('discovery:mutate', (event, command: DiscoveryAction) => { authorizeDiscovery(event); return discovery.mutate(command) })
+  ipcMain.handle('discovery:query', (event, query: DiscoveryQuery) => { authorizeDiscovery(event); return discovery.query(query) })
+  ipcMain.handle('discovery:cancel', (event, id: string) => { authorizeDiscovery(event); discovery.cancel(id) })
+  ipcMain.handle('discovery:accounts', event => { authorizeDiscovery(event); return discovery.accountState() })
+  ipcMain.handle('discovery:save-account', (event, input: DiscoveryAccountInput) => { authorizeDiscovery(event); return discovery.saveAccount(input) })
+  ipcMain.handle('discovery:remove-account', (event, id: string) => { authorizeDiscovery(event); return discovery.removeAccount(id) })
+  ipcMain.handle('discovery:select-account', (event, channel: string, id: string | null) => { authorizeDiscovery(event); return discovery.selectAccount(channel, id) })
+
   /* ── 项目收藏：App Store 排行与多国商店信息（全局收藏） ── */
   ipcMain.handle('savedApps:list', () => savedApps.list())
   ipcMain.handle('savedApps:detail', (_event, id: string) => savedApps.detail(id))
-  ipcMain.handle('savedApps:preview-app', (_event, appleId: string, country: string) => savedApps.previewApp(appleId, country))
+  ipcMain.handle('savedApps:preview-app', (event, appleId: string, country: string, params?: DiscoveryParamValues) => {
+    authorizeDiscovery(event)
+    return savedApps.previewApp(appleId, country, params)
+  })
   ipcMain.handle('savedApps:chart', (_event, country: string, chart: SavedAppChartType, options?: { force?: boolean }) => savedApps.chart(country, chart, options))
-  ipcMain.handle('savedApps:reviews', (_event, appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean }) => savedApps.reviews(appleId, country, options))
-  ipcMain.handle('savedApps:versions', (_event, appleId: string, country: string, options?: { force?: boolean }) => savedApps.versions(appleId, country, options))
+  ipcMain.handle('savedApps:reviews', (event, appleId: string, country: string, options?: { sort?: SavedAppReviewSort; offset?: number; force?: boolean; tab?: string; params?: DiscoveryParamValues }) => {
+    authorizeDiscovery(event)
+    return savedApps.reviews(appleId, country, options)
+  })
+  ipcMain.handle('savedApps:versions', (event, appleId: string, country: string, options?: { force?: boolean; tab?: string; params?: DiscoveryParamValues }) => {
+    authorizeDiscovery(event)
+    return savedApps.versions(appleId, country, options)
+  })
   ipcMain.handle('savedApps:translate', (_event, texts: string[], target: 'zh-CN' | 'en') => savedAppsTranslator.translate(texts, target))
   ipcMain.handle('savedApps:search', (_event, term: string, country: string) => savedApps.search(term, country))
   ipcMain.handle('savedApps:preview-links', (_event, text: string, defaultCountry: string) => savedApps.previewLinks(text, defaultCountry))
@@ -1587,6 +1630,7 @@ function registerMediaProtocol(): void {
     try {
       const url = new URL(request.url)
       if (url.hostname === 'saved-app') return await savedAppImages.response(url)
+      if (url.hostname === 'discovery-icon') return await discoveryIcons.response(url)
       const target = url.searchParams.get('path')
       if (!target) return new Response('Missing path', { status: 400 })
       const attachmentsRoot = path.join(userDataDir, 'attachments')
@@ -1816,6 +1860,7 @@ app.whenReady().then(async () => {
   const activityTimer = setInterval(publishActivity, 400)
   activityTimer.unref()
   app.on('before-quit', () => {
+    discovery.close()
     knowledgeSearch.close()
     clearInterval(activityTimer)
     guiActivity.close()

@@ -1,0 +1,110 @@
+.source-page-head.sa-page-head { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-start; gap: 10px 14px; min-width: 0; }
+.source-page-head .db-title { margin: 0; min-width: 0; max-width: 100%; letter-spacing: 0; }
+.source-page-head .source-actions { display: contents; }
+.source-page-head [data-page-action=add] { margin-inline-start: auto; }
+.source-page-head .source-page-controls { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.source-page-head .source-page-controls ~ [data-page-action=add] { margin-inline-start: 0; }
+.source-page-head [data-page-action=configure] { width: 30px; height: 30px; }
+.sa-page .source-page-head.db-header { padding: 0; }
+.source-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.source-tools > [data-page-tool] { display: flex; min-width: 0; max-width: 100%; gap: 8px; align-items: center; }
+.source-tools > [data-page-tool=params] { flex-wrap: wrap; }
+.source-tools > [data-page-tool=search] { flex: 1 1 220px; min-width: min(180px, 100%); max-width: 340px; }
+.source-tools > [data-page-tool=status] { margin-inline-start: auto; }
+/* 状态与刷新移到页头后，工具条右侧的筛选/排序/视图仍靠右对齐。 */
+.db-tools > [data-page-tool=filter] { margin-inline-start: auto; }
+.db-tools:not(:has(> [data-page-tool=filter])) > [data-page-tool=sort] { margin-inline-start: auto; }
+.db-tools:not(:has(> [data-page-tool=filter], > [data-page-tool=sort])) > [data-page-tool=layout] { margin-inline-start: auto; }
+.source-tools .db-params { margin: 0; max-width: 100%; min-width: 0; }
+.source-tools .db-search { margin: 0; }
+.source-tools .sa-chart-tabs { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.source-tools .sa-chart-tab { flex: none; max-width: 170px; }
+.source-choice-menu { max-width: min(185px, 100%); }
+.source-tools > [data-page-tool]:empty { display: none; }
+.source-tools .db-layout { margin: 0; }
+.source-tools .db-layout::before { display: none; }
+.db-page .source-page-head { padding-bottom: 14px; }
+.db-page .source-tools { padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); margin-bottom: 12px; }
+.db-page .source-category-row { margin: -6px 28px 12px; }
+.db-page .source-categories { padding-top: 0; }
+.source-category-row { min-width: 0; }
+.source-categories { max-width: 100%; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: thin; padding-block: 10px 1px; }
+.source-categories button { flex: none; height: 27px; padding-inline: 10px; font-size: 12px; color: var(--ink-2); border-radius: 6px; }
+.source-categories button:hover { background: var(--fill); }
+.source-categories button[aria-pressed=true] { background: var(--chrome-active); color: var(--ink); font-weight: 600; }
+@container discovery (max-width: 720px) {
+  .source-page-head.sa-page-head { gap: 8px; }
+  .db-page .source-category-row { margin-inline: 16px; }
+}
+
+:is(.source-tools, .source-page-controls) .db-status { margin: 0; gap: 6px; font-size: 11.5px; }
+:is(.source-tools, .source-page-controls) .db-status strong { max-width: 160px; }
+:is(.source-tools, .source-page-controls) .db-status span { white-space: nowrap; }
+.source-results.db-list { display: grid; column-gap: 14px; }
+.source-results.db-list .db-row { grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: inherit; }
+.source-results.db-grid .db-card { display: flex; flex-direction: column; align-items: stretch; }
+.source-results [data-page-column] { min-width: 0; }
+.source-results .db-row-head [data-page-column=actions] { text-align: center; }
+.source-results article [data-page-column] { display: flex; align-items: center; gap: 8px; }
+.source-results [data-page-column=actions] { justify-content: flex-end; }
+.source-results .db-card [data-page-column=actions] { margin-top: auto; }
+.source-results .source-field-label { color: var(--muted); margin-right: auto; max-width: 46%; flex: none; }
+.source-results :is(.db-date, .db-tags) { display: flex; }
+.source-results .db-card [data-page-column=title] { margin-bottom: 4px; }
+
+.source-account-slot { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+.source-page-head .source-account-slot { margin-inline-start: auto; }
+.source-page-head .source-page-controls ~ .source-account-slot { margin-inline-start: 0; }
+.source-page-head .source-account-slot ~ [data-page-action=add] { margin-inline-start: 0; }
+.source-account-btn { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 250px; height: 30px; padding: 0 9px; font-size: 12px; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.source-account-btn:hover { color: var(--ink); background: var(--fill); }
+.source-account-btn .db-clip { min-width: 0; }
+.source-account-list { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px; min-width: 0; max-width: 100%; }
+.source-account-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 170px; height: 30px; padding: 0 8px; font-size: 12px; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.source-account-chip:hover { color: var(--ink); background: var(--fill); }
+.source-account-chip:disabled { opacity: 0.55; cursor: default; }
+.source-account-chip .db-clip { min-width: 0; }
+.source-account-btn.source-account-chip-active { max-width: 270px; color: var(--ink); background: var(--fill); font-weight: 600; }
+.source-account-add { display: inline-flex; align-items: center; gap: 4px; min-width: 0; height: 30px; padding: 0 8px; font-size: 12px; color: var(--ink-2); background: transparent; border: 1px dashed var(--line); border-radius: 8px; }
+.source-account-add:hover { color: var(--ink); background: var(--fill); }
+.dd-account-modal { display: flex; flex-direction: column; gap: 12px; }
+.dd-account-intro-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
+.dd-account-intro { flex: 1 1 270px; margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--ink-2); }
+.dd-account-login { display: inline-flex; align-items: center; flex: none; gap: 5px; height: 28px; padding: 0 10px; font-size: 12px; color: var(--ink-2); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.dd-account-login:hover { color: var(--ink); background: var(--fill); }
+.dd-account-section-head { display: flex; align-items: center; justify-content: space-between; min-height: 18px; }
+.dd-account-section-head strong { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.dd-account-list { display: flex; flex-direction: column; gap: 6px; }
+.dd-account-row { display: flex; align-items: center; gap: 3px; padding: 5px 6px 5px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--modal-well); }
+.dd-account-row:has(.dd-account-pick[aria-pressed=true]) { border-color: var(--muted); background: var(--modal-well-hover); }
+.dd-account-pick { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; padding: 4px 4px 4px 0; text-align: left; color: var(--ink); background: transparent; border-radius: 9px; }
+.dd-account-pick:hover { background: var(--fill); }
+.dd-account-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill-hover); color: var(--ink-2); font-size: 13px; font-weight: 600; }
+.dd-account-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dd-account-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.dd-account-name strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.dd-account-name .dd-meta { display: block; font-size: 11px; line-height: 1.45; }
+.dd-account-row[data-account-status=expired] .dd-account-name strong, .dd-account-row[data-account-status=needs-login] .dd-account-name strong { color: var(--danger, #c64b42); }
+.dd-account-row .dd-tool { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; color: var(--muted); border-radius: 8px; }
+.dd-account-row .dd-tool:hover { color: var(--ink); background: var(--fill); }
+.dd-account-add { display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%; height: 34px; padding: 0 10px; color: var(--ink-2); background: transparent; border: 1px dashed var(--line); border-radius: 10px; font-size: 12px; }
+.dd-account-add:hover { color: var(--ink); background: var(--fill); }
+.dd-account-empty { margin: 0; padding: 12px 2px; text-align: center; font-size: 12px; color: var(--muted); }
+.dd-account-form { display: flex; flex-direction: column; gap: 10px; margin-top: 2px; padding: 14px; background: var(--modal-well); border: 1px solid var(--line); border-radius: 12px; }
+.dd-account-form-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dd-account-form-head strong { font-size: 13px; color: var(--ink); }
+.dd-account-cancel { height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: var(--muted); }
+.dd-account-cancel:hover { color: var(--ink); background: var(--fill); }
+.dd-account-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dd-account-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--ink-2); }
+.dd-account-field > span { color: var(--muted); }
+.dd-account-field .dd-input { width: 100%; height: 34px; background: var(--surface); }
+.dd-account-field textarea.dd-input { height: auto; min-height: 78px; resize: vertical; font-family: ui-monospace, monospace; }
+.dd-account-form-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
+.dd-account-form-actions .btn-primary { min-width: 92px; }
+.dd-account-security { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.dd-account-security svg { flex: none; margin-top: 1px; }
+
+.dd-add-account-config { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.dd-add-account-config-head { display: flex; flex-direction: column; gap: 3px; }
+.dd-add-account-config-head .dd-meta { margin: 0; line-height: 1.55; }

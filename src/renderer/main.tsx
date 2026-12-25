@@ -135,6 +135,9 @@ import { InspirationPanel } from './components/inspirations/InspirationPanel'
 import { CollectionsGlyph } from './components/collections/CollectionsGlyph'
 import { CollectionsSidebar, VIEW_LABEL, type CollectionsView } from './components/collections/CollectionsSidebar'
 import { CollectionsPanel } from './components/collections/CollectionsPanel'
+import { useDiscoveryWorkspace } from './components/discovery/DiscoveryPanel'
+import { DiscoveryRulesSettings } from './components/discovery/DiscoveryRulesSettings'
+import { DiscoveryMark } from './components/discovery/DiscoveryMark'
 import { useMaterialLibrary } from './components/collections/useMaterialLibrary'
 import { InspirationPool } from './components/inspirations/InspirationPool'
 import { InspirationSidebar } from './components/inspirations/InspirationSidebar'
@@ -179,7 +182,7 @@ if (runtimePlatform) {
 }
 
 /* inspirations = 跨项目的全局灵感池；项目级灵感池已并入项目概况「灵感」页签，不再是独立模块 */
-type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'collections' | 'versions' | 'activity' | 'settings'
+type ModuleId = 'cockpit' | 'home' | 'knowledge' | 'tasks' | 'inspirations' | 'collections' | 'discovery' | 'versions' | 'activity' | 'settings'
 type TaskTab = 'requirements' | 'bugs'
 /** 完成趋势只看闭环：需求 done、BUG verified；灵感没有「完成」语义，不进这张图 */
 const TREND_SERIES_DONE: readonly TrendSeriesDef[] = [
@@ -197,7 +200,7 @@ type UpdateChannel = Awaited<ReturnType<Window['desktopApi']['updater']['get']>>
 const settingsNavigation = () => [
   { label: shellT('personal'), items: [['general', shellT('general'), 'sliders'], ['appearance', shellT('appearance'), 'sun'], ['storage', shellT('storage'), 'database']] },
   { label: shellT('projects'), items: [['categories', shellT('projectCategories'), 'folder']] },
-  { label: shellT('integrations'), items: [['mcp', shellT('mcpSkills'), 'mcp'], ['ai-channels', shellT('aiChannels'), 'channels'], ['vault-permissions', shellT('permissions'), 'lock']] },
+  { label: shellT('integrations'), items: [['mcp', shellT('mcpSkills'), 'mcp'], ['ai-channels', shellT('aiChannels'), 'channels'], ['vault-permissions', shellT('permissions'), 'lock'], ['discovery-rules', shellT('discoveryRules'), 'compass']] },
   { label: shellT('other'), items: [['update', shellT('updates'), 'refresh'], ['about', shellT('about'), 'info']] },
 ] as const
 
@@ -422,6 +425,7 @@ function App(): React.JSX.Element {
   const [insRows, setInsRows] = useState<Inspiration[]>([])
   /* 收藏板块：目录树和主面板共用素材快照，仅在收藏页监听磁盘变更。 */
   const [collectionView, setCollectionView] = useState<CollectionsView>('materials')
+  const discovery = useDiscoveryWorkspace(module === 'discovery')
   const [collectionTag, setCollectionTag] = useState<string | null>(null)
   const [collectionFolder, setCollectionFolder] = useState<string | null>(null)
   const collectionLibrary = useMaterialLibrary(module === 'collections' && collectionView === 'materials', setCollectionFolder)
@@ -1687,12 +1691,13 @@ function App(): React.JSX.Element {
     : ''
 
   /* 灵感是全局模块（不依赖当前项目），收藏按项目归属但有自己的第二栏，都不属于项目工作区 */
-  const isProjectWorkspace = module !== 'settings' && module !== 'inspirations' && module !== 'collections' && module !== 'cockpit'
+  const isProjectWorkspace = PROJECT_MODULES.has(module)
   const needProject = active == null && isProjectWorkspace
   /* 项目栏宽度独立于模块切换，只有主动收展侧栏才会改变动画属性。 */
   const projectRailWidth = sidebarCollapsed ? 64 : railWidth
   /* 首页也有第二栏（视图列表），宽度是固定窄栏；其余模块的 --rail-w 仍由上面几条决定 */
   const railW = module === 'cockpit' ? `${COCKPIT_RAIL_WIDTH}px`
+    : module === 'discovery' ? '238px'
     : module === 'inspirations' || module === 'collections' ? '268px'
       : module === 'settings' ? `${railWidth}px`
         : 'var(--project-rail-width)'
@@ -1721,7 +1726,7 @@ function App(): React.JSX.Element {
     {/* 顶部通条：玻璃材质，左侧收缩按钮 + 分割线 + 当前项目名称 */}
     {/* 窗口级拖放：拖入目录识别为项目；拖文件交给面板内局部处理 */}
     <FolderDropZone
-      enabled={module !== 'collections'}
+      enabled={module !== 'collections' && module !== 'discovery'}
       onImported={({ project }) => {
         setProjects((all) => all.some((p) => p.id === project.id) ? all.map((p) => p.id === project.id ? project : p) : [project, ...all])
         if (categoryFilter !== null) setCategoryFilter(project.category || '')
@@ -1750,7 +1755,7 @@ function App(): React.JSX.Element {
       {module !== 'settings' && (
         <>
           <span className="topbar-divider" aria-hidden="true" />
-          <span className="topbar-project">{module === 'cockpit' ? shellT('home') : module === 'inspirations' ? shellT('ideas') : module === 'collections' ? VIEW_LABEL[collectionView] : (active?.name ?? 'FishBone')}</span>
+          <span className="topbar-project">{module === 'cockpit' ? shellT('home') : module === 'inspirations' ? shellT('ideas') : module === 'discovery' ? shellT('discovery') : module === 'collections' ? VIEW_LABEL[collectionView] : (active?.name ?? 'FishBone')}</span>
         </>
       )}
       <TopbarDrawerTab variant="chip" />
@@ -1822,6 +1827,15 @@ function App(): React.JSX.Element {
         >
           <CollectionsGlyph size={18} active={module === 'collections'} />
         </button>
+        <button
+          className={`fn-btn fn-discovery${module === 'discovery' ? ' active' : ''}`}
+          aria-label={shellT('discovery')} title={shellT('discovery')}
+          aria-current={module === 'discovery' ? 'page' : undefined}
+          onClick={() => setModule('discovery')}
+        >
+          <DiscoveryMark size={21} active={module === 'discovery'} />
+        </button>
+
       </div>
       <button className={`fn-btn fn-settings${module === 'settings' ? ' active' : ''}`} aria-label={shellT('settings')} aria-current={module === 'settings' ? 'page' : undefined} title={shellT(mcpSettings.notice ? 'skillAttention' : 'settings')} onClick={() => setModule('settings')}>
         <span className="fn-settings-icon" aria-hidden="true" />
@@ -1855,10 +1869,13 @@ function App(): React.JSX.Element {
           onSelectDate={setInsDate}
           onSelectTag={setInsTag}
         />
-      ) : module === 'collections' ? (
+      ) : module === 'discovery' ? discovery.sidebar : module === 'collections' ? (
         <CollectionsSidebar
           view={collectionView}
-          onView={setCollectionView}
+          onView={view => {
+            if (view === 'projects') { discovery.openApple(); setModule('discovery') }
+            else setCollectionView(view)
+          }}
           folders={collectionLibrary.folders}
           materials={collectionLibrary.materials}
           activeFolder={collectionFolder}
@@ -2596,6 +2613,7 @@ function App(): React.JSX.Element {
                 <VaultPermissionSettings projects={projects} />
               )}
 
+              {setSection === 'discovery-rules' && <DiscoveryRulesSettings />}
               {setSection === 'ai-channels' && <AiChannelsSettings />}
 
               {setSection === 'update' && !hideUpdateModule && <UpdateSettings />}
@@ -3204,7 +3222,7 @@ function App(): React.JSX.Element {
               projectLanguages={active?.languages ?? []}
             />
           )
-        ) : module === 'collections' ? (
+        ) : module === 'discovery' ? discovery.content : module === 'collections' ? (
           <CollectionsPanel
             view={collectionView}
             tag={collectionTag}

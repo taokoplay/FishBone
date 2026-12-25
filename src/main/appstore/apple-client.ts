@@ -9,6 +9,9 @@
  * 429 / 5xx / 网络错误重试 3 次（1s / 4s / 10s，优先尊重 Retry-After 秒数）。
  */
 
+import { setTimeout as sleep } from 'node:timers/promises'
+import type { DiscoveryRuleContext } from '../../shared/discovery-runtime'
+import { appleRows, catalogHeaders, lookupScope, planAppleRequest, type AppleRow } from './apple-rule-adapter'
 import type {
   SavedAppChartEntry,
   SavedAppChartSource,
@@ -23,6 +26,7 @@ import type {
 import { isSavedAppChartType, isSavedAppReviewSort } from '../../shared/saved-apps'
 
 export interface AppleLookupApp {
+  mapped?: Record<string, unknown>
   appleId: string
   bundleId: string
   name: string
@@ -78,6 +82,7 @@ export interface AppleStoreClientOptions {
 export interface AppleLookupOptions {
   /** 跳过内存缓存，强制重新请求（同步 / 刷新用） */
   fresh?: boolean
+  context?: DiscoveryRuleContext
 }
 
 export interface AppleChartData {
@@ -102,10 +107,6 @@ const DEFAULT_MARKETING_BASE = 'https://rss.marketingtools.apple.com/api/v2'
 const DEFAULT_LEGACY_BASE = 'https://itunes.apple.com'
 const DEFAULT_LOOKUP_BASE = 'https://itunes.apple.com'
 const DEFAULT_REVIEWS_BASE = 'https://apps.apple.com/api/apps'
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
@@ -182,48 +183,73 @@ function firstGenreName(value: unknown): string {
   return ''
 }
 
-function mapLookupApp(raw: unknown): AppleLookupApp | null {
-  const row = asRecord(raw)
-  if (!row) return null
-  const appleId = toText(row.trackId).trim()
-  if (!appleId) return null
+function mapLookupApp(item: AppleRow): AppleLookupApp | null {
+  const { raw, mapped } = item
+  const row = { ...raw, ...mapped }
+  const card = appCard(item)
+  if (!card.appleId) return null
   return {
-    appleId,
+    appleId: card.appleId,
+    ...(mapped && { mapped }),
     bundleId: toText(row.bundleId),
-    name: toText(row.trackName),
-    developer: toText(row.artistName),
+    name: card.name,
+    developer: card.developer,
     description: toText(row.description),
-    releaseNotes: toText(row.releaseNotes),
-    rating: toNumber(row.averageUserRating),
-    ratingCount: toNumber(row.userRatingCount),
-    price: toNumber(row.price),
+    releaseNotes: toText(mapped?.notes ?? row.releaseNotes),
+    rating: card.rating,
+    ratingCount: card.ratingCount,
+    price: card.price,
     currency: toText(row.currency),
-    priceText: toText(row.formattedPrice),
+    priceText: card.priceText,
     genres: toStringArray(row.genres),
-    primaryGenre: toText(row.primaryGenreName),
-    ageRating: toText(row.contentAdvisoryRating),
+    primaryGenre: card.genre,
+    ageRating: toText(mapped?.ageRating ?? row.contentAdvisoryRating),
     version: toText(row.version),
-    releaseDate: dateOnly(row.releaseDate),
-    updatedAt: dateOnly(row.currentVersionReleaseDate),
-    sizeBytes: toNumber(row.fileSizeBytes),
-    minOS: toText(row.minimumOsVersion),
-    languageCodes: toStringArray(row.languageCodesISO2A),
+    releaseDate: appReleaseDate(item),
+    updatedAt: dateOnly(mapped?.updatedAt ?? row.currentVersionReleaseDate),
+    sizeBytes: toNumber(mapped?.sizeBytes ?? row.fileSizeBytes),
+    minOS: toText(mapped?.minOS ?? row.minimumOsVersion),
+    languageCodes: toStringArray(mapped?.languageCodes ?? row.languageCodesISO2A),
     screenshotUrls: toStringArray(row.screenshotUrls),
     ipadScreenshotUrls: toStringArray(row.ipadScreenshotUrls),
-    artworkUrl: toText(row.artworkUrl512) || toText(row.artworkUrl100) || toText(row.artworkUrl60),
-    trackViewUrl: stripTracking(toText(row.trackViewUrl)),
-    sellerName: toText(row.sellerName) || toText(row.artistName),
+    artworkUrl: card.iconUrl,
+    trackViewUrl: card.storeUrl,
+    sellerName: toText(row.sellerName) || card.developer,
   }
 }
 
-interface FeedChartEntry {
-  appleId: string
-  name: string
-  developer: string
-  iconUrl: string
-  genre: string
-  releaseDate: string
-  storeUrl: string
+function appId({ raw, mapped }: AppleRow): string {
+  const attributes = asRecord(asRecord(raw.id)?.attributes)
+  const id = toText(mapped?.id ?? mapped?.appleId ?? raw.trackId ?? attributes?.['im:id'] ?? raw.id).trim()
+  if (/^\d+$/.test(id)) return id
+  return /id(\d{5,})/i.exec(labelOf(raw.id))?.[1] ?? ''
+}
+
+function appReleaseDate({ raw, mapped }: AppleRow, lookup?: AppleLookupApp): string {
+  return dateOnly(mapped?.releaseDate ?? mapped?.date) || lookup?.releaseDate || dateOnly(raw.releaseDate ?? labelOf(raw['im:releaseDate']))
+}
+
+/** 规则命中的值优先；未映射的原生字段才用同国 lookup 或原始行补齐。 */
+function appCard(item: AppleRow, lookup?: AppleLookupApp): SavedAppSearchResult {
+  const { raw, mapped: m } = item
+  const images = raw['im:image']
+  const legacyIcon = labelOf(Array.isArray(images) ? images.at(-1) : images)
+  const icon = toText(raw.artworkUrl512) || toText(raw.artworkUrl100) || toText(raw.artworkUrl60) || legacyIcon
+  const genre = toText(raw.primaryGenreName) || firstGenreName(raw.genres) || legacyCategoryLabel(raw.category)
+  const url = toText(raw.trackViewUrl ?? raw.url) || legacyAlternateLink(raw.link) || labelOf(raw.id)
+  return {
+    ...(m && { mapped: m }),
+    appleId: appId(item),
+    name: toText(m?.title ?? m?.name) || lookup?.name || toText(raw.trackName ?? raw.name) || labelOf(raw['im:name']),
+    developer: toText(m?.author ?? m?.developer) || lookup?.developer || toText(raw.artistName) || labelOf(raw['im:artist']),
+    iconUrl: toText(m?.iconUrl ?? m?.artworkUrl ?? m?.icon) || lookup?.artworkUrl || icon,
+    genre: toText(m?.category ?? m?.tag ?? m?.genre ?? m?.primaryGenre) || lookup?.primaryGenre || genre,
+    rating: toNumber(m?.rating ?? m?.metric ?? lookup?.rating ?? raw.averageUserRating),
+    ratingCount: toNumber(m?.ratingCount ?? m?.count ?? lookup?.ratingCount ?? raw.userRatingCount),
+    price: toNumber(m?.price ?? lookup?.price ?? raw.price),
+    priceText: toText(m?.priceText ?? m?.formattedPrice ?? lookup?.priceText ?? raw.formattedPrice),
+    storeUrl: stripTracking(toText(m?.url ?? m?.storeUrl ?? m?.trackViewUrl) || lookup?.trackViewUrl || url),
+  }
 }
 
 function legacyCategoryLabel(value: unknown): string {
@@ -257,19 +283,16 @@ export class AppleStoreClient {
   private readonly maxPerMinute: number
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
-  private readonly marketingBase: string
-  private readonly legacyBase: string
-  private readonly lookupBase: string
-  private readonly reviewsBase: string
+  private readonly endpoints: Required<AppleStoreEndpoints>
   private readonly retryDelaysMs: number[]
   private readonly lookupCacheTtlMs: number
 
   /** 串行队列：所有请求（含重试）逐个执行 */
   private queue: Promise<void> = Promise.resolve()
-  private readonly pendingRequests = new Map<string, Promise<unknown>>()
+  private readonly pendingRequests = new Map<string, { controller: AbortController; run: Promise<unknown>; consumers: number }>()
   private lastRequestAt = 0
   private readonly requestStarts: number[] = []
-  /** lookup 内存缓存：`${country}:${appleId}` → 结果 */
+  /** lookup 内存缓存以地区、规则与参数隔离。 */
   private readonly lookupCache = new Map<string, { app: AppleLookupApp; at: number }>()
 
   constructor(options: AppleStoreClientOptions = {}) {
@@ -278,113 +301,50 @@ export class AppleStoreClient {
     this.timeoutMs = Math.max(1, options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
     const globalFetch = globalThis.fetch
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalFetch(input, init))
-    this.marketingBase = (options.endpoints?.marketingBase ?? DEFAULT_MARKETING_BASE).replace(/\/+$/, '')
-    this.legacyBase = (options.endpoints?.legacyBase ?? DEFAULT_LEGACY_BASE).replace(/\/+$/, '')
-    this.lookupBase = (options.endpoints?.lookupBase ?? DEFAULT_LOOKUP_BASE).replace(/\/+$/, '')
-    this.reviewsBase = (options.endpoints?.reviewsBase ?? DEFAULT_REVIEWS_BASE).replace(/\/+$/, '')
+    this.endpoints = {
+      marketingBase: (options.endpoints?.marketingBase ?? DEFAULT_MARKETING_BASE).replace(/\/+$/, ''),
+      legacyBase: (options.endpoints?.legacyBase ?? DEFAULT_LEGACY_BASE).replace(/\/+$/, ''),
+      lookupBase: (options.endpoints?.lookupBase ?? DEFAULT_LOOKUP_BASE).replace(/\/+$/, ''),
+      reviewsBase: (options.endpoints?.reviewsBase ?? DEFAULT_REVIEWS_BASE).replace(/\/+$/, ''),
+    }
     const retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     this.retryDelaysMs = retryDelays.map((ms) => Math.max(0, ms))
     this.lookupCacheTtlMs = Math.max(0, options.lookupCacheTtlMs ?? DEFAULT_LOOKUP_CACHE_TTL_MS)
   }
 
   /** 免费 / 付费榜走 Marketing Tools RSS v2；畅销榜走旧版 iTunes RSS（实验性）。 */
-  async chart(country: string, chart: SavedAppChartType): Promise<AppleChartData> {
+  async chart(country: string, chart: SavedAppChartType, context?: DiscoveryRuleContext): Promise<AppleChartData> {
     if (!isSavedAppChartType(chart)) throw new Error(`未知的榜单类型：${String(chart)}`)
     const cc = String(country ?? '').trim().toLowerCase()
     if (!cc) throw new Error('缺少 App Store 国家 / 地区代码')
-    if (chart === 'top-grossing') return this.legacyChart(cc)
-    return this.marketingChart(cc, chart)
-  }
-
-  private async marketingChart(country: string, chart: 'top-free' | 'top-paid'): Promise<AppleChartData> {
-    const url = `${this.marketingBase}/${encodeURIComponent(country)}/apps/${encodeURIComponent(chart)}/100/apps.json`
-    const data = await this.requestJson(url)
-    const feed = asRecord(asRecord(data)?.feed)
-    const results = feed?.results
-    if (!Array.isArray(results)) throw new Error('Apple 榜单返回格式异常：缺少 feed.results')
-    const feedEntries: FeedChartEntry[] = []
-    for (const raw of results) {
-      const item = asRecord(raw)
-      if (!item) continue
-      const appleId = toText(item.id).trim()
-      if (!appleId) continue
-      feedEntries.push({
-        appleId,
-        name: toText(item.name),
-        developer: toText(item.artistName),
-        iconUrl: toText(item.artworkUrl100),
-        genre: firstGenreName(item.genres),
-        releaseDate: dateOnly(item.releaseDate),
-        storeUrl: stripTracking(toText(item.url)),
-      })
+    if (context && !context.chart) {
+      const mode = chart === 'top-grossing' ? 'count' : chart === 'top-free' ? 'free' : 'paid'
+      const selected = context.rule.charts.find(c => c.enabled && c.mode === mode)
+      if (!selected) throw new Error('站点未配置或已停用该榜单')
+      context = { ...context, chart: selected.label }
     }
-    const entries = await this.completeChartEntries(feedEntries, country)
-    return { entries, source: 'marketing-tools' }
-  }
-
-  private async legacyChart(country: string): Promise<AppleChartData> {
-    const url = `${this.legacyBase}/${encodeURIComponent(country)}/rss/topgrossingapplications/limit=100/json`
-    const data = await this.requestJson(url)
+    const plan = context && planAppleRequest(context, 'list', { country: cc }, this.endpoints)
+    const legacy = plan ? plan.endpoint === 'legacyBase' : chart === 'top-grossing'
+    const url = plan?.url ?? (legacy
+      ? `${this.endpoints.legacyBase}/${encodeURIComponent(cc)}/rss/topgrossingapplications/limit=100/json`
+      : `${this.endpoints.marketingBase}/${encodeURIComponent(cc)}/apps/${chart}/100/apps.json`)
+    const data = await this.requestJson(url, plan?.headers, context?.signal)
     const feed = asRecord(asRecord(data)?.feed)
-    if (!feed) throw new Error('旧版 RSS 返回格式异常：缺少 feed')
-    if (feed.entry === undefined || feed.entry === null) throw new Error('旧版 RSS 返回格式异常：缺少 feed.entry')
-    const rawEntries: unknown[] = Array.isArray(feed.entry) ? feed.entry : [feed.entry]
-    const feedEntries: FeedChartEntry[] = []
-    for (const raw of rawEntries) {
-      const item = asRecord(raw)
-      if (!item) continue
-      const idNode = asRecord(item.id)
-      const idAttributes = idNode ? asRecord(idNode.attributes) : null
-      let appleId = toText(idAttributes?.['im:id']).trim()
-      if (!appleId) {
-        const idText = labelOf(item.id) || toText(item.id)
-        const match = /id(\d{5,})/i.exec(idText)
-        if (match) appleId = match[1]
-      }
-      if (!appleId) continue
-      const images = Array.isArray(item['im:image']) ? item['im:image'] : item['im:image'] ? [item['im:image']] : []
-      const lastImage = images[images.length - 1]
-      const iconUrl = labelOf(lastImage)
-      const releaseDate = dateOnly(labelOf(item['im:releaseDate']))
-      const storeUrl = stripTracking(legacyAlternateLink(item.link) || labelOf(item.id))
-      feedEntries.push({
-        appleId,
-        name: labelOf(item['im:name']),
-        developer: labelOf(item['im:artist']),
-        iconUrl,
-        genre: legacyCategoryLabel(item.category),
-        releaseDate,
-        storeUrl,
-      })
+    if (!plan) {
+      if (!legacy && !Array.isArray(feed?.results)) throw new Error('Apple 榜单返回格式异常：缺少 feed.results')
+      if (legacy && feed?.entry == null) throw new Error('旧版 RSS 返回格式异常：缺少 feed.entry')
     }
-    const entries = await this.completeChartEntries(feedEntries, country)
-    return { entries, source: 'legacy-rss' }
-  }
-
-  /** 用同国一次批量 lookup 补齐分类 / 评分 / 价格；缺失条目回退 feed 字段。 */
-  private async completeChartEntries(feedEntries: FeedChartEntry[], country: string): Promise<SavedAppChartEntry[]> {
-    const ids = feedEntries.map((entry) => entry.appleId)
-    const lookupApps = ids.length ? await this.lookup(ids, country) : []
-    const byId = new Map(lookupApps.map((app) => [app.appleId, app]))
-    return feedEntries
-      .map((feed, index) => {
-        const app = byId.get(feed.appleId)
-        return {
-          appleId: feed.appleId,
-          rank: index + 1,
-          name: app?.name || feed.name,
-          developer: app?.developer || feed.developer,
-          iconUrl: app?.artworkUrl || feed.iconUrl,
-          genre: app?.primaryGenre || feed.genre || '',
-          rating: app?.rating ?? 0,
-          ratingCount: app?.ratingCount ?? 0,
-          price: app?.price ?? 0,
-          priceText: app?.priceText ?? '',
-          releaseDate: app?.releaseDate || feed.releaseDate || '',
-          storeUrl: app?.trackViewUrl || feed.storeUrl || '',
-        }
-      })
-      .sort((a, b) => a.rank - b.rank)
+    const rows = appleRows(data, plan?.parser, legacy ? feed?.entry : feed?.results)
+      .filter(row => appId(row)).slice(0, plan?.limit)
+    // 独立列表也可以直接返回完整的 iTunes 结果，无需再查一次。
+    const apps = rows.length && plan?.endpoint !== 'lookupBase'
+      ? await this.lookup(rows.map(appId), cc, { context }) : []
+    const byId = new Map(apps.map(app => [app.appleId, app]))
+    const entries = rows.map((row, index) => {
+      const lookup = byId.get(appId(row))
+      return { ...appCard(row, lookup), rank: index + 1, releaseDate: appReleaseDate(row, lookup) }
+    })
+    return { entries, source: legacy ? 'legacy-rss' : 'marketing-tools' }
   }
 
   /**
@@ -405,35 +365,40 @@ export class AppleStoreClient {
     }
     if (unique.length === 0) return []
 
+    const { context } = options
+    context?.signal?.throwIfAborted()
+    const scope = lookupScope(cc, context)
+    // 单条缓存不能判断与同批其他记录是否重复，需将候选交给同一解析器。
+    const dedupe = unique.length > 1 && context?.rule.parser?.dedupeKey ? new Set<string>() : undefined
     const fresh = options.fresh === true
     const now = Date.now()
     const found = new Map<string, AppleLookupApp>()
     const missing: string[] = []
     for (const id of unique) {
-      const key = `${cc}:${id}`
-      const hit = fresh || this.lookupCacheTtlMs <= 0 ? undefined : this.lookupCache.get(key)
+      const key = `${scope}:${id}`
+      const hit = fresh || dedupe || this.lookupCacheTtlMs <= 0 ? undefined : this.lookupCache.get(key)
       if (hit && now - hit.at < this.lookupCacheTtlMs) found.set(id, hit.app)
       else missing.push(id)
     }
 
     for (let offset = 0; offset < missing.length; offset += LOOKUP_BATCH_SIZE) {
       const chunk = missing.slice(offset, offset + LOOKUP_BATCH_SIZE)
-      const url = `${this.lookupBase}/lookup?id=${encodeURIComponent(chunk.join(','))}&country=${encodeURIComponent(cc)}`
-      const data = await this.requestJson(url)
+      const id = chunk.join(',')
+      const plan = context && planAppleRequest(context, 'lookup', { id, country: cc }, this.endpoints)
+      const url = plan?.url ?? `${this.endpoints.lookupBase}/lookup?id=${encodeURIComponent(id)}&country=${encodeURIComponent(cc)}`
+      const data = await this.requestJson(url, plan?.headers, context?.signal)
       const results = asRecord(data)?.results
       const returned = new Set<string>()
-      if (Array.isArray(results)) {
-        for (const raw of results) {
-          const app = mapLookupApp(raw)
-          if (!app) continue
-          found.set(app.appleId, app)
-          returned.add(app.appleId)
-          if (this.lookupCacheTtlMs > 0) this.lookupCache.set(`${cc}:${app.appleId}`, { app, at: Date.now() })
-        }
+      for (const item of appleRows(data, plan?.parser, Array.isArray(results) ? results : [], dedupe)) {
+        const app = mapLookupApp(item)
+        if (!app || !chunk.includes(app.appleId)) continue
+        found.set(app.appleId, app)
+        returned.add(app.appleId)
+        if (this.lookupCacheTtlMs > 0) this.lookupCache.set(`${scope}:${app.appleId}`, { app, at: Date.now() })
       }
       /* fresh 刷新时，确认已下架的 id 不留下过期缓存 */
       if (fresh || this.lookupCacheTtlMs <= 0) {
-        for (const id of chunk) if (!returned.has(id)) this.lookupCache.delete(`${cc}:${id}`)
+        for (const id of chunk) if (!returned.has(id)) this.lookupCache.delete(`${scope}:${id}`)
       }
     }
 
@@ -446,44 +411,28 @@ export class AppleStoreClient {
   }
 
   /** 读内存 lookup 缓存（不发请求）；供 addMany 预填 / previewApp 复用。 */
-  cachedLookup(appleId: string, country: string): AppleLookupApp | null {
+  cachedLookup(appleId: string, country: string, context?: DiscoveryRuleContext): AppleLookupApp | null {
     const cc = String(country ?? '').trim().toLowerCase()
     const id = String(appleId ?? '').trim()
     if (!cc || !id) return null
-    const hit = this.lookupCache.get(`${cc}:${id}`)
+    const hit = this.lookupCache.get(`${lookupScope(cc, context)}:${id}`)
     if (!hit) return null
     if (this.lookupCacheTtlMs <= 0 || Date.now() - hit.at >= this.lookupCacheTtlMs) return null
     return hit.app
   }
 
-  /** iTunes Search：空关键词直接返回 []（不发请求）；最多 25 条。 */
-  async search(term: string, country: string): Promise<SavedAppSearchResult[]> {
+  /** 空关键词直接返回 []；无规则时保留 iTunes 默认的 25 条。 */
+  async search(term: string, country: string, context?: DiscoveryRuleContext): Promise<SavedAppSearchResult[]> {
     const query = String(term ?? '').trim()
     if (!query) return []
     const cc = String(country ?? '').trim().toLowerCase()
     if (!cc) throw new Error('缺少 App Store 国家 / 地区代码')
-    const url = `${this.lookupBase}/search?term=${encodeURIComponent(query)}&country=${encodeURIComponent(cc)}&media=software&entity=software&limit=25`
-    const data = await this.requestJson(url)
+    const plan = context && planAppleRequest(context, 'search', { country: cc, keyword: query }, this.endpoints)
+    const url = plan?.url ?? `${this.endpoints.lookupBase}/search?term=${encodeURIComponent(query)}&country=${encodeURIComponent(cc)}&media=software&entity=software&limit=25`
+    const data = await this.requestJson(url, plan?.headers, context?.signal)
     const results = asRecord(data)?.results
-    if (!Array.isArray(results)) return []
-    const out: SavedAppSearchResult[] = []
-    for (const raw of results.slice(0, 25)) {
-      const app = mapLookupApp(raw)
-      if (!app) continue
-      out.push({
-        appleId: app.appleId,
-        name: app.name,
-        developer: app.developer,
-        iconUrl: app.artworkUrl,
-        genre: app.primaryGenre,
-        rating: app.rating,
-        ratingCount: app.ratingCount,
-        price: app.price,
-        priceText: app.priceText,
-        storeUrl: app.trackViewUrl,
-      })
-    }
-    return out
+    const rows = appleRows(data, plan?.parser, Array.isArray(results) ? results : [])
+    return rows.slice(0, plan ? context?.limit : 25).map(row => appCard(row)).filter(card => card.appleId)
   }
 
   /**
@@ -491,21 +440,19 @@ export class AppleStoreClient {
    * （apps.apple.com/api/apps/v1/catalog/{cc}/apps/{id}/reviews）。网页端匿名可读，每页最多 20 条，
    * next 里带下一段 offset。404（该区无评价 / 未上架）按空结果处理，不算错误。
    */
-  async reviews(appleId: string, country: string, options: { sort?: SavedAppReviewSort; offset?: number } = {}): Promise<SavedAppReviewsResult> {
+  async reviews(appleId: string, country: string, options: { sort?: SavedAppReviewSort; offset?: number; context?: DiscoveryRuleContext } = {}): Promise<SavedAppReviewsResult> {
     const id = String(appleId ?? '').trim()
     const cc = String(country ?? '').trim().toLowerCase()
     if (!/^\d{5,}$/.test(id)) throw new Error('无效的 App Store ID')
     if (!cc) throw new Error('缺少 App Store 国家 / 地区代码')
     const sort: SavedAppReviewSort = isSavedAppReviewSort(options.sort) ? options.sort : 'recent'
     const offset = Math.max(0, Math.floor(Number(options.offset) || 0))
-    const url = `${this.reviewsBase}/v1/catalog/${encodeURIComponent(cc)}/apps/${encodeURIComponent(id)}/reviews?platform=web&limit=20&offset=${offset}&sort=${encodeURIComponent(sort)}`
+    const { context } = options
+    const plan = context && planAppleRequest(context, 'reviews', { country: cc, id, offset, sort }, this.endpoints)
+    const url = plan?.url ?? `${this.endpoints.reviewsBase}/v1/catalog/${encodeURIComponent(cc)}/apps/${encodeURIComponent(id)}/reviews?platform=web&limit=20&offset=${offset}&sort=${encodeURIComponent(sort)}`
     let data: unknown
     try {
-      data = await this.requestJson(url, {
-        Accept: 'application/json',
-        Origin: 'https://apps.apple.com',
-        Referer: 'https://apps.apple.com/',
-      })
+      data = await this.requestJson(url, plan?.headers ?? catalogHeaders, context?.signal)
     } catch (error) {
       if ((error as { status?: number }).status === 404) {
         return { appleId: id, country: cc, sort, offset, nextOffset: null, reviews: [] }
@@ -513,29 +460,29 @@ export class AppleStoreClient {
       throw error
     }
     const body = asRecord(data)
-    if (!body || !Array.isArray(body.data)) throw new Error('Apple 评价返回格式异常：缺少 data')
+    if (!plan && !Array.isArray(body?.data)) throw new Error('Apple 评价返回格式异常：缺少 data')
     const reviews: SavedAppReview[] = []
-    for (const raw of body.data) {
-      const record = asRecord(raw)
-      const attrs = record ? asRecord(record.attributes) : null
-      if (!record || !attrs) continue
-      const reviewId = toText(record.id)
-      if (!reviewId) continue
+    for (const { raw, mapped } of appleRows(data, plan?.parser, body?.data)) {
+      const attrs = asRecord(raw.attributes)
+      const reviewId = toText(mapped?.id ?? raw.id)
+      if (!reviewId || (!attrs && !mapped)) continue
       reviews.push({
+        ...(mapped && { mapped }),
         id: reviewId,
-        author: toText(attrs.userName),
-        rating: Math.max(0, Math.min(5, Math.round(toNumber(attrs.rating)))),
-        title: toText(attrs.title),
-        content: toText(attrs.review),
-        date: toText(attrs.date),
-        isEdited: attrs.isEdited === true,
+        author: toText(mapped?.author ?? attrs?.userName),
+        rating: Math.max(0, Math.min(5, Math.round(toNumber(mapped?.rating ?? mapped?.stars ?? attrs?.rating)))),
+        title: toText(mapped?.title ?? attrs?.title),
+        content: toText(mapped?.content ?? attrs?.review),
+        date: toText(mapped?.date ?? attrs?.date),
+        isEdited: (mapped?.isEdited ?? attrs?.isEdited) === true,
       })
     }
-    const nextText = toText(body.next)
+    const nextText = toText(body?.next)
     let nextOffset: number | null = null
     if (nextText) {
       const match = /[?&]offset=(\d+)/.exec(nextText)
-      nextOffset = match ? Number(match[1]) : offset + reviews.length
+      const count = Array.isArray(body?.data) ? body.data.length : reviews.length
+      nextOffset = match ? Number(match[1]) : count ? offset + count : null
     }
     return { appleId: id, country: cc, sort, offset, nextOffset, reviews }
   }
@@ -544,19 +491,16 @@ export class AppleStoreClient {
    * 版本历史：同一条 catalog 代理，extend=versionHistory；iOS 属性在 platformAttributes.ios 下。
    * 通常返回最近 25 条左右；404（未上架）按空列表处理。
    */
-  async versions(appleId: string, country: string): Promise<SavedAppVersionsResult> {
+  async versions(appleId: string, country: string, context?: DiscoveryRuleContext): Promise<SavedAppVersionsResult> {
     const id = String(appleId ?? '').trim()
     const cc = String(country ?? '').trim().toLowerCase()
     if (!/^\d{5,}$/.test(id)) throw new Error('无效的 App Store ID')
     if (!cc) throw new Error('缺少 App Store 国家 / 地区代码')
-    const url = `${this.reviewsBase}/v1/catalog/${encodeURIComponent(cc)}/apps/${encodeURIComponent(id)}?platform=iphone&extend=versionHistory`
+    const plan = context && planAppleRequest(context, 'versions', { country: cc, id }, this.endpoints)
+    const url = plan?.url ?? `${this.endpoints.reviewsBase}/v1/catalog/${encodeURIComponent(cc)}/apps/${encodeURIComponent(id)}?platform=iphone&extend=versionHistory`
     let data: unknown
     try {
-      data = await this.requestJson(url, {
-        Accept: 'application/json',
-        Origin: 'https://apps.apple.com',
-        Referer: 'https://apps.apple.com/',
-      })
+      data = await this.requestJson(url, plan?.headers ?? catalogHeaders, context?.signal)
     } catch (error) {
       if ((error as { status?: number }).status === 404) {
         return { appleId: id, country: cc, versions: [] }
@@ -564,21 +508,18 @@ export class AppleStoreClient {
       throw error
     }
     const body = asRecord(data)
-    const first = Array.isArray(body?.data) ? asRecord((body.data as unknown[])[0]) : null
-    const ios = first ? asRecord(asRecord(first.attributes)?.platformAttributes)?.ios : null
-    const raw = ios && Array.isArray((ios as Record<string, unknown>).versionHistory)
-      ? ((ios as Record<string, unknown>).versionHistory as unknown[])
-      : []
+    const first = Array.isArray(body?.data) ? asRecord(body.data[0]) : null
+    const ios = asRecord(asRecord(asRecord(first?.attributes)?.platformAttributes)?.ios)
     const versions: SavedAppVersionEntry[] = []
-    for (const item of raw) {
-      const record = asRecord(item)
-      if (!record) continue
-      const version = toText(record.versionDisplay) || toText(record.externalVersionId)
+    const history = Array.isArray(ios?.versionHistory) ? ios.versionHistory : []
+    for (const { raw, mapped } of appleRows(data, plan?.parser, history)) {
+      const version = toText(mapped?.version ?? raw.versionDisplay) || toText(raw.externalVersionId)
       if (!version) continue
       versions.push({
+        ...(mapped && { mapped }),
         version,
-        releaseDate: dateOnly(record.releaseDate),
-        releaseNotes: toText(record.releaseNotes).trim(),
+        releaseDate: dateOnly(mapped?.date ?? mapped?.releaseDate ?? raw.releaseDate),
+        releaseNotes: toText(mapped?.notes ?? mapped?.releaseNotes ?? raw.releaseNotes).trim(),
       })
     }
     return { appleId: id, country: cc, versions }
@@ -592,8 +533,9 @@ export class AppleStoreClient {
   }
 
   /** 等到限流允许时登记一次请求起点（minIntervalMs + 60s 滑动窗口）。 */
-  private async waitForSlot(): Promise<void> {
+  private async waitForSlot(signal: AbortSignal): Promise<void> {
     for (;;) {
+      signal.throwIfAborted()
       const now = Date.now()
       while (this.requestStarts.length > 0 && now - this.requestStarts[0] >= RATE_WINDOW_MS) this.requestStarts.shift()
       let waitMs = 0
@@ -604,55 +546,72 @@ export class AppleStoreClient {
         waitMs = Math.max(waitMs, this.requestStarts[0] + RATE_WINDOW_MS - now)
       }
       if (waitMs <= 0) break
-      await sleep(waitMs)
+      await sleep(waitMs, undefined, { signal })
     }
     const now = Date.now()
     this.lastRequestAt = now
     this.requestStarts.push(now)
   }
 
-  /** 串行请求 JSON：429 / 5xx / 网络错误按 retryDelaysMs 重试（优先 Retry-After）。 */
-  private requestJson(url: string, headers: Record<string, string> = { Accept: 'application/json' }): Promise<unknown> {
-    // 同一个只读 URL（含国家、分页、排序）正在排队或重试时，复用结果而不再占限流名额。
-    const pending = this.pendingRequests.get(url)
-    if (pending) return pending
-    const request = this.enqueue(async () => {
-      let lastError: Error = new Error('Apple API 请求失败')
-      for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
-        await this.waitForSlot()
-        let retryable = false
-        let retryAfterMs: number | null = null
-        try {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), this.timeoutMs)
-          try {
-            const response = await this.fetchImpl(url, {
-              method: 'GET',
-              headers,
-              signal: controller.signal,
-            })
-            if (response.ok) return (await response.json()) as unknown
-            retryable = response.status === 429 || response.status >= 500
-            retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
-            lastError = new Error(`Apple API 请求失败（HTTP ${response.status}）`)
-            ;(lastError as Error & { status?: number }).status = response.status
-            /* 吃掉错误响应体，避免 keep-alive 连接被未读 body 占住 */
-            await response.text().catch(() => '')
-          } finally {
-            clearTimeout(timer)
-          }
-        } catch (error) {
-          retryable = true
-          const message = error instanceof Error ? error.message : String(error)
-          lastError = new Error(`Apple API 网络请求失败：${message}`)
-        }
-        if (!retryable || attempt >= this.retryDelaysMs.length) throw lastError
-        const delayMs = retryAfterMs !== null ? retryAfterMs : this.retryDelaysMs[attempt]
-        if (delayMs > 0) await sleep(delayMs)
+  /** 同一 URL 和请求头只占一个名额；最后一位调用者取消时中断排队、退避或网络传输。 */
+  private requestJson(url: string, headers: Record<string, string> = { Accept: 'application/json' }, signal?: AbortSignal): Promise<unknown> {
+    signal?.throwIfAborted()
+    const key = JSON.stringify([url, headers])
+    let pending = this.pendingRequests.get(key)
+    if (!pending || pending.controller.signal.aborted) {
+      const controller = new AbortController()
+      const run = this.enqueue(() => this.fetchJson(url, headers, controller.signal)).finally(() => {
+        if (this.pendingRequests.get(key)?.controller === controller) this.pendingRequests.delete(key)
+      })
+      pending = { controller, run, consumers: 0 }
+      this.pendingRequests.set(key, pending)
+    }
+    const shared = pending
+    shared.consumers++
+    if (!signal) return shared.run
+    return new Promise((resolve, reject) => {
+      const abort = () => {
+        if (--shared.consumers === 0) shared.controller.abort()
+        reject(signal.reason)
       }
-      throw lastError
-    }).finally(() => this.pendingRequests.delete(url))
-    this.pendingRequests.set(url, request)
-    return request
+      signal.addEventListener('abort', abort, { once: true })
+      shared.run.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    })
+  }
+
+  /** 429 / 5xx / 网络错误按 retryDelaysMs 重试（优先 Retry-After）。 */
+  private async fetchJson(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+    let lastError: Error = new Error('Apple API 请求失败')
+    for (let attempt = 0; attempt <= this.retryDelaysMs.length; attempt += 1) {
+      await this.waitForSlot(signal)
+      signal.throwIfAborted()
+      let retryable = false
+      let retryAfterMs: number | null = null
+      try {
+        const response = await this.fetchImpl(url, {
+          method: 'GET',
+          headers,
+          credentials: 'omit',
+          redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+        })
+        if (response.ok) return (await response.json()) as unknown
+        retryable = response.status === 429 || response.status >= 500
+        retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
+        lastError = new Error(`Apple API 请求失败（HTTP ${response.status}）`)
+        ;(lastError as Error & { status?: number }).status = response.status
+        /* 吃掉错误响应体，避免 keep-alive 连接被未读 body 占住 */
+        await response.text().catch(() => '')
+      } catch (error) {
+        signal.throwIfAborted()
+        retryable = true
+        const message = error instanceof Error ? error.message : String(error)
+        lastError = new Error(`Apple API 网络请求失败：${message}`)
+      }
+      if (!retryable || attempt >= this.retryDelaysMs.length) throw lastError
+      const delayMs = retryAfterMs !== null ? retryAfterMs : this.retryDelaysMs[attempt]
+      if (delayMs > 0) await sleep(delayMs, undefined, { signal })
+    }
+    throw lastError
   }
 }

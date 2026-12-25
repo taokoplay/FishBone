@@ -1,0 +1,59 @@
+/* Inline field mapping inside the rule editor. Reuses the field table classes from editors.css. */
+
+.dr-inline-field-parser {
+  --dse-wash: color-mix(in srgb, var(--ink) 3.5%, var(--surface));
+  --dse-side: color-mix(in srgb, var(--ink-2) 63%, var(--muted));
+  --dse-border: color-mix(in srgb, var(--ink) 14%, var(--surface));
+  --dse-accent: var(--syntax-key);
+  --dse-mono: Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.5;
+  color: var(--ink); min-width: 0; container-type: inline-size;
+}
+.dr-inline-field-parser .dr-bar strong { font-size: 12px; }
+.dr-inline-field-parser .dr-btn[data-active="true"] { background: var(--fill); color: var(--ink); }
+.dr-inline-field-parser .set-select[aria-expanded="true"] { background: var(--fill); color: var(--ink-2); }
+.dr-editor .dr-inline-field-parser label .set-select { height: 31px; padding: 0 6px 0 8px; }
+.dr-inline-field-parser .dse-root { margin: 10px 0 6px; }
+.dr-editor .dr-inline-field-parser .dse-root label { display: flex; flex-direction: row; align-items: center; gap: 14px; flex: 1 1 150px; white-space: nowrap; color: var(--dse-side); font-size: 12px; font-weight: 500; }
+.dr-editor .dr-inline-field-parser .dse-root label input { flex: 1; width: auto; }
+.dr-editor .dr-inline-field-parser .dse-required { flex-direction: row; }
+.dr-inline-field-parser .dse-section { margin-top: 0; padding-top: 0; border-top: 0; }
+.dr-inline-field-parser .dse-options { border-radius: 6px; }
+.dr-inline-field-parser .dse-move { flex: 0 0 100%; display: flex; gap: 6px; }
+.dr-inline-field-parser .dse-move .dr-btn { height: 26px; padding-inline: 8px; }
+.dr-inline-field-parser .dse-columns { margin-bottom: 2px; }
+.drf-status { padding-top: 11px; color: var(--dse-side); font-size: 12px; }
+.drf-error { display: flex; align-items: flex-start; gap: 7px; padding-top: 11px; color: var(--danger); line-height: 1.65; }
+.drf-error > svg { flex: none; margin-top: 2px; }
+.drf-error .dse-link { margin-left: 6px; }
+.drf-scope { min-width: 0; }
+.drf-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.drf-main { min-width: 0; }
+.drf-preview { min-width: 0; padding-left: 18px; border-left: 1px solid var(--line); }
+.drf-preview .dse-result-bar { min-height: 30px; }
+.drf-preview .dse-result-bar strong { font-size: 12px; }
+.drf-preview .dse-hit { grid-template-columns: minmax(70px, .8fr) minmax(0, 1.5fr); gap: 8px; }
+.drf-preview .dse-hit span:last-child { overflow-wrap: anywhere; }
+.drf-preview-empty { min-height: 110px; display: flex; align-items: center; justify-content: center; padding: 16px; border: 1px dashed var(--dse-border); border-radius: 8px; color: var(--dse-side); text-align: center; }
+
+/* The rule editor's scroll container: top settings scroll together with the inline field mapping. */
+.dr-editor .dr-tab-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.dr-editor .dr-tab-scroll > .dr-split { flex: none; grid-template-rows: auto; min-height: 0; }
+.dr-editor .dr-tab-scroll .dr-pane { overflow: visible; }
+.dr-inline-field-section { padding: 18px 23px 24px; border-top: 1px solid var(--line); }
+.dr-inline-field-head { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; color: var(--ink); }
+.dr-inline-field-head strong { font-size: 13px; }
+.dr-inline-field-head .dr-count { margin-left: 1px; }
+.dr-inline-field-section .dr-request-hint { margin: 0 0 10px; }
+.dr-inline-field-section .dr-inline-field-parser { border: 1px solid var(--dr-line, var(--line)); border-radius: 9px; padding: 12px 14px 14px; background: var(--surface); }
+.dr-inline-field-section .dr-inline-field-parser .dse-bar strong, .dr-inline-field-section .dr-inline-field-parser .dr-bar strong { font-size: 12px; }
+
+@container (max-width: 980px) {
+  .drf-grid { grid-template-columns: minmax(0, 1fr); }
+  .drf-preview { padding-left: 0; padding-top: 12px; border-left: 0; border-top: 1px solid var(--line); }
+}
+@container (max-width: 760px) {
+  .dr-inline-field-parser .dse-map { gap: 6px; grid-template-columns: minmax(82px, 1fr) minmax(90px, 1.35fr) 80px 84px minmax(62px, .85fr) 26px; }
+}
+.dr-editor .dr-inline-field-section .dse input:not([type=checkbox]), .dr-editor .dr-inline-field-section .dse select { height: 31px; }
+.dr-editor .dr-inline-field-section .dse-names input:not([type=checkbox]) { height: 22px; padding: 1px 5px; }

@@ -1,0 +1,244 @@
+import { discoveryUid, type DiscoveryCategory, type DiscoveryItem, type DiscoveryParser,
+  type DiscoveryQuery, type DiscoveryRequest, type DiscoveryResult, type DiscoveryRule, type DiscoveryTab } from '../../shared/discovery'
+import { matchLink, parseResponse, readMapped } from '../../shared/discovery-engine'
+import { checkData, decode, sensitive } from '../../shared/discovery-parser'
+import { planRuleRequest, ruleOperation } from '../../shared/discovery-runtime'
+import { paramVariables, resolveDiscoveryParams } from '../../shared/discovery-params'
+import { checkGithubRequest, githubDetail, githubItem, githubPayload } from './github'
+import { publicJson, publicTarget } from './public-http'
+import type { ResolvedDiscoveryAccount } from './accounts'
+
+type Row = Record<string, unknown>
+interface Online {
+  target: URL; request: DiscoveryRequest; parser: DiscoveryParser; page: number; size: number; remaining: number
+  tab?: DiscoveryTab; category?: DiscoveryCategory; repo?: string; repoId?: string; lookupId?: string
+  linkVars: Record<string, string>; authenticated: boolean
+}
+
+function lookupVars(rule: DiscoveryRule, input: string) {
+  const vars = matchLink(rule, input)
+  if (!vars?.id) throw new Error('链接与站点规则不匹配')
+  if (rule.id === 'github') {
+    const link = new URL(input.includes('://') ? input : `https://${input}`)
+    const path = link.pathname.replace(/\/$/, '').replace(/\.git$/i, '')
+    if (!['github.com', 'www.github.com'].includes(link.hostname) || path !== `/${vars.owner}/${vars.repo}` ||
+        vars.id !== `${vars.owner}/${vars.repo}`) throw new Error('请使用 GitHub 公开仓库链接')
+  }
+  return vars
+}
+
+// Build a clean web link from the configured pattern, without tracking parameters or access tokens.
+function itemUrl(rule: DiscoveryRule, id: string, values: Row = {}) {
+  const [owner, repo] = id.split('/')
+  const vars: Row = { owner, repo, ...values, id }
+  for (const pattern of rule.linkPatterns) {
+    let missing = false
+    const link = pattern.replace(/\{(\w+)\}/g, (_, key: string) => {
+      const value = vars[key]
+      if (typeof value !== 'string' && typeof value !== 'number') missing = true
+      return encodeURIComponent(String(value))
+    })
+    if (missing) continue
+    const href = link.startsWith('/') ? `https://${rule.domain}${link}` : link
+    if (matchLink(rule, href)?.id === id) return href
+  }
+  throw new Error('无法用对象 ID 生成站点链接，请检查链接规则')
+}
+
+// Only remote fields may be referenced as {detail.*}. Never pass the saved library object itself.
+const localFields = new Set(['note', 'tags', 'subscribed', 'groupIds', 'addedAt', 'updatedAt', 'appleSavedId', 'stats'])
+function publicDetail(item: DiscoveryItem) {
+  const detail = Object.fromEntries(Object.entries(item.raw ?? {}).filter(([key]) => !localFields.has(key)))
+  checkData(detail, 'sample')
+  return { id: item.id, detail }
+}
+
+function plan(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): Online | DiscoveryItem {
+  if (!rule.enabled || q.source !== rule.id) throw new Error('发现来源不可用')
+  const github = rule.id === 'github'
+  const lookup = q.kind === 'lookup' ? lookupVars(rule, q.url?.trim() || '') : undefined
+  const params = resolveDiscoveryParams(rule, q.params, q.country, lookup)
+  const linkVars = { ...lookup, ...paramVariables(params) }
+  const ctx = { ...q, rule, params }
+  const { tab, request, chart, independent, filter: category, limit: limitCap } = ruleOperation(ctx, q.kind)
+  if (rule.id === 'red' || rule.id === 'play' || !request?.path || request.method !== 'GET' ||
+      (request.auth && request.auth !== 'none') || request.credential) {
+    if (!lookup || github) throw new Error('仅支持已配置的匿名 GET 请求，此来源暂不可在线查询')
+    const { id } = lookup
+    return { uid: discoveryUid(rule.id, rule.type, id), id, src: rule.id, type: rule.type, title: id,
+      author: '', url: itemUrl(rule, id, linkVars), linkOnly: true }
+  }
+  if (Object.keys(request.headers ?? {}).length || Object.keys(request.body ?? {}).length) {
+    throw new Error('公开 GET 不允许自定义请求头或请求体')
+  }
+  const keyword = q.kind === 'search' ? q.keyword?.trim() : ''
+  if (q.kind === 'search' && !keyword) throw new Error('请输入搜索关键词')
+  if (github && !['link', 'none'].includes(request.pagination?.kind ?? 'none')) throw new Error('GitHub 仅支持 Link 分页')
+  const opaque = request.pagination?.kind === 'cursor'
+  const cursor = q.cursor ?? ''
+  if (typeof cursor !== 'string' || (cursor && !(opaque ? safeToken(cursor) : /^(?:[1-9]\d{0,2}|1000)$/.test(cursor)))) {
+    throw new Error('无效的分页游标')
+  }
+  const page = !opaque && cursor ? Number(cursor) : q.page ?? 1
+  const limit = q.limit ?? request.pagination?.size ?? limitCap ?? 20
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000 || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new Error('无效的页码或请求数量')
+  }
+  const size = Math.min(100, limit, limitCap ?? 100)
+  const remaining = limitCap ? limitCap - (page - 1) * size : Infinity
+  if (remaining <= 0) throw new Error('已超出榜单数量限制')
+  const vars: Row = { ...lookup, keyword, page, limit: size, offset: (page - 1) * size, cursor }
+  if (q.country && !lookup?.country) vars.country = q.country
+  if (tab) {
+    const item = q.item
+    if (!item || item.linkOnly || item.src !== rule.id || item.type !== rule.type || !item.id ||
+        item.uid !== discoveryUid(rule.id, rule.type, item.id)) throw new Error('详情对象与来源不匹配')
+    Object.assign(vars, github ? githubDetail(item) : publicDetail(item))
+  }
+  const built = planRuleRequest(ctx, q.kind, vars)
+  const { host, parser } = built
+  if (built.method !== 'GET' || built.body || Object.keys(built.headers).length) throw new Error('仅允许匿名 GET 请求')
+  const target = publicTarget(built.url, host)
+  for (const [key, value] of target.searchParams) {
+    if (sensitive(key) || /\{(?:credential|token|api[_-]?key|access[_-]?token)\}/i.test(decode(value))) {
+      throw new Error('请求不允许使用凭据')
+    }
+  }
+  const repo = github ? (lookup?.id ?? (tab ? q.item?.title : undefined)) : undefined
+  if (github) {
+    if (category?.field === 'lang' && category.value) {
+      const lang = category.value.includes(' ') ? `"${category.value}"` : category.value
+      target.searchParams.set('q', `${target.searchParams.get('q') ?? ''} language:${lang}`.trim())
+    }
+    checkGithubRequest(target, repo, tab, authenticated)
+  } else if (target.hostname === 'api.github.com') throw new Error('请使用内置 GitHub 来源')
+  const searchChart = github && !repo && !independent && !chart?.requiresAccount
+  return { target, request, parser: searchChart ? { ...parser, root: 'items' } : parser, page, size,
+    remaining, tab, category, repo, repoId: tab && github ? q.item?.id : undefined, lookupId: lookup?.id, linkVars, authenticated }
+}
+
+/** Preflight only: use exactly the same block, variables and target as the subsequent query. */
+export function discoveryRequestHost(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): string | null {
+  const request = plan(rule, q, authenticated)
+  return 'target' in request ? request.target.hostname : null
+}
+
+function safeToken(value: string) { return /^[a-z0-9_.+=-]{1,512}$/i.test(value) }
+
+// The Link URL is never fetched. Accept only a one-page increment on the same resource.
+function linkPage(header: string | null, plan: Online): string | undefined {
+  const candidate = /<([^<>]+)>\s*;\s*rel=(?:"next"|next)(?=\s*[,;]|\s*$)/i.exec(header ?? '')?.[1]
+  if (!candidate) return
+  const { target, repoId, page, request } = plan
+  const key = request.pagination?.pageKey || 'page'
+  let next: URL
+  try { next = publicTarget(candidate, target.hostname) } catch { return }
+  if (next.pathname !== target.pathname) {
+    // GitHub may emit the numeric repository path instead of /repos/owner/name.
+    const suffix = target.pathname.split('/').at(-1)
+    if (!repoId || next.pathname !== `/repositories/${repoId}/${suffix}`) return
+  }
+  const number = String(page + 1)
+  if (next.searchParams.getAll(key).length !== 1 || next.searchParams.get(key) !== number) return
+  for (const [k, v] of next.searchParams) {
+    if (k !== key && (target.searchParams.get(k) !== v || next.searchParams.getAll(k).length !== 1)) return
+  }
+  return number
+}
+
+function nextPage(plan: Online, data: unknown, headers: Headers, total: number): string | undefined {
+  const { request, page, size, remaining, target } = plan
+  const p = request.pagination
+  if (!p || p.kind === 'none' || page >= 1000 || remaining <= size) return
+  if (p.kind === 'link') return linkPage(headers.get('link'), plan)
+  const next = p.nextPath ? readMapped(data, p.nextPath) : undefined
+  if (p.kind === 'cursor') {
+    if (typeof next !== 'string' && typeof next !== 'number') return
+    const cursor = String(next)
+    return safeToken(cursor) && cursor !== target.searchParams.get(p.pageKey || 'cursor') ? cursor : undefined
+  }
+  const more = p.nextPath ? (typeof next === 'boolean' ? next : Number(next) > (p.kind === 'offset' ? page * size : page)) : total >= size
+  return more ? String(page + 1) : undefined
+}
+
+function display(value: unknown, max = 512) {
+  if (value == null) return ''
+  return (typeof value === 'object' ? JSON.stringify(value) : String(value)).trim().slice(0, max)
+}
+
+const itemKeys = new Set(['id', 'title', 'author', 'url', 'description', 'metric', 'lang', 'category', 'version'])
+function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): DiscoveryItem {
+  let item: DiscoveryItem
+  if (rule.id === 'github') {
+    item = githubItem(raw, plan.authenticated)
+  } else {
+    const id = row.id ?? plan.lookupId
+    if ((typeof id !== 'string' && !Number.isSafeInteger(id)) || !String(id).trim() || String(id).length > 512 ||
+        typeof row.title !== 'string' || !row.title.trim()) throw new Error('站点结果缺少有效的 ID 或标题')
+    if (plan.lookupId && plan.lookupId !== String(id)) throw new Error('返回的对象与输入链接不一致')
+    checkData(raw, 'sample')
+    item = { uid: discoveryUid(rule.id, rule.type, String(id)), id: String(id), src: rule.id, type: rule.type,
+      title: display(row.title), author: display(row.author), url: itemUrl(rule, String(id), { ...row, ...plan.linkVars }), raw }
+  }
+  for (const key of ['metric', 'description', 'lang', 'category', 'version'] as const) {
+    if (row[key] != null) item[key] = display(row[key], key === 'description' && rule.id !== 'github' ? 8192 : 512)
+  }
+  const extra = plan.parser.fields.filter(f => !itemKeys.has(f.key) && row[f.key] != null)
+    .map(f => ({ key: f.key, label: f.label || f.key, value: display(row[f.key], 2048) }))
+  if (extra.length) item.extra = extra
+  return item
+}
+
+export function accountRequestHeaders(rule: DiscoveryRule, target: URL, account?: ResolvedDiscoveryAccount): Record<string, string> {
+  if (!account) return {}
+  if (/[\r\n]/.test(account.credential)) throw new Error('账号凭据格式无效')
+  if (account.kind === 'token') return { Authorization: `Bearer ${account.credential}` }
+  const allowed = rule.auth?.cookieDomains?.length ? rule.auth.cookieDomains : [rule.apiDomain, rule.domain]
+  if (!allowed.some(host => host.toLowerCase() === target.hostname.toLowerCase())) throw new Error('账号 Cookie 不能发送到当前请求域名')
+  return { Cookie: account.credential }
+}
+
+export async function queryDiscovery(rule: DiscoveryRule, q: DiscoveryQuery, signal: AbortSignal, fetchImpl?: typeof fetch, account?: ResolvedDiscoveryAccount): Promise<DiscoveryResult> {
+  if (signal.aborted) throw new DOMException('请求已取消', 'AbortError')
+  const request = plan(rule, q, Boolean(account))
+  if (!('target' in request)) return { items: [request] }
+  const accountHeaders = accountRequestHeaders(rule, request.target, account)
+  const { data, headers } = await publicJson(request.target, signal, fetchImpl, accountHeaders)
+  const payload = rule.id === 'github' ? githubPayload(data, request.repo, request.tab, request.authenticated) : { data, filtered: 0 }
+  const parsed = parseResponse(request.parser, payload.data)
+  const next = nextPage(request, data, headers, parsed.total + payload.filtered)
+  let filtered = payload.filtered + parsed.filtered + parsed.duplicates
+  if (request.tab) return { items: [], rows: parsed.output, next, filtered }
+  const root = readMapped(payload.data, request.parser.root)
+  const records = Array.isArray(root) ? root : [root]
+  const items = new Map<string, DiscoveryItem>()
+  const { category } = request
+  for (const [i, row] of parsed.output.entries()) {
+    const raw = records[parsed.sourceIndexes[i]]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('站点结果不是有效的对象')
+    const item = normalizeItem(rule, request, row, raw)
+    if (items.has(item.uid)) { filtered++; continue }
+    items.set(item.uid, item)
+  }
+  if (request.lookupId && items.size !== 1) throw new Error('链接未匹配到唯一的站点对象')
+  const result = filterCategory(rule, [...items.values()], request.request, category)
+  filtered += items.size - result.length
+  return { items: result.slice(0, request.remaining), next, filtered }
+}
+
+export function filterCategory(rule: DiscoveryRule, result: DiscoveryItem[], request: DiscoveryRequest, category?: DiscoveryCategory) {
+  const serverFilter = (rule.id === 'github' && category?.field === 'lang') ||
+    JSON.stringify([request.path, request.query]).includes('{category}')
+  if (category && (!serverFilter || category.parser)) {
+    const match = (value: unknown) => rule.id === 'apple' ? display(value).toLowerCase() === category.value.toLowerCase() : display(value).toLowerCase().includes(category.value.toLowerCase())
+    if (category.parser) {
+      const input = { items: result.map(item => ({ ...item.raw, ...item })) }
+      const matches = parseResponse(category.parser, input)
+      const root = readMapped(input, category.parser.root)
+      const rows = Array.isArray(root) ? root : [root]
+      const selected = new Set(matches.output.flatMap((row, i) => match(row.match) ? [rows[matches.sourceIndexes[i]]?.uid] : []))
+      result = result.filter(item => selected.has(item.uid))
+    } else result = result.filter(item => match(readMapped(item, category.field) ?? readMapped(item.raw, category.field)))
+  }
+  return result
+}

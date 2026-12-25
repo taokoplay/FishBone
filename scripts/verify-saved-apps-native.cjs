@@ -76,13 +76,21 @@ const APPS = {
     description: 'Echo Todo — a minimal todo app used for sorting and filter assertions.',
     releaseNotes: 'Initial release.',
   },
+  // 可在商店中搜索和查询，但不属于任何榜单或摄影分类。
+  f: {
+    appleId: '1000000006', bundleId: 'com.fixture.mindful-journal', name: '用心日记', developer: 'Mindful Studio',
+    names: { jp: '用心日記', de: '用心 Tagebuch' }, genre: 'Lifestyle', rating: 4.8, ratingCount: 1280, price: 0,
+    priceText: { default: 'Free', jp: '無料', de: 'Gratis' }, version: '2.1.0', releaseDate: '2025-01-20',
+    updatedAt: '2026-12-19', sizeBytes: 15000000, minOS: '17.0', age: '4+', hue: 354,
+    description: '记录每日心情与生活片段。', releaseNotes: '新增心情日历。',
+  },
 }
 const APP_KEYS = Object.keys(APPS)
 
-/** 每个国家可售的 App（顺序即免费榜顺序）。 */
+/** 每个国家可售的 App，范围可大于任一排行榜。 */
 const AVAIL = {
-  us: ['a', 'b', 'c', 'e'], cn: ['d', 'b', 'e'], jp: ['a', 'b', 'c', 'e'], kr: ['a', 'b', 'e'],
-  gb: ['a', 'b', 'c', 'e'], de: ['a', 'b', 'c', 'e'], fr: ['a', 'b', 'e'], ca: ['a', 'b', 'e'],
+  us: ['a', 'b', 'c', 'e', 'f'], cn: ['d', 'b', 'e'], jp: ['a', 'b', 'c', 'e', 'f'], kr: ['a', 'b', 'e'],
+  gb: ['a', 'b', 'c', 'e'], de: ['a', 'b', 'c', 'e', 'f'], fr: ['a', 'b', 'e'], ca: ['a', 'b', 'e'],
   au: ['a', 'b', 'e'], sg: ['a', 'b', 'e'], hk: ['a', 'b', 'e'], tw: ['a', 'b', 'e'], in: ['a', 'b', 'e'],
 }
 function availFor(country) { return AVAIL[country] || ['a', 'b'] }
@@ -166,6 +174,7 @@ function legacyEntry(key, country) {
 }
 
 const fetchLog = []
+const delayedJapanSearch = Promise.withResolvers()
 function jsonResponse(payload) {
   return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } })
 }
@@ -199,14 +208,17 @@ globalThis.fetch = async (input) => {
   const url = new URL(String(input))
   if (url.hostname === 'is1-ssl.mzstatic.com') {
     fetchLog.push({ kind: 'image', path: url.pathname })
-    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xL5kAAAAASUVORK5CYII=', 'base64')
+    const bytes = Buffer.from(url.pathname.endsWith('/icon.png')
+      ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4Oo8bAAQqAZ9sWGBkAAAAAElFTkSuQmCC'
+      : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xL5kAAAAASUVORK5CYII=', 'base64')
     return new Response(bytes, { headers: { 'content-type': 'image/png' } })
   }
   const country = (url.searchParams.get('country') || '').toLowerCase()
+  const lang = url.searchParams.get('lang')
   if (url.hostname === 'rss.marketingtools.apple.com') {
     const m = /^\/api\/v2\/([a-z]{2})\/apps\/(top-free|top-paid)\/100\/apps\.json$/.exec(url.pathname)
     if (!m) return new Response('not found', { status: 404 })
-    fetchLog.push({ kind: 'chart', chart: m[2], country: m[1] })
+    fetchLog.push({ kind: 'chart', chart: m[2], country: m[1], lang })
     return jsonResponse({ feed: { results: chartIds(m[1], m[2]).map((k) => feedEntry(k, m[1])) } })
   }
   if (url.hostname === 'itunes.apple.com') {
@@ -223,8 +235,10 @@ globalThis.fetch = async (input) => {
       return jsonResponse({ resultCount: results.length, results })
     }
     if (url.pathname === '/search') {
-      const term = (url.searchParams.get('term') || '').trim().toLowerCase()
-      fetchLog.push({ kind: 'search', country, term })
+      const keyword = url.searchParams.get('term') || ''
+      fetchLog.push({ kind: 'search', country, term: keyword, lang })
+      if (country === 'jp' && keyword === '用心') await delayedJapanSearch.promise
+      const term = keyword.trim().toLowerCase()
       const results = availFor(country).filter((k) => {
         const app = APPS[k]
         return !term || (localName(k, country) + ' ' + app.developer + ' ' + app.bundleId).toLowerCase().includes(term)
@@ -332,13 +346,28 @@ async function until(label, read, ms = 20000) {
     return list.length > 0 && list.every((item) => !item.syncing)
   }, 30000)
 
-  /* 1) 进入 收藏 → 项目收藏 */
-  await until('app nav', () => ui('!!document.querySelector(".fn-collections")'))
-  await click('.fn-collections')
-  await until('collections rail', () => ui('!!document.querySelector(".collections-rail")'))
-  await click('.collections-view-bar .kb-vault-switch')
-  await until('view menu', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some((n) => n.innerText.includes("项目收藏"))'))
-  await ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].find((n) => n.innerText.includes("项目收藏")).click()')
+  const openSavedApps = async () => {
+    if (!(await ui('!!document.querySelector(".fn-collections.active")'))) await click('.fn-collections')
+    await until('collections rail', () => ui('!!document.querySelector(".collections-rail")'))
+    if (!(await ui('!!document.querySelector(".sa-saved-page")'))) {
+      await click('.collections-view-bar .kb-vault-switch')
+      await until('view menu', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some((n) => n.innerText.includes("项目收藏"))'))
+      await ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].find((n) => n.innerText.includes("项目收藏")).click()')
+    }
+    await until('saved apps page', () => ui('!!document.querySelector(".sa-saved-page")'))
+  }
+  const openAppleRankings = async () => {
+    if (!(await ui('!!document.querySelector(".fn-discovery.active")'))) await click('.fn-discovery')
+    await until('app store source nav', () => ui('!!document.querySelector(' + JSON.stringify('.db-nav[title="App Store"]') + ')'))
+    await click('.db-nav[title="App Store"]')
+    await until('apple ranking root', () => ui('!!document.querySelector(".sa-root .sa-rank-row, .sa-root .sa-skel-row")'))
+  }
+
+  /* 1) 进入 发现 → App Store 排行榜（来源页没有在线浏览/我的收藏标签） */
+  await until('app nav', () => ui('!!document.querySelector(".fn-discovery")'))
+  await click('.fn-discovery')
+  await until('app store source nav', () => ui('!!document.querySelector(' + JSON.stringify('.db-nav[title="App Store"]') + ')'))
+  await click('.db-nav[title="App Store"]')
   await until('saved apps root', () => ui('!!document.querySelector(".sa-root")'))
   await until('us chart rows', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'), 30000)
   const rankNames = await ui('[...document.querySelectorAll(".sa-rank-row:not(.sa-skel-row) .sa-rank-name")].map((n) => n.innerText)')
@@ -347,31 +376,35 @@ async function until(label, read, ms = 20000) {
   await shot('01-ranking-us-free')
   console.log('PASS 排行榜：US 免费榜 4 条（RSS + 同国 lookup 补齐）')
 
-  /* 本榜内搜索：名称 / 分类 / 无结果 / 清除 / 筛选下全选 */
-  await setInput('.sa-rank-search-box input', 'beta')
-  await until('chart search beta', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 1'))
-  assert.equal(await text('.sa-rank-row:not(.sa-skel-row) .sa-rank-name'), 'Beta Chat')
-  assert.match(await text('.sa-list-summary'), /找到 1 \/ 4 个/)
-  await setInput('.sa-rank-search-box input', '效率')
-  await until('chart search genre', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 2'))
-  assert.deepEqual(await ui('[...document.querySelectorAll(".sa-rank-row:not(.sa-skel-row) .sa-rank-name")].map((n) => n.innerText)'), ['Alpha Notes', 'Echo Todo'])
-  await setInput('.sa-rank-search-box input', 'zzz')
-  await until('chart search empty', () => ui('!!document.querySelector(".sa-search-empty")'))
-  assert.match(await text('.sa-search-empty'), /本榜没有匹配的 App/)
-  assert.match(await text('.sa-list-summary'), /找到 0 \/ 4 个/)
+  /* 全站搜索：核对经主进程发出的 /search，不把已载入的榜单当成候选集。 */
+  const rankInput = '.sa-rank-search-box input'
+  const rankTitle = '.sa-rank-row:not(.sa-skel-row) .sa-rank-name'
+  const expectSearch = async (since, country, term, lang = null) => {
+    const call = await until(`search request ${country}:${term}`, () => fetchLog.slice(since).find(r => r.kind === 'search'))
+    assert.deepEqual(call, { kind: 'search', country, term, lang })
+  }
+  const searchStore = async (term, country, lang) => {
+    const since = fetchLog.length
+    await setInput(rankInput, term)
+    await expectSearch(since, country, term, lang)
+  }
+  await searchStore('beta', 'us')
+  await until('store search beta', async () => await text(rankTitle) === 'Beta Chat')
+  await searchStore('zzz', 'us')
+  await until('store search empty', () => ui('!!document.querySelector(".sa-search-empty")'))
+  assert.doesNotMatch(await text('.sa-search-empty'), /本榜/)
+  assert.equal(await text(rankTitle), '')
   await shot('01b-ranking-search-empty')
   await click('.sa-search-clear')
-  await until('chart search cleared', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'))
-  await setInput('.sa-rank-search-box input', 'alpha')
-  await until('chart search alpha', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 1'))
+  await until('search cleared', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'))
+  await searchStore('alpha', 'us')
+  await until('store search alpha', async () => await text(rankTitle) === 'Alpha Notes')
   await click('.sa-check-line')
-  await until('filtered select all', () => ui('document.querySelector(".sa-selection-bar")?.innerText.includes("已选 1 个")'))
-  await click('.sa-search-clear')
-  await until('search cleared keeps selection', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4 && document.querySelector(".sa-selection-bar")?.innerText.includes("已选 1 个")'))
-  await clickText('.sa-selection-bar .sa-btn-ghost', '取消')
-  await until('selection cleared after search test', () => ui('!document.querySelector(".sa-selection-bar")'))
+  await until('select all search results', () => ui('document.querySelector(".sa-selection-bar")?.innerText.includes("已选 1 个")'))
   await shot('01c-ranking-search')
-  console.log('PASS 排行榜搜索：名称 / 分类 / 无结果空态 / 清除 / 筛选下全选')
+  await click('.sa-search-clear')
+  await until('search selection reset', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4 && !document.querySelector(".sa-selection-bar")'))
+  console.log('PASS 全站搜索：名称 / 无结果空态 / 搜索结果全选 / 清除后重置选择')
 
   /* 全选 / 取消全选 */
   await click('.sa-check-line')
@@ -387,6 +420,23 @@ async function until(label, read, ms = 20000) {
   await until('paid rows', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 1'))
   assert.equal(await text('.sa-rank-row:not(.sa-skel-row) .sa-rank-name'), 'Gamma Photos')
   assert.equal(await text('.sa-rank-row:not(.sa-skel-row) .sa-rank-price'), '$2.99')
+
+  const activeCategory = '.apple-categories button[aria-pressed=true]'
+  await clickText('.apple-categories button', '摄影与录像')
+  await until('paid photo category', async () => await text(activeCategory) === '摄影与录像' && await text(rankTitle) === 'Gamma Photos')
+  await searchStore('用心', 'us')
+  await until('app outside chart and category', async () => await text(rankTitle) === APPS.f.name)
+  assert.equal(await ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length'), 1)
+  assert.equal(await ui('!!document.querySelector(".sa-rank-no, .apple-categories")'), false, '搜索结果不显示虚假名次或榜单分类')
+  await shot('103-discovery-rule-online-search')
+  await click('.sa-search-clear')
+  await until('restore US paid photo chart', async () => await text(rankTitle) === 'Gamma Photos' && await text(activeCategory) === '摄影与录像')
+  assert.equal(await text('.sa-chart-tab[aria-selected=true]'), '付费榜')
+  assert.equal(await text('.sa-rank-row:not(.sa-skel-row) .sa-rank-no'), '1')
+  assert.match(await text('.sa-ctrl-country'), /美国/)
+  await clickText('.apple-categories button', '全部分类')
+  console.log('PASS 美区付费榜 / 摄影与录像：用心 → 榜外应用、无名次 → 清空恢复原榜和分类')
+
   await clickText('.sa-chart-tab', '免费榜')
   await until('free rows back', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'))
   await click('.sa-ctrl-country')
@@ -416,7 +466,7 @@ async function until(label, read, ms = 20000) {
   console.log('PASS 收藏：多选收藏所选 + 来源国与 6 个常用市场抓取 + 未上架快照')
 
   /* 4) 我的收藏 + 详情：概览 / 多国对比 / 拉取常用市场 / 添加国家 / 标签备注 */
-  await clickText('.sa-side-nav', '全部收藏')
+  await openSavedApps()
   await until('saved rows 1', () => ui('document.querySelectorAll(".sa-saved-row:not(.sa-skel-row)").length === 1'))
   assert.equal(await text('.sa-saved-row:not(.sa-skel-row) .sa-saved-name'), 'Delta Mail')
   assert.match(await text('.sa-saved-row:not(.sa-skel-row) .sa-saved-meta'), /已抓取 1 国/)
@@ -551,7 +601,7 @@ async function until(label, read, ms = 20000) {
   await until('translation no longer busy', () => ui('!!document.querySelector(".sa-drawer-foot button[aria-pressed=true][aria-busy=false]")'))
   console.log('PASS 版本：12 条历史 / 展开说明 / 计数提示')
 
-  await click('.sa-drawer-bar .sa-icon-btn')
+await click('.sa-drawer-bar .sa-icon-btn:not(.sa-edit-tabs)')
   await until('drawer closed', () => ui('!document.querySelector(".sa-drawer")'))
   console.log('PASS 详情：标签与备注自动保存')
 
@@ -576,7 +626,8 @@ async function until(label, read, ms = 20000) {
   await clickText('.sa-import-foot .sa-btn-primary', '收藏 3 个 App')
   await until('saved count 4', async () => (await savedList()).length === 4, 20000)
   await waitAllSynced('after link import')
-  assert.match(await text('.sa-page-title'), /我的收藏/)
+  assert.match(await text('.sa-saved-page .sa-page-title'), /App Store/)
+  assert.equal(await ui('!!document.querySelector(".source-views, .apple-views")'), false, 'saved project view has no view tabs')
   await shot('08-saved-after-link-import')
   console.log('PASS 链接导入：示例校验、预览统计、确认导入 3 个 App')
 
@@ -642,7 +693,7 @@ async function until(label, read, ms = 20000) {
   await ui('[...document.querySelectorAll(".sa-compare-table tbody tr")].find((n) => n.innerText.includes("日本"))?.click()')
   await until('switched to JP overview', () => ui('document.querySelector(".sa-detail-name")?.innerText === "ベータチャット"'))
   console.log('PASS 多国对比：6 国本地化名称、点行切国家概览')
-  await click('.sa-drawer-bar .sa-icon-btn')
+  await click('.sa-drawer-bar .sa-icon-btn:not(.sa-edit-tabs)')
   await until('drawer closed 2', () => ui('!document.querySelector(".sa-drawer")'))
   await setInput('.sa-search-box input', '')
   await until('all rows again', () => ui('document.querySelectorAll(".sa-saved-row:not(.sa-skel-row)").length === 5'))
@@ -660,7 +711,7 @@ async function until(label, read, ms = 20000) {
   console.log('PASS 移除收藏：确认弹窗、列表与数据库同步删除')
 
   /* 9.5) 未收藏行 → previewApp 预览 → 收藏 → 切到正式详情 */
-  await clickText('.sa-side-nav', '各国排行榜')
+  await openAppleRankings()
   await until('cn chart back', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 3'), 30000)
   await ui('document.querySelector(".sa-rank-row:not(.sa-skel-row)").click()')
   await until('preview drawer', () => ui('!!document.querySelector(".sa-drawer .sa-preview-hint")'), 15000)
@@ -671,7 +722,7 @@ async function until(label, read, ms = 20000) {
   await until('drawer switched to saved detail', () => ui('!!document.querySelector(".sa-drawer .sa-badge-ok")'), 15000)
   await waitAllSynced('after preview save')
   await shot('14-preview-saved')
-  await click('.sa-drawer-bar .sa-icon-btn')
+  await click('.sa-drawer-bar .sa-icon-btn:not(.sa-edit-tabs)')
   await until('drawer closed 3', () => ui('!document.querySelector(".sa-drawer")'))
   console.log('PASS 未收藏预览：previewApp → 收藏 → 切正式详情并同步')
 
@@ -686,19 +737,164 @@ async function until(label, read, ms = 20000) {
 
   /* 11) 刷新窗口后数据仍在（SQLite 持久化） */
   main.reload()
-  await until('reloaded window', () => ui('!!document.querySelector(".fn-collections")'), 20000)
-  await click('.fn-collections')
-  await until('rail after reload', () => ui('!!document.querySelector(".collections-rail")'))
-  await click('.collections-view-bar .kb-vault-switch')
-  await until('menu after reload', () => ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].some((n) => n.innerText.includes("项目收藏"))'))
-  await ui('[...document.querySelectorAll(".dropdown-menu .menu-item")].find((n) => n.innerText.includes("项目收藏")).click()')
+  await until('discovery nav', () => ui('!!document.querySelector(".fn-discovery")'), 20000)
+  await click('.fn-discovery')
+  await click('.db-nav[title="App Store"]')
   await until('root after reload', () => ui('!!document.querySelector(".sa-root")'))
   await until('saved count persisted 5', async () => (await savedList()).length === 5, 15000)
-  await clickText('.sa-side-nav', '全部收藏')
+  await openSavedApps()
   await until('saved rows persisted 5', () => ui('document.querySelectorAll(".sa-saved-row:not(.sa-skel-row)").length === 5'))
   console.log('PASS 重启窗口后收藏仍在（SQLite 持久化）')
   assert.ok(translationCalls() <= atTabSwitch + 2, '离开评价后，除已提交的两段外不应再翻译旧页面')
   console.log('PASS 翻译：首卡增量展示、翻译中关闭、切页停止追加请求')
+
+  // Test a reduced rule, not only the built-in storefront list.
+  await openAppleRankings()
+  await click('.sa-ctrl-country')
+  await until('all configured storefronts', () => ui('document.querySelectorAll(".sa-country-item").length === 175'))
+  const codes = () => ui('[...document.querySelectorAll(".sa-country-item-code")].map(n => n.innerText)')
+  assert.deepEqual((await codes()).slice(0, 6), ['US', 'CN', 'JP', 'KR', 'GB', 'DE'])
+  await shot('100-discovery-country-picker')
+  await click('.sa-ctrl-country')
+  const apple = await ui('window.desktopApi.discovery.state().then(s => s.rules.find(r => r.id === "apple"))')
+  const country = apple.params.find(p => p.name === 'country')
+  country.options = [{ value: 'jp', label: '日本' }, { value: 'de', label: '德国', pinned: true }]
+  country.default = 'jp'
+  country.persist = false
+  await ui(`window.desktopApi.discovery.mutate({ type: 'saveRule', rule: ${JSON.stringify(apple)} })`)
+  await until('restricted rule ignores old country', async () => (await text('.sa-ctrl-country')).includes('日本'))
+  await until('preference removed', () => ui('localStorage.getItem("fb.savedApps.country") === null'))
+  await click('.sa-ctrl-country')
+  await until('two choices', async () => (await codes()).length === 2)
+  assert.deepEqual(await codes(), ['DE', 'JP'])
+  await clickText('.sa-country-item', '德国')
+  await until('session-only country', async () => (await text('.sa-ctrl-country')).includes('德国'))
+  assert.equal(await ui('localStorage.getItem("fb.savedApps.country")'), null)
+  await click('.db-nav[title="全部收藏"]')
+  await until('unmount rankings', () => ui('!document.querySelector(".sa-ctrl-country")'))
+  await click('.db-nav[title="App Store"]')
+  await until('default restored on revisit', async () => (await text('.sa-ctrl-country')).includes('日本'))
+  console.log('PASS 查询参数：地区默认值、置顶顺序、限定范围与关闭记忆')
+
+  /* 12) 请求串行：先切区再放行日本请求，观察首条结果，防止旧地区闪现。 */
+  await searchStore('用心', 'jp')
+  const switchedAt = fetchLog.length
+  await click('.sa-ctrl-country')
+  await until('country options during search', async () => (await codes()).length === 2)
+  await clickText('.sa-country-item', '德国')
+  await until('switch while searching', async () => (await text('.sa-ctrl-country')).includes('德国'))
+  assert.equal(await ui('document.querySelector(".sa-rank-search-box input").value'), '用心')
+  const firstResult = ui(`new Promise(resolve => {
+    const finish = name => { clearTimeout(timer); observer.disconnect(); resolve(name) }
+    const checkResult = () => {
+      const name = document.querySelector(${JSON.stringify(rankTitle)})?.innerText
+      if (name) finish(name)
+    }
+    const observer = new MutationObserver(checkResult)
+    const timer = setTimeout(() => finish(''), 20000)
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+    checkResult()
+  })`)
+  delayedJapanSearch.resolve()
+  await expectSearch(switchedAt, 'de', '用心')
+  assert.equal(await firstResult, localName('f', 'de'), '日本慢响应不能覆盖德国搜索')
+  console.log('PASS 在线搜索切区：保留关键词，忽略日本慢响应，展示德国结果')
+
+  /* 13) 直接更新规则，当前页面与导入弹窗应使用同一请求和映射。 */
+  const changed = structuredClone(apple)
+  changed.searchRequest.query.lang = 'zh_cn'
+  changed.parser.fields.find(field => field.key === 'title').path = 'sellerName'
+  changed.charts.find(chart => chart.mode === 'free').request.query.lang = 'de_de'
+  const changedAt = fetchLog.length
+  await ui(`window.desktopApi.discovery.mutate({ type: 'saveRule', rule: ${JSON.stringify(changed)} })`)
+  await expectSearch(changedAt, 'de', '用心', 'zh_cn')
+  await until('live search title follows parser', async () => await text(rankTitle) === APPS.f.developer)
+
+  await click('.sa-page-actions .sa-btn-primary')
+  await until('search import tab', () => ui('document.querySelectorAll(".sa-import-tab").length === 2'))
+  await clickText('.sa-import-tab', '搜索 App Store')
+  await until('rule-based search import', () => ui('!!document.querySelector(".sa-search-input-wrap input")'))
+  // 换一个能命中同一应用的词，避免复用排行榜搜索缓存。
+  const importAt = fetchLog.length
+  await setInput('.sa-search-input-wrap input', 'tagebuch')
+  await expectSearch(importAt, 'de', 'tagebuch', 'zh_cn')
+  await until('import title follows parser', async () => await text('.sa-result-row .sa-rs-name') === APPS.f.developer)
+  await click('.sa-import-foot .sa-btn:not(.sa-btn-primary)')
+  await until('rule-based import closed', () => ui('!document.querySelector(".sa-import-modal")'))
+
+  await click('.sa-search-clear')
+  await until('chart uses changed request', () => fetchLog.slice(changedAt).some(r =>
+    r.kind === 'chart' && r.country === 'de' && r.chart === 'top-free' && r.lang === 'de_de'))
+  await until('changed chart loaded', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'))
+  // 原规则尚未搜过开发者；回退后必须用原请求重新查询。
+  await searchStore('mindful', 'de', 'zh_cn')
+  await until('changed rule still active', async () => await text(rankTitle) === APPS.f.developer)
+  const rollbackAt = fetchLog.length
+  await ui(`window.desktopApi.discovery.mutate({ type: 'rollbackRule', id: 'apple' })`)
+  await expectSearch(rollbackAt, 'de', 'mindful')
+  await until('rollback restores original title', async () => await text(rankTitle) === localName('f', 'de'))
+  console.log('PASS 规则生效与回退：榜单 query、搜索 lang、标题字段、搜索导入一致')
+
+  /* 14) 页面声明独立于请求规则；页面模型没有在线浏览/我的收藏视图，App Store 来源页只显示排行榜。 */
+  await click('.sa-search-clear')
+  const waitChart = () => until('four ranked apps', () => ui('document.querySelectorAll(".sa-rank-row:not(.sa-skel-row)").length === 4'))
+  const applePage = () => ui(`(() => {
+    const keys = (selector, key) => [...document.querySelectorAll(selector)].map(node => node.dataset[key])
+    return {
+      actions: keys('.source-page-head [data-page-action]', 'pageAction'),
+      tools: keys('.source-tools [data-page-tool]', 'pageTool'),
+      columns: keys('.sa-rank-head > [data-field]', 'field'),
+      labels: [...document.querySelectorAll('.sa-rank-head > [data-field]')].map(node => node.innerText.trim()),
+    }
+  })()`)
+  await waitChart()
+  const originalPage = await applePage()
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false, 'App Store no longer shows online/saved view tabs')
+  assert.deepEqual(originalPage.actions, ['configure', 'add'])
+  assert.ok(originalPage.tools.includes('refresh') && originalPage.columns.includes('category'))
+  const customPage = {
+    actions: ['configure'], toolbar: ['search', 'charts', 'params'],
+    categories: 'tabs', layout: 'list', columns: [
+      { field: 'title', label: '产品名称' }, { field: 'rating', label: '用户评分' },
+      { field: 'publisher', label: '发行方' }, { field: 'price' }, { field: 'rank' }, { field: 'actions' },
+    ],
+  }
+  const withLayout = structuredClone({ ...apple, page: customPage })
+  withLayout.charts.find(c => c.mode === 'free').parser.fields.push({ key: 'publisher', path: 'artistName', type: 'string', required: false, fallback: '' })
+  await ui(`window.desktopApi.discovery.mutate({ type: 'saveRule', rule: ${JSON.stringify(withLayout)} })`)
+  const storedPage = await ui('window.desktopApi.discovery.state().then(s => s.rules.find(r => r.id === "apple").page)')
+  assert.deepEqual(storedPage, customPage)
+  assert.equal('views' in storedPage, false)
+  await until('custom page actions applied in UI', () => ui('!document.querySelector(".source-page-head [data-page-action=add]")'))
+  await click('.db-nav[title="全部收藏"]')
+  await until('leave Apple page', () => ui('!document.querySelector(".sa-root")'))
+  await until('all saved rows with local icons', () => ui(`(() => {
+    const row = [...document.querySelectorAll('.db-row:not(.db-row-head)')].find(r => r.querySelector('.db-open')?.innerText === 'Delta Mail')
+    const img = row?.querySelector('.db-avatar > .db-icon img')
+    return !!img && img.src.startsWith('fishbone-media://saved-app/') && img.complete && img.naturalWidth === 1
+  })()`))
+  await shot('105-discovery-saved-local-icons')
+  console.log('PASS 全部收藏：App 图标使用本地 fishbone-media 缓存而非来源回退图标')
+  await click('.db-nav[title="App Store"]')
+  await waitChart()
+  const renderedPage = await applePage()
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false, 'App Store source has no view tab strip')
+  assert.deepEqual(renderedPage.actions, customPage.actions)
+  assert.deepEqual(renderedPage.tools, customPage.toolbar)
+  assert.deepEqual(renderedPage.columns, customPage.columns.map(c => c.field))
+  assert.deepEqual(renderedPage.labels.slice(0, 2), ['产品名称', '用户评分'])
+  assert.deepEqual(await ui('[...document.querySelector(".sa-rank-row:not(.sa-skel-row)").querySelectorAll(":scope > [data-field]")].map(n => n.dataset.field)'), renderedPage.columns)
+  assert.equal(await text(rankTitle), APPS.a.name)
+  assert.equal(await text('.sa-rank-row:not(.sa-skel-row) .sa-rank-no'), '1')
+  assert.equal(await text('.sa-rank-row:not(.sa-skel-row) [data-field=publisher]'), APPS.a.developer)
+  assert.ok(await ui('!document.querySelector(".apple-categories, .sa-page-actions .sa-btn-primary")'))
+  await shot('104-discovery-rule-page-apple')
+  await ui(`window.desktopApi.discovery.mutate({ type: 'rollbackRule', id: 'apple' })`)
+  await until('Apple page rollback', () => ui('!!document.querySelector(".source-page-head [data-page-action=add]") && !!document.querySelector(".apple-categories")'))
+  await waitChart()
+  assert.deepEqual(await applePage(), originalPage)
+  assert.equal(await ui('!!document.querySelector(".source-views")'), false)
+  console.log('PASS App Store 页面规则：无视图标签 / 工具栏与操作显隐 / 榜单列顺序 / 回退')
 
   console.log('PASS saved-apps native: 排行 / 导入 / 抓取 / 详情 / 筛选搜索 / 移除 / 持久化 全部通过')
   console.log('fetch calls:', JSON.stringify(fetchLog.reduce((acc, item) => { acc[item.kind] = (acc[item.kind] || 0) + 1; return acc }, {})))

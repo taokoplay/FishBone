@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { IconAdjustmentsHorizontal } from '@tabler/icons-react'
 import { useLocale } from '../../../use-locale'
 import { savedAppsMessages as t } from '../../../messages/savedApps'
 import { DrawerShell } from '../../common/DrawerShell'
@@ -11,13 +12,14 @@ import { APP_STORE_COMMON_COUNTRIES, APP_STORE_PINNED_COUNTRIES } from '../../..
 import type {
   SavedAppDetail, SavedAppRank, SavedAppSource, SavedAppStorefrontSnapshot,
 } from '../../../../shared/saved-apps'
+import type { DiscoveryParam, DiscoveryParamValues, DiscoveryQueryFn, DiscoveryRule } from '../../../../shared/discovery'
 import { AppIcon } from './AppIcon'
 import { CountryPicker } from './CountryPicker'
 import { SavedAppReviewsTab } from './SavedAppReviewsTab'
 import { SavedAppVersionsTab } from './SavedAppVersionsTab'
 import { pickTranslated, useTranslatedTexts } from './useTranslatedTexts'
 import {
-  appStoreUrl, chartLabel, countryFlag, countryName, dayText, formatBytes, formatCount, formatDate, formatDateTime,
+  appStoreUrl, chartLabel, countryChips, countryFlag, countryName, countryParamLabel, dayText, formatBytes, formatCount, formatDate, formatDateTime,
   formatRating, genreLabel, includesChinese, openStoreUrl, priceLabel, relativeTime, savedAppsError,
   snapshotGenre, sortCountries, sourceLabel, summaryUpdatedAt,
 } from './helpers'
@@ -30,15 +32,36 @@ export type SavedAppDrawerTarget =
 type DrawerTab = 'overview' | 'compare' | 'rank' | 'reviews' | 'versions' | 'revenue'
 type ShotDevice = 'iphone' | 'ipad'
 
+interface DrawerTabItem {
+  key: string
+  kind: DrawerTab | 'custom'
+  label: string
+  index?: number
+  content?: ReactNode
+}
+
+export interface SavedAppDrawerTabs {
+  rule?: DiscoveryRule
+  params?: DiscoveryParamValues
+  query?: DiscoveryQueryFn
+  build: (detail: SavedAppDetail, country: string, snapshot: SavedAppStorefrontSnapshot | null, saved: boolean) => DrawerTabItem[]
+  edit: (index?: number) => void
+}
+
 /** App 详情抽屉：概览 / 多国对比 / 榜单 / 评价 / 收入；已收藏走 detail(id)，未收藏走 previewApp(appleId, country)。 */
-export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, onListChanged }: {
+export function SavedAppDrawer({ target, tabs, onClose, onSwitchToSaved, onRemoved, onListChanged, countryParam, defaultCountry }: {
   target: SavedAppDrawerTarget
+  tabs?: SavedAppDrawerTabs
   onClose: () => void
   onSwitchToSaved: (savedId: string, appleId: string, country: string) => void
   onRemoved: (savedId: string) => void
   onListChanged: () => Promise<void> | void
+  countryParam?: DiscoveryParam
+  defaultCountry?: string
 }) {
   useLocale()
+  const countryOptions = countryParam?.options
+  const nameOf = (code: string) => countryName(code, countryOptions)
   const { width: drawerWidth, resizing, startResize } = useDrawerResize({
     storageKey: 'fb.savedAppDrawerWidth',
     defaultWidth: 620,
@@ -49,7 +72,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
-  const [tab, setTab] = useState<DrawerTab>('overview')
+  const [tabKey, setTab] = useState<string | null>(null)
   const [country, setCountry] = useState<string | null>(null)
   const [shotDevice, setShotDevice] = useState<ShotDevice>('iphone')
   const [shotFailures, setShotFailures] = useState<Set<string>>(() => new Set())
@@ -82,6 +105,16 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
   listChangedRef.current = onListChanged
 
   const isSaved = target.kind === 'saved'
+  // 收藏通知会重建规则对象。仅内容变化时刷新线上结果，不重置本地详情与草稿。
+  const scope = useMemo(() => JSON.stringify([tabs?.rule, tabs?.params]), [tabs?.rule, tabs?.params])
+  const paramsFor = useCallback((country: string) => {
+    if (!tabs?.rule && !tabs?.params) return undefined
+    const params = { ...tabs?.params }
+    if (tabs.rule?.params?.some(param => param.name === 'country')) params.country = country
+    else delete params.country
+    return params
+  }, [scope])
+  const previewParams = useMemo(() => target.kind === 'preview' ? paramsFor(target.country) : undefined, [target, paramsFor])
 
   const loadDetail = useCallback(async () => {
     const seq = ++loadSeqRef.current
@@ -93,7 +126,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     try {
       const next = target.kind === 'saved'
         ? await api.detail(target.id)
-        : await api.previewApp(target.appleId, target.country)
+        : await api.previewApp(target.appleId, target.country, previewParams)
       if (seq !== loadSeqRef.current) return
       if (!next) {
         if (target.kind === 'preview') { setError(t('previewLoadFailed')); toast(t('previewLoadFailed')) }
@@ -108,12 +141,12 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
       setError(savedAppsError(err, t('detailFailed')))
       setLoading(false)
     }
-  }, [target])
+  }, [target, previewParams])
 
   useEffect(() => {
     setDetail(null)
     setCountry(null)
-    setTab('overview')
+    setTab(null)
     setShotDevice('iphone')
     setShotFailures(new Set())
     setDescOpen(false)
@@ -125,6 +158,9 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     setNoteDraft('')
     setNoteState('idle')
     lastSyncedNoteRef.current = ''
+  }, [target])
+
+  useEffect(() => {
     void loadDetail()
     return () => { loadSeqRef.current += 1 }
   }, [loadDetail])
@@ -146,19 +182,6 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     })
     return () => { window.clearTimeout(timer); off?.() }
   }, [target])
-
-  /* 首次拿到 detail 时确定当前国家：优先调用方指定的国家，其次主国家。 */
-  useEffect(() => {
-    if (!detail) return
-    setCountry((prev) => {
-      const known = new Set([...detail.attemptedCountries, ...detail.storefronts, detail.primaryStorefront])
-      if (prev && known.has(prev)) return prev
-      const wanted = target.kind === 'saved' ? target.initialCountry : target.country
-      if (wanted && known.has(wanted)) return wanted
-      if (detail.primaryStorefront) return detail.primaryStorefront
-      return detail.storefronts[0] ?? detail.attemptedCountries[0] ?? 'us'
-    })
-  }, [detail, target])
 
   /* 详情里的标签 / 备注同步到编辑态；正在输入时不覆盖草稿。 */
   useEffect(() => {
@@ -279,11 +302,11 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
         setShotDevice('iphone')
         setLightbox(null)
       }
-      if (codes.length === 1) toast(t('fetchCountryDone', { country: countryName(codes[0]) }))
+      if (codes.length === 1) toast(t('fetchCountryDone', { country: nameOf(codes[0]) }))
       else toast(t('fetchCommonDone', { count: codes.length }))
     } catch (err) {
       toast(savedAppsError(err, codes.length === 1
-        ? t('fetchCountryFailed', { country: countryName(codes[0]) })
+        ? t('fetchCountryFailed', { country: nameOf(codes[0]) })
         : t('fetchCommonFailed')))
     } finally {
       setFetchingCountry(null)
@@ -313,7 +336,8 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     if (!detail || target.kind !== 'saved' || refreshing) return
     setRefreshing(true)
     try {
-      const next = await window.desktopApi.savedApps.refresh(detail.id)
+      const targets = countryOptions ? [...new Set([...attemptedList, currentCountry])] : undefined
+      const next = await window.desktopApi.savedApps.refresh(detail.id, targets)
       if (next) setDetail(next)
       await listChangedRef.current()
       toast(t('refreshDone'))
@@ -346,26 +370,34 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     }
   }
 
-  const snapshots = detail?.snapshots ?? []
-  const attemptedList = detail?.attemptedCountries ?? []
-  const attemptedSet = useMemo(() => new Set(attemptedList), [attemptedList])
-  const currentCountry = country ?? detail?.primaryStorefront ?? ''
+  // 仅限制当前视图与手动补抓的范围，不改收藏里的地区和快照。
+  const allowed = useMemo(() => countryOptions && new Set(countryOptions.map(option => option.value)), [countryOptions])
+  const inScope = (code: string) => !allowed || allowed.has(code)
+  const snapshots = (detail?.snapshots ?? []).filter(item => inScope(item.country))
+  const attemptedList = (detail?.attemptedCountries ?? []).filter(inScope)
+  const storefronts = (detail?.storefronts ?? []).filter(inScope)
+  const attemptedSet = new Set(attemptedList)
+  const primary = detail?.primaryStorefront && inScope(detail.primaryStorefront) ? detail.primaryStorefront : undefined
+  const wanted = target.kind === 'saved' ? target.initialCountry : target.country
+  const known = new Set([...attemptedList, ...storefronts, primary])
+  const currentCountry = [country, wanted].find(code => code && known.has(code))
+    || primary || storefronts[0] || attemptedList[0]
+    || (defaultCountry && allowed?.has(defaultCountry) ? defaultCountry : countryOptions?.[0]?.value) || 'us'
   const snapshot = snapshots.find((item) => item.country === currentCountry && item.available) ?? null
   const attemptedSnapshot = snapshots.find((item) => item.country === currentCountry) ?? null
   const availableSnapshots = snapshots.filter((item) => item.available)
   const display = snapshot ?? availableSnapshots[0] ?? snapshots[0] ?? null
   const displayName = display?.name || detail?.name || t('appDetails')
   const storeUrl = display?.trackViewUrl || (detail ? appStoreUrl(detail.appleId, currentCountry) : '')
-  const fallbackCountry = availableSnapshots[0]?.country ?? detail?.primaryStorefront ?? ''
+  const fallbackCountry = availableSnapshots[0]?.country
 
   useDrawerTabReporter({ label: detail ? displayName : t('appDetails'), close: onClose }, drawerWidth)
 
-  const chipCodes = detail
-    ? (isSaved
-      ? [...sortCountries(attemptedList, APP_STORE_PINNED_COUNTRIES), ...APP_STORE_PINNED_COUNTRIES.filter((code) => !attemptedSet.has(code))]
-      : [currentCountry])
-    : []
-  const missingCommon = detail ? APP_STORE_COMMON_COUNTRIES.filter((code) => !attemptedSet.has(code)) : []
+  const chipCodes = !isSaved ? [currentCountry] : countryOptions
+    ? countryChips(countryOptions, [...attemptedList, currentCountry])
+    : [...sortCountries(attemptedList, APP_STORE_PINNED_COUNTRIES), ...APP_STORE_PINNED_COUNTRIES.filter(code => !attemptedSet.has(code))]
+  const common = countryOptions ? countryChips(countryOptions, [...APP_STORE_COMMON_COUNTRIES]) : APP_STORE_COMMON_COUNTRIES
+  const missingCommon = common.filter(code => !attemptedSet.has(code))
   const hasIpad = (snapshot?.ipadScreenshotUrls?.length ?? 0) > 0
   const effectiveDevice: ShotDevice = shotDevice === 'ipad' && hasIpad ? 'ipad' : 'iphone'
   const shots = effectiveDevice === 'ipad' ? (snapshot?.ipadScreenshotUrls ?? []) : (snapshot?.screenshotUrls ?? [])
@@ -375,10 +407,26 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     setShotFailures(new Set())
   }, [currentCountry, effectiveDevice])
 
+  const customTabs = useMemo(() => detail && tabs ? tabs.build(detail, currentCountry, snapshot, isSaved) : null,
+    [tabs, detail, currentCountry, snapshot, isSaved])
+  const tabItems: DrawerTabItem[] = customTabs ?? [
+    { key: 'overview', kind: 'overview', label: t('tabOverview') },
+    { key: 'compare', kind: 'compare', label: t('tabCompare') },
+    { key: 'rank', kind: 'rank', label: t('tabRank') },
+    { key: 'reviews', kind: 'reviews', label: t('tabReviews') },
+    { key: 'versions', kind: 'versions', label: t('tabVersions') },
+    { key: 'revenue', kind: 'revenue', label: t('tabRevenue') },
+  ]
+  const activeTab = tabItems.find((item) => item.key === tabKey) ?? tabItems[0]
+  const tab = activeTab?.kind
+  // 显示名可能已本地化；请求需传原始规则中的页签名。
+  const tabLabel = activeTab?.index == null ? undefined : tabs?.rule?.tabs[activeTab.index]?.label
+  const tabParams = useMemo(() => paramsFor(currentCountry), [paramsFor, currentCountry])
+
   /* 切换 tab / 国家后回到详情顶部。 */
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 })
-  }, [tab, currentCountry])
+  }, [activeTab?.key, currentCountry])
 
   /* Esc：先关截图放大，再关国家选择器 / 标签输入，最后关抽屉。 */
   useEffect(() => {
@@ -406,25 +454,10 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
     return () => document.removeEventListener('mousedown', onDown, true)
   }, [onClose])
 
-  const tabItems: Array<{ key: DrawerTab; label: string }> = [
-    { key: 'overview', label: t('tabOverview') },
-    { key: 'compare', label: t('tabCompare') },
-    { key: 'rank', label: t('tabRank') },
-    { key: 'reviews', label: t('tabReviews') },
-    { key: 'versions', label: t('tabVersions') },
-    { key: 'revenue', label: t('tabRevenue') },
-  ]
-
   /* ── 多国对比派生数据 ── */
-  const compareCodes = detail
-    ? sortCountries([
-      ...new Set([
-        ...attemptedList,
-        ...snapshots.map((item) => item.country),
-        ...(isSaved ? [...APP_STORE_PINNED_COUNTRIES] : []),
-      ]),
-    ], APP_STORE_COMMON_COUNTRIES)
-    : []
+  const compareCodes = isSaved && countryOptions
+    ? countryChips(countryOptions, [...attemptedList, ...snapshots.map(item => item.country), currentCountry])
+    : sortCountries([...attemptedList, ...snapshots.map(item => item.country), ...(isSaved ? APP_STORE_PINNED_COUNTRIES : [])], APP_STORE_COMMON_COUNTRIES)
   const unavailableCount = compareCodes.filter((code) => snapshots.some((item) => item.country === code && !item.available)).length
   const ratedSnapshots = availableSnapshots.filter((item) => item.rating > 0)
   const highest = ratedSnapshots.reduce<SavedAppStorefrontSnapshot | null>((best, item) => (!best || item.rating > best.rating ? item : best), null)
@@ -483,7 +516,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
   const [translatingReviews, setTranslatingReviews] = useState(false)
   const translating = overviewTr.busy || (tab === 'reviews' && translatingReviews)
 
-  const sourceText = sourceLabel(source, detail?.primaryStorefront)
+  const sourceText = sourceLabel(source, detail?.primaryStorefront, countryOptions)
   const infoRows: Array<{ label: string; value: string; mono?: boolean }> = snapshot ? [
     { label: t('appStoreId'), value: detail?.appleId ?? '—', mono: true },
     { label: t('bundleId'), value: detail?.bundleId || '—', mono: true },
@@ -533,6 +566,11 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
           <span className="sa-drawer-kicker">{t('appDetails')}</span>
           <span className="sa-spacer" />
           {detail && isSaved && <span className="sa-badge sa-badge-ok">{t('savedBadge')}</span>}
+          {tabs && (
+            <button type="button" className="sa-icon-btn sa-edit-tabs" aria-label={t('editTabs')} title={t('editTabs')} onClick={() => tabs.edit(activeTab?.index)}>
+              <IconAdjustmentsHorizontal size={16} />
+            </button>
+          )}
           <button type="button" className="sa-icon-btn" aria-label={t('closeDetails')} title={t('closeDetails')} onClick={onClose}>
             <SaIcon name="x" size={14} />
           </button>
@@ -590,7 +628,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                   <h2 className="sa-detail-name">{displayName}</h2>
                   <div className="sa-detail-dev">
                     <span className="sa-detail-country">
-                      <span aria-hidden="true">{countryFlag(currentCountry)}</span> {countryName(currentCountry)}
+                      <span aria-hidden="true">{countryFlag(currentCountry)}</span> {nameOf(currentCountry)}
                     </span>
                     {display && <><span className="sa-dotsep">·</span><span>{display.developer || detail.developer}</span></>}
                     {display && snapshotGenre(display) && <><span className="sa-dotsep">·</span><span>{genreLabel(snapshotGenre(display))}</span></>}
@@ -609,7 +647,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                       {!snapshot && (
                         <>
                           <span className="sa-sep">|</span>
-                          <span className="sa-warn">{t('unavailableInShort', { country: countryName(currentCountry) })}</span>
+                          <span className="sa-warn">{t('unavailableInShort', { country: nameOf(currentCountry) })}</span>
                         </>
                       )}
                     </div>
@@ -629,7 +667,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
               </div>
 
               <div className="sa-country-chips">
-                <span className="sa-cc-label">{t('countryLabel')}</span>
+                <span className="sa-cc-label">{countryParamLabel(countryParam) || t('countryLabel')}</span>
                 {chipCodes.map((code) => {
                   const available = detail.storefronts.includes(code) || snapshots.some((item) => item.country === code && item.available)
                   const attempted = attemptedSet.has(code)
@@ -652,7 +690,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                     >
                       {fetching ? <SaSpinner size={11} /> : <span className="sa-country-dot" aria-hidden="true" />}
                       <span aria-hidden="true">{countryFlag(code)}</span>
-                      <span>{countryName(code)}</span>
+                      <span>{nameOf(code)}</span>
                     </button>
                   )
                 })}
@@ -674,6 +712,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                     anchor={countryAnchor}
                     selected={currentCountry}
                     attempted={attemptedList}
+                    options={countryOptions}
                     onSelect={(code) => { void switchCountry(code) }}
                     onClose={() => setCountryPickerOpen(false)}
                     width={320}
@@ -681,27 +720,34 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                 )}
               </div>
               {fetchingCountry && (
-                <div className="sa-country-fetching"><SaSpinner size={12} />{t('countryFetching', { country: countryName(fetchingCountry) })}</div>
+                <div className="sa-country-fetching"><SaSpinner size={12} />{t('countryFetching', { country: nameOf(fetchingCountry) })}</div>
               )}
               {!isSaved && <div className="sa-preview-hint">{t('previewHint')}</div>}
 
-              <div className="sa-detail-tabs" role="tablist">
+              <div className={tabs ? 'sa-detail-tabs sa-configurable-tabs' : 'sa-detail-tabs'} role="tablist">
                 {tabItems.map((item) => (
                   <button
                     key={item.key}
                     type="button"
                     role="tab"
-                    aria-selected={tab === item.key}
-                    className={`sa-detail-tab${tab === item.key ? ' active' : ''}`}
+                    aria-selected={activeTab === item}
+                    className={`sa-detail-tab${activeTab === item ? ' active' : ''}`}
                     onClick={() => setTab(item.key)}
                   >
                     {item.label}
-                    {item.key === 'revenue' && <span className="sa-lock-tag">{t('reserved')}</span>}
+                    {item.kind === 'revenue' && <span className="sa-lock-tag">{t('reserved')}</span>}
                   </button>
                 ))}
               </div>
 
               <div className="sa-detail-body">
+                {!activeTab && tabs && (
+                  <div className="sa-state-card">
+                    <h3>{t('noDetailTabs')}</h3>
+                    <button type="button" className="sa-btn" onClick={() => tabs.edit()}>{t('editTabs')}</button>
+                  </div>
+                )}
+                {tab === 'custom' && activeTab.content}
                 {tab === 'overview' && (
                   snapshot ? (
                     <>
@@ -860,16 +906,18 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                   ) : attemptedSnapshot && !attemptedSnapshot.available ? (
                     <div className="sa-unavailable">
                       <div className="sa-unavailable-flag" aria-hidden="true">{countryFlag(currentCountry)}</div>
-                      <h3>{t('unavailableTitle', { country: countryName(currentCountry) })}</h3>
-                      <p>{t('unavailableBody', { country: countryName(currentCountry), fallback: countryName(fallbackCountry) })}</p>
+                      <h3>{t('unavailableTitle', { country: nameOf(currentCountry) })}</h3>
                       {fallbackCountry && fallbackCountry !== currentCountry && (
-                        <button
-                          type="button"
-                          className="sa-btn sa-btn-primary"
-                          onClick={() => { setCountry(fallbackCountry); setTab('overview') }}
-                        >
-                          {t('switchBackTo', { country: countryName(fallbackCountry) })}
-                        </button>
+                        <>
+                          <p>{t('unavailableBody', { country: nameOf(currentCountry), fallback: nameOf(fallbackCountry) })}</p>
+                          <button
+                            type="button"
+                            className="sa-btn sa-btn-primary"
+                            onClick={() => { setCountry(fallbackCountry); setTab('overview') }}
+                          >
+                            {t('switchBackTo', { country: nameOf(fallbackCountry) })}
+                          </button>
+                        </>
                       )}
                     </div>
                   ) : (
@@ -890,15 +938,15 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                     <div className="sa-compare-toolbar">
                       <div className="sa-compare-summary">
                         <span className="sa-summary-pill">
-                          {t('compareFetchedAttempted', { available: detail.storefronts.length, attempted: detail.attemptedCountries.length })}
+                          {t('compareFetchedAttempted', { available: storefronts.length, attempted: attemptedList.length })}
                         </span>
                         {unavailableCount > 0 && (
                           <span className="sa-summary-pill">{t('compareUnavailable', { count: unavailableCount })}</span>
                         )}
                         {highest && lowest && highest.country !== lowest.country && (
                           <>
-                            <span className="sa-summary-pill">{t('compareHighest', { country: countryName(highest.country), rating: formatRating(highest.rating) })}</span>
-                            <span className="sa-summary-pill">{t('compareLowest', { country: countryName(lowest.country), rating: formatRating(lowest.rating) })}</span>
+                            <span className="sa-summary-pill">{t('compareHighest', { country: nameOf(highest.country), rating: formatRating(highest.rating) })}</span>
+                            <span className="sa-summary-pill">{t('compareLowest', { country: nameOf(lowest.country), rating: formatRating(lowest.rating) })}</span>
                           </>
                         )}
                       </div>
@@ -939,7 +987,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                               return (
                                 <tr key={code} className="sa-compare-missing" onClick={() => chooseCompareRow(code)}>
                                   <td className="sa-c-country">
-                                    <span className="sa-c-flag" aria-hidden="true">{countryFlag(code)}</span>{countryName(code)}
+                                    <span className="sa-c-flag" aria-hidden="true">{countryFlag(code)}</span>{nameOf(code)}
                                   </td>
                                   <td className="sa-c-missing" colSpan={6}>
                                     {snap ? t('compareNotAvailable') : t('compareNotFetched')}
@@ -952,7 +1000,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                             return (
                               <tr key={code} onClick={() => chooseCompareRow(code)}>
                                 <td className="sa-c-country">
-                                  <span className="sa-c-flag" aria-hidden="true">{countryFlag(code)}</span>{countryName(code)}
+                                  <span className="sa-c-flag" aria-hidden="true">{countryFlag(code)}</span>{nameOf(code)}
                                 </td>
                                 <td className="sa-c-name">
                                   <span className={`sa-cn${diff ? ' diff' : ''}`} title={diff ? t('compareNameDiff') : undefined}>
@@ -1005,7 +1053,7 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
                           {rankCodes.map((code) => (
                             <div className="sa-rank-country-row" key={code}>
                               <span className="sa-rc-name">
-                                <span aria-hidden="true">{countryFlag(code)}</span> {countryName(code)}
+                                <span aria-hidden="true">{countryFlag(code)}</span> {nameOf(code)}
                               </span>
                               {(groupedRanks.get(code) ?? []).slice().sort((a, b) => a.rank - b.rank).map((rank) => (
                                 <span className="sa-rc-pill" key={`${code}:${rank.chart}`}>
@@ -1027,9 +1075,12 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
 
                 {tab === 'reviews' && (
                   <SavedAppReviewsTab
-                    key={`${detail.appleId}:${currentCountry}`}
+                    key={`${detail.appleId}:${currentCountry}:${activeTab.key}`}
                     appleId={detail.appleId}
                     country={currentCountry}
+                    tab={tabLabel}
+                    params={tabParams}
+                    countryLabel={nameOf(currentCountry)}
                     snapshot={snapshot}
                     translateOn={translateOn}
                     onTranslatingChange={setTranslatingReviews}
@@ -1038,9 +1089,11 @@ export function SavedAppDrawer({ target, onClose, onSwitchToSaved, onRemoved, on
 
                 {tab === 'versions' && (
                   <SavedAppVersionsTab
-                    key={`${detail.appleId}:${currentCountry}`}
+                    key={`${detail.appleId}:${currentCountry}:${activeTab.key}`}
                     appleId={detail.appleId}
                     country={currentCountry}
+                    tab={tabLabel}
+                    params={tabParams}
                   />
                 )}
 

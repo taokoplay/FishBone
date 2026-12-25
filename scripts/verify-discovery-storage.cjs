@@ -1,0 +1,216 @@
+'use strict'
+
+// After tsc: ELECTRON_RUN_AS_NODE=1 ./node_modules/.bin/electron scripts/verify-discovery-storage.cjs
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const out = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(__dirname, '../dist')
+const { ProjectDatabase } = require(path.join(out, 'main/db/project-database.js'))
+const { discoveryUid } = require(path.join(out, 'shared/discovery.js'))
+const { discoveryPresets } = require(path.join(out, 'shared/discovery-presets.js'))
+const { defaultDiscoveryPage, discoveryPage } = require(path.join(out, 'shared/discovery-page.js'))
+
+const preset = {
+  id: 'example', name: 'Example', type: 'repo', version: '1', enabled: true, interval: '1h',
+  domain: 'example.org', apiDomain: 'example.org', path: '/repos/{id}', linkPatterns: [],
+  request: { method: 'GET', path: '/repos/{id}' }, map: {}, sample: {}, charts: [], categories: [], tabs: [],
+}
+const presets = [preset]
+const customPage = {
+  ...defaultDiscoveryPage(preset), actions: [], toolbar: [], categories: 'tabs', layout: 'grid',
+  columns: [{ field: 'stars', label: '收藏数' }, { field: 'title' }],
+}
+const group = { id: 'saved', name: 'Research', color: '#ab3e01' }
+const item = {
+  src: preset.id, type: 'repo', id: 'org/repo', uid: discoveryUid(preset.id, 'repo', 'org/repo'),
+  title: 'Repo', author: 'org', url: 'https://example.org/org/repo', version: '1.0', addedAt: '2026-01-01',
+}
+const appleId = '111111'
+const appleUid = discoveryUid('apple', 'app', appleId)
+const nativeItem = (db, version = '1.0') => {
+  const app = db.getSavedAppByAppleId(appleId)
+  return {
+    uid: appleUid, src: 'apple', type: 'app', id: appleId, country: 'us', title: 'App', author: 'Studio',
+    url: 'https://apps.apple.com/us/app/id111111', version, appleSavedId: app.id, note: app.note, tags: app.tags,
+  }
+}
+
+function seed(db) {
+  const repo = db.discovery
+  const mutate = action => repo.mutate(action, presets)
+  assert.deepEqual(repo.state(presets, []), { rules: presets, items: [], groups: [], events: [], logs: [], rollbackIds: [] })
+  mutate({ type: 'toggleRule', id: preset.id, enabled: false })
+  assert.equal(repo.rules([{ ...preset, version: '2' }])[0].version, '2')
+  assert.equal(repo.rules(presets)[0].enabled, false)
+  assert.equal(preset.enabled, true)
+  mutate({ type: 'saveRule', rule: { ...preset, version: '3', page: customPage } })
+  mutate({ type: 'toggleRule', id: preset.id, enabled: false })
+  mutate({ type: 'saveRule', rule: { ...preset, id: 'another' } })
+  mutate({ type: 'saveGroup', group })
+  assert.throws(() => mutate({ type: 'saveGroup', group: { ...group, id: 'other' } }))
+  mutate({ type: 'saveGroup', group: { ...group, name: 'Updated' } })
+
+  const app = db.createSavedApp({ appleId, primaryStorefront: 'us', source: { type: 'link' } })
+  db.updateSavedApp(app.id, { note: 'only-native-note', tags: ['only-native-tag'] })
+  // An old native favorite may have no discovery row or cached snapshot when the first edit arrives.
+  mutate({ type: 'edit', uid: appleUid, patch: { groupIds: [group.id], subscribed: true, note: 'ignored', tags: ['ignored'] } })
+  const apple = nativeItem(db)
+  const initial = repo.state(presets, [apple])
+  assert.deepEqual(initial.items, [{ ...apple, groupIds: [group.id], subscribed: true }])
+  assert.equal(initial.events.length, 0)
+  mutate({ type: 'save', item })
+  mutate({ type: 'edit', uid: item.uid, patch: { note: 'mine', tags: ['v1', 'v1'], groupIds: [group.id, group.id], subscribed: true } })
+  const refresh = { ...item, note: '', tags: [], groupIds: [], subscribed: false, addedAt: '2026-03-01', updatedAt: '2026-03-02' }
+  mutate({ type: 'save', item: refresh })
+  assert.deepEqual(repo.state(presets, [apple]).events, [])
+  mutate({ type: 'save', item: { ...refresh, version: '1.1' } })
+  mutate({ type: 'save', item: { ...refresh, version: '1.1' } })
+  const result = { items: [item], fetchedAt: '2026-03-01', next: 'page2' }
+  for (let i = 0; i < 104; i++) {
+    repo.putCached(String(i), result)
+    repo.log({ source: preset.id, at: '2026-03-01', ok: true, status: String(i) })
+  }
+  assert.equal(repo.getCached('0'), null)
+  repo.putCached('query', result)
+  repo.getCached('query').items[0].title = 'mutated'
+  repo.findItem(item.uid).groupIds.length = 0
+  db.resetAll()
+}
+
+function verify(db) {
+  const repo = db.discovery
+  const mutate = action => repo.mutate(action, presets)
+  assert.deepEqual(repo.rules(presets).map(r => r.id), ['example', 'another'])
+  assert.equal(repo.rules(presets)[0].version, '3')
+  assert.deepEqual(repo.rules(presets)[0].page, customPage, 'disabled sources retain their layout and explicit empty controls')
+  const legacy = repo.rules(presets)[1]
+  assert.equal('views' in legacy.page, false, 'stored pages no longer carry hardcoded view tabs')
+  assert.equal('views' in discoveryPage(legacy), false)
+  const searchable = { ...legacy, searchRequest: { method: 'GET', path: '/search' } }
+  assert.equal('views' in discoveryPage(searchable), false)
+  const app = db.getSavedAppByAppleId(appleId)
+  db.updateSavedApp(app.id, { note: 'native-override', tags: ['new-native-tag'] })
+  const apple = nativeItem(db, '1.2')
+  mutate({ type: 'save', item: apple })
+  const state = () => repo.state(presets, [apple])
+  const result = state()
+  assert.deepEqual(result.groups, [{ ...group, name: 'Updated' }])
+  assert.deepEqual(result.rollbackIds, [preset.id])
+  assert.deepEqual(result.events.map(e => [e.uid, e.read]), [[appleUid, false], [item.uid, false]])
+  assert.match(result.events[0].detail, /1[.]0.*1[.]2/)
+  assert.equal(result.items.length, 2)
+  assert.deepEqual(repo.findItem(appleUid), { ...apple, groupIds: [group.id], subscribed: true })
+  assert.deepEqual(repo.findItem(item.uid), {
+    ...item, version: '1.1', updatedAt: '2026-03-02', groupIds: [group.id], subscribed: true, note: 'mine', tags: ['v1'],
+  })
+  assert.equal(result.logs.length, 100)
+  assert.equal(result.logs[0].status, '103')
+  assert.equal(result.logs.at(-1).status, '4')
+  assert.deepEqual(repo.getCached('query'), { items: [item], fetchedAt: '2026-03-01', next: 'page2' })
+  assert.equal(repo.getCached('missing'), null)
+  if (db.kind === 'sqlite') {
+    const sql = db.storage.db
+    const row = sql.prepare("SELECT data FROM db_discovery WHERE section = 'apple' AND id = ?").get(appleUid)
+    assert.deepEqual(Object.keys(JSON.parse(row.data)).sort(), ['baseline', 'groupIds', 'subscribed', 'uid'])
+    assert.equal(sql.prepare("SELECT 1 FROM db_discovery WHERE section = 'item' AND id = ?").get(appleUid), undefined)
+    sql.prepare("UPDATE db_discovery SET data = ? WHERE section = 'cache' AND id = ?").run('{', 'query')
+    assert.equal(repo.getCached('query'), null)
+    sql.exec(`CREATE TEMP TRIGGER stop_event BEFORE INSERT ON db_discovery WHEN NEW.section = 'event'
+      BEGIN SELECT RAISE(ABORT, 'event failed'); END`)
+    assert.throws(() => mutate({ type: 'save', item: { ...item, version: 'bad' } }), /event failed/)
+    sql.exec('DROP TRIGGER stop_event')
+    assert.equal(repo.findItem(item.uid).version, '1.1')
+  }
+  mutate({ type: 'rollbackRule', id: preset.id })
+  assert.deepEqual(state().rollbackIds, [])
+  assert.deepEqual(repo.rules(presets)[0], { ...preset, enabled: false, page: defaultDiscoveryPage(preset) })
+  mutate({ type: 'removeRule', id: 'another' })
+  const upgraded = [{ ...preset, params: [{ name: 'locale', type: 'text', default: 'en' }] }]
+  assert.deepEqual(repo.rules(upgraded)[0].params, upgraded[0].params, 'old saved rules inherit newly declared dimensions')
+  repo.mutate({ type: 'saveRule', rule: { ...preset, params: [] } }, upgraded)
+  assert.deepEqual(repo.rules(upgraded)[0].params, [], 'explicitly removed dimensions stay removed')
+  mutate({ type: 'removeRule', id: preset.id })
+  assert.deepEqual(repo.rules(presets), presets)
+  const builtins = discoveryPresets()
+  const oldApple = structuredClone(builtins.find(rule => rule.id === 'apple'))
+  delete oldApple.page
+  oldApple.recipeVersion = 2
+  oldApple.charts[0].request.path = oldApple.charts[0].path = '/{country}/apps/top-free/{limit}/apps.json'
+  oldApple.charts[0].label = 'My chart'
+  delete oldApple.charts[0].parser
+  oldApple.charts[1].request.query.lang = 'custom'
+  oldApple.searchRequest.query.lang = 'custom'
+  oldApple.tabs[3].request.query.sort = 'recent'
+  oldApple.tabs[4] = { label: 'History', kind: 'versions', enabled: true, path: '', field: '' }
+  repo.mutate({ type: 'saveRule', rule: oldApple }, builtins)
+  const updated = repo.rules(builtins).find(rule => rule.id === 'apple')
+  assert.deepEqual(updated.page, builtins.find(rule => rule.id === 'apple').page, 'old Apple overrides inherit page defaults')
+  assert.equal(updated.charts[0].label, 'My chart')
+  assert.equal(updated.charts[0].request.path, '/api/v2/{country}/apps/top-free/100/apps.json')
+  assert.equal(updated.charts[0].parser.root, 'feed.results')
+  assert.equal(updated.charts[1].request.query.lang, 'custom')
+  assert.equal(updated.searchRequest.query.lang, 'custom')
+  assert.equal(updated.tabs[3].request.query.sort, '{sort}')
+  assert.equal(updated.tabs[4].label, 'History')
+  assert.equal(updated.tabs[4].apiDomain, 'apps.apple.com')
+  repo.mutate({ type: 'saveRule', rule: { ...updated, page: customPage } }, builtins)
+  assert.deepEqual(repo.rules(builtins).find(rule => rule.id === 'apple').page, customPage)
+  repo.mutate({ type: 'rollbackRule', id: 'apple' }, builtins)
+  assert.deepEqual(repo.rules(builtins).find(rule => rule.id === 'apple').page, updated.page)
+  repo.mutate({ type: 'removeRule', id: 'apple' }, builtins)
+  mutate({ type: 'read', uid: item.uid })
+  assert.deepEqual(state().events.map(e => e.read), [false, true])
+  mutate({ type: 'read' })
+  assert.deepEqual(state().events.map(e => e.read), [true, true])
+  mutate({ type: 'removeGroup', id: group.id })
+  assert.deepEqual(state().items.map(i => i.groupIds), [[], []])
+  mutate({ type: 'edit', uid: item.uid, patch: { subscribed: false, tags: [], note: '' } })
+  mutate({ type: 'save', item: { ...item, version: '1.3' } })
+  assert.equal(state().events.length, 2)
+  assert.equal(repo.findItem(item.uid).note, '')
+  apple.version = '1.4'
+  assert.match(state().events[0].detail, /1[.]2.*1[.]4/)
+  assert.equal(state().events.length, 3)
+  db.deleteSavedApp(app.id)
+  assert.deepEqual(repo.state(presets, []).events.map(e => e.uid), [item.uid])
+  assert.equal(repo.findItem(appleUid), null)
+  const replacement = db.createSavedApp({ appleId, primaryStorefront: 'us', source: { type: 'link' } })
+  const restored = repo.state(presets, [nativeItem(db)]).items.find(i => i.uid === appleUid)
+  assert.equal(restored.appleSavedId, replacement.id)
+  assert.ok(!restored.subscribed)
+  db.deleteSavedApp(replacement.id)
+  mutate({ type: 'remove', uid: appleUid })
+  const intro = 'Intro. '.repeat(40)
+  mutate({ type: 'edit', uid: item.uid, patch: { subscribed: true } })
+  const current = repo.findItem(item.uid)
+  mutate({ type: 'save', item: { ...current, description: intro + 'old' } })
+  mutate({ type: 'save', item: { ...current, description: intro + 'new' } })
+  assert.match(repo.state(presets, []).events[0].detail, /old.*new/)
+  mutate({ type: 'remove', uid: item.uid })
+  assert.equal(repo.findItem(item.uid), null)
+  assert.deepEqual(repo.state(presets, []).events, [])
+  console.log(`PASS ${db.kind}: discovery rules, favorites, native Apple overlays, updates, cache, logs and reset`)
+}
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fishbone-discovery-test-'))
+const file = path.join(dir, 'test.sqlite')
+let db
+try {
+  db = new ProjectDatabase(file)
+  assert.equal(db.kind, 'sqlite')
+  seed(db)
+  db.storage.db.close()
+  db = new ProjectDatabase(file)
+  assert.equal(db.kind, 'sqlite')
+  verify(db)
+  db.storage.db.close()
+  // A missing parent directory intentionally triggers the original in-memory fallback.
+  db = new ProjectDatabase(path.join(dir, 'missing', 'test.sqlite'))
+  assert.equal(db.kind, 'memory')
+  seed(db)
+  verify(db)
+} finally {
+  if (db?.storage.db?.open) db.storage.db.close()
+  fs.rmSync(dir, { recursive: true, force: true })
+}

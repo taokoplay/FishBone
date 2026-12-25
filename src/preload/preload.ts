@@ -179,10 +179,25 @@ const api: DesktopApi = {
     paths: () => ipcRenderer.invoke('collections:paths'),
     setPath: (kind, directory) => ipcRenderer.invoke('collections:set-path', kind, directory),
   },
+  discovery: {
+    state: () => ipcRenderer.invoke('discovery:state'),
+    mutate: command => ipcRenderer.invoke('discovery:mutate', command),
+    query: query => ipcRenderer.invoke('discovery:query', query),
+    cancel: id => ipcRenderer.invoke('discovery:cancel', id),
+    accounts: () => ipcRenderer.invoke('discovery:accounts'),
+    saveAccount: input => ipcRenderer.invoke('discovery:save-account', input),
+    removeAccount: id => ipcRenderer.invoke('discovery:remove-account', id),
+    selectAccount: (channel, id) => ipcRenderer.invoke('discovery:select-account', channel, id),
+    onChanged: callback => {
+      const listener = () => callback()
+      ipcRenderer.on('discovery:changed', listener)
+      return () => { ipcRenderer.removeListener('discovery:changed', listener) }
+    },
+  },
   savedApps: {
     list: () => ipcRenderer.invoke('savedApps:list'),
     detail: (id) => ipcRenderer.invoke('savedApps:detail', id),
-    previewApp: (appleId, country) => ipcRenderer.invoke('savedApps:preview-app', appleId, country),
+    previewApp: (appleId, country, params) => ipcRenderer.invoke('savedApps:preview-app', appleId, country, params),
     chart: (country, chart, options) => ipcRenderer.invoke('savedApps:chart', country, chart, options),
     reviews: (appleId, country, options) => ipcRenderer.invoke('savedApps:reviews', appleId, country, options),
     versions: (appleId, country, options) => ipcRenderer.invoke('savedApps:versions', appleId, country, options),

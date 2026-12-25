@@ -1,0 +1,26 @@
+import { messages } from '../i18n'
+
+export const discoveryT = messages({
+  load: ['正在读取收藏…', 'Loading saved items…'],
+  unavailable: ['无法连接发现服务，请重启客户端。', 'Discovery is unavailable. Restart the app.'],
+  retry: ['重试', 'Retry'],
+  failed: ['操作未完成，请重试。', 'Could not complete the action. Try again.'],
+  new: ['添加数据源', 'Add source'],
+  create: ['自定义来源', 'Custom source'],
+  importRule: ['导入 JSON 规则', 'Import JSON rule'],
+  builtin: ['内置来源', 'Built-in sources'],
+  duplicate: ['已存在相同标识的来源。', 'A source with this ID already exists.'],
+  changed: ['已保存来源规则', 'Source rule saved'],
+  skipped: ['该来源只支持链接收藏。', 'This source only supports saved links.'],
+  empty: ['当前没有可刷新的订阅。', 'No subscriptions to refresh.'],
+  refreshSuccess: ['已刷新 {count} 条订阅', 'Refreshed {count} subscriptions'],
+  refreshSome: ['已刷新 {count} 条，{errors} 条失败', 'Refreshed {count}; {errors} failed'],
+  incorrectItem: ['返回的对象与原收藏不符，已保留原内容。', 'A different item was returned. The saved item was not changed.'],
+  editFirst: ['该来源已删除，可重新导入规则。', 'Source removed. Import the rule again.'],
+  disabled: ['该来源已停用。', 'This source is disabled.'],
+  conflict: ['是否编辑现有规则？', 'Edit the existing rule?'],
+  confirm: ['继续', 'Continue'],
+  customName: ['新站点', 'New site'],
+  rulesSettingsHint: ['管理各来源的链接格式、请求配置、分类筛选与详情页签。内置来源和自定义规则都在这里统一维护。', 'Manage link formats, requests, filters and detail tabs for every source. Built-in and custom rules live here.'],
+  rulesLoading: ['正在读取发现规则…', 'Loading discovery rules…'],
+})

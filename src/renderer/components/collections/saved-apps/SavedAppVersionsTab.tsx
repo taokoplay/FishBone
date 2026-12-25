@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale } from '../../../use-locale'
 import { savedAppsMessages as t } from '../../../messages/savedApps'
+import type { DiscoveryParamValues } from '../../../../shared/discovery'
 import type { SavedAppVersionEntry } from '../../../../shared/saved-apps'
 import { SaIcon, SaSpinner } from './icons'
 import { savedAppsError } from './helpers'
 
 /** 详情抽屉 → 版本 tab：版本历史（网页端 catalog 代理，通常最近 25 条左右）。 */
-export function SavedAppVersionsTab({ appleId, country }: {
+export function SavedAppVersionsTab({ appleId, country, tab, params }: {
   appleId: string
   country: string
+  tab?: string
+  params?: DiscoveryParamValues
 }) {
   useLocale()
   const [versions, setVersions] = useState<SavedAppVersionEntry[]>([])
@@ -25,7 +28,7 @@ export function SavedAppVersionsTab({ appleId, country }: {
     setLoading(true)
     setError(null)
     try {
-      const result = await api.versions(appleId, country, { force })
+      const result = await api.versions(appleId, country, { force, tab, params })
       if (seq !== seqRef.current) return
       setVersions(result.versions)
       setStale(Boolean(result.stale))
@@ -36,10 +39,11 @@ export function SavedAppVersionsTab({ appleId, country }: {
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }
-  }, [appleId, country])
+  }, [appleId, country, tab, params])
 
   useEffect(() => {
     setVersions([])
+    setStale(false)
     void load(false)
     return () => { seqRef.current += 1 }
   }, [load])

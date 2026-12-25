@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { APP_STORE_STOREFRONTS } from '../../../../shared/appstore-storefronts'
+import type { DiscoveryRule } from '../../../../shared/discovery'
 import {
   isSavedAppChartType,
   type SavedAppChartType,
@@ -32,11 +33,30 @@ export interface SavedAppsState {
 const COUNTRY_KEY = 'fb.savedApps.country'
 const CHART_KEY = 'fb.savedApps.chart'
 
+function savedAppsCountryPreference(): string | null {
+  try { return localStorage.getItem(COUNTRY_KEY) } catch { return null }
+}
+
+export function savedAppsCountryParam(rule?: DiscoveryRule) {
+  return rule?.params?.find(p => p.name === 'country' && p.type === 'select' && p.options?.length)
+}
+
+/** 榜单首帧和导入入口共用；规则缺省值不代表用户已选择，不能写回偏好。 */
+export function savedAppsRuleCountry(rule?: DiscoveryRule): string {
+  const param = savedAppsCountryParam(rule)
+  if (!param?.options?.length) return state.country
+  const saved = param.persist === true ? savedAppsCountryPreference() : null
+  if (saved && param.options.some(option => option.value === saved)) return saved
+  return param.options.find(option => option.value === param.default)?.value ?? param.options[0].value
+}
+
+export function clearSavedAppsCountryPreference(): void {
+  try { localStorage.removeItem(COUNTRY_KEY) } catch { /* ignore */ }
+}
+
 function readCountry(): string {
-  try {
-    const saved = localStorage.getItem(COUNTRY_KEY)
-    if (saved && APP_STORE_STOREFRONTS.some((item) => item.code === saved)) return saved
-  } catch { /* 本地存储不可用时用默认国家 */ }
+  const saved = savedAppsCountryPreference()
+  if (saved && APP_STORE_STOREFRONTS.some((item) => item.code === saved)) return saved
   return 'us'
 }
 
@@ -110,9 +130,8 @@ export function setSavedAppsTag(tag: string | null): void {
 }
 
 export function setSavedAppsCountry(country: string): void {
-  if (state.country === country) return
   try { localStorage.setItem(COUNTRY_KEY, country) } catch { /* ignore */ }
-  setState({ country })
+  if (state.country !== country) setState({ country })
 }
 
 export function setSavedAppsChart(chart: SavedAppChartType): void {
