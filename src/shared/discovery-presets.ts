@@ -29,6 +29,7 @@ const xhsNoteParser = (): DiscoveryParser => ({
     field('id', 'id', true, 'string', '', { fallbackPaths: ['note_card.note_id', 'note_card.noteId'] }),
     field('title', 'note_card.title', true, 'string', '未命名笔记', { fallbackPaths: ['note_card.display_title'] }),
     field('author', 'note_card.user.nickname', false, 'string', '', { fallbackPaths: ['note_card.user.nick_name', 'note_card.user.nickName'] }),
+    field('authorAvatar', 'note_card.user.avatar', false, 'string', '', { fallbackPaths: ['note_card.user.avatar_url', 'note_card.user.avatarUrl'] }),
     field('metric', 'note_card.interact_info.liked_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.likedCount'] }),
     field('category', 'note_card.type', false, 'string', '', { transform: 'enum', argument: 'normal=图文,video=视频' }),
     field('description', 'note_card.desc'),
@@ -36,7 +37,7 @@ const xhsNoteParser = (): DiscoveryParser => ({
     field('collected', 'note_card.interact_info.collected_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.collectedCount'], label: '收藏' }),
     field('comments', 'note_card.interact_info.comment_count', false, 'string', '', { fallbackPaths: ['note_card.interact_info.commentCount'], label: '评论' }),
   ],
-  sample: { data: { items: [{ id: '67fca12045', model_type: 'note', xsec_source: 'pc_search', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。', user: { nickname: '示例作者' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12' }, cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp' } } }] } },
+  sample: { data: { items: [{ id: '67fca12045', model_type: 'note', xsec_source: 'pc_search', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/sample/avatar.webp' }, interact_info: { liked_count: '1203', collected_count: '348', comment_count: '12' }, cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/sample/cover.webp' } } }] } },
 })
 const xhsFeedRequest = (): DiscoveryRequest => ({ method: 'POST', path: '/api/sns/web/v1/feed', body: { source_note_id: '{id}', image_formats: ['jpg', 'webp', 'avif'], extra: { need_body_topic: 1 }, xsec_source: '{detail.xsec_source}', xsec_token: '{detail.xsec_token}' } })
 const xhsHomefeedRequest = (): DiscoveryRequest => ({

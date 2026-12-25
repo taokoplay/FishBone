@@ -207,7 +207,7 @@ function display(value: unknown, max = 512) {
   return (typeof value === 'object' ? JSON.stringify(value) : String(value)).trim().slice(0, max)
 }
 
-const itemKeys = new Set(['id', 'title', 'author', 'url', 'description', 'metric', 'lang', 'category', 'version', 'iconUrl'])
+const itemKeys = new Set(['id', 'title', 'author', 'url', 'description', 'metric', 'lang', 'category', 'version', 'iconUrl', 'authorAvatar'])
 function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): DiscoveryItem {
   let item: DiscoveryItem
   if (rule.id === 'github') {
@@ -229,6 +229,8 @@ function normalizeItem(rule: DiscoveryRule, plan: Online, row: Row, raw: Row): D
       item.url = xhsShareUrl(item.url, raw)
       const cover = xhsImageUrl(row.iconUrl)
       if (cover) item.iconUrl = cover
+      const avatar = xhsImageUrl(row.authorAvatar)
+      if (avatar) item.authorAvatar = avatar
     }
   }
   for (const key of ['metric', 'description', 'lang', 'category', 'version'] as const) {

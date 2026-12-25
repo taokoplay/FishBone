@@ -61,7 +61,7 @@ export interface DiscoveryRule {
 }
 export interface DiscoveryItem {
   uid: string; id: string; src: string; type: DiscoveryType; title: string; author: string; url: string
-  description?: string; metric?: string; lang?: string; version?: string; category?: string; iconUrl?: string; linkOnly?: boolean
+  description?: string; metric?: string; lang?: string; version?: string; category?: string; iconUrl?: string; authorAvatar?: string; linkOnly?: boolean
   addedAt?: string; updatedAt?: string; appleSavedId?: string; country?: string; raw?: Record<string,unknown>
   extra?: Array<{key:string; label:string; value:string}>; note?: string; tags?: string[]; subscribed?: boolean; groupIds?: string[]
 }

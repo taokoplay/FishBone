@@ -2,7 +2,7 @@ import { cloneElement, Fragment, isValidElement, useEffect, useId, useMemo, useR
 import {
   IconArrowUp, IconArrowsSort, IconBell, IconBellFilled, IconBookmark,
   IconCheck, IconChecks, IconCloudDownload, IconDots, IconEye,
-  IconFilter, IconFolder, IconHeart, IconInbox, IconLink, IconPlus,
+  IconFilter, IconFolder, IconHeart, IconInbox, IconLink, IconPlayerPlay, IconPlus,
   IconRefresh, IconSearch, IconStar, IconStarFilled, IconTrash, IconX,
 } from '@tabler/icons-react'
 import type {
@@ -160,6 +160,26 @@ function columnValue(item: DiscoveryItem, field: string) {
 
 const libraryColumns = ['title', 'category', 'metric', 'tags', 'updatedAt', 'actions'].map(field => ({ field }))
 
+function xhsCoverAspect(item: DiscoveryItem): string | number {
+  const card = item.raw?.note_card as Record<string, unknown> | undefined
+  const cover = card?.cover as Record<string, unknown> | undefined
+  const width = Number(cover?.width), height = Number(cover?.height)
+  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+    return Math.min(1.9, Math.max(0.62, width / height))
+  }
+  return '3 / 4'
+}
+
+function XhsAuthorAvatar({ item }: { item: DiscoveryItem }) {
+  const [failed, setFailed] = useState('')
+  useEffect(() => setFailed(''), [item.authorAvatar])
+  const src = item.authorAvatar && item.authorAvatar !== failed ? item.authorAvatar : ''
+  return <span className="db-xhs-avatar" aria-hidden="true">
+    {src ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+      : (item.author || '?').trim().slice(0, 1).toUpperCase()}
+  </span>
+}
+
 function Items({ items, byUid, enabled, source, page, ranked, nameOf, iconOf, layout, groups, onOpen, onRefresh, mutate }: Pick<DiscoveryBrowserProps, 'onOpen' | 'onRefresh' | 'mutate'> & {
   items: DiscoveryItem[]; byUid: Map<string, DiscoveryItem>; enabled: Set<string>; source?: DiscoveryRule; page?: DiscoveryPage; ranked?: boolean
   nameOf: NameOf; iconOf: (src: string) => string | undefined; layout: Layout; groups: DiscoveryGroup[]
@@ -170,6 +190,28 @@ function Items({ items, byUid, enabled, source, page, ranked, nameOf, iconOf, la
   const shown = new Set(fields.map(c => c.field))
   const style = page && !grid ? { gridTemplateColumns: columns.map(c => columnSize(c.field)).join(' ') } : undefined
   const headerClass: Record<string, string> = { category: 'db-origin', tags: 'db-tags', updatedAt: 'db-date', actions: 'db-actions' }
+  if (source?.id === 'red' && grid && page) return (
+    <div className="db-xhs-grid">
+      {items.map(item => {
+        const saved = byUid.get(item.uid)
+        const card = item.raw?.note_card as Record<string, unknown> | undefined
+        const video = card?.type === 'video'
+        return <article key={item.uid} className="db-xhs-card">
+          <div className="db-xhs-cover" style={{ aspectRatio: xhsCoverAspect(item) }}>
+            <span className="db-xhs-cover-fallback"><DiscoveryIcon source={item.src} icon={iconOf(item.src)} size={56} /></span>
+            {item.iconUrl && <img src={item.iconUrl} alt="" loading="lazy" draggable={false} onError={event => { event.currentTarget.style.display = 'none' }} />}
+            {video && <span className="db-xhs-play" aria-hidden="true"><IconPlayerPlay size={14} /></span>}
+            <div className="db-xhs-actions"><ItemActions item={item} saved={saved} enabled={enabled.has(item.src)} groups={groups} onOpen={onOpen} onRefresh={onRefresh} mutate={mutate} /></div>
+          </div>
+          <button type="button" className="db-open db-xhs-title" title={item.title} aria-label={t('open', { name: item.title })} onClick={() => onOpen(item)}>{item.title}</button>
+          <div className="db-xhs-meta">
+            <span className="db-xhs-author"><XhsAuthorAvatar item={item} /><span className="db-clip" title={item.author}>{item.author}</span></span>
+            {item.metric && <span className="db-xhs-likes" title={item.metric}><IconHeart size={14} /><span>{item.metric}</span></span>}
+          </div>
+        </article>
+      })}
+    </div>
+  )
   return (
     <div className={`${grid ? 'db-grid' : 'db-list'}${page ? ' source-results' : ''}`} style={style}>
       {!grid && <div className="db-row db-row-head">

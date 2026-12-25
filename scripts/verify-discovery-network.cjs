@@ -184,7 +184,7 @@ const xhsAccount = { id: 'xhs-1', channel: 'red', name: '小红书账号', kind:
 function xhsNote() {
   return { id: '67fca12045', model_type: 'note', xsec_token: 'tok123==', xsec_source: 'pc_search', note_card: {
     type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '把零散的灵感变成可以随时查找的参考。',
-    user: { nickname: '示例作者' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' },
+    user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' },
     cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover.webp', url_pre: 'http://sns-webpic-qc.xhscdn.com/2026/cover-pre.webp' },
   } }
 }
@@ -220,6 +220,7 @@ test('Xiaohongshu search signs the POST request, filters non-note cards and carr
   assert.equal(result.items[0].metric, '1.2万')
   assert.equal(result.items[0].category, '图文')
   assert.equal(result.items[0].iconUrl, 'https://sns-webpic-qc.xhscdn.com/2026/cover.webp', 'XHS cover becomes an HTTPS trusted icon URL')
+  assert.equal(result.items[0].authorAvatar, 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png')
   assert.equal(xhsImageUrl('http://sns-webpic-qc.xhscdn.com/a.jpg'), 'https://sns-webpic-qc.xhscdn.com/a.jpg')
   assert.equal(xhsImageUrl('https://evil.example/a.jpg'), '')
   assert.equal(result.items[0].extra.find(x => x.key === 'collected').value, '348')

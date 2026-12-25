@@ -94,8 +94,8 @@ https.get = function (input, options, callback) {
   sendFake(cb, 404, {}); return ev
 }
 const xhsRequests = []
-const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
-const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
+const xhsFeed = { id: '67fca12045', model_type: 'note', xsec_token: 'xsec-feed-token', xsec_source: 'pc_feed', note_card: { type: 'normal', title: '如何搭建自己的设计素材库', display_title: '如何搭建自己的设计素材库', desc: '搜索摘要', user: { nickname: '示例作者', avatar: 'https://sns-avatar-qc.xhscdn.com/2026/avatar.png' }, interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12' }, cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-1.png' } } }
+const xhsSearch = { ...xhsFeed, id: '67fca12046', xsec_token: 'xsec-search-token', xsec_source: 'pc_search', note_card: { ...xhsFeed.note_card, title: '设计素材库：搜索结果', display_title: '设计素材库：搜索结果', cover: { width: 360, height: 480, url_default: 'http://sns-webpic-qc.xhscdn.com/2026/cover-2.png' } } }
 https.request = function (input, options, callback) {
   const url = new URL(String(input)); const cb = typeof options === 'function' ? options : callback; const opts = options && typeof options === 'object' ? options : {}
   const ev = new EventEmitter(); let body = ''; let ended = false
@@ -126,7 +126,7 @@ const originalFetch = globalThis.fetch
 globalThis.fetch = (input, init) => {
   const url = String(input)
   if (/^https?:\/\/[^/]*xhscdn\.com\//i.test(url)) {
-    const file = url.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
+    const file = url.includes('avatar') ? 'xhs-avatar.png' : url.includes('cover-2') ? 'xhs-cover-2.png' : 'xhs-cover-1.png'
     return Promise.resolve(new Response(fs.readFileSync(path.join(__dirname, 'fixtures', file)), { status: 200, headers: { 'content-type': 'image/png' } }))
   }
   return originalFetch(input, init)
@@ -813,20 +813,22 @@ async function until(label, read, ms = 20000) {
     return accountsNow.accounts.some(account => account.channel === 'red' && account.status === 'active')
   }, 30000)
   await until('xhs account modal closed after login', () => ui('!document.querySelector(".dd-account-modal")'), 15000)
-  await until('xhs feed cards', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("如何搭建自己的设计素材库")'), 15000)
-  await until('xhs cover thumbnail', () => ui('(() => { const img = document.querySelector(".db-avatar-cover img"); return !!img && img.complete && img.naturalWidth > 0 && img.src.startsWith("fishbone-media://discovery-icon/") })()'), 15000)
+  await until('xhs feed cards', () => ui('document.querySelectorAll(".db-xhs-card").length === 1 && document.querySelector(".db-xhs-card .db-open")?.innerText.includes("如何搭建自己的设计素材库")'), 15000)
+  await until('xhs cover thumbnail', () => ui('(() => { const img = document.querySelector(".db-xhs-cover img"); return !!img && img.complete && img.naturalWidth > 0 && img.src.startsWith("fishbone-media://discovery-icon/") })()'), 15000)
+  await until('xhs author avatar', () => ui('(() => { const img = document.querySelector(".db-xhs-author img"); return !!img && img.complete && img.naturalWidth > 0 && img.src.startsWith("fishbone-media://discovery-icon/") })()'), 15000)
+  assert.equal(await ui('!!document.querySelector(".db-xhs-card .db-xhs-likes") && document.querySelector(".db-xhs-card .db-xhs-likes").innerText.includes("1.2万")'), true, 'XHS gallery card shows cover, author and likes')
   await until('xhs account chip', () => ui('document.querySelector(".source-page-head .source-account-btn")?.innerText.includes("小红书账号")'), 15000)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/homefeed') && r.headers['x-s']?.startsWith('XYS_') && r.headers['x-rap-param']?.startsWith('ByQ') && /a1=abcdefghijklmnopqrstuvwxyz/.test(r.headers.Cookie) && /web_session=login-session-value/.test(r.headers.Cookie)), 'XHS feed is signed with the cookie captured by the built-in browser')
   await shot('08-discovery-xhs-feed')
   assert.equal(await ui('!!document.querySelector(".db-search input")'), true, 'XHS page exposes signed search')
   await setInput('.db-search input', '设计')
   await click('.db-search button[type=submit]')
-  await until('xhs search result', () => ui('document.querySelectorAll(".db-card").length === 1 && document.querySelector(".db-open")?.innerText.includes("设计素材库：搜索结果")'), 15000)
-  await until('xhs search cover', () => ui('(() => { const img = document.querySelector(".db-avatar-cover img"); return !!img && img.complete && img.naturalWidth > 0 })()'), 15000)
+  await until('xhs search result', () => ui('document.querySelectorAll(".db-xhs-card").length === 1 && document.querySelector(".db-xhs-card .db-open")?.innerText.includes("设计素材库：搜索结果")'), 15000)
+  await until('xhs search cover', () => ui('(() => { const img = document.querySelector(".db-xhs-cover img"); return !!img && img.complete && img.naturalWidth > 0 })()'), 15000)
   const searchCall = xhsRequests.find(r => r.url.endsWith('/api/sns/web/v1/search/notes'))
   assert.ok(searchCall && JSON.parse(searchCall.body).keyword === '设计', 'search request carries keyword')
   await shot('08a-discovery-xhs-search')
-  await click('.db-card .db-open')
+  await click('.db-xhs-card .db-open')
   await until('xhs detail body', () => ui('document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   assert.match(await text('.dd-drawer .dd-head'), /小红书/)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the note token and id')

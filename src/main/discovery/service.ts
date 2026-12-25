@@ -67,9 +67,17 @@ export class DiscoveryService {
     return { ...state, items: state.items.map(item => this.localIcon(item)) }
   }
   private localIcon(item: DiscoveryItem): DiscoveryItem {
-    if (!item.iconUrl || !this.options.icons) return item
-    const iconUrl = this.options.icons.localUrl(item.iconUrl)
-    return iconUrl === item.iconUrl ? item : { ...item, iconUrl }
+    if (!this.options.icons) return item
+    let next = item
+    if (item.iconUrl) {
+      const iconUrl = this.options.icons.localUrl(item.iconUrl)
+      if (iconUrl !== item.iconUrl) next = { ...next, iconUrl }
+    }
+    if (item.authorAvatar) {
+      const authorAvatar = this.options.icons.localUrl(item.authorAvatar)
+      if (authorAvatar !== item.authorAvatar) next = { ...next, authorAvatar }
+    }
+    return next
   }
   accountState(): DiscoveryAccountState { return this.accounts?.state() ?? { accounts: [], active: {} } }
   private accountChanged() { this.previews.clear(); this.options.changed?.() }
