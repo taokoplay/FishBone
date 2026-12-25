@@ -266,7 +266,10 @@ test('Xiaohongshu lookup, article media, and comments use signed per-note reques
       interact_info: { liked_count: '1.2万', collected_count: '348', comment_count: '12', share_count: '7' },
       tag_list: [{ name: '设计' }, { name: '素材库' }],
       image_list: [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/1.webp', width: 1181, height: 1575 }, { url_default: 'https://sns-webpic-qc.xhscdn.com/2026/2.webp', width: 1080, height: 1440 }],
-      video: { capa: { duration: 40 }, media: { stream: { h264: [{ master_url: 'https://sns-video-qc.xhscdn.com/stream/sample.mp4' }] } } },
+      video: { capa: { duration: 40 }, media: { stream: {
+        EF5: [{ stream_type: 3117, format: 'fmp4', master_url: 'https://sns-video-qc.xhscdn.com/stream/sample.m4s', audio_codec: '' }],
+        EF4: [{ stream_type: 259, format: 'mp4', master_url: 'https://sns-video-qc.xhscdn.com/stream/sample.mp4', audio_codec: 'aac', audio_channels: 2 }],
+      } } },
     } }] } })
     if (url.pathname === '/api/sns/web/v2/comment/page') return Response.json({ code: 0, success: true, data: { comments: [{ id: 'c1', content: '好看', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
     throw new Error('unexpected request ' + url.pathname)
@@ -294,7 +297,9 @@ test('Xiaohongshu lookup, article media, and comments use signed per-note reques
   assert.equal(row.comments, '12')
   assert.equal(row.shares, '7')
   assert.equal(row.images.length, 2)
-  assert.equal(row.video, 'https://sns-video-qc.xhscdn.com/stream/sample.mp4')
+  assert.equal(row.video, undefined, 'realtime EF4/EF5 stream groups are not matched by the legacy h264 path')
+  assert.equal(row.videoStreams.EF4[0].master_url, 'https://sns-video-qc.xhscdn.com/stream/sample.mp4')
+  assert.equal(row.videoStreams.EF5[0].format, 'fmp4')
   assert.equal(row.poster, 'http://sns-webpic-qc.xhscdn.com/2026/cover.webp')
   assert.equal(row.duration, 40)
   const comments = await xhsQuery({ kind: 'tab', item, tab: '评论' }, fake)

@@ -118,7 +118,10 @@ https.request = function (input, options, callback) {
         image_list: videoNote
           ? [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 }]
           : [{ url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-1.png', width: 360, height: 480 }, { url_default: 'https://sns-webpic-qc.xhscdn.com/2026/cover-2.png', width: 360, height: 480 }],
-        ...(videoNote ? { video: { capa: { duration: 2 }, media: { stream: { h264: [{ master_url: 'https://sns-video-qc.xhscdn.com/stream/xhs-video.mp4', width: 360, height: 640, duration: 2000 }] } } } } : {}),
+        ...(videoNote ? { video: { capa: { duration: 2 }, media: { stream: {
+          EF5: [{ stream_type: 3117, stream_desc: 'WEB_720P_3117', format: 'fmp4', width: 1280, height: 720, audio_codec: '', audio_channels: 0, default_stream: 1, quality_type: 'HD', master_url: 'https://sns-video-qc.xhscdn.com/stream/xhs-video-fmp4.m4s', backup_urls: [] }],
+          EF4: [{ stream_type: 259, stream_desc: 'WEB_259', format: 'mp4', width: 1280, height: 720, duration: 2000, audio_codec: 'aac', audio_channels: 2, audio_bitrate: 64032, default_stream: 0, quality_type: 'HD', master_url: 'https://sns-video-qc.xhscdn.com/stream/xhs-video.mp4', backup_urls: ['https://sns-bak-v1.xhscdn.com/stream/xhs-video-backup.mp4'] }],
+        } } } } : {}),
       }
       sendFake(cb, 200, { code: 0, success: true, data: { items: [{ id: found.id, model_type: 'note', note_card: card }] } })
     } else if (url.pathname === '/api/sns/web/v2/comment/page') sendFake(cb, 200, { code: 0, success: true, data: { comments: [{ id: 'c1', content: '这套分类方法很实用', user_info: { nickname: '评论者' }, like_count: '3', create_time: 1767139200 }] } })
@@ -914,6 +917,7 @@ async function until(label, read, ms = 20000) {
   await click('.db-xhs-card .db-open')
   await until('xhs video detail', () => ui('!!document.querySelector(".dd-drawer video.dd-video") && document.querySelector(".dd-drawer .dd-prose")?.innerText.includes("详情正文")'), 15000)
   await until('xhs video metadata', () => ui('(() => { const v=document.querySelector(".dd-drawer video.dd-video"); return !!v && v.readyState >= 1 && v.duration > 1 })()'), 20000)
+  assert.match(await ui('document.querySelector(".dd-drawer video.dd-video")?.getAttribute("src") || ""'), /\/stream\/xhs-video\.mp4$/, 'video selector picks the progressive EF4 mp4 instead of the fmp4 segment')
   assert.equal(await ui('document.querySelectorAll(".dd-drawer .dd-image-tile").length'), 0, 'video note does not show its cover as an image grid')
   assert.match(await text('.dd-drawer .dd-head'), /小红书/)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-search-token') && r.body.includes('67fca12046')), 'detail feed request carries the search note token and id')

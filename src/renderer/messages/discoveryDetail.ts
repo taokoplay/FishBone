@@ -93,6 +93,7 @@ export const discoveryDetailT = messages({
   viewImage: ['查看图片', 'View image'],
   noMedia: ['暂无图片或视频', 'No images or video'],
   videoFallback: ['无法播放时可下载后查看', 'If playback fails, download and open the video'],
+  videoFailed: ['视频加载失败，请检查网络或下载后查看', 'The video could not load. Check the connection or download it.'],
   articleEmpty: ['暂无正文内容', 'No content'],
   commentsCount: ['{count} 条评论', '{count} comments'],
   commentsLabel: ['评论', 'Comments'],
