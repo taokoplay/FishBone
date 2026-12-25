@@ -303,7 +303,7 @@ function ItemDrawer({ item: preview, rule, state, mutate, query, onClose, onRule
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
-      if (!document.querySelector('.overlay, [data-popover]')) void close()
+      if (!document.querySelector('.overlay, [data-popover], .ins-lightbox')) void close()
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)

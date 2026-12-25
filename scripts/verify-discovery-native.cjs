@@ -872,6 +872,18 @@ async function until(label, read, ms = 20000) {
   assert.match(await text('.dd-article-meta'), /上海/)
   assert.ok(xhsRequests.some(r => r.url.endsWith('/api/sns/web/v1/feed') && r.body.includes('xsec-feed-token') && r.body.includes('67fca12045')), 'feed detail request carries note token and id')
   await shot('08b-discovery-xhs-detail')
+  // Image click reuses the shared project MediaLightbox and portals it to the document body.
+  await click('.dd-image-open')
+  await until('xhs shared lightbox', () => ui('(() => { const box = document.querySelector("body > .ins-lightbox"); const img = box?.querySelector("img"); return !!img && img.complete && img.naturalWidth > 0 })()'), 15000)
+  assert.equal(await ui('!!document.querySelector(".dd-drawer .ins-lightbox")'), false, 'shared lightbox mounts outside the detail drawer')
+  await shot('08b1-discovery-xhs-lightbox')
+  await wait(150)
+  await ui('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+  await until('xhs lightbox escaped', () => ui('!document.querySelector(".ins-lightbox") && !!document.querySelector(".dd-drawer")'), 15000)
+  await click('.dd-image-open')
+  await until('xhs shared lightbox reopened', () => ui('!!document.querySelector("body > .ins-lightbox img")'), 15000)
+  await click('.ins-lightbox')
+  await until('xhs lightbox clicked closed', () => ui('!document.querySelector(".ins-lightbox") && !!document.querySelector(".dd-drawer")'), 15000)
   const downloadDir = path.join(tmp, 'xhs-downloads')
   fs.mkdirSync(downloadDir, { recursive: true })
   openDialogResult = { canceled: false, filePaths: [downloadDir] }

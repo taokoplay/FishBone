@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import {
-  IconBookmark, IconDownload, IconFolder, IconHeart, IconMessageCircle, IconPhoto, IconShare, IconX,
-} from '@tabler/icons-react'
+import { IconBookmark, IconDownload, IconFolder, IconHeart, IconMessageCircle, IconShare } from '@tabler/icons-react'
 import type { DiscoveryItem } from '../../../shared/discovery'
 import { secureDiscoveryMediaUrl } from '../../../shared/discovery-media'
 import { discoveryDetailT as t } from '../../messages/discoveryDetail'
 import { toast } from '../common/Toast'
+import { MediaLightbox } from '../inspirations/pendingMedia'
 
 type Row = Record<string, unknown>
 type ImageMedia = { url: string; ratio: string | number }
@@ -145,12 +144,6 @@ export function DiscoveryArticle({ item, row }: { item: DiscoveryItem; row: Row 
       {stats.map(stat => <span className="dd-stat" key={stat.key} title={stat.label}>{stat.icon}<strong>{stat.value}</strong><small>{stat.label}</small></span>)}
     </div>}
     {!hasMedia && !content && topics.length === 0 && <p className="dd-meta">{t('articleEmpty')}</p>}
-    {preview && <div className="dd-lightbox" data-popover="true" role="dialog" aria-modal="true" aria-label={t('viewImage')} onClick={() => setPreview('')}>
-      <button type="button" className="dd-lightbox-close" aria-label={t('close')} onClick={() => setPreview('')}><IconX size={22} /></button>
-      <img src={preview} alt="" onClick={event => event.stopPropagation()} />
-      <div className="dd-lightbox-actions" onClick={event => event.stopPropagation()}>
-        <button type="button" className="dd-article-download" disabled={busy} onClick={() => void download([preview])}><IconDownload size={15} />{t('downloadImage')}</button>
-      </div>
-    </div>}
+    <MediaLightbox media={preview ? { src: preview, kind: 'image', name: item.title } : null} onClose={() => setPreview('')} stopPropagation />
   </div>
 }
