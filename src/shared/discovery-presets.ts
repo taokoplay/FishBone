@@ -190,9 +190,10 @@ export function discoveryPresets(): DiscoveryRule[] {
     auth:{ type:'cookie', label:'小红书账号', labelEn:'Xiaohongshu account', loginUrl:'https://www.xiaohongshu.com/login', cookieDomains:['edith.xiaohongshu.com'], cookieNames:['a1','web_session'], capabilities:['search','feed','saved','liked','albums'], required:true },
     charts:[
       chart('推荐','source',xhsHomefeedRequest(),xhsNoteParser()),
-      { ...chart('我的收藏','source',xhsOwnNotesRequest('/api/sns/web/v2/note/collect/page'),xhsAccountNoteParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
-      { ...chart('我的点赞','source',xhsOwnNotesRequest('/api/sns/web/v1/note/like/page'),xhsAccountNoteParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
-      { ...chart('我的专辑','source',xhsBoardsRequest(),xhsBoardParser()), requiresAccount:true, autoLoadAll:true, limit:1000 },
+      // 手动翻页：limit 只控制可继续加载的最大条数，不会自动发请求（避免触发风控）。
+      { ...chart('我的收藏','source',xhsOwnNotesRequest('/api/sns/web/v2/note/collect/page'),xhsAccountNoteParser()), requiresAccount:true, limit:5000 },
+      { ...chart('我的点赞','source',xhsOwnNotesRequest('/api/sns/web/v1/note/like/page'),xhsAccountNoteParser()), requiresAccount:true, limit:5000 },
+      { ...chart('我的专辑','source',xhsBoardsRequest(),xhsBoardParser()), requiresAccount:true, limit:5000 },
     ], categories:[],
     tabs:[tab('内容','article',xhsFeedRequest(),xhsArticleParser()), tab('评论','comments',xhsCommentRequest(),xhsCommentsParser()), tab('作者','author',undefined,xhsAuthorParser())],
   }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { discoveryUid } from '../../shared/discovery'
 import { cleanDiscoveryPage, defaultDiscoveryPage } from '../../shared/discovery-page'
 import type {
-  DiscoveryAction, DiscoveryEvent, DiscoveryGroup, DiscoveryItem, DiscoveryLog, DiscoveryResult, DiscoveryRule, DiscoveryState,
+  DiscoveryAction, DiscoveryChart, DiscoveryEvent, DiscoveryGroup, DiscoveryItem, DiscoveryLog, DiscoveryResult, DiscoveryRule, DiscoveryState,
 } from '../../shared/discovery'
 import type {
   DiscoveryMediaCacheRecord, DiscoverySavedDetail,
@@ -113,18 +113,20 @@ function upgradeRedRule(rule: DiscoveryRule, preset: DiscoveryRule): DiscoveryRu
     if (!placeholder) return rule
     return { ...preset, enabled: rule.enabled, ...(rule.icon ? { icon: rule.icon } : {}) }
   }
-  // Older saved Xiaohongshu rules predate full-paging account modules. Fill the new
+  // Older saved Xiaohongshu rules predate the account modules. Normalize their paging
   // defaults without bumping recipeVersion so existing page caches stay valid.
   const charts = rule.charts.map(chart => {
-    if (!chart.requiresAccount || chart.autoLoadAll === false) return chart
-    const complete = chart.autoLoadAll === true && chart.limit >= 1000
-      && (chart.label === '我的专辑' || chart.request?.pagination?.size === 10)
-    if (complete) return chart
-    const upgraded = { ...chart, autoLoadAll: true, limit: Math.max(chart.limit ?? 0, 1000) }
-    if (chart.label !== '我的专辑' && chart.request?.pagination?.kind === 'cursor') {
-      upgraded.request = { ...chart.request, pagination: { ...chart.request.pagination, size: 10 } }
+    if (!chart.requiresAccount) return chart
+    let next = chart
+    if (next.limit < 5000) next = { ...next, limit: 5000 }
+    if ('autoLoadAll' in next) {
+      const { autoLoadAll: _autoLoadAll, ...rest } = next
+      next = rest as DiscoveryChart
     }
-    return upgraded
+    if (next.label !== '我的专辑' && next.request?.pagination?.kind === 'cursor' && next.request.pagination.size !== 10) {
+      next = { ...next, request: { ...next.request, pagination: { ...next.request.pagination, size: 10 } } }
+    }
+    return next
   })
   return charts.every((chart, index) => chart === rule.charts[index]) ? rule : { ...rule, charts }
 }

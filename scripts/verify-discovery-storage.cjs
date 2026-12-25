@@ -193,7 +193,7 @@ function verify(db) {
   oldV3Red.recipeVersion = 3
   for (const chart of oldV3Red.charts) {
     if (!chart.requiresAccount) continue
-    delete chart.autoLoadAll
+    chart.autoLoadAll = true
     chart.limit = 100
     if (chart.label !== '我的专辑' && chart.request?.pagination) chart.request.pagination.size = 20
   }
@@ -201,8 +201,8 @@ function verify(db) {
   const upgradedV3Red = repo.rules(builtins).find(rule => rule.id === 'red')
   assert.equal(upgradedV3Red.recipeVersion, 3, 'stored Xiaohongshu rule keeps recipe version for page-cache continuity')
   for (const chart of upgradedV3Red.charts.filter(chart => chart.requiresAccount)) {
-    assert.equal(chart.autoLoadAll, true, chart.label + ' auto-loads all pages')
-    assert.equal(chart.limit, 1000, chart.label + ' raises limit for all pages')
+    assert.equal('autoLoadAll' in chart, false, chart.label + ' stays manual-only')
+    assert.equal(chart.limit, 5000, chart.label + ' keeps enough pages for manual loading')
   }
   assert.equal(upgradedV3Red.charts.find(chart => chart.label === '我的收藏').request.pagination.size, 10)
   repo.mutate({ type: 'removeRule', id: 'red' }, builtins)

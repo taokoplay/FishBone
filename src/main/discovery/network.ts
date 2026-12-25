@@ -97,8 +97,7 @@ function plan(rule: DiscoveryRule, q: DiscoveryQuery, authenticated = false): On
     throw new Error('无效的页码或请求数量')
   }
   const size = Math.min(100, limit, limitCap ?? 100)
-  // autoLoadAll 账号模块按游标持续翻页直到站点返回无下一页；chart.limit 不再截断全量加载。
-  const remaining = chart?.autoLoadAll ? Infinity : limitCap ? limitCap - (page - 1) * size : Infinity
+  const remaining = limitCap ? limitCap - (page - 1) * size : Infinity
   if (remaining <= 0) throw new Error('已超出榜单数量限制')
   const vars: Row = { ...lookup, keyword, page, limit: size, offset: (page - 1) * size, cursor }
   if (q.country && !lookup?.country) vars.country = q.country

@@ -131,12 +131,11 @@ function blocks<T>(input: unknown, section: string, build: (block: DiscoveryBloc
 function layout(raw: Dict) {
   const charts = blocks<DiscoveryChart>(raw.charts === undefined ? [] : raw.charts, 'charts', (block, row) => {
     const mode = choice(row.mode, modes, '排序方式')
-    const limit = integer(row.limit, 1, 1000, '榜单数量')
+    const limit = integer(row.limit, 1, 5000, '榜单数量')
     const path = block.request?.path
     if (!path) throw Error('请填写榜单请求路径')
     if (row.requiresAccount !== undefined && typeof row.requiresAccount !== 'boolean') throw Error('登录要求无效')
-    if (row.autoLoadAll !== undefined && typeof row.autoLoadAll !== 'boolean') throw Error('自动加载设置无效')
-    return { ...block, mode, limit, path, ...(row.requiresAccount === true ? { requiresAccount: true } : {}), ...(row.autoLoadAll === true ? { autoLoadAll: true } : {}) }
+    return { ...block, mode, limit, path, ...(row.requiresAccount === true ? { requiresAccount: true } : {}) }
   })
   const chartLabels = new Set(charts.map(c => c.label))
   let categories = blocks<DiscoveryCategory>(raw.categories === undefined ? [] : raw.categories, 'categories', (block, row) => {
