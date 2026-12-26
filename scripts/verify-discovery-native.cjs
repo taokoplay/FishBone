@@ -1095,6 +1095,7 @@ async function until(label, read, ms = 20000) {
   await clickText('.settings-rail .rail-nav-item', '发现规则')
   await until('settings discovery rules', () => ui('!!document.querySelector(".settings-discovery-rules .dr-manager")'), 15000)
   assert.equal((await text('.settings-content h4')).trim(), '发现规则')
+  assert.ok(await ui('(() => { const s=getComputedStyle(document.querySelector(".settings-discovery-rules")); return s.borderTopWidth==="0px" && s.borderRightWidth==="0px" && s.borderBottomWidth==="0px" && s.borderLeftWidth==="0px" && s.borderRadius==="0px" })()'), 'the discovery rules table has no outer frame')
   assert.deepEqual(await ui('[...document.querySelectorAll(".settings-rules-head .settings-rules-actions .dr-btn")].map(n => n.innerText.trim())'), ['运行记录', '导入', '添加规则'])
   assert.ok(await ui('(() => { const buttons=[...document.querySelectorAll(".settings-rules-actions .dr-btn")]; const log=buttons.find(n=>n.innerText.includes("运行记录")); const imp=buttons.find(n=>n.innerText.includes("导入")); return !!log && !!imp && log.getBoundingClientRect().right <= imp.getBoundingClientRect().left })()'), 'run logs button sits left of import')
   assert.equal(await ui('!!document.querySelector(".settings-discovery-rules .dr-summary")'), false, 'the old rules footer (active count + logs link) is removed')

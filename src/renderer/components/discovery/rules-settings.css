@@ -2,7 +2,7 @@
 .settings-rules-head h4 { margin: 0; }
 .settings-rules-actions { --dr-line: color-mix(in srgb, var(--divider) 60%, var(--line)); display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .settings-rules-hint { max-width: none; }
-.settings-discovery-rules { margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.settings-discovery-rules { margin-top: 20px; }
 .settings-discovery-rules .dr-manager { height: auto; padding: 12px 10px 0; background: transparent; }
 .settings-discovery-rules .dr-manager > .dr-bar:first-child { display: none; }
 .settings-discovery-rules .dr-toolbar { margin-top: 0; }
