@@ -43,17 +43,12 @@
 .dr-search:focus-within { box-shadow: 0 0 0 1px var(--dr-blue); }
 .dr-manager > .dr-error { margin: 0 0 12px; }
 .dr-scroll { min-height: 0; overflow-y: auto; padding-bottom: 24px; }
-.dr-rule { display: grid; align-items: center; gap: 14px; grid-template-columns: minmax(170px, 1.2fr) minmax(118px, 1fr) 82px 110px 133px; min-height: 77px; padding: 12px; border-bottom: 1px solid var(--line); color: var(--dr-muted); }
-.dr-rule > *, .dr-source > span, .dr-source b, .dr-source small, .dr-pick span, .dr-editor .dr-title span, .dr-endpoint code, .dr-field-row :is(code,span), .dr-results span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dr-rule.dr-head { min-height: 33px; padding-block: 6px; border: none; border-radius: 7px; background: var(--dr-well); font-size: 11px; position: sticky; top: 0; z-index: 1; }
-.dr-head > :last-child { text-align: right; }
-.dr-source { gap: 14px; text-align: left; }
-.dr-source b, .dr-source small { display: block; }
-.dr-source b { color: var(--ink); font-size: 14px; font-weight: 600; }
-.dr-source small { margin-top: 3px; font-size: 11px; }
-.dr-source:hover b { color: var(--dr-blue); }
-.dr-capacity { gap: 5px; }
-.dr-controls { justify-content: flex-end; color: var(--ink); overflow: visible; }
+.dr-source > span, .dr-source b, .dr-source small, .dr-pick span, .dr-editor .dr-title span, .dr-endpoint code, .dr-field-row :is(code,span), .dr-results span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dr-rules-table .dr-source { gap: 9px; text-align: left; min-width: 0; font-weight: inherit; }
+.dr-rules-table .dr-source .dash-code-cell-name { flex: 1 1 auto; min-width: 0; }
+.dr-rules-table .dr-source:hover b { color: var(--dr-blue); }
+.dr-rules-table .dr-capacity { gap: 6px; }
+.dr-rules-table .dr-controls { gap: 8px; justify-content: flex-end; color: var(--ink); overflow: visible; }
 .dr-controls .task-more { background: none; }
 .dr-controls .task-more:hover { background: var(--fill); }
 .dr-logs-drawer { --dr-well: color-mix(in srgb, var(--fill) 56%, var(--surface)); --dr-muted: color-mix(in srgb, var(--muted) 70%, var(--ink-2)); font-size: 13px; }
@@ -65,13 +60,7 @@
 .dr-log { font-size: 12px; align-items: baseline; overflow-wrap: anywhere; border-top: 1px solid var(--line); padding-top: 10px; }
 .dr-log svg { flex-shrink: 0; align-self: center; }
 .dr-log time { margin-left: auto; color: var(--muted); white-space: nowrap; }
-@container (max-width: 730px) {
-  .dr-rule { grid-template-columns: minmax(120px, 1fr) 132px 128px; }
-  .dr-rule > :is(:nth-child(3), :nth-child(4)) { display: none; }
-}
 @container (max-width: 475px) {
-  .dr-rule { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-inline: 4px; }
-  .dr-rule > :nth-child(2) { display: none; }
   .dr-search { width: 100%; }
   .dr-manager h1 { font-size: 18px; }
   .dr-manager > .dr-bar { flex-wrap: wrap; }

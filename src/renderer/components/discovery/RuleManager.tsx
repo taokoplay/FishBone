@@ -5,6 +5,7 @@ import { normalizeRule } from '../../../shared/discovery-engine'
 import { getLocale } from '../../i18n'
 import { intervalKey, ruleT as t } from '../../messages/discoveryRules'
 import { RowMenu } from '../common/RowMenu'
+import { GroupedStatsTable, type GroupedColumn, type GroupedRow } from '../common/GroupedStatsTable'
 import { DrawerShell } from '../common/DrawerShell'
 import { useDrawerResize } from '../common/useDrawerResize'
 import { useDrawerTabReporter } from '../common/DrawerTabContext'
@@ -95,6 +96,14 @@ export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) 
     }
   }
 
+  const columns: GroupedColumn[] = [
+    { key: 'source', label: t('sourceName'), width: 'minmax(168px, 2.2fr)', align: 'left' },
+    { key: 'enabled', label: t('enabled'), width: 'minmax(108px, 1fr)', align: 'left' },
+    { key: 'version', label: t('version'), width: '74px', align: 'left' },
+    { key: 'interval', label: t('interval'), width: '88px', align: 'left' },
+    { key: 'actions', label: t('actions'), width: '140px', align: 'right' },
+  ]
+
   return <main className="dr-manager">
     <header className="dr-bar">
       <h1>{t('manage')}<span className="dr-count">{state.rules.length}</span></h1>
@@ -118,34 +127,41 @@ export function RuleManager({ state, mutate, onEdit, onNew }: RuleManagerProps) 
     </div>
     {error && <div role="alert" className="dr-error">{error}</div>}
     <div className="dr-scroll">
-      <div className="dr-rule dr-head">
-        <span>{t('sourceName')}</span><span>{t('enabled')}</span><span>{t('version')}</span><span>{t('interval')}</span><span>{t('actions')}</span>
-      </div>
-      {visible.map(rule => <div className="dr-rule" key={rule.id}>
-        <button className="dr-source" onClick={() => onEdit(rule)}>
-          <DiscoveryIcon source={rule.id} icon={rule.icon} size={30} />
-          <span><b>{rule.name}</b><small>{rule.domain}</small></span>
-        </button>
-        <div className="dr-bar dr-capacity">
-          {(['charts', 'tabs'] as const).map(section => <button className="dr-count" key={section} onClick={() => onEdit(rule, { section })}>
-            {t(section)} {rule[section].filter(item => item.enabled).length}
-          </button>)}
-        </div>
-        <code>{rule.version}</code><span>{t(intervalKey(rule.interval))}</span>
-        <div className="dr-bar dr-controls">
-          <button role="switch" className="dr-switch" aria-label={rule.name} title={t(rule.enabled ? 'disable' : 'enable', { name: rule.name })}
-            aria-checked={rule.enabled} disabled={busy} onClick={() => update({ type: 'toggleRule', id: rule.id, enabled: !rule.enabled })} />
-          <button className="dr-btn small" onClick={() => onEdit(rule)}>{t('edit')}</button>
-          <RowMenu title={t('actions')} items={[
-            { label: t('export'), icon: <IconDownload size={15} />, onSelect: () => download(rule) },
-            { label: t('rollback'), icon: <IconArrowBackUp size={15} />, confirmLabel: t('rollbackConfirm'),
-              disabled: busy || !state.rollbackIds.includes(rule.id), onSelect: () => update({ type: 'rollbackRule', id: rule.id }) },
-            { label: t('removeRule'), icon: <IconTrash size={15} />, confirmLabel: t('confirmRemove'), danger: true,
-              separatorBefore: true, disabled: busy, onSelect: () => update({ type: 'removeRule', id: rule.id }) },
-          ]} />
-        </div>
-      </div>)}
-      {!visible.length && <div className="dr-empty">{t('noMatches')}
+      {visible.length ? <GroupedStatsTable
+        className="dr-rules-table dash-code-repos"
+        columns={columns}
+        separatorsBefore={['enabled', 'actions']}
+        rows={visible.map(rule => ({
+          key: rule.id,
+          className: 'dr-rule-row',
+          cells: {
+            source: <button type="button" className="dr-source hname" onClick={() => onEdit(rule)}>
+              <DiscoveryIcon source={rule.id} icon={rule.icon} size={26} />
+              <span className="dash-code-cell-name"><b>{rule.name}</b><span className="dash-code-branch"><em>{rule.domain}</em></span></span>
+            </button>,
+            enabled: <div className="dr-bar dr-capacity">
+              {(['charts', 'tabs'] as const).map(section => <button className="dr-count" key={section} onClick={() => onEdit(rule, { section })}>
+                {t(section)} {rule[section].filter(item => item.enabled).length}
+              </button>)}
+            </div>,
+            version: <code>{rule.version}</code>,
+            interval: t(intervalKey(rule.interval)),
+            actions: <div className="dr-bar dr-controls">
+              <button role="switch" className="dr-switch" aria-label={rule.name} title={t(rule.enabled ? 'disable' : 'enable', { name: rule.name })}
+                aria-checked={rule.enabled} disabled={busy} onClick={() => update({ type: 'toggleRule', id: rule.id, enabled: !rule.enabled })} />
+              <button className="dr-btn small" onClick={() => onEdit(rule)}>{t('edit')}</button>
+              <RowMenu title={t('actions')} items={[
+                { label: t('export'), icon: <IconDownload size={15} />, onSelect: () => download(rule) },
+                { label: t('rollback'), icon: <IconArrowBackUp size={15} />, confirmLabel: t('rollbackConfirm'),
+                  disabled: busy || !state.rollbackIds.includes(rule.id), onSelect: () => update({ type: 'rollbackRule', id: rule.id }) },
+                { label: t('removeRule'), icon: <IconTrash size={15} />, confirmLabel: t('confirmRemove'), danger: true,
+                  separatorBefore: true, disabled: busy, onSelect: () => update({ type: 'removeRule', id: rule.id }) },
+              ]} />
+            </div>,
+          },
+        }))}
+        ariaLabel={t('manage')}
+      /> : <div className="dr-empty">{t('noMatches')}
         {(query || filter !== 'all') && <button className="dr-btn" onClick={() => { setFilter('all'); setQuery('') }}>{t('clear')}</button>}
       </div>}
     </div>

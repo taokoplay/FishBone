@@ -7,5 +7,4 @@
 .settings-discovery-rules .dr-manager > .dr-bar:first-child { display: none; }
 .settings-discovery-rules .dr-toolbar { margin-top: 0; }
 .settings-discovery-rules .dr-scroll { overflow: visible; padding-bottom: 6px; }
-.settings-discovery-rules .dr-rule { padding-inline: 0; }
 .settings-rules-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; color: var(--danger); }
