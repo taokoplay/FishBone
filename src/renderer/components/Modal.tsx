@@ -44,27 +44,30 @@ export function Modal({ open, title, onClose, footer, children, width = 520, cla
       className="overlay"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div
-        className={`modal ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        style={{ ...(width ? { width } : {}), ...(fixedHeight ? { height: fixedHeight } : {}) }}
-      >
-        {closable && (
-          <button className="modal-close" onClick={onClose} title={taskT('close')} aria-label={taskT('close')}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <path d="M5 5l14 14M19 5L5 19" />
-            </svg>
-          </button>
-        )}
-        {title != null && typeof title === 'string'
-          ? <h3>{title}</h3>
-          : title}
-        {fixedHeight
-          ? <div className="modal-body">{children}</div>
-          : children}
-        {footer && <div className="modal-actions">{footer}</div>}
+      <div className="modal-shell">
+        <div className="modal-halo" aria-hidden="true" />
+        <div
+          className={`modal ${className}`.trim()}
+          role="dialog"
+          aria-modal="true"
+          style={{ ...(width ? { width } : {}), ...(fixedHeight ? { height: fixedHeight } : {}) }}
+        >
+          {closable && (
+            <button className="modal-close" onClick={onClose} title={taskT('close')} aria-label={taskT('close')}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M5 5l14 14M19 5L5 19" />
+              </svg>
+            </button>
+          )}
+          {title != null && typeof title === 'string'
+            ? <h3>{title}</h3>
+            : title}
+          {fixedHeight
+            ? <div className="modal-body">{children}</div>
+            : children}
+          {footer && <div className="modal-actions">{footer}</div>}
+        </div>
       </div>
     </div>,
     document.body,

@@ -1139,17 +1139,44 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   position: fixed;
   inset: 0;
   background: rgba(15, 15, 15, 0.3);
-  backdrop-filter: blur(1px);
-  -webkit-backdrop-filter: blur(1px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 100;
 }
 
+.modal-shell {
+  position: relative;
+  display: flex;
+  max-width: calc(100vw - 28px);
+  isolation: isolate;
+}
+
+/* 弹窗外围的羽化模糊（BlurHalo 思路）：只在边缘向外扩散并渐隐，背景其余部分保持清晰。 */
+.modal-halo {
+  --modal-halo-spread: 56px;
+  position: absolute;
+  inset: calc(-1 * var(--modal-halo-spread));
+  z-index: 0;
+  border-radius: 32px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--surface) 5%, transparent);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  mask-image:
+    linear-gradient(to right, transparent 0, #000 var(--modal-halo-spread), #000 calc(100% - var(--modal-halo-spread)), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 var(--modal-halo-spread), #000 calc(100% - var(--modal-halo-spread)), transparent 100%);
+  -webkit-mask-image:
+    linear-gradient(to right, transparent 0, #000 var(--modal-halo-spread), #000 calc(100% - var(--modal-halo-spread)), transparent 100%),
+    linear-gradient(to bottom, transparent 0, #000 var(--modal-halo-spread), #000 calc(100% - var(--modal-halo-spread)), transparent 100%);
+  mask-composite: intersect;
+  -webkit-mask-composite: source-in;
+}
+
 /* 玻璃质感弹窗 */
 .modal {
   position: relative;
+  z-index: 1;
   width: 520px;
   max-height: calc(100vh - 80px);
   overflow-y: auto;
@@ -1158,21 +1185,19 @@ button { font: inherit; border: 0; background: none; cursor: pointer; color: inh
   display: flex;
   flex-direction: column;
   gap: 14px;
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  background: var(--surface);
   /* 弹窗内层级（tabs 容器 / 次要按钮 / 选中态）：两个主题各自映射到规范灰度，
      弹窗里的子元素一律引用这几个，不再手写色值。
      浅色弹窗底落在 --surface（最亮），往下的层级只能更暗；深色弹窗底落在 --fill，往下的层级更亮 */
   --modal-well: var(--fill-hover);
   --modal-well-hover: color-mix(in srgb, var(--ink) 12%, var(--surface));
   --modal-raised: var(--surface);
-  backdrop-filter: blur(12px) saturate(120%);
-  -webkit-backdrop-filter: blur(12px) saturate(120%);
   border: 1px solid rgba(255, 255, 255, 0.5);
   box-shadow: 0 22px 56px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 :root[data-theme='dark'] .modal {
-  background: color-mix(in srgb, var(--fill) 92%, transparent);
+  background: var(--fill);
   --modal-well: var(--surface);
   --modal-well-hover: var(--panel);
   --modal-raised: var(--fill-hover);
@@ -7476,6 +7501,8 @@ body.reduce-effects .modal {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+body.reduce-effects .modal-halo { display: none; }
 
 body.reduce-effects .modal {
   background: rgba(255, 255, 255, 0.98);
